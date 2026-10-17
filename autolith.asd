@@ -108,6 +108,7 @@
                                           (:file "core/types")
                                           (:file "core/conditions")
                                           (:file "core/lists")
+                                          (:file "core/registration-source")
                                           (:file "core/portable-values")
                                           (:file "core/version")
                                           (:file "world/transport/protocol")
