@@ -191,6 +191,13 @@
                                           (:file "skills/runtime")
                                           (:file "application/command")
                                           (:file "configuration/project-adaptations")
+                                          (:module     "plugins"
+                                           :serial     t
+                                           :components ((:file "identity")
+                                                        (:file "record")
+                                                        (:file "store")
+                                                        (:file "lock")
+                                                        (:file "layers")))
                                           (:file "agent/fact-context")
                                           (:file "agent/knowledge-usage")
                                           (:file "agent/plan-context")
@@ -558,6 +565,8 @@
                                           (:file "idle-autocompaction/compaction-tests")
                                           (:file "permissions/tests")
                                           (:file "context/tests")
+                                           (:file "registration-source-tests")
+                                           (:file "plugin-tests")
                                           (:file "interpreter/discipline-tests")
                                           (:file "resume/context-tests")
                                           (:file "self/review-tests")
