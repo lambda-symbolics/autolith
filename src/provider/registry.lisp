@@ -55,11 +55,9 @@ return a MODEL-PROVIDER. MODEL-DISCOVERY, when supplied, receives CONFIGURATION
 and returns model strings or metadata property lists. The optional endpoint
 resolver returns the current model-discovery cache identity. AUTHENTICATOR, when
 supplied, receives the provider and the keyword arguments STREAM and
-OPEN-BROWSER-P. Site, user, and runtime registrations replace only registrations
-with the same name and source. Registrations with that name from lower-precedence
-sources are shadowed."
+OPEN-BROWSER-P. Site, user, and live runtime registrations replace only the
+same source and shadow lower-precedence registrations with the same name."
   (let ((source (registration-source-coerce source)))
-    (provider--record-registration name source)
     (provider-registry-register
      *provider-registry* (provider--canonical-name name)
      :description                       description
@@ -72,14 +70,15 @@ sources are shadowed."
      :model-discovery                   model-discovery
      :model-discovery-endpoint          model-discovery-endpoint
      :model-discovery-endpoint-resolver model-discovery-endpoint-resolver
-     :source                            (registration-source-layer source))))
+     :source                            (registration-source-layer source))
+    (provider--record-registration name source)
+    name))
 
-(-> unregister-provider (string &key (:source registration-source-designator)) boolean)
 (defun unregister-provider (name &key (source (current-registration-source)))
   "Remove NAME from one provider registration SOURCE layer."
   (let ((source (registration-source-coerce source)))
     (prog1 (provider-registry-unregister *provider-registry* (provider--canonical-name name)
-                                        :source (registration-source-layer source))
+                                      :source (registration-source-layer source))
       (provider--forget-registration name source))))
 
 (-> provider--current-registration-source () registration-source-designator)
