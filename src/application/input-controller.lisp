@@ -5,6 +5,9 @@
 (defparameter *application-interrupted-queue-notice-seconds* 8
   "Seconds to show a turn cancellation or queued-work pause notice.")
 
+(defparameter *application-turn-cancellation-deliverable-p* nil
+  "Whether the current thread can receive a turn cancellation.")
+
 (defclass application-input-controller ()
   ((application
     :initarg       :application
@@ -863,6 +866,14 @@ never waits for work that holds it."
        nil)
       t))
 
+(-> application-input-controller--deliver-turn-cancellation (application-input-controller) null)
+(defun application-input-controller--deliver-turn-cancellation (controller)
+  "Signal a pending turn cancellation if delivery is enabled for this thread."
+  (when (and *application-turn-cancellation-deliverable-p*
+             (application-input-controller--consume-turn-cancellation-delivery-p controller))
+    (error 'application-turn-cancelled))
+  nil)
+
 (-> application-input-controller--interrupt-main-for-turn-cancellation
     (application-input-controller)
     null)
@@ -874,10 +885,7 @@ never waits for work that holds it."
       (when (thread-alive-p thread)
         (interrupt-thread
          thread
-         (lambda ()
-           (when (application-input-controller--consume-turn-cancellation-delivery-p
-                  controller)
-             (error (make-condition 'application-turn-cancelled))))))))
+         (lambda () (application-input-controller--deliver-turn-cancellation controller))))))
   nil)
 
 (-> application-input-controller--record-failure

@@ -454,16 +454,14 @@ controller's exit reason."
                             do (handler-case
                                      (progn
                                        (unwind-protect
-                                            (progn
-                                               (application-world-note-child-turn application (first work))
+                                            (let ((*application-turn-cancellation-deliverable-p* t))
+                                              (application-world-note-child-turn application (first work))
+                                              (application-input-controller--deliver-turn-cancellation
+                                               input-controller)
                                               (application-input-controller--run-work
                                                input-controller work)
-                                              (when
-                                                  (application-input-controller--consume-turn-cancellation-delivery-p
-                                                   input-controller)
-                                                (error
-                                                 (make-condition
-                                                  'application-turn-cancelled))))
+                                              (application-input-controller--deliver-turn-cancellation
+                                               input-controller))
                                           (unwind-protect
                                                (application-input-controller--finish-work input-controller)
                                             (application-world-note-child-turn application (first work))))

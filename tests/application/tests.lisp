@@ -1244,6 +1244,45 @@
          (error (world-host-failure host))))))
   nil)
 
+(-> test-cancellation-before-work-handler () null)
+(defun test-cancellation-before-work-handler ()
+  "Test that cancellation requested before the work handler is left pending."
+  (let* ((application (make-instance 'application :ui nil))
+         (controller  (make-instance 'application-input-controller
+                                     :application                   application
+                                     :initial-work-items            (make-deque :initial-contents (list (list ':probe)))
+                                     :pending-persistence-enabled-p nil
+                                     :main-thread                   (current-thread)))
+         (ready       (sb-thread:make-semaphore))
+         (release     (sb-thread:make-semaphore))
+         (delivered   (sb-thread:make-semaphore)))
+    (setf (application-input-controller application) controller
+          (client-hub-change-function (application-client-hub application))
+          (lambda ()
+            (when (and (eq (current-thread) (application-input-controller-main-thread controller))
+                       (application-input-controller-active-p controller))
+              (sb-thread:signal-semaphore ready)
+              (sb-thread:wait-on-semaphore release :timeout 10))))
+    (let ((thread (make-thread
+                   (lambda ()
+                     (setf (slot-value controller 'main-thread) (current-thread))
+                     (handler-case
+                         (let ((work (application-input-controller--next-work controller)))
+                           (list work (application-input-controller-turn-cancellation-delivery-pending-p controller)))
+                       (application-turn-cancelled ()
+                         ':escaped)))
+                   :name "Test cancellation before the work handler")))
+      (unwind-protect
+           (when (sb-thread:wait-on-semaphore ready :timeout 10)
+             (application-input-controller--request-exit controller ':end-of-input)
+             (when (thread-alive-p thread)
+               (interrupt-thread thread (lambda () (sb-thread:signal-semaphore delivered)))
+               (sb-thread:wait-on-semaphore delivered :timeout 10)))
+        (sb-thread:signal-semaphore release))
+      (test-assert (equal (sb-thread:join-thread thread :default nil :timeout 10) '((:probe) t))
+                   "the work is returned and cancellation is pending")))
+  nil)
+
 (-> test-active-turn-stop-keys () null)
 (defun test-active-turn-stop-keys ()
   "Test Escape cancels one provider turn and returns to the prompt."
