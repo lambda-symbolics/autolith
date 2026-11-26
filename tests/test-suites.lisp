@@ -936,6 +936,7 @@
 
 (define-test-suite mcp-tool
   test-mcp-tools
+  test-mcp-provider-schema-regex-portability
   test-mcp-readable-presentation
   test-mcp-answer-presentation
   test-mcp-malformed-presentation-metadata

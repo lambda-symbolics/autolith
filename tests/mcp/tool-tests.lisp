@@ -2952,6 +2952,55 @@
 
 ;;;; -- Provider Compatibility --
 
+(-> test-mcp-provider-schema-regex-portability () null)
+(defun test-mcp-provider-schema-regex-portability ()
+  "Test that provider declarations convert regexes or omit the tool."
+  (with-test-configuration (configuration)
+    (let* ((manager   (test-mcp--manager configuration))
+           (runtime   (first (mcp-manager-runtimes manager)))
+           (source    (json-object
+                       "type" "object" "properties"
+                       (json-object
+                        "pattern" (json-object "pattern" "^\\u0061$")
+                        "literal" (json-object "const" (json-object "pattern" "\\uD800"))
+                        "choice"  (json-object "enum" (vector (json-object "pattern" "\\uDFFF")))
+                        "slash"   (json-object "pattern" "^\\\\uD800$"))))
+           (unsafe    (json-object "type" "object" "not" (json-object "pattern" "\\uD800")))
+           (collision (json-object "type" "object" "patternProperties"
+                                   (json-object "\\u0061" (json-object "type" "string")
+                                                "\\x61"   (json-object "maxLength" 2)))))
+      (unwind-protect
+           (progn
+             (with-lock-held ((mcp-server-runtime-lock runtime))
+               (setf (mcp-server-runtime-tools runtime)
+                     (loop for name in '("portable" "unsafe" "collision")
+                           for schema in (list source unsafe collision)
+                           collect (make-instance 'mcp-tool
+                                                  :name         name
+                                                  :description  "Test schema"
+                                                  :input-schema schema))))
+             (let* ((tools      (mcp-tools--runtime-tool-objects runtime manager))
+                    (tool       (first tools))
+                    (properties (and tool (gethash "properties" (tool-parameters tool)))))
+               (test-assert (equal (mapcar (lambda (candidate)
+                                            (mcp-tool-name (mcp-provider-tool-raw-tool candidate)))
+                                          tools)
+                                   '("portable"))
+                            "only the tool with a safe conversion is declared")
+               (test-assert (and properties
+                                 (equal (gethash "pattern" (gethash "pattern" properties)) "^\\x61$")
+                                 (equal (gethash "pattern" (gethash "slash" properties)) "^\\\\uD800$"))
+                            "the regex is converted and the escaped backslash is preserved")
+               (test-assert (and properties
+                                 (equal (gethash "pattern" (gethash "const" (gethash "literal" properties))) "\\uD800")
+                                 (equal (gethash "pattern" (aref (gethash "enum" (gethash "choice" properties)) 0))
+                                        "\\uDFFF")
+                                 (equal (gethash "pattern" (gethash "pattern" (gethash "properties" source)))
+                                        "^\\u0061$"))
+                            "projection does not rewrite literal values or the retained schema")))
+        (mcp-manager-close manager))))
+  nil)
+
 (-> test-mcp-provider-schema-json-fidelity () null)
 (defun test-mcp-provider-schema-json-fidelity ()
   "Test MCP schemas retain distinct JSON false and null values."
