@@ -408,17 +408,42 @@ CACHE, when supplied, belongs to one caller snapshot, including negative reads."
                    :duration-ms (getf progress :duration-ms) :model
                    (getf progress :model)))))))
 
+(-> task--live-tool-artifact-path (tool-execution-job agent) (option string))
+(defun task--live-tool-artifact-path (job viewer)
+  "Return the pathname of the saved result of JOB as a string, or NIL."
+  (let ((path (merge-pathnames
+               (format nil "~A/terminal.sexp" (session-job-execution-identifier job))
+               (task--artifact-group-root (agent-configuration viewer)
+                                          (session-job-root-conversation-identifier job)))))
+    (when (probe-file path)
+      (namestring path))))
+
+(-> task--live-tool-result-field (t keyword integer &key (:artifact-path (option string))) t)
+(defun task--live-tool-result-field (value field limit &key artifact-path)
+  "Return VALUE inline if it fits in LIMIT characters. Otherwise return an omission record."
+  (if (if (stringp value)
+          (<= (length value) limit)
+          (or (null value) (task--bounded-readable-sexp value limit)))
+      value
+      (append (when (and (eq field ':content) (stringp value))
+                (list :preview (task--retained-prefix value limit)))
+              (list (if artifact-path ':in-artifact ':omitted)
+                    (append (list :field field)
+                            (when (stringp value) (list :characters (length value)))
+                            (when artifact-path (list :path artifact-path)))))))
+
 (defgeneric session-job-native-record
     (job snapshot viewer &key preview-limit include-progress-p)
   (:documentation "Return one bounded native inspection record for session JOB."))
 
 (defmethod session-job-native-record
     ((job tool-execution-job) snapshot viewer
-     &key (preview-limit 0) include-progress-p)
-  "Return tool execution JOB's bounded native inspection record."
-  (declare (ignore preview-limit))
-  (let ((progress (getf snapshot :progress))
-        (result   (getf snapshot :result)))
+     &key preview-limit include-progress-p)
+  "Return a record for the tool job. If PREVIEW-LIMIT is NIL, include the full result."
+  (let* ((progress      (getf snapshot :progress))
+         (result        (getf snapshot :result))
+         (artifact-path (and result preview-limit
+                             (task--live-tool-artifact-path job viewer))))
     (append
      (list :id                  (getf snapshot :job-id)
            :execution-id        (getf snapshot :execution-id)
@@ -435,8 +460,16 @@ CACHE, when supplied, belongs to one caller snapshot, including negative reads."
            :result
            (and result
                 (list :status      (getf result :status)
-                      :content     (getf result :content)
-                      :details     (getf result :details)
+                      :content     (if preview-limit
+                                       (task--live-tool-result-field (getf result :content) ':content
+                                                                     preview-limit
+                                                                     :artifact-path artifact-path)
+                                       (getf result :content))
+                      :details     (if preview-limit
+                                       (task--live-tool-result-field (getf result :details) ':details
+                                                                     preview-limit
+                                                                     :artifact-path artifact-path)
+                                       (getf result :details))
                       :shell-logs  (getf result :shell-logs)
                       :duration-ms (getf result :duration-ms)))
            :cleanup             (getf snapshot :cleanup)
@@ -476,7 +509,8 @@ CACHE, when supplied, belongs to one caller snapshot, including negative reads."
           (getf snapshot :result)
           (append (copy-list (getf snapshot :result))
                   (list :output-path (namestring artifact-path)))))
-  (loop for limit = preview-limit then (floor limit 2)
+  (loop with tool-p = (typep job 'tool-execution-job)
+        for limit = (unless tool-p preview-limit) then (if limit (floor limit 2) preview-limit)
         for record = (cond
                        (job
                         (session-job-native-record job snapshot viewer
@@ -487,10 +521,12 @@ CACHE, when supplied, belongs to one caller snapshot, including negative reads."
                         (task--job-native-record snapshot :artifact-path (namestring artifact-path)
                                                           :preview-limit limit)))
         for form = (if wrapper (funcall wrapper record) (list :job record))
-        for content = (task--write-readable-sexp form :pretty-p t)
-        when (<= (length content) *task-tool-content-limit*)
+        for content = (if tool-p
+                          (task--bounded-readable-sexp form *task-tool-content-limit* :pretty-p t)
+                          (task--write-readable-sexp form :pretty-p t))
+        when (and content (<= (length content) *task-tool-content-limit*))
           return (values form content)
-        when (zerop limit)
+        when (eql limit 0)
           do (error 'task-error
                     :message   "The mandatory job snapshot exceeds its native result bound."
                     :tool-name "job.get")))

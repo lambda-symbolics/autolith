@@ -72,8 +72,8 @@
       (error 'task-error :tool-name tool-name
                         :message    "Could not decode the JSON value."))))
 
-(-> task--character-strings (t) t)
-(defun task--character-strings (value)
+(-> task--character-strings (t &key (:account (option function))) t)
+(defun task--character-strings (value &key account)
   "Copy string leaves in a bounded acyclic cons tree into fresh character strings.
 
 Fresh strings avoid implementation array syntax and shared-string reader labels.
@@ -82,7 +82,8 @@ Repeated subtrees are copied independently; cyclic conses signal TASK-ERROR."
       (portable-value-map
        value
        (lambda (item child)
-         (declare (ignore child))
+         (when account
+           (funcall account item child))
          (if (stringp item)
              (make-array (length item) :element-type 'character :initial-contents item)
              item)))
@@ -99,3 +100,42 @@ Repeated subtrees are copied independently; cyclic conses signal TASK-ERROR."
                      :escape   t
                      :circle   nil
                      :pretty   pretty-p)))
+
+(-> task--bounded-readable-sexp (t integer &key (:pretty-p boolean)) (option string))
+(defun task--bounded-readable-sexp (value limit &key pretty-p)
+  "Return VALUE as a readable s-expression if it fits in LIMIT characters."
+  (let* ((remaining limit)
+         (copy      (task--character-strings
+                     value :account
+                     (lambda (item child)
+                       (decf remaining
+                             (typecase item
+                               (string
+                                (max 1 (length item)))
+                               (symbol
+                                (max 1 (length (symbol-name item))))
+                               (rational
+                                (+ 1 (floor (integer-length (numerator item)) 4)
+                                   (floor (integer-length (denominator item)) 4)))
+                               (t
+                                1)))
+                       (when (minusp remaining)
+                         (return-from task--bounded-readable-sexp nil))
+                       (cond
+                         ((and (arrayp item) (not (stringp item)))
+                          (dotimes (index (array-total-size item))
+                            (funcall child (row-major-aref item index))))
+                         ((hash-table-p item)
+                          (maphash (lambda (key value) (funcall child key) (funcall child value)) item))))))
+         (stream    (bounded-output-stream-create limit)))
+    (with-standard-io-syntax
+      (write copy :stream   stream
+                  :readably t
+                  :escape   t
+                  :circle   nil
+                  :pretty   nil)
+      (unless (bounded-output-stream-truncated-p stream)
+        (if pretty-p
+            (let ((text (write-to-string copy :pretty t)))
+              (and (<= (length text) limit) text))
+            (bounded-output-stream-text stream))))))

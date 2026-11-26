@@ -11,6 +11,52 @@
      (task-test-blocking-tool-condition-variable tool)))
   nil)
 
+(-> test-tool-execution-job-snapshot-bound () null)
+(defun test-tool-execution-job-snapshot-bound ()
+  "Test that job.get shows a preview and locates the saved result."
+  (with-test-configuration (configuration)
+    (let* ((registry     (task-augment-tool-registry (make-default-tool-registry)))
+           (orchestrator (tool-registry-runtime-binding registry 'task-orchestrator))
+           (viewer       (task-tests--primary-agent configuration "snapshot-bound" registry))
+           (context      (make-instance 'tool-context
+                                        :configuration configuration
+                                        :worker        nil
+                                        :conversation  (agent-conversation viewer)
+                                        :registry      registry
+                                        :agent         viewer
+                                        :call-id       "snapshot-bound"))
+           (text         (make-string 4000 :initial-element #\x))
+           (job          (task-orchestrator-start-execution-job
+                          orchestrator viewer
+                          :tool-name          "lisp.eval"
+                          :summary            "Inspect a large result"
+                          :operation-function (lambda () (tool-success text :details (list :output text)))
+                          :detached-p         t)))
+      (test-assert (nth-value 1 (session-job-await job 10))
+                   "the tool job finishes")
+      (let* ((reply   (let ((*task-tool-content-limit* 1800))
+                        (tool-execute (tool-registry-find registry "job" "get") context
+                                      (json-object "id" (session-job-identifier job)))))
+             (record  (getf (rest (tool-result-details reply)) :job))
+             (result  (getf record :result))
+             (content (getf result :content))
+             (preview (getf content :preview))
+             (path    (getf (getf content :in-artifact) :path)))
+        (test-assert (and (tool-result-success-p reply)
+                          (<= (length (tool-result-content reply)) 1800)
+                          (eq (getf record :state) ':completed))
+                     "job.get returns a completed job within the content limit")
+        (test-assert (and (stringp preview)
+                          (< 0 (length preview) (length text))
+                          (uiop:string-prefix-p preview text)
+                          (getf (getf result :details) :in-artifact))
+                     "the oversized result has a preview and the details are omitted from the response")
+        (test-assert (and path
+                          (equal (getf (getf (task-continuity--read (pathname path)) :result) :content)
+                                 text))
+                     "the path leads to the full saved output"))))
+  nil)
+
 (-> test-task-durable-job-lookup () null)
 (defun test-task-durable-job-lookup ()
   "Test conversation-owned durable result lookup and validation."

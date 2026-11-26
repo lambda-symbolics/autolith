@@ -1480,6 +1480,7 @@
   test-session-tool-execution-jobs
   test-shell-execution-jobs
   test-execution-admission-presentation
+  test-tool-execution-job-snapshot-bound
   test-tool-execution-overflow-binding
   test-tool-execution-retention)
 
