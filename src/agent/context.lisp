@@ -563,13 +563,12 @@ new retained history here; admission replaces temporary context when encoding."
                                    (null (compute-applicable-methods #'provider-configuration (list provider))))
                            (config :model configuration))))
          (sample (conversation-context-usage-sample conversation)))
-    ;; Only a measured prefix needs prompt and tool fingerprints. For an
-    ;; unmeasured channel, estimate the current input directly.
+    ;; Without a measurement, estimate the current input directly.
     (when (and provider sample (null (conversation-ephemeral-input-entries conversation)))
       (let ((header     (provider-context--soft-header provider tools))
             (components (provider-context--header-components provider tools)))
         (when (provider-context--sample-matches-p
-               sample header (mapcar #'provider-cache-prefix--entry items) :components components)
+               sample header items :components components)
           (let* ((new    (nthcdr (getf sample :history-count) items))
                  (charge (if (= 2 (getf sample :format))
                              (provider-context--header-charge sample components) 0)))

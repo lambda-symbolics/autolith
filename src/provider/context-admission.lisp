@@ -123,17 +123,32 @@ may use provider token counts when available; the default is not a tokenizer."))
               (provider-cache-prefix--entry (coerce (subseq entries 0 count) 'vector)))
        t))
 
-(-> provider-context--sample-matches-p (list (option list) list &key (:components list)) boolean)
-(defun provider-context--sample-matches-p (sample header history &key components)
-  "Verify measured history under exact headers or a format-two stable policy."
+(-> provider-context--sample-eligible-p (list (option list) list) boolean)
+(defun provider-context--sample-eligible-p (sample header components)
+  "Return true if SAMPLE is valid and the header or format-two policy matches."
   (and (conversation-context-usage-sample-p sample)
        header
        (or (equal (getf sample :soft-header) header)
            (and (= 2 (getf sample :format)) components
                 (equal (getf sample :policy) (getf components :policy))))
-       (provider-context--prefix-matches-p
-        (getf sample :history-digest) (getf sample :history-count) history)
        t))
+
+(-> provider-context--source-prefix-matches-p (list (integer 0) list) boolean)
+(defun provider-context--source-prefix-matches-p (fingerprint count items)
+  "Compare the first COUNT source ITEMS with the stored FINGERPRINT.
+Use one fingerprint function for the items and their combined digest."
+  (let ((prefix (loop for item in items repeat count collect item)))
+    (and (= (length prefix) count)
+         (let ((encode (symbol-function 'cl-llm-provider-api:provider-request-fingerprint)))
+           (equal fingerprint (funcall encode (map 'vector encode prefix))))
+         t)))
+
+(-> provider-context--sample-matches-p (list (option list) list &key (:components list)) boolean)
+(defun provider-context--sample-matches-p (sample header items &key components)
+  "Check the header or policy before comparing the measured prefix of ITEMS."
+  (and (provider-context--sample-eligible-p sample header components)
+       (provider-context--source-prefix-matches-p
+        (getf sample :history-digest) (getf sample :history-count) items)))
 
 (-> provider-context--switch-source-model (codex-subscription-provider list) (option string))
 (defun provider-context--switch-source-model (provider sample)
@@ -166,15 +181,14 @@ that prefix. Count every new item and take no credit for removed reasoning."
                  (conversation-context-usage-sample-p sample)
                  (= 2 (getf sample :format)))
       (return (values nil nil)))
-    (let* ((model (provider-context--switch-source-model provider sample))
-           (count (getf sample :history-count))
+    (let* ((count (getf sample :history-count))
+           (model (and (plusp count) (<= count (getf sample :wire-count))
+                       (provider-context--switch-source-model provider sample)))
            (old   (and model
                        (conversation-input-items-for-family
                         conversation (provider-family provider) :include-ephemeral-p nil :model model))))
-      (unless (and model (plusp count) (<= count (getf sample :wire-count))
-                   (provider-context--prefix-matches-p
-                    (getf sample :history-digest) count
-                    (mapcar #'provider-cache-prefix--entry old)))
+      (unless (and model (provider-context--source-prefix-matches-p
+                          (getf sample :history-digest) count old))
         (return (values nil nil)))
       (let* ((model-changed-p (not (equal model (config :model (provider-configuration provider)))))
              (prefix          (subseq old 0 count))
@@ -297,9 +311,10 @@ that prefix. Count every new item and take no credit for removed reasoning."
          (sample           (and conversation (conversation-context-usage-sample conversation)))
          (header-changed-p (not (equal (getf sample :soft-header) (getf context :soft-header)))))
     (when (and (eq provider (getf context :provider)) (getf context :eligible-p)
-               (provider-context--sample-matches-p
-                sample (getf context :soft-header) (provider-context--history provider conversation)
-                :components context))
+               (provider-context--sample-eligible-p sample (getf context :soft-header) context)
+               (provider-context--source-prefix-matches-p
+                (getf sample :history-digest) (getf sample :history-count)
+                (provider-history-items provider conversation :include-ephemeral-p nil)))
       (let* ((current    (provider-context--wire-plan provider request))
              (items      (provider-context--request-items provider request))
              (fields     (getf current :fields))

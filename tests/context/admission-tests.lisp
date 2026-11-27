@@ -1264,7 +1264,7 @@ admission."
                            "old format-two evidence charges current UTF-8 bytes until remeasured")))))
        (setf (conversation-context-usage-sample conversation) sample)
        (let* ((components (provider-context--header-components provider #()))
-              (history    (provider-context--history provider conversation)))
+              (history    (provider-history-items provider conversation :include-ephemeral-p nil)))
          (setf (getf components :policy) (provider-cache-prefix--entry "different model"))
          (test-assert (not (provider-context--sample-matches-p
                             sample (provider-cache-prefix--entry "different header") history :components components))
