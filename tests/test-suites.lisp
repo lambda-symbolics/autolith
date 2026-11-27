@@ -397,6 +397,8 @@
 (define-test-suite registration-source
   test-registration-source-identity
   test-registration-source-tool-registry
+  test-registration-source-tool-publication
+  test-registration-source-layered-removal
     test-registration-source-scoped-removal)
 (define-test-suite plugin
   test-plugin-identity

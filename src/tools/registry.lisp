@@ -1286,11 +1286,12 @@ RETAIN lists runtime identities another registry shares and still owns."
 
 The registry records each tool's source, so a plugin removes its own tools as a
 group. An existing name keeps its presentation position."
-  (let ((canonical-name (tool-canonical-name tool)))
-    (ordered-map-set (tool-registry-tool-map registry) canonical-name tool)
-    (ordered-map-set (tool-registry-source-map registry) canonical-name
-                     (registration-source-coerce source)))
-  (extension-registry--advance-generation)
+  (let ((canonical-name (tool-canonical-name tool))
+        (source         (registration-source-coerce source)))
+    (with-extension-registry-transaction
+      (ordered-map-set (tool-registry-tool-map registry) canonical-name tool)
+      (ordered-map-set (tool-registry-source-map registry) canonical-name source)
+      (extension-registry--advance-generation)))
   tool)
 
 (-> tool-registry-source (tool-registry tool) (option registration-source-designator))
@@ -1302,15 +1303,14 @@ group. An existing name keeps its presentation position."
 (-> tool-registry-remove-source (tool-registry registration-source-designator) list)
 (defun tool-registry-remove-source (registry source)
   "Remove every tool REGISTRY attributes to SOURCE and return the removed tools."
-  (let ((source (registration-source-coerce source))
+  (let ((source  (registration-source-coerce source))
         (removed nil))
-    (dolist (tool (tool-registry-tools registry))
-      (when (eq source (tool-registry-source registry tool))
-        (push tool removed)))
-    (dolist (tool removed)
-      (let ((canonical-name (tool-canonical-name tool)))
-        (ordered-map-delete (tool-registry-tool-map registry) canonical-name)
-        (ordered-map-delete (tool-registry-source-map registry) canonical-name)))
+    (tool-registry-delete-if
+     registry
+     (lambda (tool)
+       (when (eq source (tool-registry-source registry tool))
+         (push tool removed)
+         t)))
     (nreverse removed)))
 
 (-> tool-registry-delete-if (tool-registry function) tool-registry)
