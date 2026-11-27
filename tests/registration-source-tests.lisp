@@ -164,6 +164,194 @@
        "deleting a tool drops its recorded registration source")))
   nil)
 
+(-> test-registration-source-tool-publication () null)
+(defun test-registration-source-tool-publication ()
+  "Test tool registration and source removal publish complete registry states."
+  (let* ((registry      (make-instance 'tool-registry))
+         (plugin-source (plugin-registration-source "publication-plugin"))
+         (other-source  (plugin-registration-source "publication-other"))
+         (generation    *extension-registry-generation*))
+    (test-assert
+     (handler-case
+         (progn
+           (tool-registry-register
+            registry
+            (make-instance 'tool
+                           :namespace   "bad"
+                           :name        "source"
+                           :description "Rejected by an invalid registration source."
+                           :parameters  (tool-object-schema (json-object) nil))
+            :source ':plugin)
+           nil)
+       (configuration-error () t))
+     "an invalid registration source is rejected")
+    (test-assert
+     (and (null (tool-registry-tools registry))
+          (null (tool-registry-find registry "bad" "source"))
+          (= generation *extension-registry-generation*))
+     "a rejected registration leaves the registry and generation unchanged")
+    (let ((tool (make-instance 'tool
+                               :namespace   "deploy"
+                               :name        "start"
+                               :description "Registered through the bound plugin source."
+                               :parameters  (tool-object-schema (json-object) nil)))
+          (*extension-registration-source* plugin-source))
+      (tool-registry-register registry tool)
+      (test-assert
+       (and (eq (tool-registry-find registry "deploy" "start") tool)
+            (eq (tool-registry-source registry tool) plugin-source)
+            (= (1+ generation) *extension-registry-generation*))
+       "registration publishes the tool, its bound source, and one generation step"))
+    (registration-source-tests--tool registry "deploy" "stop" plugin-source)
+    (registration-source-tests--tool registry "base" "lookup" ':user)
+    (registration-source-tests--tool registry "other" "one" other-source)
+    (setf generation *extension-registry-generation*)
+    (test-assert
+     (and (equal (mapcar #'tool-canonical-name
+                         (tool-registry-remove-source registry plugin-source))
+                 '("deploy.start" "deploy.stop"))
+          (equal (mapcar #'tool-canonical-name (tool-registry-tools registry))
+                 '("base.lookup" "other.one"))
+          (= (1+ generation) *extension-registry-generation*))
+     "source removal returns the removed tools in order and preserves the survivors")
+    (test-assert
+     (and (eq (tool-registry-source registry
+                                    (tool-registry-find registry "base" "lookup"))
+              ':user)
+          (eq (tool-registry-source registry
+                                    (tool-registry-find registry "other" "one"))
+              other-source)
+          (null (tool-registry-find registry "deploy" "start"))
+          (null (tool-registry-find registry "deploy" "stop")))
+     "source removal keeps other layers and plugins intact")
+    (setf generation *extension-registry-generation*)
+    (test-assert
+     (and (null (tool-registry-remove-source registry plugin-source))
+          (equal (mapcar #'tool-canonical-name (tool-registry-tools registry))
+                 '("base.lookup" "other.one"))
+          (= (1+ generation) *extension-registry-generation*))
+     "a repeated removal removes nothing and still publishes one generation step")
+    (setf generation *extension-registry-generation*)
+    (test-assert
+     (handler-case
+         (progn (tool-registry-remove-source registry ':plugin) nil)
+       (configuration-error () t))
+     "removing the bare plugin layer is rejected")
+    (test-assert
+     (and (= generation *extension-registry-generation*)
+          (equal (mapcar #'tool-canonical-name (tool-registry-tools registry))
+                 '("base.lookup" "other.one")))
+     "a rejected removal leaves the registry and generation unchanged")
+    (test-assert
+     (and (equal (mapcar #'tool-canonical-name
+                         (tool-registry-remove-source registry ':user))
+                 '("base.lookup"))
+          (equal (mapcar #'tool-canonical-name (tool-registry-tools registry))
+                 '("other.one")))
+     "removing a layer source leaves plugin tools intact")
+    (test-assert
+     (and (equal (mapcar #'tool-canonical-name
+                         (tool-registry-remove-source registry other-source))
+                 '("other.one"))
+          (null (tool-registry-tools registry)))
+     "removing the last plugin source empties the registry"))
+  nil)
+
+(-> test-registration-source-layered-removal () null)
+(defun test-registration-source-layered-removal ()
+  "Test that removing a plugin source reveals the lower layer with the same name."
+  (let ((provider-snapshot (provider--registry-snapshot))
+        (command-snapshot  (application-command--registry-snapshot))
+        (mcp-snapshot      (mcp--registry-snapshot))
+        (plugin-source     (plugin-registration-source "shadow-plugin")))
+    (unwind-protect
+         (flet ((provider-factory (configuration &key reasoning-summaries-p)
+                  "Reject an accidental provider construction in this test."
+                  (declare (ignore configuration reasoning-summaries-p))
+                  (error "A provider factory in this test is never called."))
+                (register-server (name source approval)
+                  "Register one MCP server layer named NAME from SOURCE."
+                  (register-mcp-server
+                   (list :name name
+                         :transport (list :type ':stdio :command "/bin/true")
+                         :approval approval)
+                   :source source))
+                (effective-server (name)
+                  "Return the effective MCP registration layer for NAME."
+                  (registration-source-tests--mcp-registration name)))
+           (register-server "shadow-server" ':tracked ':deny)
+           (register-server "shadow-server" plugin-source ':allow)
+           (test-assert
+            (and (eq (mcp-server-registration-source (effective-server "shadow-server"))
+                     plugin-source)
+                 (eq (mcp-server-configuration-approval-policy
+                      (mcp-server-registration-configuration
+                       (effective-server "shadow-server")))
+                     ':allow))
+            "the plugin MCP server shadows the tracked server")
+           (mcp--remove-registration-source plugin-source)
+           (test-assert
+            (and (eq (mcp-server-registration-source (effective-server "shadow-server"))
+                     ':tracked)
+                 (eq (mcp-server-configuration-approval-policy
+                      (mcp-server-registration-configuration
+                       (effective-server "shadow-server")))
+                     ':deny))
+            "removing the plugin MCP source reveals the tracked server")
+           (let ((before (mcp--registry-snapshot)))
+             (test-assert
+              (handler-case
+                  (progn (mcp--remove-registration-source ':compatibility) nil)
+                (mcp-configuration-error () t))
+              "an unsupported MCP removal source is rejected")
+             (test-assert
+              (equal before (mcp--registry-snapshot))
+              "a rejected MCP source removal leaves the layers intact"))
+           (register-provider "shadow-provider"
+                              :description "The built-in provider."
+                              :models '("builtin/model")
+                              :factory #'provider-factory
+                              :source ':builtin)
+           (register-provider "shadow-provider"
+                              :description "The plugin provider."
+                              :models '("plugin/model")
+                              :factory #'provider-factory
+                              :source plugin-source)
+           (test-assert
+            (eq (provider-registration-source
+                 (provider-registration-find "shadow-provider"))
+                ':plugin)
+            "the plugin provider shadows the built-in provider")
+           (provider--remove-registration-source plugin-source)
+           (test-assert
+            (eq (provider-registration-source
+                 (provider-registration-find "shadow-provider"))
+                ':builtin)
+            "removing the plugin provider source reveals the built-in provider")
+           (register-application-command
+            (registration-source-tests--command
+             'registration-source-tests--layered-user-command "layered-command")
+            :source ':user)
+           (register-application-command
+            (registration-source-tests--command
+             'registration-source-tests--layered-plugin-command "layered-command")
+            :source plugin-source)
+           (test-assert
+            (eq (application-command-definition-name
+                 (application-command-find "layered-command"))
+                'registration-source-tests--layered-plugin-command)
+            "the plugin command shadows the user command")
+           (application-command--remove-registration-source plugin-source)
+           (test-assert
+            (eq (application-command-definition-name
+                 (application-command-find "layered-command"))
+                'registration-source-tests--layered-user-command)
+            "removing the plugin command source reveals the user command"))
+      (mcp--registry-restore mcp-snapshot)
+      (application-command--registry-restore command-snapshot)
+      (provider--registry-restore provider-snapshot)))
+  nil)
+
 (-> test-registration-source-scoped-removal () null)
 (defun test-registration-source-scoped-removal ()
   "Test that the command, context, provider, and MCP registries remove by source."

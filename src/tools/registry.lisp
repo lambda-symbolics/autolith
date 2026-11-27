@@ -1278,25 +1278,14 @@ group. An existing name keeps its presentation position."
 (-> tool-registry-remove-source (tool-registry registration-source-designator) list)
 (defun tool-registry-remove-source (registry source)
   "Remove every tool REGISTRY attributes to SOURCE and return the removed tools."
-  (let ((source (registration-source-coerce source))
+  (let ((source  (registration-source-coerce source))
         (removed nil))
-    (with-extension-registry-transaction
-      (dolist (tool (tool-registry-tools registry))
-        (when (eq source (tool-registry-source registry tool))
-          (push tool removed)))
-      (let ((map (tool-registry-tool-map registry))
-            (source-map (tool-registry-source-map registry))
-            (index (tool-registry--callable-tools registry)))
-        (dolist (tool removed)
-          (let* ((canonical-name (tool-canonical-name tool))
-                 (key (string-downcase canonical-name))
-                 (existing (gethash key index)))
-            (ordered-map-delete map canonical-name)
-            (ordered-map-delete source-map canonical-name)
-            (when (eq existing tool)
-              (remhash key index)))))
-      (when removed
-        (extension-registry--advance-generation)))
+    (tool-registry-delete-if
+     registry
+     (lambda (tool)
+       (when (eq source (tool-registry-source registry tool))
+         (push tool removed)
+         t)))
     (nreverse removed)))
 (-> tool-registry-delete-if (tool-registry function) tool-registry)
 (defun tool-registry-delete-if (registry predicate)
