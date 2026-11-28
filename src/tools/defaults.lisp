@@ -773,9 +773,9 @@ them."
 LSP tools register only when CONFIGURATION enables a language server, and the
 emacs.* tools and emacs: resources only when it names a reachable Emacs server
 socket."
-  (let ((registry      (make-instance 'tool-registry))
+  (let ((registry                        (make-instance 'tool-registry))
         (*extension-registration-source* ':builtin)
-        (search-worker (search-worker-create :configuration configuration)))
+        (search-worker                   (search-worker-create :configuration configuration)))
     (default-tools--register-workspace registry
                                        :knowledge-p (knowledge-active-p configuration))
     (channel-register-tools registry)
@@ -788,6 +788,7 @@ socket."
             "Abandon all tool contracts and saved diagnosis probes, including unreadable contract state. Preserve facts and rules; archive the original log. This recovery call bypasses contract preconditions."
            (tool-object-schema (json-object) nil)))
     (default-tools--register-papercut registry)
+    (lode-register-tools registry)
     (default-tools--register-agenda registry)
     (default-tools--register-plan registry
                                   :knowledge-p (knowledge-active-p configuration))

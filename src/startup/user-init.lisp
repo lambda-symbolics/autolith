@@ -37,7 +37,11 @@
    (user-init--registry-lifecycle
     'provider--registry-snapshot
     'provider--registry-restore
-    'provider--remove-registration-source))
+    'provider--remove-registration-source)
+   (user-init--registry-lifecycle
+    'lode--registry-snapshot
+    'lode--registry-restore
+    'lode--remove-registration-source))
   "Ordered participants in executable initialization's registration transaction.
 Each participant retains its own locks, validation, and derived-state publication.")
 

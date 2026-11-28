@@ -1279,6 +1279,7 @@
            #:application-command-terminal-behavior
            #:application-command-terminal-owner-p
            #:application-command-tip
+           #:declare-lode
            #:define-application-command
            #:main
            #:context-contributor-registrations
