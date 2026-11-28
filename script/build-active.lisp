@@ -6,14 +6,15 @@
 #+netbsd
 (setf asdf:*compile-file-failure-behaviour* :warn)
 (pushnew ".qlot" asdf::*default-source-registry-exclusions* :test #'string=)
-(asdf:initialize-source-registry)
+(unless (uiop:getenvp "AUTOLITH_NIX_SOURCE_ROOT")
+  (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration)))
 (load (merge-pathnames "roots.lisp" (uiop:pathname-directory-pathname *load-truename*)))
 
 (let* ((script-path      (truename *load-truename*))
        (script-directory (uiop:pathname-directory-pathname script-path))
        (source-root      (uiop:pathname-parent-directory-pathname script-directory))
        (version-pathname (merge-pathnames "sbcl-minimum.version" source-root))
-       (project-setup    (merge-pathnames ".qlot/setup.lisp" source-root))
+       (project-setup    (autolith-script-project-setup source-root))
        (default-core
          (merge-pathnames "active/autolith-active.core"
                           (autolith-application-root :data)))

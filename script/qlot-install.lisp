@@ -1,4 +1,8 @@
 (require :asdf)
+;; Qlot comes from Quicklisp or its local-projects. Respect an explicit registry
+;; for a custom Qlot installation without scanning the home tree by default.
+(unless (uiop:getenvp "CL_SOURCE_REGISTRY")
+  (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration)))
 (load (merge-pathnames "roots.lisp" (uiop:pathname-directory-pathname *load-truename*)))
 
 (defun qlot-install--windows-unsafe-pathname-p (pathname)

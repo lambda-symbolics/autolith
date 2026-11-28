@@ -4,6 +4,13 @@
 
 (require :sb-posix)
 
+(defun autolith-script-project-setup (source-root)
+  "Select the locked setup, using the release snapshot during packaged builds."
+  (let ((snapshot (uiop:getenvp "AUTOLITH_RELEASE_DEPENDENCY_SETUP")))
+    (if snapshot
+        (uiop:parse-native-namestring snapshot)
+        (merge-pathnames ".qlot/setup.lisp" source-root))))
+
 (defun autolith-script-configure-cffi ()
   "Load CFFI and add the Guix profile library directory when it exists."
   (uiop:symbol-call '#:ql '#:quickload :cffi :silent t)

@@ -288,6 +288,9 @@ release_images_build()
   trap 'rm -f -- "$build_log"' EXIT
   say_section "Autolith images"
   say_note "building machine-specific release image for $release_version"
+  export AUTOLITH_RELEASE_DEPENDENCY_SETUP
+  AUTOLITH_RELEASE_DEPENDENCY_SETUP=$("$sbcl_command" --script \
+    "$source_root/script/release-dependencies.lisp" "$source_root")
   release_image_build build-recovery.lisp "$recovery_core" 0 "Pristine recovery image"
   release_image_build build-active.lisp "$active_core" 1 "Fast startup image"
   marker_directory=$(dirname -- "$image_marker")

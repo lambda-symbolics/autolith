@@ -1,4 +1,5 @@
 (require :asdf)
+(asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration))
 (require :sb-posix)
 (load (merge-pathnames "roots.lisp" (uiop:pathname-directory-pathname *load-truename*)))
 

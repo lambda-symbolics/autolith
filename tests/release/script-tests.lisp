@@ -2481,13 +2481,18 @@ printf '%s\\n' \"$*\" >> \"$AUTOLITH_TEST_SBCL_LOG\"
 target=
 for argument in \"$@\"; do target=$argument; done
 case \" $* \" in
+  *'release-dependencies.lisp'*)
+    printf '%s/.qlot/setup.lisp\\n' \"$target\"
+    ;;
   *'build-recovery.lisp'*)
+    test -n \"$AUTOLITH_RELEASE_DEPENDENCY_SETUP\"
     printf 'RAW RECOVERY BUILD OUTPUT\\n'
     mkdir -p \"$(dirname \"$target\")\"
     : > \"$target\"
     printf '(:RECOVERY-IMAGE :VERSION 2 :fixture t)\\n' > \"$(dirname \"$target\")/manifest.sexp\"
     ;;
   *'build-active.lisp'*)
+    test -n \"$AUTOLITH_RELEASE_DEPENDENCY_SETUP\"
     printf 'RAW ACTIVE BUILD OUTPUT\\n'
     if [ \"${AUTOLITH_TEST_IMAGE_FAILURE:-0}\" = 1 ]; then
       printf 'fixture image compiler failure\\n' >&2
@@ -2514,10 +2519,10 @@ esac
              (build-count ()
                (let ((content (uiop:read-file-string log)))
                  (loop with start = 0
-                       for position = (search "--script" content :start2 start)
+                       for position = (search "build-" content :start2 start)
                        while position
                        count t
-                       do (setf start (+ position 8))))))
+                       do (setf start (+ position 6))))))
       (multiple-value-bind (output diagnostics status)
           (release-script-tests--run
            (list (namestring launcher))
@@ -4175,6 +4180,52 @@ esac
                   "publish the final core path and preserve all other manifest fields")))))
   nil)
 
+(-> release-script-tests--dependency-snapshot (pathname pathname) null)
+(defun release-script-tests--dependency-snapshot (source-root root)
+  "Check snapshot reuse, invalidation, and fallback through the packaged script."
+  (let* ((script (merge-pathnames "script/release-dependencies.lisp" source-root))
+         (first  (merge-pathnames "dependencies/first/" root))
+         (second (merge-pathnames "dependencies/second/" root))
+         (cache  (merge-pathnames "dependencies/cache/" root)))
+    (labels ((prepare (version)
+               (string-trim '(#\Newline #\Return)
+                             (uiop:run-program
+                              (list "env" (format nil "XDG_CACHE_HOME=~A" (namestring cache))
+                                    (sbcl-command) "--script" (namestring script) (namestring version))
+                              :output ':string :error-output ':string))))
+      (loop for version in (list first second)
+            for preference in '(100 200)
+            do (test-write-text (merge-pathnames ".qlot/setup.lisp" version) "(values)")
+               (test-write-text (merge-pathnames ".qlot/dists/example/preference.txt" version)
+                                (format nil "~D~%" preference))
+               (test-write-text (merge-pathnames ".qlot/dists/example/software/a.lisp" version)
+                                "(values 1)"))
+      (let ((setup (prepare first)))
+        (test-assert (and (probe-file setup) (search (namestring cache) setup)
+                          (string= setup (prepare second)))
+                     "a relocated dependency bundle retains the same cached source path")
+        (test-write-text (merge-pathnames ".qlot/dists/example/software/a.lisp" second)
+                         "(values 2)")
+        (test-assert (not (string= setup (prepare second)))
+                     "changed dependency sources select a new snapshot")
+        (test-write-text (merge-pathnames ".qlot/dists/example/preferences/systems/a.txt" first)
+                         "42")
+        (let ((with-override (prepare first)))
+          (test-assert (= 100 (parse-integer
+                               (uiop:read-file-line
+                                (merge-pathnames "dists/example/preference.txt"
+                                                 (uiop:pathname-directory-pathname
+                                                  (uiop:parse-native-namestring with-override))))))
+                       "an explicit system override keeps dist priorities unnormalized"))
+        (delete-file (merge-pathnames ".qlot/dists/example/preferences/systems/a.txt" first))
+        (uiop:delete-empty-directory (merge-pathnames ".qlot/dists/example/preferences/systems/" first))
+        (uiop:delete-empty-directory (merge-pathnames ".qlot/dists/example/preferences/" first))
+        (test-write-text (uiop:parse-native-namestring setup) "(values :modified)")
+        (test-assert (string= (namestring (merge-pathnames ".qlot/setup.lisp" first))
+                              (prepare first))
+                     "a modified cached snapshot falls back to the bundled sources"))))
+  nil)
+
 (-> test-release-scripts () null)
 (defun test-release-scripts ()
   "Test shell bootstrap boundaries through Common Lisp fixtures."
@@ -4210,6 +4261,7 @@ esac
               (release-script-tests--musl-update-handoff source-root root)
               (release-script-tests--uninstall source-root root)
               (release-script-tests--image-marker-platform source-root root)
+              (release-script-tests--dependency-snapshot source-root root)
               (release-script-tests--installer source-root root)
               (release-script-tests--installer-platform-identity source-root root)
               (release-script-tests--installer-darwin source-root root)

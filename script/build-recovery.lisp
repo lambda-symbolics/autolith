@@ -1,8 +1,10 @@
 (require :asdf)
 (pushnew ".qlot" asdf::*default-source-registry-exclusions* :test #'string=)
-(asdf:initialize-source-registry)
-(require :sb-posix)
-(load (merge-pathnames "roots.lisp" (uiop:pathname-directory-pathname *load-truename*)))
+(let* ((script-directory (uiop:pathname-directory-pathname *load-truename*))
+       (project-setup    (merge-pathnames "../.qlot/setup.lisp" script-directory)))
+  (when (and (probe-file project-setup) (not (uiop:getenvp "AUTOLITH_NIX_SOURCE_ROOT")))
+    (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration)))
+  (load (merge-pathnames "roots.lisp" script-directory)))
 
 (let* ((script-path      (truename *load-truename*))
        (script-directory (uiop:pathname-directory-pathname script-path))
@@ -18,7 +20,7 @@
          (pathname
           (or (if child-p (second arguments) (first arguments))
               default-core)))
-       (project-setup    (merge-pathnames ".qlot/setup.lisp" source-root))
+       (project-setup    (autolith-script-project-setup source-root))
        (user-setup       (merge-pathnames "quicklisp/setup.lisp" home))
        (quicklisp-setup  (if (probe-file project-setup)
                             project-setup

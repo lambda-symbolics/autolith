@@ -38,10 +38,17 @@ $usable = (Test-Path -LiteralPath $activeCore) -and (Test-Path -LiteralPath $rec
 if (-not $usable) {
   [Console]::Error.WriteLine('Building Autolith images for this machine. This happens once per release.')
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $activeCore),(Split-Path -Parent $recoveryCore),(Split-Path -Parent $marker) | Out-Null
-  & $runtime --script (Join-Path $sourceRoot 'script\build-recovery.lisp') $recoveryCore
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  & $runtime --script (Join-Path $sourceRoot 'script\build-active.lisp') $activeCore
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  $previousSetup = $env:AUTOLITH_RELEASE_DEPENDENCY_SETUP
+  try {
+    $env:AUTOLITH_RELEASE_DEPENDENCY_SETUP = & $runtime --script (Join-Path $sourceRoot 'script\release-dependencies.lisp') $sourceRoot
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $runtime --script (Join-Path $sourceRoot 'script\build-recovery.lisp') $recoveryCore
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $runtime --script (Join-Path $sourceRoot 'script\build-active.lisp') $activeCore
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  } finally {
+    $env:AUTOLITH_RELEASE_DEPENDENCY_SETUP = $previousSetup
+  }
   Set-Content -Encoding ascii -NoNewline -LiteralPath $marker -Value $identity
 }
 $env:AUTOLITH_ACTIVE_CORE = $activeCore

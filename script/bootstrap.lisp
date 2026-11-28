@@ -8,6 +8,8 @@
               (*error-output*    capture)
               (*trace-output*    capture))
           (require :asdf)
+          (funcall (find-symbol "INITIALIZE-SOURCE-REGISTRY" "ASDF")
+                   '(:source-registry :ignore-inherited-configuration))
           (load (merge-pathnames "roots.lisp"
                                  (make-pathname :name nil :type nil :version nil
                                                 :defaults script-path))))
