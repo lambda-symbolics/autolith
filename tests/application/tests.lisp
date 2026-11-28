@@ -3292,7 +3292,7 @@
                        (conversation-load (conversation-pathname conversation))
                        :ui            (terminal-ui-create :terminal terminal))))
                (setf (getf (rest (second forms)) :seq) 2)
-               (conversation-identifier-migration--write-forms previous forms)
+               (sexp-store:log-write previous forms)
                (let ((*application-history-page-size* 3))
                  (test-assert
                   (handler-case

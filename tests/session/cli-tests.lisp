@@ -13,7 +13,9 @@
                  "Persist a selectable conversation with a distinguishing title."
                  (let ((conversation (conversation-create configuration :identifier identifier)))
                    (conversation-append-user-message conversation (format nil "Work on ~A" title))
-                   (conversation-set-title conversation title)))
+                   (conversation-set-title conversation title))
+                 (world-channel-register configuration identifier
+                                         :workspace (world-workspace-name (config :working-directory configuration))))
 
                (select (prefix identifier)
                  "Assert PREFIX selects IDENTIFIER."

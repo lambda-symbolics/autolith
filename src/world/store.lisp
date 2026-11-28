@@ -51,12 +51,6 @@ A world the follower returns again unchanged needs no second check.")
     :reader        participant-identifier
     :type          non-empty-string
     :documentation "The stable participant identifier.")
-   (legacy-identifier
-    :initarg       :legacy-identifier
-    :initform      nil
-    :reader        participant-legacy-identifier
-    :type          (option non-empty-string)
-    :documentation "A historical agent ID that may address this channel's agent in old records.")
    (kind
     :initarg       :kind
     :reader        participant-kind
@@ -173,11 +167,6 @@ A world the follower returns again unchanged needs no second check.")
     :reader        world--participant-table
     :type          hash-table
     :documentation "Participants by identifier.")
-   (participant-aliases
-    :initform      (make-hash-table :test #'equal)
-    :reader        world--participant-aliases
-    :type          hash-table
-    :documentation "One historical identifier per converted agent, indexed to the channel ID.")
    (channels
     :initform      (make-hash-table :test #'equal)
     :reader        world--channel-table
@@ -294,7 +283,6 @@ records stays plain, portable text."
   (list :participant
         :version       *world-format-version*
         :id            (world-portable-string (participant-identifier participant))
-        :legacy-id     (world-portable-string (participant-legacy-identifier participant))
         :kind          (participant-kind participant)
         :name          (world-portable-string (participant-name participant))
         :name-source   (participant-name-source participant)
@@ -327,11 +315,6 @@ records stays plain, portable text."
   (let ((properties (rest record)))
     (unless (and (eql (getf properties :version) *world-format-version*)
                  (non-empty-string-p (getf properties :id))
-                 (or (null (getf properties :legacy-id))
-                     (and (eq (getf properties :kind) ':agent)
-                          (equal (getf properties :id) (getf properties :residence))
-                          (non-empty-string-p (getf properties :legacy-id))
-                          (not (equal (getf properties :id) (getf properties :legacy-id)))))
                  (typep (getf properties :kind) 'participant-kind)
                  (world--name-p (getf properties :name))
                  (member (getf properties :name-source ':explicit) '(:initial :generated :explicit))
@@ -352,17 +335,16 @@ records stays plain, portable text."
              :identifier (let ((identifier (getf properties :id)))
                            (and (stringp identifier) identifier))))
     (make-instance 'participant
-                   :identifier        (getf properties :id)
-                   :legacy-identifier (getf properties :legacy-id)
-                   :kind              (getf properties :kind)
-                   :name              (getf properties :name)
-                   :name-source       (getf properties :name-source ':explicit)
-                   :parent            (getf properties :parent)
-                   :residence         (getf properties :residence)
-                   :subscriptions     (copy-list (getf properties :subscriptions))
-                   :settings          (copy-list (getf properties :settings))
-                   :created-at        (getf properties :created-at)
-                   :updated-at        (getf properties :updated-at))))
+                   :identifier    (getf properties :id)
+                   :kind          (getf properties :kind)
+                   :name          (getf properties :name)
+                   :name-source   (getf properties :name-source ':explicit)
+                   :parent        (getf properties :parent)
+                   :residence     (getf properties :residence)
+                   :subscriptions (copy-list (getf properties :subscriptions))
+                   :settings      (copy-list (getf properties :settings))
+                   :created-at    (getf properties :created-at)
+                   :updated-at    (getf properties :updated-at))))
 
 (-> world--record->channel (pathname list) channel)
 (defun world--record->channel (pathname record)
@@ -423,17 +405,16 @@ records stays plain, portable text."
   "Return PARTICIPANT with CHANGES, a plist of initargs, applied."
   (apply #'make-instance 'participant
          (append changes
-                 (list :identifier        (participant-identifier participant)
-                       :legacy-identifier (participant-legacy-identifier participant)
-                       :kind              (participant-kind participant)
-                       :name              (participant-name participant)
-                       :name-source       (participant-name-source participant)
-                       :parent            (participant-parent participant)
-                       :residence         (participant-residence participant)
-                       :subscriptions     (copy-list (participant-subscriptions participant))
-                       :settings          (copy-list (participant-settings participant))
-                       :created-at        (participant-created-at participant)
-                       :updated-at        (participant-updated-at participant)))))
+             (list :identifier        (participant-identifier participant)
+                       :kind          (participant-kind participant)
+                       :name          (participant-name participant)
+                       :name-source   (participant-name-source participant)
+                       :parent        (participant-parent participant)
+                       :residence     (participant-residence participant)
+                       :subscriptions (copy-list (participant-subscriptions participant))
+                       :settings      (copy-list (participant-settings participant))
+                       :created-at    (participant-created-at participant)
+                       :updated-at    (participant-updated-at participant)))))
 
 (-> world--copy-channel (channel &rest t) channel)
 (defun world--copy-channel (channel &rest changes)
@@ -458,9 +439,6 @@ records stays plain, portable text."
     (maphash (lambda (identifier participant)
                (setf (gethash identifier (world--participant-table copy)) participant))
              (world--participant-table world))
-    (maphash (lambda (old identifier)
-               (setf (gethash old (world--participant-aliases copy)) identifier))
-             (world--participant-aliases world))
     (maphash (lambda (identifier channel)
                (setf (gethash identifier (world--channel-table copy)) channel))
              (world--channel-table world))
@@ -474,26 +452,11 @@ records stays plain, portable text."
   "Apply one RECORD to fresh WORLD state read from PATHNAME."
   (case (first record)
     (:participant
-     (let* ((participant (world--record->participant pathname record))
-            (identifier  (participant-identifier participant))
-            (previous    (gethash identifier (world--participant-table world)))
-            (alias       (participant-legacy-identifier participant)))
-       (when (and previous (participant-legacy-identifier previous))
-         (remhash (participant-legacy-identifier previous) (world--participant-aliases world)))
-       (when alias
-         (let ((mapped (gethash alias (world--participant-aliases world))))
-           (when (or (gethash alias (world--participant-table world))
-                     (and mapped (not (equal mapped identifier))))
-             (error 'world-error :message "A historical agent identifier is not unique."
-                    :pathname pathname :operation ':read :identifier alias)))
-         (setf (gethash alias (world--participant-aliases world)) identifier))
-       (setf (gethash identifier (world--participant-table world)) participant)))
+     (let ((participant (world--record->participant pathname record)))
+       (setf (gethash (participant-identifier participant) (world--participant-table world))
+             participant)))
     (:participant-deleted
-     (let* ((identifier (world--tombstone-identifier pathname record))
-            (previous   (gethash identifier (world--participant-table world))))
-       (when (and previous (participant-legacy-identifier previous))
-         (remhash (participant-legacy-identifier previous) (world--participant-aliases world)))
-       (remhash identifier (world--participant-table world))))
+     (remhash (world--tombstone-identifier pathname record) (world--participant-table world)))
     (:channel
      (let ((channel (world--record->channel pathname record)))
        (remhash (channel-identifier channel) (world--deleted-channel-table world))
@@ -694,9 +657,8 @@ batch that would leave a dangling reference is refused whole."
 
 (-> world-participant-find (world string) (option participant))
 (defun world-participant-find (world identifier)
-  "Return the participant or resolve an old agent ID to its canonical channel."
-  (values (gethash (or (gethash identifier (world--participant-aliases world)) identifier)
-                   (world--participant-table world))))
+  "Return the participant with the exact IDENTIFIER, or NIL."
+  (values (gethash identifier (world--participant-table world))))
 
 (-> world-channel-find (world string) (option channel))
 (defun world-channel-find (world identifier)
@@ -924,15 +886,14 @@ nothing. No match signals an error unless ERROR-P is NIL."
     (and (= (length named) 1) (first named))))
 
 (-> world-channel-designated
-    (world configuration string &key (:error-p boolean) (:sender (option participant))) (option channel))
-(defun world-channel-designated (world configuration designator &key (error-p t) sender)
-  "Return the channel DESIGNATOR names in WORLD by identifier, legacy alias, agent or fragment.
+    (world string &key (:error-p boolean) (:sender (option participant))) (option channel))
+(defun world-channel-designated (world designator &key (error-p t) sender)
+  "Return the channel DESIGNATOR names in WORLD by identifier, agent or fragment.
 
 The word inbox names the person's inbox, and @NAME the participant NAME's
 residence. With SENDER, @parent names the residence of its parent recipient.
-A full channel identifier, including a retained legacy alias of CONFIGURATION,
-takes priority over a bare participant name or identifier. Otherwise resolve
-a channel ID fragment. With ERROR-P NIL, return NIL for an unknown fragment;
+A full channel identifier takes priority over a bare participant name or
+identifier. Otherwise resolve a channel ID fragment. With ERROR-P NIL, return NIL for an unknown fragment;
 ambiguous or unresolved explicit addresses still signal an error."
   (when (uiop:string-prefix-p "/" designator)
     (return-from world-channel-designated (world-channel-at-path world designator :error-p error-p)))
@@ -940,10 +901,8 @@ ambiguous or unresolved explicit addresses still signal an error."
            (world-inbox-channel world))
       (and (uiop:string-prefix-p "@" designator)
            (world--residence-channel world (subseq designator 1) :sender sender :name-first-p t))
-      (let ((resolved (handler-case
-                          (conversation-identifier-migration-resolve configuration designator)
-                        ((or conversation-error conversation-identifier-error) ()
-                          nil))))
+      (let ((resolved (handler-case (conversation-identifier-storage-component designator)
+                        (conversation-identifier-error () nil))))
         (and resolved (world-channel-find world resolved)))
       (and (or (world--participant-name-target world designator)
                (world-participant-find world designator))
@@ -1273,63 +1232,6 @@ names the caller in refusals."
                    :created-at           now
                    :updated-at           now)))
 
-(-> world-ensure-channel-identities (configuration) null)
-(defun world-ensure-channel-identities (configuration)
-  "Convert legacy active agent IDs to their existing channel IDs in one world transaction.
-
-Only catalogue metadata changes. Original agent IDs are historical aliases;
-inactive records and all conversation and transfer files are left alone. A
-legacy agent is retired without conversion if a participant already has the
-channel ID and records the legacy ID as its alias."
-  (world--transact
-   configuration
-   (lambda (world)
-     (let ((identifiers (make-hash-table :test #'equal))
-           (duplicates  (make-hash-table :test #'equal))
-           (retired     nil)
-           (records     nil)
-           (now         (get-universal-time)))
-       (maphash (lambda (identifier agent)
-                  (let ((channel (participant-residence agent)))
-                    (when (and (eq (participant-kind agent) ':agent)
-                               channel (not (equal identifier channel)))
-                      (let ((converted (world-participant-find world channel)))
-                        (cond
-                          ((null converted)
-                           nil)
-                          ;; A process of an older version wrote the legacy record again.
-                          ((equal (participant-legacy-identifier converted) identifier)
-                           (setf (gethash identifier duplicates) t))
-                          (t
-                           (error 'world-error :operation ':channel-identities :identifier channel
-                                  :message "A participant already uses a channel's canonical identity."))))
-                      (setf (gethash identifier identifiers) channel)
-                      (push (list :participant-deleted :version *world-format-version*
-                                  :id identifier :time now)
-                            retired))))
-                (world--participant-table world))
-       (unless (zerop (hash-table-count identifiers))
-         (maphash
-          (lambda (identifier participant)
-            (let ((channel (gethash identifier identifiers))
-                  (parent  (gethash (participant-parent participant) identifiers)))
-              (when (and (or channel parent) (not (gethash identifier duplicates)))
-                (push (world--participant-record
-                       (world--copy-participant participant
-                                                :identifier        (or channel identifier)
-                                                :legacy-identifier (if channel identifier
-                                                                       (participant-legacy-identifier participant))
-                                                :parent            (or parent (participant-parent participant))))
-                      records))))
-          (world--participant-table world))
-         (maphash (lambda (identifier channel)
-                    (declare (ignore identifier))
-                    (when-let ((owner (gethash (channel-owner channel) identifiers)))
-                      (push (world--channel-record (world--copy-channel channel :owner owner)) records)))
-                  (world--channel-table world)))
-       (values (nconc retired records) nil))))
-  nil)
-
 (-> world-ensure-inbox (configuration &key (:now timestamp)) channel)
 (defun world-ensure-inbox (configuration &key (now (get-universal-time)))
   "Return the person's durable inbox, creating it without consulting session history."
@@ -1394,9 +1296,7 @@ in the same transaction that registers a new agent."
          (resident (gethash identifier (world--participant-table world))))
     (when (and channel resident (eq (participant-kind resident) ':agent)
                (equal identifier (participant-residence resident)))
-      (return-from world-channel-register (values channel resident)))
-    (when (and channel (find ':agent (world-channel-residents world identifier) :key #'participant-kind))
-      (world-ensure-channel-identities configuration)))
+      (return-from world-channel-register (values channel resident))))
   (world-ensure-inbox configuration :now now)
   (values-list
    (world--transact

@@ -613,7 +613,7 @@
                         "Require loading malformed active FORMS to reject with MESSAGE."
                         (unwind-protect
                              (progn
-                               (conversation-identifier-migration--write-forms
+                               (sexp-store:log-write
                                 active forms)
                                (test-assert
                                 (handler-case
@@ -623,7 +623,7 @@
                                   (conversation-invariant-error ()
                                     t))
                                 message))
-                          (conversation-identifier-migration--write-forms
+                          (sexp-store:log-write
                            active active-forms))))
                (let ((mismatched (copy-tree active-forms)))
                  (setf (getf (rest (first mismatched)) :id) "wrong-id")
@@ -693,7 +693,7 @@
            (let* ((active (conversation-log-pathname created))
                   (forms  (copy-tree (conversation--read-records active))))
              (setf (getf (rest (first forms)) :version) 1)
-             (conversation-identifier-migration--write-forms identity forms)
+             (sexp-store:log-write identity forms)
              (platform-delete-directory-tree
               *platform*
               (conversation-storage-directory-pathname identity)
@@ -2217,7 +2217,7 @@ process without releasing the lease, exercising kernel cleanup."
       (remf (rest (first forms)) :usage-totals)
       (setf (getf (rest (first forms)) :version) version)
       (setf (getf (rest (second forms)) :time) 100)
-      (conversation-identifier-migration--write-forms
+      (sexp-store:log-write
        (if (= version 1) identity active) forms)
       (when (= version 1)
         (platform-delete-directory-tree
@@ -2440,7 +2440,7 @@ process without releasing the lease, exercising kernel cleanup."
        (list (list 'conversation-map-records
                    (lambda (&rest arguments)
                      (prog1 (apply map-function arguments)
-                       (conversation-identifier-migration--write-forms
+                       (sexp-store:log-write
                         path (conversation--read-records path))))))
        (lambda ()
          (test-assert

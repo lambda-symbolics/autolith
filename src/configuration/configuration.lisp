@@ -793,12 +793,6 @@ selects its own registration, rather than inheriting the previous provider."
   "Return the directory containing inference frame trace conversations."
   (merge-pathnames "inferences/" (config :data-root configuration)))
 
-(-> configuration-conversation-identifier-migration-path (configuration) pathname)
-(defun configuration-conversation-identifier-migration-path (configuration)
-  "Return the durable legacy conversation identifier migration record."
-  (merge-pathnames "conversation-identifier-migration.sexp"
-                   (config :state-root configuration)))
-
 (-> configuration-user-init-path (configuration) pathname)
 (defun configuration-user-init-path (configuration)
   "Return the user-authored Lisp initialization pathname."

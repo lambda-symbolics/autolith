@@ -293,58 +293,6 @@
   "Return the identifier of the person's inbox in CONFIGURATION's world."
   (channel-identifier (world-inbox-channel (world-load configuration))))
 
-(-> test-world-canonical-channel-identity () null)
-(defun test-world-canonical-channel-identity ()
-  "Use the durable conversation ID, preserve legacy aliases and hide archived agents."
-  (with-test-configuration (configuration)
-    (let* ((conversation (world-tests--persisted-conversation configuration "bcanonical" 1000 :register-p nil))
-           (history      (conversation-log-pathname conversation))
-           (original     (uiop:read-file-string history))
-           (inbox        (world-ensure-inbox configuration))
-           (person       (channel-owner inbox))
-           (workspace    (channel-workspace inbox)))
-      (world-channel-create configuration :id "bcanonical" :owner person :workspace workspace :title "Legacy title")
-      (world-participant-create configuration :id "al-legacy" :kind ':agent :name "helper"
-                                             :parent person :residence "bcanonical")
-      (world--transact configuration
-                       (lambda (world)
-                         (declare (ignore world))
-                         (values (list (world--participant-record
-                                        (make-instance 'participant :identifier "al-archive" :kind ':agent
-                                                       :name "archive" :parent person
-                                                       :subscriptions '("bcanonical")
-                                                       :created-at 1000 :updated-at 1000))) nil)))
-      (world-ensure-channel-identities configuration)
-      ;; An older writer can append the legacy record again after conversion.
-      (world--transact configuration
-                       (lambda (world)
-                         (declare (ignore world))
-                         (values (list (world--participant-record
-                                        (make-instance 'participant :identifier "al-legacy" :kind ':agent
-                                                       :name "stale" :parent person :residence "bcanonical"
-                                                       :created-at 1000 :updated-at 1000))) nil)))
-      (world-ensure-channel-identities configuration)
-      (multiple-value-bind (channel agent)
-          (world-channel-register configuration "bcanonical" :workspace workspace :title "New title")
-        (let ((world (world-load configuration)))
-          (test-assert (and (equal (participant-identifier agent) (channel-identifier channel))
-                            (eq agent (world-participant-find world "al-legacy"))
-                            (equal (participant-name agent) "helper")
-                            (equal (channel-title channel) "Legacy title")
-                            (equal (world-channel-residents world "bcanonical") (list agent)))
-                       "a legacy ID reads the one canonical agent, and retry keeps existing metadata")
-          (test-assert (and (world-participant-find world "al-archive")
-                            (null (world-participant-designated world "al-archive"))
-                            (null (world-message-mentions world "@archive @al-archive"))
-                            (null (world-channel-subscribers world "bcanonical")))
-                       "archived records are retained but excluded from live routing"))
-        (test-assert (handler-case (progn (world-participant-rename configuration "al-legacy" "newname") nil)
-                       (world-error () t))
-                     "a read alias cannot be a second mutation identifier"))
-      (test-assert (equal original (uiop:read-file-string history))
-                   "canonical registration does not rewrite conversation history")))
-  nil)
-
 (-> test-world-agent-keeps-model-choice () null)
 (defun test-world-agent-keeps-model-choice ()
   "Test a model chosen in a channel becomes its resident agent's own setting."
@@ -532,17 +480,17 @@
                                    (second case)))
                        "several or no matches are reported with every candidate and title")))
       (test-assert (and (null (world-channel-resolve world "missing" :error-p nil))
-                        (null (world-channel-designated world configuration "missing" :error-p nil)))
+                        (null (world-channel-designated world "missing" :error-p nil)))
                    "optional resolution distinguishes missing IDs from ambiguous targets")
       (test-assert (handler-case (progn (world-channel-resolve world "b" :error-p nil) nil)
                      (world-channel-ambiguous () t))
                    "optional resolution still rejects ambiguous fragments")
       (test-assert (string= (channel-identifier
-                             (world-channel-designated world configuration "b-first1"))
+                             (world-channel-designated world "b-first1"))
                             "bfirst1")
                    "a designated full identifier names its channel directly")
       (test-assert (string= (channel-identifier
-                             (world-channel-designated world configuration "cnd"))
+                             (world-channel-designated world "cnd"))
                             "bsecnd2")
                    "a designated fragment resolves like any other")))
   nil)
@@ -1415,7 +1363,7 @@
                                    (equal (channel-parent (world-channel-find world identifier)) inbox))
                                  '("bfirst1" "bsecnd2")))
                      "session channels descend directly from the home root")
-        (test-assert (string= (channel-identifier (world-channel-designated world configuration "inbox"))
+        (test-assert (string= (channel-identifier (world-channel-designated world "inbox"))
                               inbox)
                      "the word inbox names the person's inbox")
         (test-assert (handler-case
@@ -1536,6 +1484,7 @@
             (delete-file (conversation-picker-metadata-pathname (conversation-pathname conversation)))))
         (conversation-append-record (conversation-create configuration :identifier "small")
                                     (list :message :role ':user :content "small channel"))
+        (world-channel-register configuration "small" :workspace (world-workspace-name root))
         (test-call-with-function-replacements
          (list (list 'conversation--map-picker-records
                      (lambda (&rest arguments)
@@ -1619,20 +1568,20 @@
            (agent (world-participant-find world "bsecnd2")))
       (dolist (designator '("researcher" "RESEARCHER" "@researcher" "bsecnd2" "b-secnd2"))
         (test-assert (string= (channel-identifier
-                               (world-channel-designated world configuration designator))
+                               (world-channel-designated world designator))
                              (participant-residence agent))
                      "names and participant IDs designate the resident's channel"))
       (test-assert (and (string= (channel-identifier
-                                  (world-channel-designated world configuration "bsecnd2"))
+                                  (world-channel-designated world "bsecnd2"))
                                 "bsecnd2")
                         (string= (channel-identifier
-                                  (world-channel-designated world configuration "@bsecnd2"))
+                                  (world-channel-designated world "@bsecnd2"))
                                  "bfirst1")
                         (string= (participant-identifier (world-participant-designated world "@bsecnd2")) "bfirst1")
                         (equal (world-message-mentions world "ask @bsecnd2") '("bfirst1")))
                    "a bare channel ID takes priority over a name; @ selects the named participant")
       (test-assert (handler-case
-                      (progn (world-channel-designated world configuration "@nobody" :error-p nil) nil)
+                      (progn (world-channel-designated world "@nobody" :error-p nil) nil)
                     (world-error () t))
                    "an explicit unknown participant is refused even during optional resolution")
       (let ((bounded (channel-resource--list-text world nil :maximum 1))
@@ -1664,7 +1613,7 @@
                  "Assert ADDRESS resolves to the same stable IDENTIFIER."
                  (test-assert (string= identifier
                                       (channel-identifier (world-channel-designated
-                                                           (world-load configuration) configuration address)))
+                                                           (world-load configuration) address)))
                               "a human address resolves to its durable channel"))
 
                (legacy-name (identifier name)
@@ -1679,8 +1628,7 @@
                (reject (address &rest details)
                  "Refuse ADDRESS without selecting a candidate and report every useful DETAIL."
                  (let ((condition (handler-case
-                                      (progn (world-channel-designated (world-load configuration)
-                                                                       configuration address) nil)
+                                      (progn (world-channel-designated (world-load configuration) address) nil)
                                     (world-error (condition) condition))))
                    (test-assert (and condition
                                      (every (lambda (detail) (search detail (autolith-error-message condition)))

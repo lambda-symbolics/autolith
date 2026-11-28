@@ -960,8 +960,7 @@ the conversation. A warning follows if the previous runtime was not fully restor
 The second value is true only when the caller owns cleanup of a newly acquired
 lease."
   (let* ((normalized
-           (conversation-identifier-migration-resolve
-            configuration identifier))
+           (conversation-identifier-storage-component identifier))
          (current
            (and application
                 (slot-boundp application 'conversation-lease)
@@ -1110,7 +1109,6 @@ the private image state. Return the private image replay failures. Call this
 once per process; APPLICATION--BUILD then constructs each application."
   (context-runtime-reset)
   (configuration-ensure-directories configuration)
-  (conversation-identifier-migrate configuration)
   (if pristine-p
       (clrhash *durable-mutations*)
       (durable-mutations-load configuration))
@@ -1338,7 +1336,6 @@ MCP servers. Release acquired resources if construction fails."
                            (prepared-configuration
                             (progn
                               (configuration-ensure-directories retained-configuration)
-                              (conversation-identifier-migrate retained-configuration)
                               (mcp-configuration-load retained-configuration)
                               (unless (application-pristine-p application)
                                 (user-init-load retained-configuration))

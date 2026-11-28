@@ -258,7 +258,6 @@
   test-shell-log-owner-delivery-leases
   test-shell-log-owner-removal
   test-shell-log-owner-removal-pressure
-  test-shell-log-receipt-migration
   test-shell-log-receipt-cache
   test-shell-log-receipt-linked-segment
   test-shell-log-receipt-owners
@@ -679,7 +678,6 @@
   test-world-persistence
   test-world-deletion-rules
   test-world-malformed-state
-  test-world-canonical-channel-identity
   test-world-agent-keeps-model-choice
   test-world-application-sync
   test-world-channel-resource
@@ -983,9 +981,6 @@
   test-conversation-identifier-format
   test-user-identifier-allocation
   test-conversation-identifier-allocation
-  test-conversation-identifier-migration
-  test-conversation-identifier-migration-validation
-  test-conversation-identifier-migration-resumption
   test-conversation-cache-relocation
   test-conversation-cache-namespaces
   test-conversation-cache-old-writer

@@ -1106,7 +1106,7 @@
           (let ((forms (copy-tree (conversation--read-records (conversation-log-pathname conversation)))))
             (setf (getf (rest (first forms)) :version) 1)
             (remf (rest (first forms)) :pending-input-identifiers)
-            (conversation-identifier-migration--write-forms identity forms)
+            (sexp-store:log-write identity forms)
             (platform-delete-directory-tree *platform* (conversation-storage-directory-pathname identity)
                                             :validate t :if-does-not-exist :ignore))
           (setf conversation (conversation-load identity))
@@ -1154,7 +1154,7 @@
                    (:v1
                     (setf (getf (rest (first forms)) :version) 1)
                     (remf (rest (first forms)) :pending-input-identifiers)
-                    (conversation-identifier-migration--write-forms (conversation-pathname conversation) forms)
+                    (sexp-store:log-write (conversation-pathname conversation) forms)
                     (platform-delete-directory-tree *platform*
                       (conversation-storage-directory-pathname (conversation-pathname conversation))
                       :validate t :if-does-not-exist ':ignore))
@@ -1170,18 +1170,18 @@
                       (write '(:message :seq 2 :role) :stream s) (terpri s)))
                    (:gap
                     (incf (getf (rest (second forms)) :seq))
-                    (conversation-identifier-migration--write-forms path forms))
+                    (sexp-store:log-write path forms))
                    (:checkpoint
                     (conversation-append-summary conversation (make-continuation :intent "Checkpoint"))
                     (let* ((active  (conversation-storage-active-pathname (conversation-pathname conversation)))
                            (rotated (conversation--read-records active)))
-                      (conversation-identifier-migration--write-forms active (list (first rotated)))))
+                      (sexp-store:log-write active (list (first rotated)))))
                    (:identity
                     (setf (getf (rest (first forms)) :id) "another")
-                    (conversation-identifier-migration--write-forms path forms))
+                    (sexp-store:log-write path forms))
                    (:version
                     (setf (getf (rest (first forms)) :version) 999)
-                    (conversation-identifier-migration--write-forms path forms))
+                    (sexp-store:log-write path forms))
                    (:missing
                     (platform-delete-file *platform* path)))
                  (test-assert
@@ -1245,29 +1245,6 @@
              (test-assert (eq :closed (getf (shell-log--read-manifest configuration
                                              (shell-log-capture-directory unknown)) :state))
                           "pressure preserves genuinely unknown evidence"))
-        (task-orchestrator-close runtime))))
-  nil)
-
-(-> test-shell-log-receipt-migration () null)
-(defun test-shell-log-receipt-migration ()
-  "Resolve a real migrated root alias through its authoritative canonical identity."
-  (with-test-configuration (configuration)
-    (let* ((*shell-log-capture-byte-limit* 32)
-           (runtime                        (task-orchestrator-create))
-           (old                            "cb472f21-969d-48f5-9c1e-e793d19054b9")
-           (conversation                   (conversation-create configuration :identifier old)))
-      (unwind-protect
-           (let* ((artifact (shell-log-tests--receipt-capture configuration runtime conversation :root old))
-                  (receipt  (task-completion--receipt (getf (shell-log-artifact-metadata artifact) :execution-id))))
-             (shell-log-tests--receipt-append conversation receipt)
-             (let* ((entries   (conversation-identifier-migrate configuration))
-                    (entry     (conversation-identifier-migration--entry-for-old old entries))
-                    (canonical (getf entry :new)))
-               (test-assert (and canonical (not (equal old canonical))) "real migration publishes a new root identifier")
-               (test-assert (equal canonical (pathname-name (conversation-pathname-for-id configuration old)))
-                            "authoritative root lookup resolves the old alias")
-               (test-assert (shell-log-tests--receipt-prunable configuration artifact)
-                            "old capture metadata recognizes receipt in migrated root")))
         (task-orchestrator-close runtime))))
   nil)
 
@@ -1351,7 +1328,7 @@
                                               (task-completion--receipt (getf (shell-log-artifact-metadata late) :execution-id))
                                               (format nil "completion:message-~D" sequence)))
                                  collect record)))
-               (conversation-identifier-migration--write-forms path forms)
+               (sexp-store:log-write path forms)
                (let ((*shell-log-receipt-cache* (make-hash-table :test #'equal)))
                  (test-assert (shell-log-tests--receipt-prunable configuration early)
                               "A large checkpoint header proves exact earlier delivery")
@@ -1360,7 +1337,7 @@
                  (test-assert (not (shell-log-tests--receipt-prunable configuration unknown))
                               "Large receipt sets do not acknowledge unknown executions"))
                (push receipt (getf (rest header) :pending-input-identifiers))
-               (conversation-identifier-migration--write-forms path forms)
+               (sexp-store:log-write path forms)
                (test-assert (not (shell-log-tests--receipt-prunable configuration early))
                             "Duplicate checkpoint identifiers invalidate all receipt evidence")))
         (task-orchestrator-close runtime))))
@@ -1456,7 +1433,7 @@
                    (let* ((file  (conversation-storage-active-pathname (conversation-pathname conversation)))
                           (forms (copy-tree (conversation--read-records file))))
                      (setf (getf (rest (first forms)) :id) "other-header")
-                     (conversation-identifier-migration--write-forms file forms)))
+                     (sexp-store:log-write file forms)))
                  (check-state (null mismatch) "after receipt")
                  (unless (eq mismatch ':header)
                    (conversation-append-summary conversation (make-continuation :intent "Details checkpoint"))
@@ -2049,13 +2026,13 @@
         (setf (getf (rest (first wrong)) :id) "foreign-owner")
         (unwind-protect
              (progn
-               (conversation-identifier-migration--write-forms segment wrong)
+               (sexp-store:log-write segment wrong)
                (test-assert (handler-case (progn (shell-log-prune configuration) nil)
                               (conversation-invariant-error () t))
                             "Backfill refuses a historical segment with a foreign owner header")
                (test-assert (not (probe-file cursor-path))
                             "Rejected historical identity publishes no cursor"))
-          (conversation-identifier-migration--write-forms segment forms)))
+          (sexp-store:log-write segment forms)))
       (shell-log-prune configuration)
       (let ((progress (task-continuity--read cursor-path)))
         (test-assert (and (plusp (getf progress :position))

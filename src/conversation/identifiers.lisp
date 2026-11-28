@@ -34,6 +34,13 @@
            :value value))
   value)
 
+(-> conversation-identifier-storage-component (string) string)
+(defun conversation-identifier-storage-component (identifier)
+  "Normalize displayed IDs and validate literal identifiers used in storage."
+  (conversation-identifier-validate-path-component
+   (handler-case (conversation-identifier-normalize identifier)
+     (conversation-identifier-error () identifier))))
+
 (-> conversation-identifier-display (string) string)
 (defun conversation-identifier-display (identifier)
   "Return IDENTIFIER with its visual hyphen, retaining legacy values verbatim."

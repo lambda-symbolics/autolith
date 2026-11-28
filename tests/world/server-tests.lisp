@@ -405,6 +405,7 @@
                    owner (lambda ()
                            (conversation-append-user-message (application-conversation owner) "saved channel")
                            (application-permissions-command owner (first entry))))
+                  (world-channel-register configuration id :workspace workspace)
                   (push (cons id (rest entry)) channels)))))
            (let ((minute (* 60 internal-time-units-per-second)))
              (world-server--unload-cold-hosts server :now 0)
@@ -1858,6 +1859,7 @@ the version the client says it is, when it says one."
                  "an open of its workspace joins the starting host nobody controls"))
               (setf (world-host-failure starting) (make-condition 'error)
                     (world-host-state starting) ':retired)
+              (world-channel-register configuration "bstart1" :workspace workspace)
               (multiple-value-bind (host started-p)
                   (world-server--host-for server (list :channel "bstart1"))
                 (test-assert
@@ -2429,6 +2431,7 @@ the version the client says it is, when it says one."
             (build       (symbol-function 'application--build))
             (builds      0))
        (conversation-append-user-message (application-conversation application) "persist before close")
+       (world-channel-register configuration identifier :workspace workspace)
        (test-call-with-function-replacements
         (list
          (list 'conversation-lease-release

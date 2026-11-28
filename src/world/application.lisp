@@ -588,7 +588,6 @@ cannot be read counts as present: the world never blocks a session."
   (let ((configuration (application-configuration application)))
     (channel-identifier
      (world-channel-designated (world-load configuration)
-                               configuration
                                designator))))
 
 (-> application-world-send

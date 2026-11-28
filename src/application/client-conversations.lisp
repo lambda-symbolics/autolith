@@ -42,6 +42,7 @@
   (let* ((limit         (or limit 50))
          (configuration (application-configuration application))
          (requested-cwd (and cwd (application-client--conversation-cwd cwd)))
+         (world         (world-load configuration))
          (offset        (cond ((null cursor)
                                0)
                               ((integerp cursor)
@@ -56,7 +57,8 @@
                                       :reason "Cursor is invalid."))))
          (paths         (remove-if-not
                          (lambda (pathname)
-                           (and (not (conversation-inbox-pathname-p pathname))
+                           (and (world-channel-find world (pathname-name pathname))
+                                (not (conversation-inbox-pathname-p pathname))
                                 (or (null requested-cwd)
                                     (let* ((conversation (conversation-load-snapshot pathname))
                                            (origin       (conversation-origin-directory conversation)))

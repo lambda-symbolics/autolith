@@ -716,8 +716,7 @@ a crash may leave one that a later lease acquisition can reuse safely."
 (defun conversation--lease-claim (configuration identifier &key pathname probe-p)
   "Claim IDENTIFIER, or probe and release it before dropping the lifecycle guard."
   (let* ((normalized
-           (conversation-identifier-migration-resolve
-            configuration identifier))
+           (conversation-identifier-storage-component identifier))
          (conversation-pathname
            (or pathname (conversation-pathname-for-id configuration normalized)))
          (lease-pathname
@@ -3855,7 +3854,7 @@ resume-picker reads use the compact sidecar instead of replaying the log."
 Returns the stable removed identity pathname. Signals CONVERSATION-ERROR when
 storage is missing, IDENTIFIER is invalid, or another process owns it."
   (let* ((normalized
-           (conversation-identifier-migration-resolve configuration identifier))
+           (conversation-identifier-storage-component identifier))
          (lease    (conversation-lease-acquire configuration normalized))
          (pathname nil))
     (unwind-protect
@@ -3871,7 +3870,7 @@ storage is missing, IDENTIFIER is invalid, or another process owns it."
 
 The caller holds IDENTIFIER's lease and has deleted, or is deleting, its history."
   (let* ((normalized
-           (conversation-identifier-migration-resolve configuration identifier))
+           (conversation-identifier-storage-component identifier))
          (task-fragment
            (or (conversation-identifier-path-fragment normalized)
                (string-downcase normalized))))
@@ -3903,7 +3902,7 @@ The caller holds IDENTIFIER's lease. Private artifacts, such as the
 conversations of its children, stay. Signals CONVERSATION-ERROR when storage
 is missing."
   (let* ((normalized
-           (conversation-identifier-migration-resolve configuration identifier))
+           (conversation-identifier-storage-component identifier))
          (pathname (or pathname (conversation-pathname-for-id configuration normalized))))
     (unless (conversation-storage-active-pathname pathname)
       (error 'conversation-error
@@ -3955,7 +3954,7 @@ history creation is discoverable."
                        discovered-p t)))
              roots))
       (dolist (identifier identifiers)
-        (let* ((resolved (conversation-identifier-migration-resolve configuration identifier))
+        (let* ((resolved (conversation-identifier-storage-component identifier))
                (key      (cons prefer-task-p resolved))
                (cached   (and cache (gethash key cache)))
                (primary  (merge-pathnames (make-pathname :name resolved :type "sexp")

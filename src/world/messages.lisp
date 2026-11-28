@@ -726,7 +726,7 @@ The result is a plist of :id, :channels (channels whose delivery attempt complet
   (world-message-resume configuration :notify-p notify-p)
   (let* ((world       (world-load configuration))
          (participant (world--require-active-participant world sender ':send))
-         (target      (world-channel-designated world configuration channel))
+         (target      (world-channel-designated world channel))
          (text        (world-message--text
                        (if images
                            (format nil "~{[Image #~D] ~}~A"

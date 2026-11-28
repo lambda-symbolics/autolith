@@ -10,6 +10,8 @@
                        :identifier   identifier
                        :storage-root (configuration-conversation-root configuration))))
     (conversation-append-user-message conversation text)
+    (world-channel-register configuration identifier
+                            :workspace (world-workspace-name (config :working-directory configuration)))
     conversation))
 
 (-> test-acp-extension-conversations-paging-and-fields () null)

@@ -98,21 +98,6 @@ exit 64
                                       :architecture             (machine-type)))
      :created-at        created-at)))
 
-(-> recovery-tests--migration-record (list) list)
-(defun recovery-tests--migration-record (entries)
-  "Return one complete conversation identifier migration record for ENTRIES."
-  (list :conversation-identifier-migration
-        :version 1
-        :status     ':complete
-        :updated-at (get-universal-time)
-        :entries    entries))
-
-(-> recovery-tests--migration-pathname (recovery-context) pathname)
-(defun recovery-tests--migration-pathname (context)
-  "Return CONTEXT's durable conversation identifier migration pathname."
-  (merge-pathnames "conversation-identifier-migration.sexp"
-                   (recovery-context-state-root context)))
-
 (-> recovery-tests--restore-environment (string (or null string)) null)
 (defun recovery-tests--restore-environment (name previous)
   "Restore environment variable NAME to PREVIOUS."
@@ -186,105 +171,23 @@ exit 64
 
 (-> test-recovery-conversation-identifiers () null)
 (defun test-recovery-conversation-identifiers ()
-  "Test recovery-side short syntax and strict legacy identifier migration."
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration))
-         (context       (recovery-tests--context root))
-         (legacy        "cb472f21-969d-48f5-9c1e-e793d19054b9")
-         (unmapped      "de916e8a-8227-443d-9e10-11794a62ebd6")
-         (current       "K8vQ2mp")
-         (entry         (list :old        legacy
-                              :new        current
-                              :created-at (get-universal-time)))
-         (migration-pathname
-           (recovery-tests--migration-pathname context)))
-    (unwind-protect
-         (progn
-           (recovery-tests--write-form
-            migration-pathname
-            (recovery-tests--migration-record (list entry)))
-           (test-assert
-            (string= (recovery-conversation-identifier-normalize-display
-                      "K-8vQ2mp")
-                     current)
-            "recovery normalizes displayed short conversation identifiers")
-           (test-assert
-            (string= (recovery-conversation-identifier-normalize-display
-                      current)
-                     current)
-            "recovery preserves stored short conversation identifiers")
-           (test-assert
-            (string= (recovery-conversation-identifier-normalize-display
-                      "K-8vQ2m0")
-                     "K-8vQ2m0")
-            "recovery does not normalize malformed displayed identifiers")
-           (test-assert
-            (equal (recovery-conversation-migration-entries context)
-                   (list entry))
-            "recovery reads a complete strict migration mapping")
-           (test-assert
-            (string= (recovery-conversation-identifier-resolve context legacy)
-                     current)
-            "recovery resolves a mapped legacy UUID")
-           (test-assert
-            (string= (recovery-conversation-identifier-resolve context unmapped)
-                     unmapped)
-            "recovery leaves an unmapped legacy UUID unchanged")
-           (let ((arguments (list "--immutable" "open" legacy)))
-             (test-assert
-              (equal (recovery-normalize-forwarded-arguments context arguments)
-                     (list "--immutable" "open" current))
-              "recovery canonicalizes the channel identifiers autolith open forwards")
-             (test-assert
-              (string= (third arguments) legacy)
-              "recovery does not mutate the caller's forwarded arguments"))
-           (let ((arguments
-                   (list "--permissions" "full"
-                         "--world-startup" "/state/consumed.sexp"
-                         "open" legacy)))
-             (test-assert
-              (equal (recovery-normalize-forwarded-arguments context arguments)
-                     (list "--permissions" "full" "open" current))
-              "recovery removes consumed world-terminal handoff arguments")
-             (test-assert
-              (equal arguments
-                     (list "--permissions" "full"
-                           "--world-startup" "/state/consumed.sexp"
-                           "open" legacy))
-              "handoff removal does not mutate the caller's arguments"))
-           (recovery-tests--write-form
-            migration-pathname
-            (recovery-tests--migration-record
-             (list entry
-                   (list :old        legacy
-                         :new        "96kpbjY"
-                         :created-at (get-universal-time)))))
-           (test-assert
-            (handler-case
-                (progn
-                  (recovery-conversation-migration-entries context)
-                  nil)
-              (error ()
-                t))
-            "recovery rejects duplicate legacy migration sources")
-           (recovery-tests--write-form
-            migration-pathname
-            (recovery-tests--migration-record
-             (list entry
-                   (list :old        unmapped
-                         :new        current
-                         :created-at (get-universal-time)))))
-           (test-assert
-            (handler-case
-                (progn
-                  (recovery-conversation-migration-entries context)
-                  nil)
-              (error ()
-                t))
-            "recovery rejects duplicate current migration destinations"))
-      (platform-delete-directory-tree *platform* root
-                                      :validate          t
-                                      :if-does-not-exist ':ignore)))
+  "Test recovery-side display normalization and one-shot handoff removal."
+  (dolist (pair '(("K-8vQ2mp" "K8vQ2mp")
+                  ("K8vQ2mp" "K8vQ2mp")
+                  ("K-8vQ2m0" "K-8vQ2m0")
+                  ("/agent" "/agent")))
+    (test-assert (string= (recovery-conversation-identifier-normalize-display (first pair))
+                          (second pair))
+                 "recovery normalizes only canonical display syntax"))
+  (let ((arguments (list "--immutable" "--world-startup" "/state/consumed.sexp"
+                         "open" "K-8vQ2mp")))
+    (test-assert (equal (recovery-normalize-forwarded-arguments arguments)
+                        (list "--immutable" "open" "K8vQ2mp"))
+                 "recovery normalizes the channel ID and removes the consumed handoff")
+    (test-assert (equal arguments
+                        (list "--immutable" "--world-startup" "/state/consumed.sexp"
+                              "open" "K-8vQ2mp"))
+                 "recovery does not mutate forwarded arguments"))
   nil)
 
 (-> test-recovery-status-boundary () null)
@@ -503,9 +406,7 @@ exit 64
                        (declare (ignore source-root))
                        context))
                (list 'recovery-normalize-forwarded-arguments
-                     (lambda (active-context arguments)
-                       (declare (ignore active-context))
-                       arguments))
+                     #'identity)
                (list 'recovery-print-introduction
                      (lambda ()
                        nil))

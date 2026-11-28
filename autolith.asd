@@ -149,7 +149,6 @@
                                           (:file "telemetry/uploads")
                                           (:file "telemetry/hook-protocol")
                                           (:file "conversation/identifiers")
-                                          (:file "conversation/identifier-migration")
                                           (:file "conversation/store")
                                           (:file "conversation/input-history")
                                           (:file "conversation/input-history-index")

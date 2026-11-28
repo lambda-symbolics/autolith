@@ -56,7 +56,6 @@
   (let ((configuration (tool-context-configuration context)))
     (channel-identifier
      (world-channel-designated (world-load configuration)
-                               configuration
                                (tool-argument arguments "channel" :required t)
                                :sender (and sender (eq (participant-kind sender) ':agent) sender)))))
 

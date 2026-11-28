@@ -2524,14 +2524,13 @@ The current value and its source sit in aligned columns of their own."
 
 (-> application--switch-target (application string) string)
 (defun application--switch-target (application designator)
-  "Return the identifier of the channel DESIGNATOR names, among the world's channels, the running sessions or the saved conversations.
+  "Return the identifier of the channel DESIGNATOR names, among registered and running channels.
 
 A channel opened moments ago has no durable record and so no world channel
 yet, but its session is published, so the running sessions are searched when
-the world knows no such channel. A conversation saved since the world server
-last started is not in its world either, so the saved conversations come last."
+the world knows no such channel."
   (let* ((configuration (application-configuration application))
-         (channel       (world-channel-designated (world-load configuration) configuration designator
+         (channel       (world-channel-designated (world-load configuration) designator
                                                   :error-p nil)))
     (or (and channel (channel-identifier channel))
         (handler-case

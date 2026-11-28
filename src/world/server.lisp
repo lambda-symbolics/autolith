@@ -320,7 +320,6 @@ images use their own endpoint namespace."
       (warn 'world-session-warning
             :pathname (channel--removal-root configuration)
             :cause    cause)))
-  (world-ensure-channel-identities configuration)
   nil)
 
 (-> world-server-lock-pathname (configuration) pathname)
@@ -904,7 +903,7 @@ An unhosted target is served before admitting Lisp; prose keeps durable message 
                             (error 'world-error
                                    :message   "No person is in the world yet."
                                    :operation ':tell)))
-         (target        (world-channel-designated world configuration channel))
+         (target        (world-channel-designated world channel))
          (identifier    (channel-identifier target)))
     (if (input-lisp-p text)
         (let* ((host        (world-server--start-host
@@ -1240,8 +1239,9 @@ started must not end one another terminal attached to since."
 (defun world-server--host-for (server arguments)
   "Return the host selected by ARGUMENTS, whether it was started now, and the channels passed over.
 
-For a named channel or :INBOX-P, reuse its host or start one. With :LATEST-P,
-select the directory's latest durable top-level channel and open it by name.
+For a named channel or :INBOX-P, reuse its host or start one for a registered
+channel. With :LATEST-P, select the directory's latest durable top-level
+channel and open it by name.
 Before the first message makes a new channel durable, reuse an available
 workspace host. Other directory opens try available channels by latest activity.
 Create a channel if none qualifies, or at once with :NEW-P.
@@ -1256,8 +1256,7 @@ host to publish its endpoint."
     (cond
      ((stringp channel)
       (let* ((identifier
-              (conversation-identifier-migration-resolve configuration
-                                                         channel))
+              (conversation-identifier-storage-component channel))
              (host          (world-server--find-host server identifier)))
        (if host
            (progn
@@ -1269,11 +1268,13 @@ host to publish its endpoint."
                              (conversation-identifier-display identifier))
                      :operation ':open :identifier identifier))
             (values host nil))
-           (world-server--start-host server :conversation-id identifier
-                                     :directory
-                                     (world-server--channel-workspace server
-                                                                      identifier)
-                                     :arguments              arguments))))
+           (let ((registered (world-channel-find (world-load configuration) identifier)))
+             (unless registered
+               (error 'world-error :message (format nil "Unknown channel ~A." channel)
+                      :operation ':open :identifier identifier))
+             (world-server--start-host server :conversation-id identifier
+                                       :directory              (channel-workspace registered)
+                                       :arguments              arguments)))))
      ((stringp directory)
       (unless (uiop/filesystem:directory-exists-p directory)
         (error 'world-error :message
@@ -1297,16 +1298,6 @@ host to publish its endpoint."
      (t
       (error 'world-error :message "An open names a channel or a directory."
              :operation            ':open)))))
-
-(-> world-server--channel-workspace (world-server string) string)
-(defun world-server--channel-workspace (server identifier)
-  "Return the workspace channel IDENTIFIER records, or the server's own directory."
-  (let* ((configuration (world-server-configuration server))
-         (world         (world-load configuration))
-         (channel       (world-channel-find world identifier)))
-    (if channel
-        (channel-workspace channel)
-        (world-workspace-name (config :working-directory configuration)))))
 
 (-> world-server-take-generation-warning (world-server) boolean)
 (defun world-server-take-generation-warning (server)

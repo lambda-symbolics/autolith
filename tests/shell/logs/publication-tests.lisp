@@ -296,14 +296,14 @@
                   (progn
                     (let ((wrong (copy-tree forms)))
                       (setf (getf (rest (first wrong)) :id) "different-owner")
-                      (conversation-identifier-migration--write-forms path wrong))
+                      (sexp-store:log-write path wrong))
                     (test-assert (handler-case (progn (pending-p) nil) (shell-log-error () t))
                                  "An occupied indexed owner with a mismatched header refuses deletion")
                     (with-open-file (stream path :direction ':output :if-exists ':supersede)
                       (write-string "(:conversation" stream))
                     (test-assert (handler-case (progn (pending-p) nil) (shell-log-error () t))
                                  "An occupied indexed owner with an unreadable header refuses deletion"))
-               (conversation-identifier-migration--write-forms path forms)))
+               (sexp-store:log-write path forms)))
            (unwind-protect
                 (progn
                   (platform-delete-file *platform* continuity-path)

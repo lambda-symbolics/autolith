@@ -574,6 +574,9 @@
                 (presented     nil))
            (conversation-append-user-message (application-conversation application) "stay")
            (conversation-append-user-message other "go")
+           (dolist (conversation (list (application-conversation application) other))
+             (world-channel-register configuration (conversation-identifier conversation)
+                                     :workspace (world-workspace-name (config :working-directory configuration))))
            (test-call-with-function-replacements
             (list (list 'application-resume-conversation
                         (lambda (candidate identifier)

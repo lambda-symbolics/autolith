@@ -471,6 +471,7 @@
                                  (function-call-output-item
                                   (getf (rest record) :call-id) (getf (rest record) :output)))))
                   record))))
+         (world-channel-register configuration identifier :workspace (world-workspace-name root))
          (agentcomms:client-close-session client identifier))
        :results nil)
       (acp-session-test--call-with-client

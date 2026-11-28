@@ -59,7 +59,7 @@ fails, and its client then waits for the winner like any other."
         (entry
          (return entry))
         ((not (world-server-running-p configuration))
-         (channel-loading-report 1 "Starting world server and checking saved conversations")
+         (channel-loading-report 1 "Starting world server and checking registered channels")
          (handler-case
              (return (world-client-start-server configuration
                                                 :permission-mode   permission-mode

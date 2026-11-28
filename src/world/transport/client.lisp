@@ -156,7 +156,7 @@ aliases. Retain endpoint-only identifier discovery for rescue sessions.
 Ambiguous or parked targets select nothing."
   (let* ((records (world-terminal-endpoint-records configuration))
          (channel (handler-case
-                      (world-channel-designated (world-load configuration) configuration
+                      (world-channel-designated (world-load configuration)
                                                session-id :error-p nil)
                     (world-error (condition)
                       (error 'world-terminal-error

@@ -566,112 +566,10 @@ The validator applies recovery's stricter checks to each manifest."
                    (subseq identifier 2))
       identifier))
 
-(serapeum:-> recovery-legacy-conversation-identifier-p (t) boolean)
-(defun recovery-legacy-conversation-identifier-p (value)
-  "Return true when VALUE has the historical UUID conversation ID shape."
-  (and (stringp value)
-       (= (length value) 36)
-       (loop for index below (length value)
-             for character = (char value index)
-             always (if (member index '(8 13 18 23))
-                        (char= character #\-)
-                        (not (null (digit-char-p character 16)))))))
-
-(serapeum:-> recovery-proper-list-p (t) boolean)
-(defun recovery-proper-list-p (value)
-  "Return true when VALUE is a finite proper list."
-  (handler-case
-      (and (listp value) (or (list-length value) (null value)) t)
-    (type-error ()
-      nil)))
-
-(serapeum:-> recovery-conversation-migration-entry-p (t) boolean)
-(defun recovery-conversation-migration-entry-p (value)
-  "Return true when VALUE is one safe legacy conversation mapping entry."
-  (and (recovery-proper-list-p value)
-       (= (length value) 6)
-       (recovery-legacy-conversation-identifier-p (getf value :old))
-       (recovery-conversation-identifier-stored-p (getf value :new))
-       (integerp (getf value :created-at))
-       (not (minusp (getf value :created-at)))
-       (loop for key in value by (lambda (tail) (nthcdr 2 tail))
-             always (member key '(:old :new :created-at) :test #'eq))))
-
-(serapeum:-> recovery-conversation-migration-entries
-    (recovery-context)
-    list)
-(defun recovery-conversation-migration-entries (context)
-  "Return validated durable legacy conversation mappings for CONTEXT."
-  (let ((pathname
-          (merge-pathnames "conversation-identifier-migration.sexp"
-                           (recovery-context-state-root context))))
-    (if (probe-file pathname)
-        (let* ((record     (recovery-read-form pathname))
-               (properties (and (recovery-proper-list-p record)
-                                (rest record)))
-               (entries    (and properties (getf properties :entries))))
-          (unless (and (recovery-proper-list-p record)
-                       (= (length record) 9)
-                       (eq (first record) :conversation-identifier-migration)
-                       (= (or (getf properties :version) 0) 1)
-                       (member (getf properties :status)
-                               '(:prepared :conversations :references
-                                 :artifacts :complete)
-                               :test #'eq)
-                       (integerp (getf properties :updated-at))
-                       (not (minusp (getf properties :updated-at)))
-                       (loop for key in properties by (lambda (tail) (nthcdr 2 tail))
-                             always
-                             (member key
-                                     '(:version :status :updated-at :entries)
-                                     :test #'eq))
-                       (recovery-proper-list-p entries)
-                       (every #'recovery-conversation-migration-entry-p
-                              entries)
-                       (= (length entries)
-                          (length
-                           (remove-duplicates
-                            entries
-                            :test #'string=
-                            :key  (lambda (entry) (getf entry :old)))))
-                       (= (length entries)
-                          (length
-                           (remove-duplicates
-                            entries
-                            :test #'string=
-                            :key  (lambda (entry) (getf entry :new))))))
-            (error "The conversation identifier migration record is invalid."))
-          entries)
-        nil)))
-
-(serapeum:-> recovery-conversation-identifier-resolve
-    (recovery-context string)
-    string)
-(defun recovery-conversation-identifier-resolve (context identifier)
-  "Resolve displayed syntax or a durable legacy alias for old retained code."
-  (let ((normalized
-          (recovery-conversation-identifier-normalize-display identifier)))
-    (if (recovery-legacy-conversation-identifier-p normalized)
-        (handler-case
-            (let ((entry
-                    (find normalized
-                          (recovery-conversation-migration-entries context)
-                          :test #'string=
-                          :key  (lambda (candidate)
-                                  (getf candidate :old)))))
-              (if entry (getf entry :new) normalized))
-          (error (condition)
-            (format *error-output*
-                    "Could not resolve legacy conversation ~A: ~A~%"
-                    (recovery-sanitize-text normalized)
-                    (recovery-sanitize-text condition))
-            normalized))
-        normalized)))
-
 (serapeum:-> recovery-normalize-forwarded-arguments
-    (recovery-context list)
+    (list)
     list)
-(defun recovery-normalize-forwarded-arguments (context arguments)
+(defun recovery-normalize-forwarded-arguments (arguments)
   "Return restart-safe application ARGUMENTS with the channel ID of an explicit open resolved."
   (let ((normalized nil)
         (remaining  arguments))
@@ -693,9 +591,7 @@ The validator applies recovery's stricter checks to each manifest."
                     (plusp (length (second remaining)))
                     (not (uiop:string-prefix-p "-" (second remaining))))
             do (setf (second remaining)
-                     (recovery-conversation-identifier-resolve
-                      context
-                      (second remaining)))
+                     (recovery-conversation-identifier-normalize-display (second remaining)))
                (return))
     normalized))
 
@@ -1047,7 +943,7 @@ Colocation lets older committed source use its original Git provenance code."
         (let ((context (recovery-context-create source-root)))
           (multiple-value-bind (generation list-p status forwarded)
               (recovery-parse-arguments (rest arguments))
-            (setf forwarded (recovery-normalize-forwarded-arguments context forwarded))
+            (setf forwarded (recovery-normalize-forwarded-arguments forwarded))
             (if list-p
                 (progn (recovery-print-generations context) 0)
                 (progn

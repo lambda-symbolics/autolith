@@ -125,7 +125,6 @@
               (named (channel-identifier
                       (handler-case
                           (world-channel-designated world
-                                                    (tool-context-configuration context)
                                                     (subseq identifier (length prefix)))
                         (world-error (condition)
                           (error 'tool-error
