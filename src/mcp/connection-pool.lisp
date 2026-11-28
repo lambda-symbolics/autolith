@@ -45,7 +45,7 @@
 (defun mcp-discovery--entry (discovery runtime)
   "Return DISCOVERY's immutable entry identity for RUNTIME."
   (or (find runtime (mcp-discovery-entries discovery) :key #'mcp-discovery-entry-runtime)
-      (error "Missing discovery entry for an MCP runtime.")))
+      (mcparen:mcp-managed-error runtime nil "Missing discovery entry for an MCP runtime.")))
 
 (-> mcp-discovery--reserve-schema (mcp-manager mcp-server-runtime (integer 0)) null)
 (defun mcp-discovery--reserve-schema (manager runtime bytes)
@@ -120,7 +120,7 @@
   "Discover queued entries until no work is available or the manager retires."
   (loop for entry = (with-lock-held ((mcp-discovery-lock discovery))
                       (let ((next (unless (or (mcp-discovery-stopped-p discovery)
-                                               (mcp-discovery-refreshing-p discovery))
+                                              (mcp-discovery-refreshing-p discovery))
                                     (find t (mcp-discovery-entries discovery)
                                           :key #'mcp-discovery-entry-pending-p))))
                         (if next
@@ -142,7 +142,7 @@
     (with-lock-held ((mcp-discovery-lock discovery))
       (unless (or (mcp-discovery-stopped-p discovery) (mcp-discovery-refreshing-p discovery))
         (dolist (entry (mcp-discovery-entries discovery))
-          (let ((runtime (mcp-discovery-entry-runtime entry))
+          (let ((runtime  (mcp-discovery-entry-runtime entry))
                 (snapshot (mcp-discovery-entry-snapshot entry)))
             (when (and (not (mcparen:mcp-managed-required-p runtime))
                        (not (mcp-discovery-entry-pending-p entry))
@@ -253,6 +253,7 @@
                    (funcall function (mcp-server-runtime-client runtime))))
         (mcparen:mcp-server-runtime-call runtime function))))
 
+
 ;;;; -- Registry Leases and Publication --
 
 (-> mcp-tools--environment-binding-key (list) list)
@@ -306,7 +307,7 @@
             (let ((manager (gethash key (mcp-manager-pool-managers pool))))
               (unless manager
                 (let* ((discovery (mcp-discovery--create pool key))
-                       (runtimes (mapcar #'funcall (mcp-manager--server-factories configuration registrations))))
+                       (runtimes  (mapcar #'funcall (mcp-manager--server-factories configuration registrations))))
                   (setf manager (make-instance 'mcp-manager :configuration configuration
                                                            :discovery discovery :runtimes runtimes)
                         (mcp-discovery-entries discovery) (mapcar #'mcp-discovery-entry--create runtimes)
@@ -356,27 +357,27 @@
 (defun mcp-tool-registry--augment-deferred (registry configuration pool)
   "Bind a scoped shared manager, deferring optional server network work."
   (let* ((registrations (mcp-server-registrations))
-         (manager (mcp-manager-pool--acquire pool configuration :registrations registrations
-                                            :key (mcp-manager--pool-key configuration registrations))))
+         (manager       (mcp-manager-pool--acquire pool configuration :registrations registrations
+                                                  :key                               (mcp-manager--pool-key configuration registrations))))
     (values (mcp-tool-registry--install-lease registry manager) manager)))
 
 (-> mcp-tool-registry--resume-lease (tool-registry) null)
 (defun mcp-tool-registry--resume-lease (registry)
   "Restore a quiesced registry's exact registration snapshot, not ambient globals."
-  (let* ((binding (mcp-tool-registry-binding registry))
-         (old (mcp-registry-binding-manager binding))
+  (let* ((binding   (mcp-tool-registry-binding registry))
+         (old       (mcp-registry-binding-manager binding))
          (discovery (mcp-manager-discovery old)))
     (unless (mcp-registry-binding-lease-active-p binding)
       (let* ((registrations
                (mapcar (lambda (runtime)
                          (make-instance 'mcp-server-registration
                                         :configuration (mcp-server-runtime-configuration runtime)
-                                        :source (mcp-server-runtime-registration-source runtime)))
+                                        :source        (mcp-server-runtime-registration-source runtime)))
                        (mcp-manager-runtimes old)))
              (manager (mcp-manager-pool--acquire (mcp-discovery-pool discovery)
                                                 (mcp-manager-configuration old)
                                                 :registrations registrations
-                                                :key (mcp-discovery-key discovery))))
+                                                :key           (mcp-discovery-key discovery))))
         (unwind-protect
              (mcp-tool-registry--replace-dynamic-tools registry old nil)
           (mcp-tool-registry--install-lease registry manager)))))
@@ -396,12 +397,12 @@
 (-> mcp-tool-registry--reconcile-published (tool-registry mcp-registry-binding) boolean)
 (defun mcp-tool-registry--reconcile-published (registry binding)
   "Update REGISTRY on its owning thread from completed, immutable observations."
-  (let* ((manager (mcp-registry-binding-manager binding))
+  (let* ((manager      (mcp-registry-binding-manager binding))
          (observations (mcp-manager--discovery-observations manager))
-         (revisions (mapcar (lambda (observation)
-                              (when-let ((snapshot (second observation)))
-                                (mcparen:mcp-discovery-snapshot-revision snapshot)))
-                            observations)))
+         (revisions    (mapcar (lambda (observation)
+                                 (when-let ((snapshot (second observation)))
+                                   (mcparen:mcp-discovery-snapshot-revision snapshot)))
+                               observations)))
     (unless (equal revisions (mcp-registry-binding-reconciled-revisions binding))
       (mcp-tool-registry--replace-dynamic-tools
        registry manager
@@ -461,6 +462,7 @@
                 ((or (not (eq state ':ready)) (mcp-server-runtime-tools-stale-p runtime))
                  (setf refresh-p t))))))))
     refresh-p))
+
 (-> mcp-tool-registry--refresh-deferred
     (tool-registry mcp-registry-binding &key (:only-dirty-p boolean)) boolean)
 (defun mcp-tool-registry--refresh-deferred (registry binding &key only-dirty-p)
@@ -477,11 +479,11 @@
 (defun mcp-tools--collect (manager &key server-name list-function)
   "List metadata through the explicitly selected servers, without unrelated discovery."
   (if (mcp-manager-discovery manager)
-      (let ((selected (if server-name
-                          (list (mcp-manager--runtime-required manager server-name))
-                          (mcp-manager-runtimes manager)))
+      (let ((selected  (if server-name
+                           (list (mcp-manager--runtime-required manager server-name))
+                           (mcp-manager-runtimes manager)))
             (successes nil)
-            (failures nil))
+            (failures  nil))
         (dolist (runtime selected)
           (handler-case
               (push (cons runtime
