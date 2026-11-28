@@ -1,0 +1,176 @@
+(in-package #:autolith)
+
+;;;; -- Lode Declarations --
+
+(define-condition lode-declaration-error (configuration-error)
+  ((system
+    :initarg       :system
+    :initform      nil
+    :reader        lode-declaration-error-system
+    :type          (option string)
+    :documentation "The system name of the rejected declaration, when known.")
+   (field
+    :initarg       :field
+    :reader        lode-declaration-error-field
+    :type          keyword
+    :documentation "The declaration field that failed validation.")
+   (pathname
+    :initarg       :pathname
+    :initform      nil
+    :reader        lode-declaration-error-pathname
+    :type          (option pathname)
+    :documentation "The executable initialization pathname, when known."))
+  (:documentation "A lode declaration is invalid or was made outside initialization.")
+  (:report
+   (lambda (condition stream)
+     (format stream "Invalid lode declaration~@[ for ~S~]~@[ at ~A~] in ~S: ~A"
+             (lode-declaration-error-system condition)
+             (lode-declaration-error-pathname condition)
+             (lode-declaration-error-field condition)
+             (autolith-error-message condition)))))
+
+(defclass lode-declaration ()
+  ((system
+    :initarg       :system
+    :reader        lode-declaration-system
+    :type          non-empty-string
+    :documentation "The ASDF system name this declaration names.")
+   (source
+    :initarg       :source
+    :reader        lode-declaration-source
+    :type          list
+    :documentation "The detached generic source specification.")
+   (config
+    :initarg       :config
+    :initform      nil
+    :reader        lode-declaration-config
+    :type          (option (or function symbol))
+    :documentation "The retained configuration hook, as a function or a symbol.")
+   (declaration-pathname
+    :initarg       :declaration-pathname
+    :initform      nil
+    :reader        lode-declaration-pathname
+    :type          (option pathname)
+    :documentation "The executable initialization file that declared this lode.")
+   (registration-source
+    :initarg       :registration-source
+    :reader        lode-declaration-registration-source
+    :type          registration-source-designator
+    :documentation "The registration source bound while this declaration was made."))
+  (:documentation "One immutable lode declaration recorded in load order.
+
+A declaration names a system and its source. It does not choose between
+duplicate declarations, resolve a source, load a system, or grant permission."))
+
+(defvar *lode-declarations* nil
+  "Recorded lode declarations in executable initialization load order.")
+
+(defvar *lode-declaration-lock* (make-lock "Autolith lode declarations")
+  "The lock protecting the recorded lode declarations.")
+
+(-> lode-declaration-p (t) boolean)
+(defun lode-declaration-p (value)
+  "Return true when VALUE is a lode declaration."
+  (typep value 'lode-declaration))
+
+(-> declare-lode
+    (&key (:system t) (:source t) (:config t))
+    lode-declaration)
+(defun declare-lode (&key system source config)
+  "Record one lode declaration while executable initialization loads.
+
+SYSTEM is an ASDF system name. SOURCE is a generic source specification.
+CONFIG is an optional function or fbound symbol retained without being called.
+The declaration pathname and registration source come from the active
+initialization context. The declaration is appended in load order. The call
+does not eliminate duplicates, resolve the source, or load the system."
+  (unless *user-init-loading-p*
+    (error 'lode-declaration-error
+           :message  "A lode declaration is accepted only while executable initialization loads."
+           :field    ':context
+           :system   (and (non-empty-string-p system) (copy-seq system))
+           :pathname (and *user-init-pathname* (pathname *user-init-pathname*))))
+  (let ((pathname (and *user-init-pathname* (pathname *user-init-pathname*))))
+    (unless (non-empty-string-p system)
+      (error 'lode-declaration-error
+             :message  (format nil "A lode declaration needs a nonempty system name, not ~S."
+                               system)
+             :field    ':system
+             :pathname pathname))
+    (let ((checked
+            (handler-case
+                (lode-source-spec-check source)
+              (lode-declaration-error (condition)
+                (error 'lode-declaration-error
+                       :message  (autolith-error-message condition)
+                       :field    (lode-declaration-error-field condition)
+                       :system   (copy-seq system)
+                       :pathname pathname)))))
+      (unless (or (null config)
+                  (functionp config)
+                  (and (symbolp config) (fboundp config)))
+        (error 'lode-declaration-error
+               :message
+               (format nil "A lode configuration hook must be a function or an fbound symbol, not ~S."
+                       config)
+               :field    ':config
+               :system   (copy-seq system)
+               :pathname pathname))
+      (let ((declaration
+              (make-instance 'lode-declaration
+                             :system               (copy-seq system)
+                             :source               (lode--source-spec-copy checked)
+                             :config               config
+                             :declaration-pathname pathname
+                             :registration-source  (current-registration-source))))
+        (with-extension-registry-transaction
+          (with-lock-held (*lode-declaration-lock*)
+            (setf *lode-declarations*
+                  (append *lode-declarations* (list declaration)))))
+        declaration))))
+
+(-> lode-declaration-list () list)
+(defun lode-declaration-list ()
+  "Return the recorded lode declarations in load order."
+  (with-extension-registry-transaction
+    (with-lock-held (*lode-declaration-lock*)
+      (copy-list *lode-declarations*))))
+
+(-> lode--registry-snapshot () list)
+(defun lode--registry-snapshot ()
+  "Return the exact recorded lode declarations for lifecycle restoration."
+  (with-extension-registry-transaction
+    (with-lock-held (*lode-declaration-lock*)
+      (copy-list *lode-declarations*))))
+
+(-> lode--registry-restore (list) null)
+(defun lode--registry-restore (snapshot)
+  "Restore the exact lode declarations in SNAPSHOT."
+  (with-extension-registry-transaction
+    (with-lock-held (*lode-declaration-lock*)
+      (setf *lode-declarations* (copy-list snapshot))))
+  nil)
+
+(-> lode--remove-registration-source (registration-source-designator) list)
+(defun lode--remove-registration-source (source)
+  "Remove the lode declarations that came from SOURCE and return them."
+  (let ((source (registration-source-coerce source)))
+    (with-extension-registry-transaction
+      (with-lock-held (*lode-declaration-lock*)
+        (let ((removed nil))
+          (setf *lode-declarations*
+                (remove-if (lambda (declaration)
+                             (when (eq source
+                                       (lode-declaration-registration-source declaration))
+                               (push declaration removed)
+                               t))
+                           *lode-declarations*))
+          (nreverse removed))))))
+
+(defmethod print-object ((declaration lode-declaration) stream)
+  "Print DECLARATION with its system, source kind, and source location."
+  (print-unreadable-object (declaration stream :type t)
+    (format stream "~S ~S ~S"
+            (lode-declaration-system declaration)
+            (lode-source-kind (lode-declaration-source declaration))
+            (lode-source-location (lode-declaration-source declaration)))))
