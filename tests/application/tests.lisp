@@ -6459,8 +6459,8 @@
             (list
              (list
               'application--create-tool-registry
-              (lambda (configuration &key shared-mcp-manager)
-                (declare (ignore configuration shared-mcp-manager))
+              (lambda (configuration &key shared-mcp-manager mcp-pool)
+                (declare (ignore configuration shared-mcp-manager mcp-pool))
                 workspace-registry))
              (list
               'lisp-worker-manager-change-working-directory
@@ -6515,8 +6515,8 @@
                 (list
                  (list
                   'application--create-tool-registry
-                  (lambda (configuration &key shared-mcp-manager)
-                    (declare (ignore configuration shared-mcp-manager))
+                  (lambda (configuration &key shared-mcp-manager mcp-pool)
+                    (declare (ignore configuration shared-mcp-manager mcp-pool))
                     (error
                      'mcp-server-startup-error
                      :message     "Required MCP server failed."
@@ -6571,8 +6571,8 @@
                (list
                 (list
                  'application--create-tool-registry
-                 (lambda (configuration &key shared-mcp-manager)
-                   (declare (ignore configuration shared-mcp-manager))
+                 (lambda (configuration &key shared-mcp-manager mcp-pool)
+                   (declare (ignore configuration shared-mcp-manager mcp-pool))
                    conversation-registry)))
                (lambda ()
                  (application-install-conversation
@@ -6639,8 +6639,8 @@
                    (list
                     (list
                      'application--create-tool-registry
-                     (lambda (configuration &key shared-mcp-manager)
-                       (declare (ignore configuration shared-mcp-manager))
+                     (lambda (configuration &key shared-mcp-manager mcp-pool)
+                       (declare (ignore configuration shared-mcp-manager mcp-pool))
                        failed-registry))
                     (list
                      'context-runtime-reset
@@ -6698,8 +6698,8 @@
                               identifier))))
                     (list
                      'application--create-tool-registry
-                     (lambda (configuration &key shared-mcp-manager)
-                       (declare (ignore configuration shared-mcp-manager))
+                     (lambda (configuration &key shared-mcp-manager mcp-pool)
+                       (declare (ignore configuration shared-mcp-manager mcp-pool))
                        (error
                         'mcp-server-startup-error
                         :message     "Required MCP server failed."
@@ -6822,8 +6822,8 @@
             (list
              (list
               'application--create-tool-registry
-              (lambda (replacement-configuration &key shared-mcp-manager)
-                (declare (ignore replacement-configuration shared-mcp-manager))
+              (lambda (replacement-configuration &key shared-mcp-manager mcp-pool)
+                (declare (ignore replacement-configuration shared-mcp-manager mcp-pool))
                 new-registry))
              (list
               'mcp-configuration-load
@@ -6986,12 +6986,13 @@
                      (terminal-ui-create
                       :terminal (make-instance 'recording-terminal :columns 72))))
              (list 'application--create-tool-registry
-                    (lambda (configuration &key shared-mcp-manager)
+                    (lambda (configuration &key shared-mcp-manager mcp-pool)
                      (when (and probing-p (eq stage ':registry))
                        (error injected))
                      (multiple-value-bind (registry retained)
                          (funcall original-registry-create configuration
-                                  :shared-mcp-manager shared-mcp-manager)
+                                  :shared-mcp-manager shared-mcp-manager
+                                  :mcp-pool           mcp-pool)
                        (when probing-p
                          (setf new-registry registry))
                        (values registry retained))))
@@ -7178,10 +7179,10 @@
               nil))
            (list
             'application--create-tool-registry
-            (lambda (configuration)
+            (lambda (configuration &key mcp-pool)
               (setf created-registry
                     (funcall original-registry-create
-                             configuration))))
+                             configuration :mcp-pool mcp-pool))))
            (list
             'lisp-worker-pool-create
             (lambda (configuration)
@@ -7367,10 +7368,10 @@
                          nil))
                       (list
                        'application--create-tool-registry
-                       (lambda (new-configuration)
+                       (lambda (new-configuration &key mcp-pool)
                          (multiple-value-bind (registry retained)
                              (funcall original-registry-create
-                                     new-configuration)
+                                     new-configuration :mcp-pool mcp-pool)
                            (setf new-registry registry)
                            (values registry retained))))
                       (list

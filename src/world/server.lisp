@@ -125,6 +125,11 @@ the process could fork, and a new thread serves the application again."))
                                                                                           :reader        world-server-configuration
                                                                                           :type          configuration
                                                                                           :documentation "The bootstrapped configuration hosted applications derive from.")
+                                                                                         (mcp-pool
+                                                                                          :initform      (mcp-manager-pool-create)
+                                                                                          :reader        world-server-mcp-pool
+                                                                                          :type          mcp-manager-pool
+                                                                                          :documentation "The shared MCP connections of this world, partitioned by effective workspace settings.")
                                                                                          (permission-mode
                                                                                           :initarg       :permission-mode
                                                                                           :reader        world-server-permission-mode
@@ -741,13 +746,15 @@ REASON, when given, is what each attached terminal is told before it lets go."
       (when (and thread (not (eq thread (current-thread))))
         (join-thread thread))))
   (unwind-protect
-       (world-server--runtime-stop server)
-    (handler-case (management-repl-stop server) (error nil nil))
-    (handler-case (slynk-stop) (error nil nil))
-    (handler-case (rlm-environment-pool-flush) (error nil nil))
-    (telemetry--call-safely #'telemetry-shutdown)
-    (when-let ((lease (shiftf (world-server-lease server) nil)))
-      (handler-case (lease-release lease) (error nil nil))))
+       (mcp-manager-pool-close (world-server-mcp-pool server))
+    (unwind-protect
+         (world-server--runtime-stop server)
+      (handler-case (management-repl-stop server) (error nil nil))
+      (handler-case (slynk-stop) (error nil nil))
+      (handler-case (rlm-environment-pool-flush) (error nil nil))
+      (telemetry--call-safely #'telemetry-shutdown)
+      (when-let ((lease (shiftf (world-server-lease server) nil)))
+        (handler-case (lease-release lease) (error nil nil)))))
   nil)
 
 (-> world-server--hosts (world-server) list)
@@ -1671,6 +1678,7 @@ forgotten again when no thread could start."
                   (when (getf launch :immutable-p) (list :immutable-p t)))))
          (application
           (application--build configuration :conversation-id conversation-id
+                              :mcp-pool                      (world-server-mcp-pool server)
                               :pristine-p                    (equal *world-image-selection* "pristine")
                               :permission-mode
                               (world-server--permission-mode server (getf arguments :permission-mode))
@@ -2136,6 +2144,7 @@ CANCEL-FUNCTION instead of FUNCTION."
                   (lambda (thunk)
                     (world-server--pause-channels server application
                                                   reconnect-id)
+                    (mcp-manager-pool-drain (world-server-mcp-pool server))
                     (world-server--call-with-services-stopped server thunk))))
              (funcall function))))
     (setf *active-application* nil)

@@ -582,7 +582,8 @@ uncommitted changes; the generation then records that it is dirty."
                (tool-registry-quiesce-runtime-state tool-registry)
              (setf quiesced-runtime-tools quiesced-tools)
              (when close-failure
-               (error close-failure))))
+               (error close-failure)))
+           (mcp-tool-registry-drain tool-registry))
          (when (secret-use-active-p)
            (error 'checkpoint-error
                   :message

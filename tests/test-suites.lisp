@@ -933,6 +933,7 @@
 
 (define-test-suite mcp-tool
   test-mcp-tools
+  test-mcp-pooled-optional-discovery
   test-mcp-provider-schema-regex-portability
   test-mcp-readable-presentation
   test-mcp-answer-presentation

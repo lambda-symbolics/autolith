@@ -224,6 +224,7 @@
                                           (:file "tools/registry")
                                           (:file "tools/action-contracts")
                                           (:file "mcp/tools")
+                                          (:file "mcp/connection-pool")
                                           (:file "tools/papercut")
                                           (:file "tools/agenda")
                                           (:file "tools/plan")

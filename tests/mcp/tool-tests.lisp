@@ -802,8 +802,8 @@
                 (list
                  (list
                   'application--create-tool-registry
-                  (lambda (new-configuration &key shared-mcp-manager)
-                    (declare (ignore new-configuration shared-mcp-manager))
+                  (lambda (new-configuration &key shared-mcp-manager mcp-pool)
+                    (declare (ignore new-configuration shared-mcp-manager mcp-pool))
                     (with-lock-held (barrier-lock)
                       (setf reload-paused-p t)
                       (condition-notify barrier)
@@ -3213,6 +3213,73 @@
                    (equal provider-blocks '("bounded")))
               "bounded MCP result text retains its provider projection")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
+  nil)
+
+(-> test-mcp-pooled-optional-discovery () null)
+(defun test-mcp-pooled-optional-discovery ()
+  "Share a delayed connector across private registries without blocking their readers."
+  (let* ((configuration (test-configuration))
+         (pool          (mcp-manager-pool-create))
+         (started       (sb-thread:make-semaphore))
+         (release       (sb-thread:make-semaphore))
+         (transport     (make-instance
+                         'test-mcp-transport
+                         :handler
+                         (lambda (transport request)
+                           (when (string= (json-get request "method") "tools/list")
+                             (sb-thread:signal-semaphore started)
+                             (unless (sb-thread:wait-on-semaphore release :timeout 5)
+                               (error "The test did not release MCP discovery.")))
+                           (test-mcp--handler transport request))))
+         (first         nil)
+         (second        nil))
+    (unwind-protect
+         (test-call-with-function-replacements
+          (list (list 'mcp-tools--client
+                      (lambda (server configuration &key notification-handler)
+                        (declare (ignore server configuration notification-handler))
+                        (make-mcp-client transport :name "pool-test" :version "1"))))
+          (lambda ()
+            (flet ((registry ()
+                     (let ((*mcp-server-registrations*
+                             (list (make-instance
+                                    'mcp-server-registration :source ':runtime
+                                    :configuration                   (mcp-server-configuration-create
+                                                                      :name      "Slow"
+                                                                      :transport '(:type :stdio :command "unused"))))))
+                       (application--create-tool-registry configuration :mcp-pool pool))))
+              (setf first (registry))
+              (test-assert (sb-thread:wait-on-semaphore started :timeout 3)
+                           "optional discovery starts in the background")
+              (sb-ext:with-timeout 2
+                (setf second (registry))
+                (test-assert (eq (mcp-tool-registry-manager first)
+                                 (mcp-tool-registry-manager second))
+                             "equivalent registrations share a pending connection")
+                (test-assert (and (not (mcp-tool-registry-refresh second :only-dirty-p t))
+                                  (null (mcp-tool-registry-context-contributions second))
+                                  (eq ':pending
+                                      (getf (first (mcp-manager-status-records
+                                                    (mcp-tool-registry-manager second))) :state)))
+                             "passive registry, context, and status reads do not wait")
+                (tool-registry-close-runtime-state first)
+                (tool-registry-close-runtime-state first))
+              (sb-thread:signal-semaphore release)
+              (sb-ext:with-timeout 3
+                (loop until (mcp-tool-registry-discovered-tools second) do (sleep 0.01)))
+              (test-assert (and (test-mcp-transport-open-p transport)
+                                (= 1 (count "initialize" (test-mcp-transport-requests transport)
+                                            :test #'string= :key (lambda (request)
+                                                                   (json-get request "method")))))
+                           "the peer lease keeps the one connection alive")
+              (tool-registry-close-runtime-state second)
+              (mcp-manager-pool-drain pool)
+              (test-assert (not (test-mcp-transport-open-p transport))
+                           "the last lease closes the shared connection"))))
+      (sb-thread:signal-semaphore release)
+      (mcp-manager-pool-close pool)
+      (platform-delete-directory-tree *platform* (test-configuration-root configuration)
+                                      :validate t :if-does-not-exist ':ignore)))
   nil)
 
 (-> test-mcp-tools () null)

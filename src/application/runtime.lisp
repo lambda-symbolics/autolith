@@ -96,6 +96,12 @@ Clicking the rendered call's header inserts it into the composer.")
     :accessor      application-tool-registry
     :type          tool-registry
     :documentation "The live, checkpointed tool registry.")
+   (mcp-pool
+    :initarg       :mcp-pool
+    :initform      nil
+    :reader        application-mcp-pool
+    :type          (option mcp-manager-pool)
+    :documentation "The world-scoped pool of compatible MCP connections, or NIL in a direct session.")
    (worker
     :initarg       :worker
     :accessor      application-worker
@@ -668,40 +674,40 @@ An explicit model selection for this launch overrides the recorded selection."
   nil)
 
 (-> application--create-tool-registry
-    (configuration &key (:shared-mcp-manager (option mcp-manager)))
-
+    (configuration &key (:shared-mcp-manager (option mcp-manager))
+                        (:mcp-pool (option mcp-manager-pool)))
     (values tool-registry list))
 (defun application--create-tool-registry
-       (configuration &key shared-mcp-manager)
-  "Create one complete registry and close its base runtimes on later failure.
-
-When SHARED-MCP-MANAGER serves CONFIGURATION, the registry reuses it rather than
-reconnecting its servers. The second value lists shared runtimes the registry did
-not create: either an empty list or SHARED-MCP-MANAGER alone. The registry's owner
-must neither close nor lose those shared runtimes."
+    (configuration &key shared-mcp-manager mcp-pool)
+  "Create a registry, using MCP-POOL for background discovery in hosted channels.
+The second value lists unpooled shared runtimes that the caller must retain."
   (let ((registry nil) (retained nil) (completed-p nil))
     (unwind-protect
-        (progn
-         (setf registry
+         (progn
+           (setf registry
                  (make-default-tool-registry :immutable-p
                                              (config :immutable-p configuration)
                                              :configuration configuration))
-         (setf registry (task-augment-tool-registry registry))
-         (multiple-value-bind (augmented manager)
-             (mcp-tool-registry-augment registry configuration :shared-manager
-                                        shared-mcp-manager)
-           (when (and manager (eq manager shared-mcp-manager))
-             (setf retained (list manager)))
-           (setf registry augmented)
-           (setf completed-p t)
-           (values registry retained)))
+           (setf registry (task-augment-tool-registry registry))
+           (multiple-value-bind (augmented manager)
+               (mcp-tool-registry-augment registry configuration
+                                          :shared-manager   shared-mcp-manager
+                                          :mcp-pool         mcp-pool
+                                          :defer-optional-p (not (null mcp-pool)))
+             (when (and manager (eq manager shared-mcp-manager)
+                        (not (mcp-manager-pooled-p manager)))
+               (setf retained (list manager)))
+             (setf registry augmented
+                   completed-p t)
+             (values registry retained)))
       (unless completed-p
         (when registry
           ; mallet:suppress no-ignore-errors -- best-effort cleanup of an incomplete registry
           (ignore-errors
-           (tool-registry-close-runtime-state registry :retain
-                                              (and shared-mcp-manager
-                                                   (list shared-mcp-manager)))))))))
+            (tool-registry-close-runtime-state
+             registry :retain (and shared-mcp-manager
+                                   (not (mcp-manager-pooled-p shared-mcp-manager))
+                                   (list shared-mcp-manager)))))))))
 
 (-> application--extension-registry-snapshot () list)
 (defun application--extension-registry-snapshot ()
@@ -876,7 +882,7 @@ the conversation. A warning follows if the previous runtime was not fully restor
                         (application-reasoning-traces-p application))
                        new-registry
                        (application--create-tool-registry
-                        configuration))
+                        configuration :mcp-pool (application-mcp-pool application)))
                  (multiple-value-setq (added-tools removed-tools)
                    (tool-registry-capability-diff old-registry new-registry))
                  (setf new-agent
@@ -1140,12 +1146,12 @@ Validate PREVIOUS-PROVIDER against the effective registrations before replacing 
           (:pristine-p boolean) (:installation-provenance installation-provenance)
           (:update-availability (option update-availability))
           (:client-pane list) (:hurry-up-p boolean)
-           (:agent (option agent)))
+            (:agent (option agent)) (:mcp-pool (option mcp-manager-pool)))
     application)
 (defun application--make-connected-application
     (&key configuration conversation conversation-lease provider tool-registry worker
           permission-state (permission-mode ':ask) pristine-p installation-provenance
-          update-availability client-pane hurry-up-p agent)
+          update-availability client-pane hurry-up-p agent mcp-pool)
   "Construct an application around caller-owned resources without initializing history.
 The caller must retain the result before fallible connection initialization.
 AGENT, when supplied, retains its participant state and execution resources."
@@ -1166,6 +1172,7 @@ AGENT, when supplied, retains its participant state and execution resources."
                    :conversation-lease      conversation-lease
                    :provider                provider
                    :tool-registry           tool-registry
+                   :mcp-pool                mcp-pool
                    :worker                  worker
                    :agent                   agent
                    :ui                      ui
@@ -1196,13 +1203,14 @@ AGENT, when supplied, retains its participant state and execution resources."
                         (:pristine-p boolean)
                         (:mutation-replay-failures list)
                         (:client-pane list)
-                        (:tool-registry-function (option function)))
+                        (:tool-registry-function (option function))
+                        (:mcp-pool (option mcp-manager-pool)))
     application)
 (defun application--build
     (configuration &key conversation-id (permission-mode ':ask) pristine-p
                         explicit-permission-mode ignore-saved-permission-mode-p
                         mutation-replay-failures client-pane
-                        tool-registry-function)
+                        tool-registry-function mcp-pool)
   "Build one connected application on bootstrapped CONFIGURATION.
 
 Load CONVERSATION-ID if supplied; otherwise create a fresh conversation.
@@ -1238,7 +1246,8 @@ MCP servers. Release acquired resources if construction fails."
                  (application--prepare-connection-provider configuration)
                (setf registry (if tool-registry-function
                                    (funcall tool-registry-function configuration conversation)
-                                   (application--create-tool-registry configuration))
+                                   (application--create-tool-registry
+                                    configuration :mcp-pool mcp-pool))
                      worker   (lisp-worker-pool-create configuration)
                      application
                      (application--make-connected-application
@@ -1247,6 +1256,7 @@ MCP servers. Release acquired resources if construction fails."
                       :conversation-lease      conversation-lease
                       :provider                provider
                       :tool-registry           registry
+                      :mcp-pool                mcp-pool
                       :worker                  worker
                       :permission-state        permission-state
                       :permission-mode         (or explicit-permission-mode
@@ -1373,7 +1383,8 @@ MCP servers. Release acquired resources if construction fails."
                                 (application-provider application)))
                          (setf (config :hurry-up-p configuration) hurry-up-p
                                worker (lisp-worker-pool-create configuration)
-                                registry (application--create-tool-registry configuration)
+                               registry (application--create-tool-registry
+                                         configuration :mcp-pool (application-mcp-pool application))
                                new-application
                                (application--make-connected-application
                                 :configuration           configuration
@@ -1381,6 +1392,7 @@ MCP servers. Release acquired resources if construction fails."
                                 :conversation-lease      selected-conversation-lease
                                 :provider                provider
                                 :tool-registry           registry
+                                :mcp-pool                (application-mcp-pool application)
                                 :worker                  worker
                                 :permission-state        permission-state
                                 :permission-mode         (or explicit-permission-mode
@@ -1634,8 +1646,10 @@ retiring the old registry."
            (multiple-value-setq (registry retained)
              (application--create-tool-registry
               configuration
+               :mcp-pool           (application-mcp-pool application)
                :shared-mcp-manager (and share-mcp-p previous-registry
-                                       (mcp-tool-registry-manager previous-registry))))
+                                        (not (application-mcp-pool application))
+                                        (mcp-tool-registry-manager previous-registry))))
            (let ((agent
                    (agent-create :participant-state (application-participant-state application)
                     :configuration                  configuration

@@ -134,14 +134,15 @@ approval policies and permission modes apply.
 
 * Connect, inspect, and refresh
 
-Autolith connects effective servers and discovers tools while building
-its tool registry.
+In native hosted channels, optional servers are connected in the background with
+bounded concurrency. You can read transcripts and use ordinary tools before
+discovery finishes. Connections are shared across channels with the same
+workspace and effective server configuration. Permissions apply per channel.
 
-- A =:required-p t= server makes startup or reload fail when
-  initialization or discovery fails
-- An optional server stays visible as failed, so unrelated work can
-  continue
-- Retry it with =mcp.refresh= or =(mcp :refresh)=
+- Required servers are checked before startup or reload completes.
+  Initialization or discovery failures cause the operation to fail.
+- Pending and failed optional servers are visible in =mcp.status=.
+- Retry failed servers with =mcp.refresh= or =(mcp :refresh)=.
 
 Servers without tools may still provide resources or prompts. Autolith
 validates advertised tool names and schemas before showing them to the
@@ -176,8 +177,9 @@ As for commands:
 - =(mcp :reload)= rereads the site, global, and active directory files plus =init.lisp=, closes old runtimes, and
 installs a fresh registry. =(cwd)= does the equivalent replacement before changing directory.
 
-A =notifications/tools/list_changed= notification marks one server
-stale. Autolith refreshes it before the next provider request.
+A =notifications/tools/list_changed= notification marks one server stale.
+Discovery runs in the background in native hosted channels. Completed tools are
+reconciled before provider requests.
 
 Text, structured content, embedded resources, and supported images in
 MCP results become ordinary Autolith tool results, and will be recorded.
@@ -218,5 +220,5 @@ A load failure restores the previous registry.
 - A required overflow fails startup or refresh
 - An optional overflow marks that server failed and clears its tools
 
-Shutdown, MCP reload, conversation replacement, and checkpoint
-preparation close live clients.
+Shared connections are closed after the last channel releases them.
+Checkpoint preparation waits for discovery and cleanup workers to finish.

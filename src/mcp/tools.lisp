@@ -642,18 +642,32 @@ McParen may already hold its lifecycle lock or be joining the listener."
           (:documentation
            "Autolith configuration and provider namespace for a managed MCP server."))
 
+(defparameter *mcp-serialized-discovery-manager* nil
+  "Manager whose explicit refresh uses McParen's ordered aggregate budget.")
+
+(defstruct (mcp-manager-pool (:constructor mcp-manager-pool-create ()))
+  "World-local cache of managers with live registry leases."
+  (lock (make-lock "MCP pool"))
+  (managers (make-hash-table :test #'equal))
+  (retired nil)
+  (closed-p nil :type boolean))
+
 (defclass mcp-manager (mcparen:mcp-connection-manager)
-          ((configuration :initarg :configuration :reader mcp-manager-configuration
-            :type configuration :documentation "The active Autolith configuration."))
-          (:documentation
-           "Autolith configuration associated with shared MCP connections."))
+  ((configuration :initarg :configuration :reader mcp-manager-configuration
+                  :type configuration :documentation "The active Autolith configuration.")
+   (discovery :initarg :discovery :initform nil :reader mcp-manager-discovery
+              :documentation "Optional background discovery state."))
+  (:documentation "Autolith configuration associated with shared MCP connections."))
 
 (defclass mcp-registry-binding ()
   ((manager
     :initarg       :manager
-    :reader        mcp-registry-binding-manager
+    :accessor      mcp-registry-binding-manager
     :type          mcp-manager
     :documentation "The shared MCP manager visible through this registry.")
+   (lease-active-p
+    :initform nil :accessor mcp-registry-binding-lease-active-p
+    :type boolean :documentation "Whether this binding currently owns a pooled lease.")
    (reconciled-revisions
     :initarg       :reconciled-revisions
     :initform      nil
@@ -1057,11 +1071,10 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
              :message   (format nil "MCP server ~S is not configured." name)
              :tool-name "mcp")))
 
-(-> mcp-manager-create (configuration) mcp-manager)
-(defun mcp-manager-create (configuration)
-  "Materialize registered server policy and eagerly discover shared connections."
-  (let* ((registrations (mcp-server-registrations))
-         (namespace-map
+(-> mcp-manager--server-factories (configuration list) list)
+(defun mcp-manager--server-factories (configuration registrations)
+  "Build lazy runtime factories from the captured registration snapshot."
+  (let ((namespace-map
           (mcp-tools--identifier-map
            (mapcar
             (lambda (registration)
@@ -1069,8 +1082,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                (mcp-server-registration-configuration registration)))
             registrations)
            :prefix "mcp__")))
-    (mcparen:mcp-manager-build
-     (mapcar
+    (mapcar
       (lambda (registration)
         (lambda ()
           (let* ((server (mcp-server-registration-configuration registration))
@@ -1086,9 +1098,14 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                              (mcp-tools--client server configuration
                                                 :notification-handler
                                                 notification-handler))))))
-      registrations)
-     :manager-class 'mcp-manager :manager-initargs
-     (list :configuration configuration))))
+     registrations)))
+
+(-> mcp-manager-create (configuration) mcp-manager)
+(defun mcp-manager-create (configuration)
+  "Discover configured connections synchronously for a standalone registry."
+  (mcparen:mcp-manager-build
+   (mcp-manager--server-factories configuration (mcp-server-registrations))
+   :manager-class 'mcp-manager :manager-initargs (list :configuration configuration)))
 
 
 ;;;; -- Tool Metadata and Authorization --
@@ -1098,7 +1115,10 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
     :initarg       :manager
     :reader        mcp-managed-tool-manager
     :type          mcp-manager
-    :documentation "The shared MCP lifecycle owner."))
+    :documentation "The shared MCP lifecycle owner.")
+   (binding
+    :initarg :binding :initform nil :reader mcp-managed-tool-binding
+    :documentation "The registry identity used for a pooled lease."))
   (:documentation "A tool whose ephemeral resources belong to an MCP manager."))
 
 (defclass mcp-provider-tool (mcp-managed-tool tool)
@@ -1193,26 +1213,35 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
 
 (defmethod tool-runtime-identity ((tool mcp-managed-tool))
   "Share one lifecycle identity across all MCP-backed tools."
-  (mcp-managed-tool-manager tool))
+  (or (mcp-managed-tool-binding tool) (mcp-managed-tool-manager tool)))
 
 (defmethod tool-runtime-close-priority ((tool mcp-managed-tool))
   "Close MCP clients after task workers have stopped using shared tools."
   50)
 
 (defmethod tool-runtime-close ((tool mcp-managed-tool))
-  "Close every MCP server owned by TOOL's manager."
-  (mcp-manager-close (mcp-managed-tool-manager tool)))
+  "Release the registry lease or close a standalone manager."
+  (let ((manager (mcp-managed-tool-manager tool)))
+    (cond
+      ((mcp-managed-tool-binding tool)
+       (mcp-registry-binding-release (mcp-managed-tool-binding tool)))
+      ((mcp-manager-discovery manager)
+       (mcp-manager--stop-discovery manager))
+      (t
+       (mcp-manager-close manager)))))
 
 (defmethod tool-runtime-resume
     ((tool mcp-managed-tool) (registry tool-registry))
-  "Reconnect TOOL's MCP servers and reconcile REGISTRY after checkpointing."
-  (declare (ignore tool))
-  (mcp-tool-registry-refresh registry)
+  "Reacquire pooled connections or reconnect standalone servers."
+  (if (mcp-managed-tool-binding tool)
+      (mcp-tool-registry--resume-lease registry)
+      (mcp-tool-registry-refresh registry))
   nil)
 
 (defmethod tool-runtime-detach ((tool mcp-managed-tool))
   "Detach every inherited MCP server owned by TOOL's manager."
-  (mcp-manager-detach (mcp-managed-tool-manager tool)))
+  (unless (mcp-managed-tool-binding tool)
+    (mcp-manager-detach (mcp-managed-tool-manager tool))))
 
 (defmethod tool-runtime-prune-checkpoint-state
     ((tool mcp-managed-tool) (registry tool-registry))
@@ -1629,7 +1658,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
            "This MCP call is denied by its server policy.")
        :code ':permission-denied)
       (handler-case
-          (mcparen:mcp-server-runtime-call
+          (mcp-tools--call-runtime
            (mcp-provider-tool-runtime tool)
            (lambda (client)
              (mcp-tools--call-result
@@ -1654,8 +1683,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
   "Render library discovery observations according to Autolith result policy."
   (when server-name (mcp-manager--runtime-required manager server-name))
   (multiple-value-bind (results failures)
-      (mcparen:mcp-manager-collect manager :server-name server-name :list-function
-       list-function)
+      (mcp-tools--collect manager :server-name server-name :list-function list-function)
     (let* ((sections
             (mapcar
              (lambda (entry)
@@ -1720,7 +1748,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
              :message   "MCP resource URI must be a non-empty string."
              :tool-name "mcp.read-resource"))
     (handler-case
-        (mcparen:mcp-server-runtime-call
+        (mcp-tools--call-runtime
          runtime
          (lambda (client)
            (let* ((result
@@ -1871,7 +1899,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                "MCP prompt arguments must be an object of string values."
                :tool-name "mcp.get-prompt")))
     (handler-case
-        (mcparen:mcp-server-runtime-call
+        (mcp-tools--call-runtime
          runtime
          (lambda (client)
            (mcp-tools--prompt-result
@@ -1920,19 +1948,22 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
   (mapcar
    (lambda (runtime snapshot)
      (let* ((configuration       (mcp-server-runtime-configuration runtime))
-            (tools               (mcparen:mcp-discovery-snapshot-tools snapshot))
+            (tools               (and snapshot (mcparen:mcp-discovery-snapshot-tools snapshot)))
             (task-required-count (mcp-tools--task-required-tool-count tools)))
-       (list :name (mcparen:mcp-discovery-snapshot-name snapshot) :source
+       (list :name (mcp-server-runtime-name runtime) :source
              (mcp-server-runtime-registration-source runtime) :transport
              (mcp-tools--transport-kind configuration) :required-p
              (mcp-server-configuration-required-p configuration) :state
-             (mcparen:mcp-discovery-snapshot-state snapshot) :tool-count
+             (if snapshot (mcparen:mcp-discovery-snapshot-state snapshot) ':pending) :tool-count
              (- (length tools) task-required-count) :task-required-tool-count
              task-required-count :task-required-tool-reason
              (and (plusp task-required-count)
                   *mcp-task-required-tool-unavailable-reason*)
-             :failure (mcparen:mcp-discovery-snapshot-diagnostic snapshot))))
-   (mcp-manager-runtimes manager) (mcparen:mcp-manager-snapshot manager)))
+             :failure (and snapshot (mcparen:mcp-discovery-snapshot-diagnostic snapshot)))))
+   (mcp-manager-runtimes manager)
+   (if (mcp-manager-discovery manager)
+       (mapcar #'second (mcp-manager--discovery-observations manager))
+       (mcparen:mcp-manager-snapshot manager))))
 
 (-> mcp-tools--render-status-record (list) string)
 (defun mcp-tools--render-status-record (record)
@@ -1987,12 +2018,9 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
          (discovered    (and binding (mcp-registry-binding-discovered-tools binding)))
          (contributions nil))
     (when manager
-      (dolist (runtime (mcp-manager-runtimes manager))
-        (with-lock-held ((mcp-server-runtime-lock runtime))
-          (when (eq (mcp-server-runtime-state runtime) :ready)
-            (let* ((client       (mcp-server-runtime-client runtime))
-                   (instructions (mcp-client-instructions client))
-                   (count
+      (dolist (observation (mcp-manager--instruction-observations manager))
+        (destructuring-bind (runtime instructions) observation
+          (let ((count
                      (count-if
                       (lambda (tool)
                         (eq (mcp-provider-tool-runtime tool) runtime))
@@ -2014,7 +2042,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                        (mcp-tools--bounded-server-instructions instructions))
                   :priority 20
                   :lifetime ':while-relevant)
-                 contributions)))))))
+                 contributions))))))
     (nreverse contributions)))
 
 (defmethod tool-execute
@@ -2071,20 +2099,20 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
     (and binding (mcp-registry-binding-manager binding))))
 
 (-> mcp-tools--runtime-tool-objects
-    (mcp-server-runtime mcp-manager)
+    (mcp-server-runtime mcp-manager &key (:snapshot t)
+                                         (:binding (option mcp-registry-binding)))
     list)
-(defun mcp-tools--runtime-tool-objects (runtime manager)
-  "Return provider tool objects for one ready RUNTIME."
-  (with-lock-held ((mcp-server-runtime-lock runtime))
-    (if (not (eq (mcp-server-runtime-state runtime) :ready))
-        nil
-        (let* ((raw-tools (mcp-server-runtime-tools runtime))
-               (name-map
+(defun mcp-tools--runtime-tool-objects (runtime manager &key (snapshot nil supplied-p) binding)
+  "Project provider tools from one completed observation."
+  (let* ((snapshot  (if supplied-p snapshot (mcparen:mcp-server-runtime-snapshot runtime)))
+         (raw-tools (and snapshot (mcparen:mcp-discovery-snapshot-tools snapshot))))
+    (when raw-tools
+      (let* ((name-map
                  (mcp-tools--identifier-map
                   (mapcar #'mcp-tool-name raw-tools)
                   :identity-scope (mcp-server-runtime-name runtime)))
-               (configuration
-                 (mcp-server-runtime-configuration runtime)))
+             (configuration
+               (mcp-server-runtime-configuration runtime)))
           (loop for raw-tool in raw-tools
                 for schema = (unless (mcp-tool-task-required-p raw-tool)
                                (mcp-tools--project-provider-schema
@@ -2106,6 +2134,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                                  (mcp-server-runtime-name runtime)))
                      :parameters schema
                      :manager    manager
+                     :binding    binding
                      :runtime    runtime
                      :raw-tool   raw-tool
                      :approval-policy
@@ -2136,6 +2165,9 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
 (-> mcp-tool-registry-discovered-tools (tool-registry) list)
 (defun mcp-tool-registry-discovered-tools (registry)
   "Return REGISTRY's discovered MCP tools that a search can activate."
+  (when-let ((manager (mcp-tool-registry-manager registry)))
+    (when (mcp-manager-discovery manager)
+      (mcp-tool-registry-refresh registry :only-dirty-p t)))
   (if-let ((binding (mcp-tool-registry-binding registry)))
       (copy-list (mcp-registry-binding-discovered-tools binding))
       nil))
@@ -2409,6 +2441,9 @@ Evict the oldest activation first when either activation bound is exceeded."
            (and binding (mcp-registry-binding-manager binding))))
     (unless (and binding manager)
       (return-from mcp-tool-registry-refresh nil))
+    (when (mcp-manager-discovery manager)
+      (return-from mcp-tool-registry-refresh
+        (mcp-tool-registry--refresh-deferred registry binding :only-dirty-p only-dirty-p)))
     (when (and only-dirty-p
                (mcp-tool-registry--current-p binding manager))
       (return-from mcp-tool-registry-refresh nil))
@@ -2434,27 +2469,30 @@ Evict the oldest activation first when either activation bound is exceeded."
     (symbol &key (:name string)
                  (:description string)
                  (:parameters json-object)
-                 (:manager mcp-manager))
+                 (:manager mcp-manager)
+                 (:binding (option mcp-registry-binding)))
     mcp-managed-tool)
 (defun mcp-tools--make-helper
-    (class &key name description parameters manager)
+    (class &key name description parameters manager binding)
   "Create one read-only MCP resource helper tool."
   (make-instance class
                  :namespace   "mcp"
                  :name        name
                  :description description
                  :parameters  parameters
-                 :manager     manager))
+                 :manager     manager
+                 :binding     binding))
 
 (-> mcp-tool-registry-register-manager
-    (tool-registry mcp-manager)
+    (tool-registry mcp-manager &key (:binding (option mcp-registry-binding)))
     tool-registry)
-(defun mcp-tool-registry-register-manager (registry manager)
+(defun mcp-tool-registry-register-manager (registry manager &key binding)
   "Register MANAGER's helpers, tool search, and discovered tools in REGISTRY."
   (tool-registry-describe-namespace
    registry "mcp"
    "MCP server status, discovery refresh, tool search, resources, and prompts.")
-  (let* ((binding (mcp-tool-registry-bind-manager registry manager))
+  (let* ((binding (or binding (mcp-tool-registry-bind-manager registry manager)))
+         (lease   (and (mcp-manager-pooled-p manager) binding))
          (optional-server-schema
            (tool-object-schema
             (json-object
@@ -2470,7 +2508,7 @@ Evict the oldest activation first when either activation bound is exceeded."
       :description
       "Show configured MCP servers, transports, connection states, and tool counts."
       :parameters (tool-object-schema (json-object) nil)
-      :manager    manager))
+      :manager    manager :binding lease))
     (tool-registry-register
      registry
      (mcp-tools--make-helper
@@ -2479,7 +2517,7 @@ Evict the oldest activation first when either activation bound is exceeded."
       :description
       "Reconnect configured MCP servers and atomically refresh their provider tools."
       :parameters (tool-object-schema (json-object) nil)
-      :manager    manager))
+      :manager    manager :binding lease))
     (tool-registry-register
      registry
      (mcp-tools--make-helper
@@ -2488,7 +2526,7 @@ Evict the oldest activation first when either activation bound is exceeded."
       :description
       "List complete resource metadata from one or every configured MCP server."
       :parameters optional-server-schema
-      :manager    manager))
+      :manager    manager :binding lease))
     (tool-registry-register
      registry
      (mcp-tools--make-helper
@@ -2497,7 +2535,7 @@ Evict the oldest activation first when either activation bound is exceeded."
       :description
       "List complete resource template metadata from one or every configured MCP server."
       :parameters optional-server-schema
-      :manager    manager))
+      :manager    manager :binding lease))
     (tool-registry-register
      registry
      (mcp-tools--make-helper
@@ -2512,7 +2550,7 @@ Evict the oldest activation first when either activation bound is exceeded."
         "uri"
         (tool-string-property "The exact resource URI advertised by the server."))
        '("server" "uri"))
-      :manager     manager))
+      :manager     manager :binding lease))
     (tool-registry-register
      registry
      (mcp-tools--make-helper
@@ -2521,7 +2559,7 @@ Evict the oldest activation first when either activation bound is exceeded."
       :description
       "List complete prompt metadata from one or every configured MCP server."
       :parameters optional-server-schema
-      :manager    manager))
+      :manager    manager :binding lease))
     (tool-registry-register
      registry
      (mcp-tools--make-helper
@@ -2543,7 +2581,7 @@ Evict the oldest activation first when either activation bound is exceeded."
          "additionalProperties"
          (tool-string-property "One prompt argument value.")))
        '("server" "name"))
-      :manager manager))
+      :manager manager :binding lease))
     (tool-registry-register
      registry
      (mcp-tools--make-helper
@@ -2558,17 +2596,23 @@ Evict the oldest activation first when either activation bound is exceeded."
         (tool-string-property
          "Words that describe the MCP tool you need, for example \"inspect native data type\"."))
        '("query"))
-      :manager manager))
-    (mcp-tool-registry--replace-dynamic-tools
-     registry manager (mcp-tools--manager-tool-objects manager))
-    (setf (mcp-registry-binding-reconciled-revisions binding)
-          (mcp-manager-tool-revisions manager)))
+      :manager manager :binding lease))
+    (if lease
+        (mcp-tool-registry--reconcile-published registry binding)
+        (progn
+          (mcp-tool-registry--replace-dynamic-tools
+           registry manager (mcp-tools--manager-tool-objects manager))
+          (setf (mcp-registry-binding-reconciled-revisions binding)
+                (mcp-manager-tool-revisions manager)))))
   registry)
 
 (-> mcp-tool-registry-augment
-    (tool-registry configuration &key (:shared-manager (option mcp-manager)))
+    (tool-registry configuration &key (:shared-manager (option mcp-manager))
+                                      (:mcp-pool (option mcp-manager-pool))
+                                      (:defer-optional-p boolean))
     (values tool-registry (option mcp-manager)))
-(defun mcp-tool-registry-augment (registry configuration &key shared-manager)
+(defun mcp-tool-registry-augment
+    (registry configuration &key shared-manager mcp-pool defer-optional-p)
   "Discover configured MCP servers and add their tools to REGISTRY.
 
 When SHARED-MANAGER already serves exactly CONFIGURATION's servers, REGISTRY
@@ -2577,7 +2621,11 @@ so a failure here never closes it. The second value is the bound manager."
   (cond
     ((null (mcp-server-registrations))
      (values registry nil))
-    ((and shared-manager (mcp-manager-reusable-p shared-manager configuration))
+    ((or mcp-pool defer-optional-p)
+     (mcp-tool-registry--augment-deferred registry configuration
+                                         (or mcp-pool (mcp-manager-pool-create))))
+    ((and shared-manager (not (mcp-manager-pooled-p shared-manager))
+          (mcp-manager-reusable-p shared-manager configuration))
      (values (mcp-tool-registry-register-manager registry shared-manager)
              shared-manager))
     (t
@@ -2654,8 +2702,14 @@ sources in the same order, and stdio servers must resolve the same workspace."
 (defmethod mcparen:mcp-managed-prepare-tools
     ((runtime mcp-server-runtime) tools &key (allocated-schema-bytes 0))
   "Project provider metadata before generic identity and aggregate validation."
-  (call-next-method runtime (mcp-tools--prepare-provider-tools runtime tools)
-                    :allocated-schema-bytes allocated-schema-bytes))
+  (multiple-value-bind (prepared bytes)
+      (call-next-method runtime (mcp-tools--prepare-provider-tools runtime tools)
+                        :allocated-schema-bytes allocated-schema-bytes)
+    (let ((manager (mcp-server-runtime-manager runtime)))
+      (when (and (typep manager 'mcp-manager) (mcp-manager-discovery manager)
+                 (not (eq manager *mcp-serialized-discovery-manager*)))
+        (mcp-discovery--reserve-schema manager runtime bytes)))
+    (values prepared bytes)))
 
 (defmethod mcparen:mcp-managed-error ((runtime mcp-server-runtime) cause &optional message)
   "Signal a credential-safe Autolith startup condition."
