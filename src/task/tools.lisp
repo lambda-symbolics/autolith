@@ -908,7 +908,7 @@ poll a job whose completion will wake it."
     (tool-registry-register registry
                             (make-instance 'task-run-tool :orchestrator orchestrator
                                            :namespace "child" :name "spawn" :description
-                                            "Create a persistent child channel and send its first message. You are subscribed to the child."
+                                            "Create a persistent child channel and send its first message. You are subscribed to the child. Use child.update to change the child agent's settings when it is idle."
                                            :parameters                  (task-run-parameters-schema)))
     (tool-registry-register registry
                             (make-instance 'task-job-tool :orchestrator orchestrator

@@ -100,7 +100,7 @@
                              "name" (tool-string-property "The new name: letters, digits, hyphens and underscores."))
                 :required   '("child" "name"))
       (register 'child-update-tool "update"
-                "Update an idle child's model, reasoning effort, permissions or history. With no options, report that nothing changed."
+                "Update an idle child's model, reasoning effort, permissions or history. With no options, report that nothing changed. Find models via (provider-model-selections [:provider PROVIDER]) and the current provider via (config :model-provider)."
                 :properties (json-object
                              "child" child
                              "compact" (tool-boolean-property "Compact the child's history. Defaults to false.")
