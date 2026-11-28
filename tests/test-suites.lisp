@@ -425,7 +425,6 @@
   test-terminal-fullscreen-new-conversation
   test-terminal-fullscreen-small-windows
   test-terminal-fullscreen-flush-wrap-cursor
-  test-terminal-prompt-padding
   test-terminal-live-theme
   test-terminal-theme-defaults
   test-terminal-theme-write-failure
@@ -473,7 +472,6 @@
 (define-test-suite onboarding
   test-onboarding-source-rendering
   test-onboarding-source-validation
-  test-onboarding-source-choice
   test-onboarding-source-catalog
   test-onboarding-source-text
   test-onboarding-first-startup
@@ -485,7 +483,6 @@
   test-onboarding-fullscreen-restoration
   test-onboarding-startup-interruption
   test-onboarding-settings-exercise
-  test-onboarding-choice-exercise
   test-onboarding-authentication
   test-onboarding-openai-api
   test-onboarding-authentication-pending)

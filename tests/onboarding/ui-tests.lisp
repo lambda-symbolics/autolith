@@ -42,7 +42,7 @@
 (-> onboarding-ui-test--skip-slide () null)
 (defun onboarding-ui-test--skip-slide ()
   "Skip one page without executing exercises or acknowledging later pages."
-  (dolist (exercise '(nil :continue :help :async :settings :authentication :choose))
+  (dolist (exercise '(nil :continue :help :async :settings :authentication))
     (dolist (ending '(:interrupt :complete))
       (let* ((terminal  (make-instance 'scripted-terminal :columns 80 :rows 24
                                        :events (list '(:paste "unfinished input")
@@ -51,9 +51,6 @@
              (page      (onboarding-ui-test--page "skip" exercise))
              (completed nil)
              (effects   0))
-        (when (eq exercise ':choose)
-          (setf (getf page :setting) ':turn-timestamps-p
-                (getf page :choices) '(t nil)))
         (with-terminal-ui (ui (terminal-ui-create :terminal terminal :fullscreen-p t :prompt "> "))
           (line-editor-set-text (terminal-ui-editor ui) "saved draft" :cursor 4)
           (flet ((side-effect (&rest arguments)
@@ -63,7 +60,7 @@
                 (terminal-ui-onboard
                  ui (list page (onboarding-ui-test--page "next" ':continue))
                  :help-function #'side-effect :settings-function #'side-effect
-                 :authentication-function #'side-effect :choose-function #'side-effect
+                 :authentication-function #'side-effect
                  :page-completed-function (lambda (page) (push (getf page :id) completed)))
               (let ((expected (if (eq ending ':interrupt) '("skip") '("skip" "next"))))
                 (test-assert (eq outcome (if (eq ending ':interrupt) ':interrupted ':completed))

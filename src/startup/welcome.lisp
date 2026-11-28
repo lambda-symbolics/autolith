@@ -69,7 +69,6 @@ Return the navigation request with its first input, or NIL when the user leaves.
                                  :banner-function banner-function))
          (ui       (terminal-ui-create
                     :terminal pane :fullscreen-p t :prompt *application-prompt*
-                    :prompt-padding          (config :prompt-padding configuration)
                     :message-header-prefixes *application-message-header-prefixes*
                     :placeholder             *application-placeholder*
                     :completion-root         (config :working-directory configuration)

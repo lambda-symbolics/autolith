@@ -426,14 +426,12 @@ and :COLUMNS of the client that opened it; a detached session takes them from
 its startup record. CONFIGURATION, when given, lets a terminal's composer
 complete @ participant names from its world."
   (let ((placeholder (if inbox-p *application-inbox-placeholder* *application-placeholder*))
-        (padding     (if configuration (config :prompt-padding configuration) 1))
         (pane        (or client-pane (rest *world-startup-record*))))
     (if pane
-        (channel-presentation-create :rows           (getf pane :rows)
-                                     :columns        (getf pane :columns)
-                                     :prompt         *application-prompt*
-                                     :prompt-padding padding
-                                     :placeholder    placeholder)
+        (channel-presentation-create :rows        (getf pane :rows)
+                                     :columns     (getf pane :columns)
+                                     :prompt      *application-prompt*
+                                     :placeholder placeholder)
         (multiple-value-bind (rows columns)
             (terminal-current-size)
           (terminal-ui-create
@@ -442,7 +440,6 @@ complete @ participant names from its world."
                                      :columns               columns
                                      :input-file-descriptor (terminal-standard-input-file-descriptor))
            :prompt                  *application-prompt*
-           :prompt-padding          padding
            :message-header-prefixes *application-message-header-prefixes*
            :placeholder             placeholder
            :mention-function        (and configuration

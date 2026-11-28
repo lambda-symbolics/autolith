@@ -283,7 +283,6 @@ With READ-ONLY-P it watches the channel and sends it no input."
                     :terminal                terminal
                     :fullscreen-p            t
                     :prompt                  *application-prompt*
-                    :prompt-padding          (config :prompt-padding configuration)
                     :message-header-prefixes *application-message-header-prefixes*
                     :placeholder             *application-placeholder*
                     :completion-root         (config :working-directory configuration)

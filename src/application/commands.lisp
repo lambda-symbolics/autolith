@@ -2180,10 +2180,6 @@ use the same setters in the settings page and commands."
        (application-set-hurry-up application value))
       (:terminal-theme
        (application-set-terminal-theme application value))
-      (:prompt-padding
-       (setf (config name configuration) value)
-       (when (application-ui application)
-         (terminal-ui-set-prompt-padding (application-ui application) value)))
       (:permission-mode
        (setf (config :permission-mode configuration) value)
        (unless (and (slot-boundp application 'conversation)

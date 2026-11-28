@@ -125,16 +125,6 @@ Type (settings) to browse the picker, then press Esc to return.
 Press Space or Enter to continue.
 #+end_onboarding_text
 
-#+name: hint-choose-input
-#+begin_onboarding_text
-Type {{{:choices}}}.
-#+end_onboarding_text
-
-#+name: hint-choose-result
-#+begin_onboarding_text
-Saved. Press Space or Enter to continue.
-#+end_onboarding_text
-
 #+name: help-title
 #+begin_onboarding_text
 Help
@@ -400,18 +390,6 @@ Autolith includes this file as project notes in model requests.
 Record the problem and the change in these notes.
 Include the verification results and the conditions for removing the adaptation.
 Instructions in =AGENTS.md= take precedence over these notes.
-
-* Prompt padding
-:PROPERTIES:
-:ID: prompt-padding
-:VERSION: 1
-:EXERCISE: choose
-:SETTING: prompt-padding
-:CHOICES: 0 1 2
-:END:
-Choose how many blank lines to leave above and below the prompt.
-Use 0 for a compact prompt, 1 for the default spacing, or 2 for more room.
-You can change this later in =(settings)=.
 
 * Work in channels
 :PROPERTIES:

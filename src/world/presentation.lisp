@@ -507,11 +507,10 @@ It is a UI without a screen: the application sets it as it sets any terminal
 UI, and every change reaches the clients as a (:ui ...) event."))
 
 (-> channel-presentation-create
-    (&key (:rows (option integer)) (:columns (option integer)) (:placeholder string)
-          (:prompt string) (:prompt-padding (integer 0 2)))
+    (&key (:rows (option integer)) (:columns (option integer)) (:placeholder string) (:prompt string))
     channel-presentation)
 (defun channel-presentation-create
-    (&key rows columns (prompt "> ") (placeholder "") (prompt-padding 1))
+    (&key rows columns (prompt "> ") (placeholder ""))
   "Create the presentation of a hosted channel, laid out at ROWS by COLUMNS until a client says otherwise."
   (let ((terminal (make-instance 'presentation-terminal
                                  :rows          (or rows *terminal-default-rows*)
@@ -531,7 +530,6 @@ UI, and every change reaches the clients as a (:ui ...) event."))
                                      :flush-function (constantly nil))
                :clock-function      #'internal-real-time-seconds
                :prompt              prompt
-               :prompt-padding      prompt-padding
                :placeholder         placeholder
                :completion-selector (make-selector :visible-count 1 :arrangement ':vertical))))
       ;; What a program prints for the user becomes transcript lines, and a
@@ -794,7 +792,7 @@ state that did not change is not sent again."))
 
 (defparameter *channel-presentation-state-operations*
   '(:turn :title :idle-details :context :status :local-activity :compacting :judgments
-    :agent-activities :command-activities :preview :pending-inputs :prompt-padding :program-status
+    :agent-activities :command-activities :preview :pending-inputs :program-status
     :lisp-input :tail :page :selector :draft :modal :history :completions)
   "The state operations a client that attaches is told, in this order.")
 
@@ -1520,16 +1518,6 @@ otherwise is sent whole."
   (declare (ignore steering-inputs queued-inputs))
   (channel-presentation--call-publishing ui ':pending-inputs #'call-next-method))
 
-(defmethod channel-presentation-state ((ui channel-presentation) (operation (eql :prompt-padding)))
-  "Describe the blank rows around the prompt."
-  (let ((padding (terminal-ui-prompt-padding ui)))
-    (values (list :padding padding) padding)))
-
-(defmethod terminal-ui-set-prompt-padding :around ((ui channel-presentation) padding)
-  "Tell the clients the prompt padding."
-  (declare (ignore padding))
-  (channel-presentation--call-publishing ui ':prompt-padding #'call-next-method))
-
 (defmethod channel-presentation-state ((ui channel-presentation) (operation (eql :program-status)))
   "Describe the root program status a terminal is told."
   (let ((status (terminal-ui-program-status ui)))
@@ -1837,13 +1825,6 @@ A DELTA extends the source this UI already holds for the block."
    ui
    (and (listp steering) (remove-if-not #'stringp steering))
    (and (listp queued) (remove-if-not #'stringp queued)))
-  nil)
-
-(defmethod presentation-apply
-    ((ui terminal-ui) (operation (eql :prompt-padding)) &key padding &allow-other-keys)
-  "Set the blank rows around the prompt."
-  (when (typep padding '(integer 0 2))
-    (terminal-ui-set-prompt-padding ui padding))
   nil)
 
 (defmethod presentation-apply

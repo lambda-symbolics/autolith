@@ -137,7 +137,6 @@ offered only while the typed prefix no longer matches its primary."
 (-> terminal-ui-create
     (&key (:terminal terminal) (:editor (option line-editor)) (:prompt string)
      (:placeholder string) (:completions list) (:fullscreen-p boolean)
-     (:prompt-padding (integer 0 2))
      (:completion-function (option function))
      (:completion-root (option pathname))
      (:path-search-function (option function))
@@ -148,13 +147,12 @@ offered only while the typed prefix no longer matches its primary."
 (defun terminal-ui-create
     (&key terminal editor (prompt "> ") (placeholder "") completions
        completion-function completion-root path-search-function mention-function
-       fullscreen-p message-header-prefixes (prompt-padding 1)
+       fullscreen-p message-header-prefixes
        (clock-function #'internal-real-time-seconds))
   "Create a stream UI or a fullscreen viewport for TERMINAL.
 
 MESSAGE-HEADER-PREFIXES name the transcript lines the fullscreen viewport
 jumps between as messages. MENTION-FUNCTION completes @ participant names."
-  (check-type prompt-padding (integer 0 2))
   (unless (typep terminal 'terminal)
     (error 'terminal-error
            :message   "TERMINAL-UI-CREATE requires a terminal instance."
@@ -211,7 +209,6 @@ jumps between as messages. MENTION-FUNCTION completes @ participant names."
                    :live-region             live-region
                    :clock-function          clock-function
                    :prompt                  prompt
-                   :prompt-padding          prompt-padding
                    :message-header-prefixes message-header-prefixes
                    :placeholder             placeholder
                    :completions             completions
@@ -2180,14 +2177,14 @@ and the modeline last, so the response being received stays in view."
          (tail      (terminal-ui-stream-tail ui))
          (tail-rows (and tail (terminal-ui--stream-tail-rows terminal tail row-width)))
          (leading   (if (terminal-ui-compact-tail-group ui) 1 0))
-         (padding   (if (terminal-ui-selector ui) 1 (terminal-ui-prompt-padding ui)))
+         (selector  (terminal-ui-selector ui))
          (overflow  (and limit
-                         (- (+ leading (length tail-rows) (length activity) padding) limit))))
+                         (- (+ leading (length tail-rows) (length activity) (if selector 1 0)) limit))))
     (when (and tail-rows overflow (plusp overflow))
       (setf activity (butlast activity overflow)))
     (let ((rows (append tail-rows activity)))
-      (when rows
-        (setf rows (append rows (make-list padding))))
+      (when (and rows selector)
+        (setf rows (append rows (list nil))))
       (if (plusp leading)
           (cons nil rows)
           rows))))
@@ -2219,9 +2216,7 @@ and the modeline last, so the response being received stays in view."
       (t
        (multiple-value-bind (prompt-spans cursor-offset)
            (terminal-ui--prompt-content ui)
-         (values (append (list prompt-spans)
-                         (terminal-ui--completion-rows ui row-width)
-                         (make-list (terminal-ui-prompt-padding ui)))
+         (values (cons prompt-spans (terminal-ui--completion-rows ui row-width))
                  0 cursor-offset))))))
 
 (-> terminal-ui--live-content
@@ -3256,18 +3251,6 @@ seen can offer the notice again."
     (unless (equal details (terminal-ui-idle-status-details ui))
       (setf (terminal-ui-idle-status-details ui) details)
       (terminal-ui--paint-live ui)))
-  ui)
-
-(defgeneric terminal-ui-set-prompt-padding (ui padding)
-  (:documentation
-   "Set UI's normal prompt padding to PADDING blank rows."))
-
-(defmethod terminal-ui-set-prompt-padding ((ui terminal-ui) padding)
-  "Set UI's normal prompt padding to PADDING blank rows and repaint it."
-  (check-type padding (integer 0 2))
-  (with-terminal-ui-locked (ui)
-    (setf (terminal-ui-prompt-padding ui) padding)
-    (terminal-ui--paint-live ui))
   ui)
 
 (defgeneric terminal-ui-set-status (ui status &key details worked-seconds)
