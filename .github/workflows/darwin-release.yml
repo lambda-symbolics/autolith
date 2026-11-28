@@ -6,12 +6,22 @@ on:
     paths:
       - bin/autolith-release
       - script/launcher-cli.sh
+      - script/release-dependencies.lisp
+      - script/build-active.lisp
+      - script/build-recovery.lisp
+      - script/roots.lisp
+      - script/windows-stat.lisp
       - script/install
       - .github/workflows/darwin-release.yml
   pull_request:
     paths:
       - bin/autolith-release
       - script/launcher-cli.sh
+      - script/release-dependencies.lisp
+      - script/build-active.lisp
+      - script/build-recovery.lisp
+      - script/roots.lisp
+      - script/windows-stat.lisp
       - script/install
       - .github/workflows/darwin-release.yml
   workflow_dispatch:
@@ -61,11 +71,15 @@ jobs:
           test "${#archives[@]}" = 1
           tar -xzf "${archives[0]}" -C "$release_root" --strip-components=1
           launcher="$release_root/bin/autolith"
-          launcher_helper="$release_root/libexec/autolith/script/launcher-cli.sh"
-          chmod u+w "$release_root/bin" "$launcher" \
-            "$(dirname "$launcher_helper")" "$launcher_helper"
+          script_directory="$release_root/libexec/autolith/script"
+          chmod u+w "$release_root/bin" "$launcher" "$script_directory"
           cp bin/autolith-release "$launcher"
-          cp script/launcher-cli.sh "$launcher_helper"
+          for script in launcher-cli.sh release-dependencies.lisp build-active.lisp \
+            build-recovery.lisp roots.lisp windows-stat.lisp; do
+            target="$script_directory/$script"
+            if [ -e "$target" ]; then chmod u+w "$target"; fi
+            cp "script/$script" "$target"
+          done
           chmod +x "$launcher"
           file "$release_root/runtime/bin/sbcl"
           export HOME="$RUNNER_TEMP/darwin-release-home"
