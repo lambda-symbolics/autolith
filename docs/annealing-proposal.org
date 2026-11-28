@@ -1,0 +1,73 @@
+#+title: Annealing proposal
+#+date: 2026-11-29
+
+Design proposal. Implementation is deferred.
+
+* Experience traces
+
+During each conversation compaction, create 1 to N experience traces. Include:
+
+- The goal and relevant circumstances.
+- Decisions, attempted approaches, and corrections.
+- Observed outcomes and unresolved uncertainty.
+- Evidence references, scope, and an episode identity.
+
+Require at least one episode record, without requiring a reusable lesson.
+Group traces from the same episode to avoid counting repeated accounts as
+independent evidence. Retrieve specific supporting passages as needed instead
+of rereading entire ledgers.
+
+* Annealing
+
+Schedule annealing after enough unprocessed traces accumulate. Also consider
+an independent trigger after enough symbolic objects become due for review.
+
+Review a bounded selection of relevant traces and due objects. Create and
+verify reusable definitions, revise or merge existing objects, and retire
+unhelpful objects. A review may conclude that no change is warranted.
+
+Track completed reviews across both triggers. Preserve pending experience
+across conversation compactions.
+
+* Maturity and age
+
+- /Maturity/ is accumulated pressure for review.
+- /Age/ is the number of review cycles survived.
+
+Include objects that reach the maturity threshold in annealing. For retained
+objects, reset maturity and increase age. Accumulate ordinary maturity more
+slowly as age increases.
+
+Suggested refinements:
+
+- Review contradictions, corrections, failures, and changed dependencies
+  immediately, regardless of age.
+- Increase age after supported retention. Record successful use and evidence
+  checks separately from passive retention.
+- Include baseline maturity accumulation so unused objects eventually receive
+  attention.
+
+* Background execution
+
+Run annealing in the background over snapshots of traces and symbolic objects.
+Continue ordinary channel work during review and verification.
+
+Publish verified changes against the observed object revisions. Retry or defer
+conflicting changes. Apply changes to executing code at a safe boundary.
+Recover failed annealing independently of conversation compaction.
+
+* Automatic reuse
+
+At task start, retrieve applicable symbolic objects from the goal and current
+state. Record actual use, outcomes, and missed opportunities in later traces.
+Evaluate successful reuse and avoided reconstruction rather than object counts.
+
+Prefer executable Lisp procedures as the foundation. Add task-method planning
+information without duplicating executable workflows. Use rules for recurring
+derivations over maintained facts.
+
+* Open decisions
+
+- Choose trace limits, trigger thresholds, and review budgets.
+- Define maturity accumulation and the evidence required to increase age.
+- Decide scope, retention, automatic retrieval, and safe publication boundaries.
