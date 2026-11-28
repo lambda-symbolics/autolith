@@ -400,13 +400,27 @@
   test-registration-source-tool-publication
   test-registration-source-layered-removal
     test-registration-source-scoped-removal)
-(define-test-suite plugin
-  test-plugin-identity
-  test-plugin-record
-  test-plugin-store-paths
-  test-plugin-lock-format
-  test-plugin-lock-file
-  test-plugin-image-layers)
+
+(define-test-suite lode
+  test-lode-identity
+  test-lode-store-paths
+  test-lode-lock-format
+  test-lode-lock-file
+  test-lode-image-layers
+  test-lode-source-specifications
+  test-lode-declarations
+  test-lode-declaration-validation
+  test-lode-declaration-outside-initialization
+  test-lode-declaration-duplicates
+  test-lode-declaration-reload-removal
+  test-lode-declaration-reload-rollback
+  test-lode-declaration-lifecycle-participant
+  test-lode-status-empty
+  test-lode-status-load-states
+  test-lode-status-duplicates
+  test-lode-status-without-discovery
+  test-lode-status-shared-projection
+  test-lode-read-surfaces)
 
 (define-test-suite fullscreen
   test-fullscreen-transcript-residency
