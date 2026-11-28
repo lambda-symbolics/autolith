@@ -605,6 +605,7 @@
                                           (:file "world/startup/tests")
                                           (:file "world/startup/boundary-tests")
                                           (:file "session/cli-tests")
+                                          (:file "session/client-site-init-tests")
 
                                           (:file "release/script-tests":if-feature (:not :win32))
                                           (:file "installer/checksum-tests":if-feature (:not :win32))

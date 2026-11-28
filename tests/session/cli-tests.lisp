@@ -8,6 +8,8 @@
   (with-test-configuration (configuration root)
     (declare (ignore root))
     (configuration-ensure-directories configuration)
+    ;; Keep the generated inbox ID outside the tested prefixes.
+    (world-ensure-inbox configuration :now 3994000000)
     (let ((statuses nil))
       (labels ((save (identifier title)
                  "Persist a selectable conversation with a distinguishing title."

@@ -341,8 +341,8 @@
                        (declare (ignore configuration arguments))
                        nil))
                (list 'user-init-load
-                     (lambda (configuration)
-                       (declare (ignore configuration))
+                     (lambda (configuration &key layers)
+                       (declare (ignore configuration layers))
                        (register-openai-compatible-provider
                         :name     "bare-auth"
                         :endpoint "https://provider.invalid/v1/chat/completions"
