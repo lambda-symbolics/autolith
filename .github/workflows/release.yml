@@ -303,6 +303,37 @@ jobs:
             dist/autolith-"$GITHUB_REF_NAME"-x86_64-darwin.tar.gz.sha256 \
             --clobber
 
+  update-homebrew-formula:
+    name: Update Homebrew formula
+    needs:
+      - package-macos-arm64
+      - package-macos-x86_64
+    if: >-
+      !cancelled() &&
+      needs.package-macos-arm64.result == 'success' &&
+      needs.package-macos-x86_64.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Rewrite the formula
+        run: ./script/bump-homebrew-formula "${AUTOLITH_RELEASE_TAG#v}"
+
+      - name: Commit and push
+        run: |
+          if git diff --quiet; then
+            echo "The formula is current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/autolith.rb
+          git commit -m "Update Homebrew formula for ${AUTOLITH_RELEASE_TAG}"
+          git push
+
   package-freebsd-x86_64:
     name: Package FreeBSD x86-64
     needs: publish-metadata
