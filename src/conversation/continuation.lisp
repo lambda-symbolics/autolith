@@ -26,10 +26,10 @@
 (defparameter *continuation-submit-tool* '("compaction" "submit")
   "The namespace and name of the one tool a compaction request offers.")
 
-(defparameter *continuation-maximum-octets* 32768
+(defparameter *continuation-maximum-octets* 65536
   "Maximum UTF-8 octets of one stored checkpoint.")
 
-(defparameter *continuation-submission-maximum-octets* 16384
+(defparameter *continuation-submission-maximum-octets* 32768
   "Maximum UTF-8 octets of the arguments of one compaction.submit call.")
 
 (defparameter *continuation-intent-maximum-characters* 1024
@@ -50,6 +50,13 @@
 (defparameter *continuation-maximum-references* 64
   "Maximum distinct references one checkpoint cites, and one catalog offers.")
 
+(defparameter *continuation-experience-limit* 7
+  "The most distinct experience traces submitted with a checkpoint.")
+
+(defparameter *continuation-experience-fields*
+  '(:goal :circumstances :approaches :corrections :outcomes :uncertainty)
+  "The bounded narrative fields of an experience trace.")
+
 (defparameter *continuation-submission-schema*
   (flet ((object (&rest properties)
            "Return a closed object schema that requires each of PROPERTIES."
@@ -68,7 +75,15 @@
                      (list :type  ':array
                            :items (object kind '("text" (:type :string)) (list "refs" handles))))
                '("next" (:type :string))
-               (list "next_refs" handles)))))
+                (list "next_refs" handles)
+                (list "experiences"
+                      (list :type  ':array
+                            :items (apply #'object
+                                          (append
+                                           (mapcar (lambda (field)
+                                                     (list (string-downcase field) '(:type :string)))
+                                                   *continuation-experience-fields*)
+                                           (list (list "refs" handles))))))))))
   "The arguments of a compaction.submit call, as a native output schema.
 
 The next step is a plain string beside its handles. Models write it that way
@@ -96,23 +111,25 @@ even when a schema asks for an object, and then submit invalid JSON.")
 
 (-> make-continuation
     (&key (:intent (option string)) (:notes list) (:next list)
-          (:references list) (:unsummarized list))
+          (:references list) (:unsummarized list) (:experiences list))
     list)
-(defun make-continuation (&key intent notes next references unsummarized)
+(defun make-continuation (&key intent notes next references unsummarized experiences)
   "Return a checkpoint of INTENT, NOTES and the NEXT step with the REFERENCES they cite.
 
 A note lists its :KIND, :TEXT and the handles of its :REFS; NEXT lists :TEXT
 and :REFS. UNSUMMARIZED lists the record ranges nobody summarized, each as a
 conversation identifier with its first and last sequence."
-  (let ((cited (continuation--cited-handles notes next)))
-    (list :format       *continuation-format*
-          :intent       intent
-          :notes        notes
-          :next         next
-          :references   (remove-if-not (lambda (reference)
-                                         (member (getf reference :handle) cited :test #'string=))
-                                       references)
-          :unsummarized unsummarized)))
+  (let ((cited (continuation--cited-handles (append notes experiences) next)))
+    (append
+     (list :format       *continuation-format*
+           :intent       intent
+           :notes        notes
+           :next         next
+           :references   (remove-if-not (lambda (reference)
+                                          (member (getf reference :handle) cited :test #'string=))
+                                        references)
+           :unsummarized unsummarized)
+     (when experiences (list :experiences experiences)))))
 
 (-> continuation-without-summary ((option list) list) list)
 (defun continuation-without-summary (prior evidence)
@@ -125,6 +142,7 @@ unsummarized ranges."
   (make-continuation :intent       (getf prior :intent)
                      :notes        (getf prior :notes)
                      :next         (getf prior :next)
+                     :experiences  (getf prior :experiences)
                      :references   (getf prior :references)
                      :unsummarized (append (getf prior :unsummarized)
                                            (continuation--ranges evidence))))
@@ -145,8 +163,20 @@ references it may cite. UNSUMMARIZED passes to MAKE-CONTINUATION."
                            *continuation-submission-maximum-octets*)))
       ((null object)
        (values nil "the arguments are not valid JSON"))
-      ((not (cl-llm-provider-api:output-schema-valid-p object *continuation-submission-schema*))
+      ((not (hash-table-p object))
        (values nil "the arguments do not match the schema of compaction.submit"))
+      ;; Pre-annealing saved submissions are readable until the next format migration.
+      ((not (cl-llm-provider-api:output-schema-valid-p
+             (if (nth-value 1 (gethash "experiences" object))
+                 object
+                 (let ((legacy (alexandria:copy-hash-table object)))
+                   (setf (gethash "experiences" legacy) #())
+                   legacy))
+             *continuation-submission-schema*))
+       (values nil "the arguments do not match the schema of compaction.submit"))
+      ((and (nth-value 1 (gethash "experiences" object))
+            (zerop (length (json-get object "experiences"))))
+       (values nil "experiences must contain one to seven distinct bounded traces"))
       (t
        (let* ((continuation
                 (make-continuation
@@ -154,6 +184,7 @@ references it may cite. UNSUMMARIZED passes to MAKE-CONTINUATION."
                  :notes        (map 'list #'continuation--note (json-get object "notes"))
                  :next         (list :text (json-get object "next")
                                      :refs (coerce (json-get object "next_refs") 'list))
+                 :experiences  (map 'list #'continuation--experience (json-get object "experiences"))
                  :references   references
                  :unsummarized unsummarized))
               (problem      (continuation-problem continuation)))
@@ -164,8 +195,8 @@ references it may cite. UNSUMMARIZED passes to MAKE-CONTINUATION."
 (-> continuation-problem (list) (option string))
 (defun continuation-problem (continuation)
   "Return why CONTINUATION breaks a bound or cites a reference it does not keep, or NIL."
-  (destructuring-bind (&key intent notes next references &allow-other-keys) continuation
-    (let* ((cited   (continuation--cited-handles notes next))
+  (destructuring-bind (&key intent notes next references experiences &allow-other-keys) continuation
+    (let* ((cited   (continuation--cited-handles (append notes experiences) next))
            (unknown (set-difference cited
                                     (mapcar (lambda (reference) (getf reference :handle))
                                             references)
@@ -188,6 +219,11 @@ references it may cite. UNSUMMARIZED passes to MAKE-CONTINUATION."
           ((> (length (getf next :text)) *continuation-next-maximum-characters*)
            (format nil "the next step has more than ~:D characters"
                    *continuation-next-maximum-characters*))
+          ((and experiences
+                (not (and (<= 1 (length experiences) *continuation-experience-limit*)
+                          (= (length experiences) (length (remove-duplicates experiences :test #'equal)))
+                          (every #'continuation-experience-p experiences))))
+           "experiences must contain one to seven distinct bounded traces")
           ((> (length notes) *continuation-maximum-notes*)
            (format nil "there are more than ~D notes" *continuation-maximum-notes*))
           ((notevery #'non-empty-string-p (mapcar #'note-text notes))
@@ -196,7 +232,7 @@ references it may cite. UNSUMMARIZED passes to MAKE-CONTINUATION."
                  :key (lambda (note) (length (note-text note))) :test #'<)
            (format nil "a note has more than ~:D characters"
                    *continuation-note-maximum-characters*))
-          ((find *continuation-row-maximum-references* (cons next notes)
+          ((find *continuation-row-maximum-references* (append (cons next notes) experiences)
                  :key #'reference-count :test #'<)
            (format nil "a note or the next step cites more than ~D references"
                    *continuation-row-maximum-references*))
@@ -225,7 +261,11 @@ references it may cite. UNSUMMARIZED passes to MAKE-CONTINUATION."
                                                       (list :indicator key :required t))
                                                     keys))))
     (handler-case
-        (and (properties-p value :format :intent :notes :next :references :unsummarized)
+        (and (properties-p (alexandria:remove-from-plist value :experiences)
+                           :format :intent :notes :next :references :unsummarized)
+             (or (not (member :experiences value))
+                 (and (getf value :experiences)
+                      (every #'continuation-experience-p (getf value :experiences))))
              (eql (getf value :format) *continuation-format*)
              (typep (getf value :intent) '(option string))
              (every (lambda (note)
@@ -324,3 +364,30 @@ An entry that is :RETAINED-P stays after the checkpoint and is left out."
                             :test #'string-equal))
         :text (json-get object "text")
         :refs (coerce (json-get object "refs") 'list)))
+
+(-> continuation-experience-p (t) boolean)
+(defun continuation-experience-p (value)
+  "Return true when VALUE is a bounded six-field trace with reference handles."
+  (and (proper-list-p value)
+       (record-check value :properties-p t :allow-other-keys nil
+                     :fields (mapcar (lambda (field) (list :indicator field :required t))
+                                     (append *continuation-experience-fields* '(:refs))))
+       (every (lambda (field)
+                (let ((text (getf value field)))
+                  (and (stringp text) (<= (length text) 512))))
+              *continuation-experience-fields*)
+       (non-empty-string-p (getf value :goal))
+       (<= (loop for field in *continuation-experience-fields*
+                 sum (length (getf value field)))
+           2048)
+       (proper-list-p (getf value :refs))
+       (every #'stringp (getf value :refs))
+       (<= (length (getf value :refs)) *continuation-row-maximum-references*)
+       t))
+
+(-> continuation--experience (hash-table) list)
+(defun continuation--experience (object)
+  "Return a submitted experience OBJECT as a portable trace property list."
+  (append (loop for field in *continuation-experience-fields*
+                append (list field (json-get object (string-downcase field))))
+          (list :refs (coerce (json-get object "refs") 'list))))

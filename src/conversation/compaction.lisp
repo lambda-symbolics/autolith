@@ -193,6 +193,10 @@ boundary, including arrivals encoded in CARRY-FORWARD, as required by chunks."
                         (conversation-compaction--serialize-item projection item))
                       (nthcdr (length replacement-items) items))
               (getf (rest record) :unfinished-work) unfinished-work)
+        ;; Publish the episode with its summary before indexing the knowledge log.
+        (setf (getf (rest record) :experience)
+              (experience-checkpoint conversation (getf (rest record) :continuation)
+                                     (getf (rest record) :cutoff-seq)))
         ;; Prepare all state before durable publication, including transient items.
         (clinker-transcript:projection-replace
          projection (append items ephemeral-items))

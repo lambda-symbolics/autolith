@@ -128,6 +128,11 @@ stopped, and INCOMPLETE-P whether an incomplete final record follows it.")
     :reader        knowledge-base-contracts-table
     :type          hash-table
     :documentation "Action contract entries by (SCOPE WORKSPACE IDENTIFIER): the latest definition.")
+   (experiences
+    :initform      (make-hash-table :test #'equal)
+    :reader        knowledge-base-experiences-table
+    :type          hash-table
+    :documentation "Compaction episode plists by (WORKSPACE IDENTIFIER).")
    (procedures
     :initform      (make-hash-table :test #'equal)
     :reader        knowledge-base-procedures-table
@@ -327,6 +332,8 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                             (typep (getf admission :by) '(or knowledge-admitter non-empty-string))
                             (typep (getf admission :time) 'timestamp))))
                  (typep (getf properties :time) 'timestamp))))
+         (:experience-recorded
+          (experience-record-valid-p record))
          ((:lisp-procedure-defined :lisp-procedure-retired
            :procedure-defined :procedure-admitted :procedure-retired :procedure-run)
           (procedure-record-valid-p record))
@@ -515,6 +522,8 @@ by a newer generation stays readable after a rollback."
                        :scope     (getf properties :scope)
                        :workspace (getf properties :workspace)
                        :time      (getf properties :time)))))
+        (:experience-recorded
+         (experience-record-apply base record))
         ((:lisp-procedure-defined :lisp-procedure-retired
           :procedure-defined :procedure-admitted :procedure-retired :procedure-run)
          (let ((key (list (getf properties :workspace) (getf properties :id))))
@@ -574,6 +583,8 @@ into the copy leaves BASE, which readers may still be using, unchanged."
                                              #'knowledge-base-methods-table)
                                        (list #'knowledge-base-contracts-table
                                              #'knowledge-base-contracts-table)
+                                       (list #'knowledge-base-experiences-table
+                                             #'knowledge-base-experiences-table)
                                        (list #'knowledge-base-procedures-table
                                              #'knowledge-base-procedures-table)
                                        (list #'knowledge-base-diagnoses-table

@@ -624,6 +624,9 @@
   test-procedure-persistence
   test-task-method-catalog)
 
+(define-test-suite annealing
+  test-experience-compaction-recovery)
+
 (define-test-suite diagnosis
   test-diagnosis-predictions
   test-diagnosis-display-names
