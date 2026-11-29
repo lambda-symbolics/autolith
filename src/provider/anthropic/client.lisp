@@ -411,18 +411,35 @@ text is never persisted. Cache markers may move within the four-breakpoint budge
 
 ;;;; -- Anthropic Transport --
 
-(-> anthropic--request-headers (oauth-credentials &optional json-object) list)
-(defun anthropic--request-headers (credentials &optional request)
-  "Return authenticated headers and the beta required by a scoped binding control."
+(defgeneric provider-post-messages-request (provider request &key credentials)
+  (:documentation
+   "Post the Messages REQUEST of PROVIDER with CREDENTIALS and return the values of the response stream."))
+
+(-> anthropic--protocol-headers (&optional json-object) list)
+(defun anthropic--protocol-headers (&optional request)
+  "Return the Messages headers without credentials and the beta required by a scoped binding control."
   (append
-   (list (cons "x-api-key" (oauth-credentials-access-token credentials))
-         (cons "anthropic-version" *anthropic-api-version*)
+   (list (cons "anthropic-version" *anthropic-api-version*)
          (cons "Content-Type" "application/json")
          (cons "Accept" "text/event-stream")
          (cons "User-Agent" (provider-user-agent)))
    (when (and request (json-object-p (json-get request "thinking"))
               (json-get (json-get request "thinking") "block_binding"))
      (list (cons "anthropic-beta" "thinking-binding-controls-2026-08-01")))))
+
+(-> anthropic--request-headers (oauth-credentials &optional json-object) list)
+(defun anthropic--request-headers (credentials &optional request)
+  "Return authenticated headers and the beta required by a scoped binding control."
+  (cons (cons "x-api-key" (oauth-credentials-access-token credentials))
+        (anthropic--protocol-headers request)))
+
+(defmethod provider-post-messages-request
+    ((provider anthropic-api-key-provider) (request hash-table) &key credentials)
+  "Post REQUEST to the configured Messages endpoint with the API key of CREDENTIALS."
+  (provider-post-event-stream
+   (config :provider-endpoint (provider-configuration provider))
+   (json-encode-utf8 request)
+   :headers (anthropic--request-headers credentials request)))
 
 (defmethod provider-open-response-stream
     ((provider anthropic-api-key-provider) (request hash-table) &key credentials conversation)
@@ -432,10 +449,7 @@ text is never persisted. Cache markers may move within the four-breakpoint budge
   (labels ((send ()
              "Normalize transport failures before applying the narrow recovery policy."
              (handler-case
-                 (provider-post-event-stream
-                  (config :provider-endpoint (provider-configuration provider))
-                  (json-encode-utf8 request)
-                  :headers (anthropic--request-headers credentials request))
+                 (provider-post-messages-request provider request :credentials credentials)
                (http-request-failed (condition)
                  (provider-signal-transport-failure provider condition)))))
     (multiple-value-prog1
