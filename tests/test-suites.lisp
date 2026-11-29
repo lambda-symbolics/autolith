@@ -1179,6 +1179,8 @@
 
 (define-test-suite bedrock-provider
   bedrock-test--signature-vectors
+  bedrock-test--event-stream-vectors
+  bedrock-test--event-stream-text
   bedrock-test--credential-sources
   bedrock-test--selection-and-streaming
   bedrock-test--default-region)

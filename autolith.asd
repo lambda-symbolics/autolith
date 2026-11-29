@@ -69,6 +69,7 @@
                             #:image-daemon/runtime
                             #:image-daemon/eval
                             #:image-daemon/messages
+                            #:ironclad/digest/crc32
                             #:ironclad/digest/sha256
                             #:ironclad/mac/hmac
                             #:ironclad/mac/siphash
@@ -213,6 +214,7 @@
                                           (:file "provider/anthropic/client")
                                           (:file "provider/vertex")
                                           (:file "provider/bedrock/signature")
+                                          (:file "provider/bedrock/event-stream")
                                           (:file "provider/bedrock/authentication")
                                           (:file "provider/bedrock/client")
                                           (:file "provider/nous/client")

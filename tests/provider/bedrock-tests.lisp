@@ -42,6 +42,62 @@ host are never read."
     (encode-universal-time (field 13 15) (field 11 13) (field 9 11)
                            (field 6 8) (field 4 6) (field 0 4) 0)))
 
+(-> bedrock-test--fixture () string)
+(defun bedrock-test--fixture ()
+  "Return a complete Messages SSE response whose text is ok."
+  (format nil "event: message_start~%data: {\"type\":\"message_start\",\"message\":{\"id\":\"bedrock-1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}~%~%event: content_block_start~%data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}~%~%event: content_block_delta~%data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}~%~%event: content_block_stop~%data: {\"type\":\"content_block_stop\",\"index\":0}~%~%event: message_delta~%data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}~%~%event: message_stop~%data: {\"type\":\"message_stop\"}~%~%"))
+
+(-> bedrock-test--frame (list string) (simple-array (unsigned-byte 8) (*)))
+(defun bedrock-test--frame (headers payload)
+  "Return the event stream message of HEADERS and of the text PAYLOAD.
+HEADERS is an alist of string names and values, or the octets of a header
+block as a list of integers."
+  (labels ((integer-octets (value count)
+             "Return VALUE as COUNT big-endian octets."
+             (loop for shift from (* 8 (1- count)) downto 0 by 8
+                   collect (ldb (byte 8 shift) value)))
+
+           (octets (list)
+             "Return LIST as a simple octet vector."
+             (coerce list '(simple-array (unsigned-byte 8) (*))))
+
+           (checksum (list)
+             "Return the CRC-32 of LIST as four octets."
+             (coerce (ironclad:digest-sequence ':crc32 (octets list)) 'list))
+
+           (text-octets (text)
+             "Return the UTF-8 octets of TEXT."
+             (coerce (utf8-string-to-octets text) 'list)))
+    (let* ((header-octets  (if (integerp (first headers))
+                               headers
+                               (loop for (name . value) in headers
+                                     append (append (list (length name))
+                                                    (text-octets name)
+                                                    (list 7)
+                                                    (integer-octets (length value) 2)
+                                                    (text-octets value)))))
+           (payload-octets (text-octets payload))
+           (prelude        (append (integer-octets (+ 16 (length header-octets)
+                                                      (length payload-octets))
+                                                   4)
+                                   (integer-octets (length header-octets) 4)))
+           (message        (append prelude (checksum prelude) header-octets payload-octets)))
+      (octets (append message (checksum message))))))
+
+(-> bedrock-test--chunks () (simple-array (unsigned-byte 8) (*)))
+(defun bedrock-test--chunks ()
+  "Return the response event stream whose chunks encode the events of the Messages fixture."
+  (apply #'concatenate '(simple-array (unsigned-byte 8) (*))
+         (loop for line in (uiop:split-string (bedrock-test--fixture) :separator '(#\Newline))
+               when (uiop:string-prefix-p "data: " line)
+                 collect (bedrock-test--frame
+                          '((":event-type" . "chunk")
+                            (":content-type" . "application/json")
+                            (":message-type" . "event"))
+                          (json-encode
+                           (json-object "bytes" (usb8-array-to-base64-string
+                                                 (utf8-string-to-octets (subseq line 6)))))))))
+
 (-> bedrock-test--signature-vectors () null)
 (defun bedrock-test--signature-vectors ()
   "Sign the published POST requests of the AWS Signature Version 4 test suite."
@@ -151,11 +207,6 @@ host are never read."
                      "test-default-secret" "test-work-secret" "test-work-session")))
        "no file of Autolith holds a credential that was read")))
   nil)
-
-(-> bedrock-test--fixture () string)
-(defun bedrock-test--fixture ()
-  "Return a complete Messages SSE response whose text is ok."
-  (format nil "event: message_start~%data: {\"type\":\"message_start\",\"message\":{\"id\":\"bedrock-1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}~%~%event: content_block_start~%data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}~%~%event: content_block_delta~%data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}~%~%event: content_block_stop~%data: {\"type\":\"content_block_stop\",\"index\":0}~%~%event: message_delta~%data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}~%~%event: message_stop~%data: {\"type\":\"message_stop\"}~%~%"))
 
 (-> bedrock-test--selection-and-streaming () null)
 (defun bedrock-test--selection-and-streaming ()
@@ -283,4 +334,121 @@ host are never read."
           (test-assert (equal (config :bedrock-region configuration) expected)
                        (format nil "AWS_DEFAULT_REGION ~S selects the region ~S"
                                default expected))))))
+  nil)
+
+(-> bedrock-test--event-stream-vectors () null)
+(defun bedrock-test--event-stream-vectors ()
+  "Decode the published messages of the AWS event stream encoding and reject the malformed ones."
+  ;; The messages of https://github.com/boto/botocore, in
+  ;; tests/unit/test_eventstream.py at 56fba55e9b185fdd21ecdcab60d582cc3df29f7c.
+  ;; The oversized payload is the prelude of INVALID_PAYLOAD_LENGTH, and the
+  ;; truncated message is EMPTY_MESSAGE without its last octet. The two
+  ;; malformed header blocks have no published message and are encoded here.
+  (labels ((octets (hex)
+             "Return the octets that HEX names."
+             (ironclad:hex-string-to-byte-array hex))
+
+           (message (octets)
+             "Read one message from OCTETS."
+             (event-stream-read-message (flexi-streams:make-in-memory-input-stream octets)))
+
+           (plain (value)
+             "Return an octet vector VALUE as a list, and any other VALUE unchanged."
+             (if (typep value '(vector (unsigned-byte 8)))
+                 (coerce value 'list)
+                 value)))
+    (dolist (entry '(("an empty message"
+                      "000000100000000005c248eb7d98c8ff"
+                      nil "")
+                     ("a negative short header"
+                      "0000001900000009710e923e0573686f727403ffffb27cb6cc"
+                      (("short" . -1)) "")
+                     ("a payload without headers"
+                      "0000001d00000000fd528c5a7b27666f6f273a27626172277dc3653936"
+                      nil "{'foo':'bar'}")
+                     ("a string header and a payload"
+                      "0000003d0000002007fd83960c636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e7b27666f6f273a27626172277d8d9c08b1"
+                      (("content-type" . "application/json")) "{'foo':'bar'}")
+                     ("a header of every type"
+                      "000000620000005203b5cb9c0130000131010132020201330300030134040000000401350500000000000000050136060005627974657301370700047574663801380800000000000000080139093031323334353637383961626364656663353671"
+                      (("0" . t) ("1" . nil) ("2" . 2) ("3" . 3) ("4" . 4) ("5" . 5)
+                       ("6" . (98 121 116 101 115)) ("7" . "utf8") ("8" . 8)
+                       ("9" . (48 49 50 51 52 53 54 55 56 57 97 98 99 100 101 102)))
+                      "")))
+      (destructuring-bind (label hex headers payload) entry
+        (let ((message (message (octets hex))))
+          (test-assert
+           (and (equal headers
+                       (loop for (name . value) in (event-stream-message-headers message)
+                             collect (cons name (plain value))))
+                (equal payload (utf8-octets-to-string (event-stream-message-payload message))))
+           (format nil "the published message with ~A decodes to its headers and payload" label)))))
+    (dolist (entry `(("a corrupted total length"
+                      ,(octets "0100001d00000000fd528c5a7b27666f6f273a27626172277dc3653936")
+                      :checksum)
+                     ("a corrupted payload"
+                      ,(octets "0000001d00000000fd528c5a7b27666f6f273a27626172278dc3653936")
+                      :checksum)
+                     ("corrupted headers"
+                      ,(octets "0000003d0000002007fd83960c636f6e74656e742b747970650700106170706c69636174696f6e2f6a736f6e7b27666f6f273a27626172277d8d9c08b1")
+                      :checksum)
+                     ("a corrupted headers length"
+                      ,(octets "0000003dff00010207fd83960c636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e7b27666f6f273a27626172277d8d9c08b1")
+                      :checksum)
+                     ("a duplicate header"
+                      ,(octets "00000024000000144bb982d00474657374046173646604746573740461736466f3f47563")
+                      :duplicate-header)
+                     ("an oversized header block"
+                      ,(octets "0000003dff0001021583f5c20c636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e7b27666f6f273a27626172277d2f377f5d")
+                      :headers-length)
+                     ("an oversized payload"
+                      ,(octets "0180002100000000dd3f33b1")
+                      :payload-length)
+                     ("a missing last octet"
+                      ,(octets "000000100000000005c248eb7d98c8")
+                      :truncated)
+                     ("an unknown header type"
+                      ,(bedrock-test--frame '(1 65 10) "")
+                      :header)
+                     ("a header value past its block"
+                      ,(bedrock-test--frame '(1 65 7 0 9 66) "")
+                      :header)))
+      (destructuring-bind (label octets kind) entry
+        (test-assert
+         (eq kind (handler-case (progn (message octets) ':accepted)
+                    (event-stream-error (condition) (event-stream-error-kind condition))
+                    (end-of-file () ':truncated)))
+         (format nil "a message with ~A is rejected" label))))
+    (test-assert
+     (equalp (octets "0000003d0000002007fd83960c636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e7b27666f6f273a27626172277d8d9c08b1")
+             (bedrock-test--frame '(("content-type" . "application/json")) "{'foo':'bar'}"))
+     "the message encoder of these tests reproduces a published message")
+    (test-assert (null (message (octets "")))
+                 "the end of the stream between two messages is not an error"))
+  nil)
+
+(-> bedrock-test--event-stream-text () null)
+(defun bedrock-test--event-stream-text ()
+  "Read the text that a translator gives for each message of a binary event stream."
+  (let* ((source (flexi-streams:make-in-memory-input-stream
+                  (concatenate '(vector (unsigned-byte 8))
+                               (bedrock-test--frame nil "first")
+                               (bedrock-test--frame nil "")
+                               (bedrock-test--frame nil "second"))))
+         (stream (make-instance
+                  'event-stream-text-stream
+                  :source     source
+                  :translator (lambda (message)
+                                (let ((text (utf8-octets-to-string
+                                             (event-stream-message-payload message))))
+                                  (and (plusp (length text))
+                                       (format nil "~A~%" text)))))))
+    (test-assert
+     (equal (list (read-line stream) (peek-char nil stream) (read-line stream)
+                  (read-line stream nil ':end))
+            '("first" #\s "second" :end))
+     "the text of each message is read in order, without the messages that give none")
+    (close stream)
+    (test-assert (not (open-stream-p source))
+                 "closing the text stream closes its binary source"))
   nil)
