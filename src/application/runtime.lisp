@@ -4139,6 +4139,10 @@ clients as :TEXT, :REASONING and :STATUS events."
                application
                (application--knowledge-changes-notice (getf details :count)
                                                       :ids (getf details :ids))))
+             (:annealing-completed
+              (application-present
+               application (application--annealing-completion-entry details)
+               :identifier (list ':annealing (getf details :identifier))))
              (:plan-changes
               (application-present
                application

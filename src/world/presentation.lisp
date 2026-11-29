@@ -791,7 +791,7 @@ The second value is what the fields were made from, without their ages, so a
 state that did not change is not sent again."))
 
 (defparameter *channel-presentation-state-operations*
-  '(:turn :title :idle-details :context :status :local-activity :compacting :judgments
+  '(:turn :title :idle-details :context :status :local-activity :compacting :annealing :judgments
     :agent-activities :command-activities :preview :pending-inputs :program-status
     :lisp-input :tail :page :selector :draft :modal :history :completions)
   "The state operations a client that attaches is told, in this order.")
@@ -990,6 +990,7 @@ event, as a terminal tells it, so it lays itself out again."
     (channel-presentation--publish-state ui ':page)
     (channel-presentation--publish-state ui ':selector)
     (channel-presentation--publish-state ui ':draft)
+    (channel-presentation--publish-state ui ':annealing)
     (terminal-ui--refresh-completions ui)
     (setf (terminal-ui-status-rendered-signature ui)
           (and now (terminal-ui--animation-signature-at ui now))))
@@ -1428,6 +1429,11 @@ otherwise is sent whole."
   (declare (ignore compacting-p))
   (channel-presentation--call-publishing ui ':compacting #'call-next-method))
 
+(defmethod channel-presentation-state ((ui channel-presentation) (operation (eql :annealing)))
+  "Describe the workspace review shared by this channel's modelines."
+  (let ((snapshot (terminal-ui--annealing-progress ui)))
+    (values (list :snapshot snapshot) snapshot)))
+
 (defmethod channel-presentation-state ((ui channel-presentation) (operation (eql :context)))
   "Describe the context meter."
   (let ((fields (list :used             (terminal-ui-context-used ui)
@@ -1759,6 +1765,19 @@ A DELTA extends the source this UI already holds for the block."
     (when (terminal-ui-compacting-p ui)
       (setf (terminal-ui-compaction-started-at ui)
             (- (funcall (terminal-ui-clock-function ui)) (if (realp age) age 0)))))
+  nil)
+
+(defmethod presentation-apply
+    ((ui terminal-ui) (operation (eql :annealing)) &key snapshot &allow-other-keys)
+  "Show or clear the hosted workspace's background review progress."
+  (when (or (null snapshot)
+            (and (listp snapshot) (stringp (getf snapshot :phase))
+                 (typep (getf snapshot :completed) '(real 0))
+                 (typep (getf snapshot :total) '(real 0))
+                 (keywordp (getf snapshot :status))))
+    (with-terminal-ui-locked (ui)
+      (setf (terminal-ui-annealing-snapshot ui) (annealing-progress--copy snapshot))
+      (terminal-ui--paint-live ui)))
   nil)
 
 (defmethod presentation-apply

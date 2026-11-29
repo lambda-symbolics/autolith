@@ -1327,6 +1327,15 @@ its parenthesis open, and are dropped once the name closes it itself."
      :key (lambda (activity)
             (getf activity :index)))))
 
+(-> terminal-ui--annealing-progress (terminal-ui) list)
+(defun terminal-ui--annealing-progress (ui)
+  "Return running progress shared by UI's workspace channels, or NIL."
+  (let* ((directory (terminal-ui-completion-root ui))
+         (snapshot  (or (terminal-ui-annealing-snapshot ui)
+                        (and directory (annealing-progress--snapshot-at directory)))))
+    (when (eq (getf snapshot :status) ':running)
+      snapshot)))
+
 (-> terminal-ui--animated-status-row-p (terminal-ui) boolean)
 (defun terminal-ui--animated-status-row-p (ui)
   "Return whether UI has live activity needing an animated status row."
@@ -1347,6 +1356,7 @@ its parenthesis open, and are dropped once the name closes it itself."
   (not
    (null
     (or (terminal-ui--animated-status-row-p ui)
+        (terminal-ui--annealing-progress ui)
         (terminal-ui-idle-status-details ui)
         (terminal-ui-context-window ui)
         (terminal-ui-transcript-position ui)))))
@@ -1700,9 +1710,13 @@ its parenthesis open, and are dropped once the name closes it itself."
   (let ((commands     (terminal-ui--command-presentation-activities ui))
         (agents       (terminal-ui-agent-activities ui))
         (compacting-p (terminal-ui-compacting-p ui))
+        (annealing    (terminal-ui--annealing-progress ui))
         (animated-p   (terminal-ui--animated-status-row-p ui)))
     (when (terminal-ui--status-row-visible-p ui)
       (list
+       (and annealing
+            (list annealing
+                  (when (zerop (getf annealing :total)) (floor (* now 5)))))
        (and animated-p
             (list (terminal-ui-status ui)
                   (terminal-ui-local-activity ui)
@@ -1967,24 +1981,51 @@ Total worked time joins the meter when every segment fits."
                    (+ *terminal-ui-minimum-activity-cells* (if meter-width (+ 2 meter-width) 0))))
       (list (terminal-span ':status-accent position)))))
 
+(-> terminal-ui--annealing-spans (terminal-ui real integer) list)
+(defun terminal-ui--annealing-spans (ui now maximum-width)
+  "Render shared annealing progress within MAXIMUM-WIDTH cells using the common bar."
+  (let ((progress (terminal-ui--annealing-progress ui)))
+    (when (and progress (>= maximum-width 11))
+      (let* ((total       (getf progress :total))
+             (fraction    (and (plusp total)
+                               (min 1 (/ (getf progress :completed) total))))
+             (suffix      (if (and fraction (>= maximum-width 16))
+                              (format nil " ~3D%" (floor (* 100 fraction)))
+                              ""))
+             (track-width (min 16 (- maximum-width 7 (text-cell-width suffix))))
+             (head        (if fraction 0 (mod (floor (* now 5)) track-width)))
+             (end         (if fraction (round (* fraction track-width)) (+ head 2))))
+        (append (list (terminal-span ':annealing-progress "anneal "))
+                (clinedi:progress-bar-spans
+                 track-width head end
+                 :track-style ':status-progress-track
+                 :fill-style  ':annealing-progress)
+                (when (plusp (length suffix))
+                  (list (terminal-span ':status-dim suffix))))))))
+
 (-> terminal-ui--status-row-at (terminal-ui real integer) list)
 (defun terminal-ui--status-row-at (ui now row-width)
   "Return UI's modeline spans across ROW-WIDTH cells.
 
-Activity is on the left. The transcript position, the worked time and the
-context meter or compaction bar are right-aligned, in that order."
-  (let* ((position (terminal-ui--status-position-spans ui row-width))
-         (reserved (if position (+ (termdown:spans-width position) 2) 0)))
+Annealing progress precedes the activity on the left. The transcript position,
+worked time and context meter or compaction bar are right-aligned, in that order."
+  (let* ((annealing      (terminal-ui--annealing-spans ui now (min 30 (floor row-width 2))))
+         (progress-width (if annealing (+ (termdown:spans-width annealing) 2) 0))
+         (remaining      (- row-width progress-width))
+         (position       (terminal-ui--status-position-spans ui remaining))
+         (reserved       (if position (+ (termdown:spans-width position) 2) 0)))
     (multiple-value-bind (left right)
-        (terminal-ui--status-sides-at ui now (- row-width reserved))
+        (terminal-ui--status-sides-at ui now (- remaining reserved))
       (let* ((right   (append position
                               (when (and position right)
                                 (list (terminal-span ':status-plain "  ")))
                               right))
-             (padding (- row-width
+             (padding (- remaining
                          (termdown:spans-width left)
                          (termdown:spans-width right))))
-        (append left
+        (append annealing
+                (when annealing (list (terminal-span ':status-plain "  ")))
+                left
                 (when (and (plusp padding)
                            (or right (terminal-styled-p (terminal-ui-terminal ui))))
                   (list (terminal-span ':status-plain

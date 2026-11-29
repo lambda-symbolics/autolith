@@ -343,6 +343,11 @@ hide its side panel while such frames show, as during the boot screen."))
     :accessor      terminal-ui-context-compaction-limit
     :type          (option (integer 1))
     :documentation "The context usage at which automatic compaction begins.")
+   (annealing-snapshot
+    :initform      nil
+    :accessor      terminal-ui-annealing-snapshot
+    :type          list
+    :documentation "Workspace annealing progress received by a hosted terminal client.")
    (compacting-p
     :initform      nil
     :accessor      terminal-ui-compacting-p

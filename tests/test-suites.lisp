@@ -625,7 +625,8 @@
   test-task-method-catalog)
 
 (define-test-suite annealing
-  test-experience-compaction-recovery)
+  test-experience-compaction-recovery
+  test-annealing-modeline)
 
 (define-test-suite diagnosis
   test-diagnosis-predictions

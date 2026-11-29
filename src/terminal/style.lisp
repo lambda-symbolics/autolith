@@ -16,7 +16,8 @@
       :command-id :command-tool :status-plain :status-dim :status-accent :legend-plain
       :legend-dim :legend-accent :sidebar-action :sidebar-workspace :status-model
       :status-effort :status-branch :model :effort :compaction-label :progress-track
-      :progress-fill :status-progress-track :status-progress-fill :syntax-comment
+      :progress-fill :status-progress-track :status-progress-fill :annealing-progress
+      :annealing-notice :syntax-comment
       :syntax-keyword :syntax-string :syntax-escape :syntax-number :syntax-type
       :syntax-function :syntax-property :syntax-parenthesis-1 :syntax-parenthesis-2
       :syntax-parenthesis-3 :syntax-parenthesis-4 :syntax-parenthesis-5
@@ -126,7 +127,13 @@ neutral bright black because basic terminals cannot tint a row."
       (:link (:foreground :cyan :underline t))
       (:syntax-link (:foreground :cyan :underline t))))
    (list
-    (cons ':child-name (make-style :foreground (indexed-color 78 :fallback ':green))))
+    (cons ':child-name (make-style :foreground (indexed-color 78 :fallback ':green)))
+    (cons ':annealing-notice
+          (make-style :foreground (indexed-color 25 :fallback ':blue) :bold t))
+    (cons ':annealing-progress
+          (make-style :foreground (indexed-color 25 :fallback ':blue)
+                      :background (indexed-color 236 :fallback ':black)
+                      :bold       t)))
    (loop for name in *terminal-brand-gradient-names*
          for index in '(193 157 121 85 84 83)
          collect (cons name
@@ -230,6 +237,11 @@ quiet text uses soft blue."
         (:heading-emphasis (:foreground ,accent :bold t :italic t))
         (:link (:foreground ,secondary :underline t))
         (:syntax-link (:foreground ,secondary :underline t))))
+     (list (cons ':annealing-notice
+                 (make-style :foreground (indexed-color 25 :fallback ':blue) :bold t))
+           (cons ':annealing-progress
+                 (make-style :foreground (indexed-color 25 :fallback ':blue)
+                             :background canvas-darker :bold t)))
      (loop for name in *terminal-brand-gradient-names*
            for hex in *almighty-gradient*
            collect (cons name (make-style :foreground (hex-color hex) :bold t)))
