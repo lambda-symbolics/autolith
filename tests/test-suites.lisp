@@ -1183,6 +1183,9 @@
   bedrock-test--event-stream-text
   bedrock-test--credential-sources
   bedrock-test--selection-and-streaming
+  bedrock-test--runtime-streaming
+  bedrock-test--runtime-failures
+  bedrock-test--endpoint-selection
   bedrock-test--default-region)
 
 (define-test-suite nous-provider

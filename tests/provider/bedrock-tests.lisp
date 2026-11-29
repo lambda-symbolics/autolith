@@ -314,9 +314,10 @@ block as a list of integers."
                            "Authorization"))
                    "an access key signs the posted body for the bedrock-mantle service of the region"))
                 (test-assert
-                 (and (equal (response-header posted-headers "x-api-key") "test-api-key")
-                      (null (response-header posted-headers "Authorization")))
-                 "an API key replaces the signature")))))
+                 (and (equal (response-header posted-headers "Authorization")
+                             "Bearer test-api-key")
+                      (null (response-header posted-headers "X-Amz-Date")))
+                 "an API key is sent as a bearer token in place of a signature")))))
       (test-assert
        (null (bedrock-test--files-containing
               root '("test-api-key" "test-env-secret" "test-env-session")))
@@ -416,8 +417,7 @@ block as a list of integers."
       (destructuring-bind (label octets kind) entry
         (test-assert
          (eq kind (handler-case (progn (message octets) ':accepted)
-                    (event-stream-error (condition) (event-stream-error-kind condition))
-                    (end-of-file () ':truncated)))
+                    (event-stream-error (condition) (event-stream-error-kind condition))))
          (format nil "a message with ~A is rejected" label))))
     (test-assert
      (equalp (octets "0000003d0000002007fd83960c636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e7b27666f6f273a27626172277d8d9c08b1")
@@ -451,4 +451,261 @@ block as a list of integers."
     (close stream)
     (test-assert (not (open-stream-p source))
                  "closing the text stream closes its binary source"))
+  nil)
+
+(-> bedrock-test--call-with-response (vector function) list)
+(defun bedrock-test--call-with-response (octets function)
+  "Call FUNCTION while every HTTP POST returns OCTETS as a binary response stream.
+Return the plist of the URL, the headers, the content and the stream options
+of the last POST."
+  (let ((posted nil))
+    (test-call-with-function-replacements
+     (list (list 'dexador:post
+                 (lambda (url &key headers content want-stream force-binary keep-alive
+                               connect-timeout read-timeout &allow-other-keys)
+                   (setf posted (list :url     url
+                                      :headers headers
+                                      :content content
+                                      :options (list want-stream force-binary keep-alive
+                                                     connect-timeout read-timeout)))
+                   (values (flexi-streams:make-in-memory-input-stream octets) 200 nil))))
+     function)
+    posted))
+
+(-> bedrock-test--runtime-streaming () null)
+(defun bedrock-test--runtime-streaming ()
+  "Invoke a model of the bedrock-runtime endpoint and decode its event stream with each kind of credentials."
+  (with-test-configuration (base)
+    (let* ((path          (merge-pathnames "aws/credentials" (config :state-root base)))
+           (model         "global.anthropic.claude-fable-5-2")
+           (invoke-path   "/model/global.anthropic.claude-fable-5-2/invoke-with-response-stream")
+           (configuration (configuration-copy base :model            model
+                                                   :model-provider   "bedrock"
+                                                   :bedrock-region   "us-west-2"
+                                                   :reasoning-effort "high"))
+           (provider      (provider-create configuration)))
+      (dolist (bindings '((("AWS_BEARER_TOKEN_BEDROCK" "test-api-key"))
+                          (("AWS_ACCESS_KEY_ID" "TESTENVID")
+                           ("AWS_SECRET_ACCESS_KEY" "test-env-secret"))))
+        (let* ((conversation (conversation-create configuration))
+               (kind         (first (first bindings)))
+               (posted
+                 (progn
+                   (conversation-append-user-message conversation "hi")
+                   (bedrock-test--call-with-sources
+                    path bindings
+                    (lambda ()
+                      (bedrock-test--call-with-response
+                       (bedrock-test--chunks)
+                       (lambda ()
+                         (test-assert
+                          (equal "ok" (provider-result-assistant-text
+                                       (provider-attempt-turn
+                                        provider conversation
+                                        :tool-namespaces #()
+                                        :event-callback  (lambda (event) (declare (ignore event))))))
+                          (format nil "the chunks of the event stream complete the turn with ~A" kind))))))))
+               (headers      (getf posted :headers))
+               (body         (json-decode (sb-ext:octets-to-string (getf posted :content)
+                                                                   :external-format ':utf-8))))
+          (test-assert
+           (equal (getf posted :url)
+                  (concatenate 'string "https://bedrock-runtime.us-west-2.amazonaws.com" invoke-path))
+           (format nil "the inference profile is invoked on the regional runtime endpoint with ~A" kind))
+          (test-assert
+           (equal (getf posted :options) '(t t nil 30 300))
+           (format nil "the response is read as a bounded binary stream with ~A" kind))
+          (test-assert
+           (and (not (nth-value 1 (gethash "model" body)))
+                (not (nth-value 1 (gethash "stream" body)))
+                (equal (json-get body "anthropic_version") "bedrock-2023-05-31"))
+           (format nil "the body names the Bedrock version and leaves the model to the path with ~A" kind))
+          (test-assert
+           (let ((output (json-get body "output_config")))
+             (and (json-object-p output)
+                  (equal (json-get output "effort") "high")))
+           (format nil "the inference profile of a current model keeps its effort with ~A" kind))
+          (test-assert
+           (getf (conversation-anthropic-request-state conversation) :prefix)
+           (format nil "the dispatched request is left as it was built with ~A" kind))
+          (if (rest bindings)
+              (test-assert
+               (equal (response-header headers "Authorization")
+                      (response-header
+                       (aws-signature-headers
+                        :access-key-id     "TESTENVID"
+                        :secret-access-key "test-env-secret"
+                        :session-token     nil
+                        :region            "us-west-2"
+                        :service           "bedrock"
+                        :host              "bedrock-runtime.us-west-2.amazonaws.com"
+                        :path              invoke-path
+                        :headers           '(("Content-Type" . "application/json"))
+                        :body              (getf posted :content)
+                        :time              (bedrock-test--timestamp-time
+                                            (response-header headers "X-Amz-Date")))
+                       "Authorization"))
+               "an access key signs the posted body for the bedrock service of the region")
+              (test-assert
+               (equal (response-header headers "Authorization") "Bearer test-api-key")
+               "an API key is sent to the runtime endpoint as a bearer token"))))))
+  nil)
+
+(-> bedrock-test--runtime-failures () null)
+(defun bedrock-test--runtime-failures ()
+  "Classify the exceptions and the damage of a response event stream, and send betas in the body."
+  (with-test-configuration (base)
+    (let* ((path          (merge-pathnames "aws/credentials" (config :state-root base)))
+           (configuration (configuration-copy base :model          "global.anthropic.claude-fable-5-2"
+                                                   :model-provider "bedrock"
+                                                   :bedrock-region "us-west-2"))
+           (provider      (provider-create configuration))
+           (chunks        (bedrock-test--chunks)))
+      (flet ((exception (type message)
+               "Return the stream of one exception message of TYPE."
+               (bedrock-test--frame
+                `((":exception-type" . ,type)
+                  (":content-type" . "application/json")
+                  (":message-type" . "exception"))
+                (json-encode (json-object "message" message))))
+
+             (attempt (octets)
+               "Return the class name, the code and the message of the failure of one turn that reads OCTETS."
+               (let ((conversation (conversation-create configuration)))
+                 (conversation-append-user-message conversation "hi")
+                 (bedrock-test--call-with-sources
+                  path '(("AWS_BEARER_TOKEN_BEDROCK" "test-api-key"))
+                  (lambda ()
+                    (let ((outcome nil))
+                      (bedrock-test--call-with-response
+                       octets
+                       (lambda ()
+                         (setf outcome
+                               (handler-case
+                                   (progn (provider-attempt-turn
+                                           provider conversation
+                                           :tool-namespaces #()
+                                           :event-callback  (lambda (event) (declare (ignore event))))
+                                          (list ':completed nil ""))
+                                 (provider-error (condition)
+                                   (list (cond
+                                           ((typep condition 'response-stream-error)
+                                            ':interrupted)
+                                           ((typep condition 'provider-retryable-error)
+                                            ':retryable)
+                                           (t
+                                            ':terminal))
+                                         (provider-error-code condition)
+                                         (cl-llm-provider-api:provider-api-error-message condition)))))))
+                      outcome))))))
+        (dolist (entry `(("a throttling exception"
+                          ,(exception "throttlingException" "Too many requests")
+                          :retryable "rate_limit_error" "throttlingException: Too many requests")
+                         ("a service exception"
+                          ,(exception "serviceUnavailableException" "Try again")
+                          :retryable "service_unavailable_error" "serviceUnavailableException: Try again")
+                         ("an internal exception"
+                          ,(exception "internalServerException" "Try again")
+                          :retryable "internal_server_error" "internalServerException: Try again")
+                         ("a model stream exception"
+                          ,(exception "modelStreamErrorException" "Try again")
+                          :retryable "server_error" "modelStreamErrorException: Try again")
+                         ("a validation exception"
+                          ,(exception "validationException" "Malformed input")
+                          :terminal "validationException" "validationException: Malformed input")
+                         ("a published error message"
+                          ,(ironclad:hex-string-to-byte-array
+                            "0000005200000042bf23637e0d3a6d6573736167652d747970650700056572726f720b3a6572726f722d636f6465070004636f64650e3a6572726f722d6d6573736167650700076d6573736167656b6cea3d")
+                          :terminal "code" "code: message")
+                         ("a stream that ends inside a message"
+                          ,(subseq chunks 0 (- (length chunks) 5))
+                          :interrupted nil "")
+                         ("a stream with a damaged message"
+                          ,(let ((damaged (copy-seq chunks)))
+                             (setf (aref damaged (- (length damaged) 9))
+                                   (logxor 1 (aref damaged (- (length damaged) 9))))
+                             damaged)
+                          :interrupted nil "")
+                         ("a stream that ends between messages"
+                          ,(bedrock-test--frame '((":event-type" . "metadata")
+                                                  (":message-type" . "event"))
+                                                "{}")
+                          :interrupted nil "")))
+          (destructuring-bind (label octets kind code text) entry
+            (destructuring-bind (actual-kind actual-code actual-text) (attempt octets)
+              (test-assert
+               (and (eq kind actual-kind)
+                    (equal code actual-code)
+                    (search text actual-text))
+               (format nil "~A ends the turn as ~(~A~)" label kind)))))
+        (let* ((conversation (conversation-create configuration))
+               (posted
+                 (bedrock-test--call-with-response
+                  chunks
+                  (lambda ()
+                    (provider-open-response-stream
+                     provider
+                     (json-object "model" "global.anthropic.claude-fable-5-2"
+                                  "stream" t
+                                  "thinking" (json-object
+                                              "type" "adaptive"
+                                              "block_binding" (json-object
+                                                               "prefix_mismatch_behavior" "drop_block")))
+                     :credentials  (make-instance 'oauth-credentials
+                                                  :access-token  "test-api-key"
+                                                  :refresh-token nil
+                                                  :account-id    nil
+                                                  :expires-at    nil
+                                                  :source-path   path)
+                     :conversation conversation))))
+               (body         (json-decode (sb-ext:octets-to-string (getf posted :content)
+                                                                   :external-format ':utf-8))))
+          (test-assert
+           (and (equalp (json-get body "anthropic_beta") #("thinking-binding-controls-2026-08-01"))
+                (null (response-header (getf posted :headers) "anthropic-beta")))
+           "a beta of the request is named in the body and not in a header")))))
+  nil)
+
+(-> bedrock-test--endpoint-selection () null)
+(defun bedrock-test--endpoint-selection ()
+  "Select the client of the endpoint that serves each model and keep the session across a switch."
+  (with-test-configuration (base)
+    (flet ((configuration (model)
+             "Return the Bedrock configuration of MODEL."
+             (configuration-copy base :model          model
+                                      :model-provider "bedrock"
+                                      :bedrock-region "us-west-2")))
+      (let* ((mantle   (provider-create (configuration "anthropic.claude-fable-5-1")))
+             (runtime  (provider-with-configuration
+                        mantle (configuration "global.anthropic.claude-fable-5-2")))
+             (returned (provider-with-configuration
+                        runtime (configuration "anthropic.claude-opus-5-5"))))
+        (test-assert (and (typep mantle 'bedrock-mantle-provider)
+                          (typep returned 'bedrock-mantle-provider))
+                     "a bare model identifier selects the Messages endpoint")
+        (test-assert (typep runtime 'bedrock-runtime-provider)
+                     "an inference profile selects the runtime endpoint")
+        (test-assert (and (equal (provider-session-id mantle) (provider-session-id runtime))
+                          (equal (provider-session-id mantle) (provider-session-id returned))
+                          (eq (provider-credential-manager mantle)
+                              (provider-credential-manager returned)))
+                     "a switch between the endpoints keeps the session and its credential manager"))
+      (let ((snapshot (provider--registry-snapshot)))
+        (unwind-protect
+             (progn
+               (register-provider
+                "bedrock"
+                :family   ':anthropic
+                :protocol ':messages
+                :models   '((:name "us.anthropic.claude-opus-4-5-20251101-v1:0" :context-window 200000))
+                :factory  #'bedrock-provider-create
+                :endpoint "https://bedrock-runtime.{region}.amazonaws.com"
+                :source   ':runtime)
+               (let ((configuration (configuration "us.anthropic.claude-opus-4-5-20251101-v1:0")))
+                 (test-assert
+                  (handler-case (progn (provider-create configuration) nil)
+                    (configuration-error (condition)
+                      (search "bedrock-runtime" (autolith-error-message condition))))
+                  "a model identifier that needs percent-encoding is rejected before a request")))
+          (provider--registry-restore snapshot)))))
   nil)

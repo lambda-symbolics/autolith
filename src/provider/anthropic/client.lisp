@@ -425,6 +425,13 @@ text is never persisted. Cache markers may move within the four-breakpoint budge
   (:documentation
    "Post the Messages REQUEST of PROVIDER with CREDENTIALS and return the values of the response stream."))
 
+(-> anthropic--request-betas (&optional json-object) list)
+(defun anthropic--request-betas (&optional request)
+  "Return the names of the betas that REQUEST uses, which is the one of a scoped binding control."
+  (when (and request (json-object-p (json-get request "thinking"))
+             (json-get (json-get request "thinking") "block_binding"))
+    (list "thinking-binding-controls-2026-08-01")))
+
 (-> anthropic--protocol-headers (&optional json-object) list)
 (defun anthropic--protocol-headers (&optional request)
   "Return the Messages headers without credentials and the beta required by a scoped binding control."
@@ -433,9 +440,8 @@ text is never persisted. Cache markers may move within the four-breakpoint budge
          (cons "Content-Type" "application/json")
          (cons "Accept" "text/event-stream")
          (cons "User-Agent" (provider-user-agent)))
-   (when (and request (json-object-p (json-get request "thinking"))
-              (json-get (json-get request "thinking") "block_binding"))
-     (list (cons "anthropic-beta" "thinking-binding-controls-2026-08-01")))))
+   (when-let ((betas (anthropic--request-betas request)))
+     (list (cons "anthropic-beta" (format nil "~{~A~^,~}" betas))))))
 
 (-> anthropic--request-headers (oauth-credentials &optional json-object) list)
 (defun anthropic--request-headers (credentials &optional request)

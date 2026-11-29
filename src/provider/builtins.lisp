@@ -311,8 +311,10 @@ efforts until upstream publishes its entry.")
  :source      ':builtin)
 
 ;; Model identifiers: https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock
-;; Context windows: the Context window section of
+;; Inference profiles and context windows:
 ;; https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy
+;; A bare identifier goes to the bedrock-mantle endpoint. An inference profile
+;; goes to the bedrock-runtime endpoint, which alone serves its model.
 (register-provider
  "bedrock"
  :description "Claude on Amazon Bedrock"
@@ -323,6 +325,8 @@ efforts until upstream publishes its entry.")
                 (:name "anthropic.claude-sonnet-5-5" :context-window 1000000
                  :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
                 (:name "anthropic.claude-haiku-5-5" :context-window 1000000
+                 :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
+                (:name "global.anthropic.claude-fable-5-2" :context-window 1000000
                  :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
                 (:name "anthropic.claude-fable-5-1" :context-window 1000000
                  :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
@@ -339,5 +343,5 @@ efforts until upstream publishes its entry.")
                 (:name "anthropic.claude-haiku-4-5" :context-window 200000
                  :reasoning-efforts ("low" "medium" "high")))
  :factory     #'bedrock-provider-create
- :endpoint    "https://bedrock-mantle.{region}.api.aws/anthropic/v1/messages"
+ :endpoint    "https://bedrock-mantle.{region}.api.aws"
  :source      ':builtin)
