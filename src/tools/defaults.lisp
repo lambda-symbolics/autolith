@@ -45,8 +45,7 @@
                    "The persistent REPL name; defaults to default.")
             "host-tools" (default-tools--worker-host-tools-property)
            "completion-policy" (tool-completion-policy-property)
-           "async" (tool-boolean-property
-                    "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))))
+           "async" (tool-async-property))))
     (tool-object-schema properties '("forms"))))
 
 (-> default-tools--lisp-system-schema () json-object)
@@ -60,8 +59,7 @@
     "repl" (tool-string-property
             "The persistent REPL name; defaults to default.")
     "completion-policy" (tool-completion-policy-property)
-    "async" (tool-boolean-property
-             "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))
+    "async" (tool-async-property))
    '("system")))
 
 (-> default-tools--lisp-repl-control-schema
@@ -527,7 +525,7 @@ KNOWLEDGE-P offers structured knowledge through memory: resources."
             "directory" (tool-string-property "The working directory; defaults to the workspace.")
             "separate-output" (tool-boolean-property "Capture stdout/stderr separately; defaults to false (merged output). Separate streams have no reconstructed interleaving.")
             "completion-policy" (tool-completion-policy-property)
-            "async" (tool-boolean-property "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))))
+            "async" (tool-async-property))))
     (when supported-p
       (setf (gethash "session" properties)
             (tool-string-property "Optional owner-local persistent shell name. Variables, functions and cwd survive commands. After exit or cancellation, explicitly shell.reset before reuse.")
@@ -886,8 +884,7 @@ them."
                      "The persistent REPL name; defaults to default.")
              "host-tools" (default-tools--worker-host-tools-property)
              "completion-policy" (tool-completion-policy-property)
-             "async" (tool-boolean-property
-                      "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))
+             "async" (tool-async-property))
             '("path")))
           (list
            'lisp-paren-check-tool

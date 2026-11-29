@@ -1956,13 +1956,15 @@ a synchronous call outlasts the blocking grace period.
 - =continue= is the default. In a terminal or ACP channel with an input
   controller, idle completions in a one-second window share one automatic turn.
   If a turn is busy, results arrive at the next safe request boundary.
-- With =notify=, results arrive on the next ordinary turn. Interfaces without
-  an input controller also deliver results on ordinary turns.
+- With =notify=, the result is retained and delivered on the next ordinary
+  user turn. It never wakes an idle conversation or starts an automatic turn.
+  Do not end a turn expecting a =notify= result to resume the work. Interfaces
+  without an input controller also deliver results on ordinary turns.
 
-Continue independent work while jobs run. Yield the turn if all you need is
-the results. An empty reply shows a yield notice that counts the unfinished
-jobs eligible to wake the conversation. Use =job.get= to inspect a result when
-the completion preview is not enough.
+Continue independent work while jobs run. Use =continue= when a detached job
+must resume the work automatically. An empty reply shows a yield notice that
+counts unfinished jobs eligible to wake the conversation. Use =job.get= to
+inspect a result when the completion preview is not enough.
 
 A goal or mission waits for eligible job results before resuming automatic
 continuations. Only the conversation that owns the work gets a wakeup.

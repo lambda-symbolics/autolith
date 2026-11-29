@@ -230,6 +230,12 @@
   "Return a documented JSON boolean property schema."
   (cl-llm-provider-api:provider-boolean-property description))
 
+(-> tool-async-property () json-object)
+(defun tool-async-property ()
+  "Return the shared documented JSON boolean property for detached execution."
+  (tool-boolean-property
+   "Run as a background job and return at once. Defaults to false. Use completion-policy to choose wake behavior: notify only delivers a notice on the next ordinary user turn and never wakes an idle conversation; continue requests an automatic continuation when the job finishes."))
+
 (-> tool-restart-property () json-object)
 (defun tool-restart-property ()
   "Return the shared schema of the optional restart selection argument."
@@ -1281,8 +1287,9 @@ Canonical names take precedence. Return NIL for a missing or ambiguous alias."
     (arguments &key tool-name (default ':continue))
   "Return ARGUMENTS' completion policy, inheriting DEFAULT when omitted.
 
-Notify delivers a completion notice and retains the result for inspection;
-continue also requests an automatic continuation after a detached job completes."
+  Notify retains the result and delivers it on the next ordinary user turn
+  without starting an automatic turn; continue also requests an automatic
+  continuation after a detached job completes."
   (multiple-value-bind (value present-p) (gethash "completion-policy" arguments)
     (if present-p
         (cond
@@ -1302,7 +1309,7 @@ continue also requests an automatic continuation after a detached job completes.
   (json-object
    "type" "string" "enum" #("notify" "continue") "default" "continue"
    "description"
-   "Detached completion policy: notify delivers a completion notice and retains the result; continue also requests an automatic continuation. Defaults to continue, including grace-expired handoffs."))
+   "Detached completion policy: notify retains the result and delivers a notice on the next ordinary user turn without starting an automatic turn; continue also requests an automatic continuation. Defaults to continue, including grace-expired handoffs."))
 
 (-> tool-recursive-inference-p (string) boolean)
 (defun tool-recursive-inference-p (name)

@@ -36,10 +36,20 @@
              (let ((properties (json-get (tool-parameters tool) "properties")))
                (when (and properties (gethash "async" properties))
                  (incf count)
-                 (let ((schema (gethash "completion-policy" properties)))
+                 (let ((schema       (gethash "completion-policy" properties))
+                       (async-schema (gethash "async" properties)))
                    (test-assert (json-object-p schema)
-                                (format nil "~A exposes completion policy" (tool-canonical-name tool)))
+                                (format nil "~A exposes completion policy"
+                                        (tool-canonical-name tool)))
                    (when schema
+                     (let ((description (json-get schema "description")))
+                       (test-assert
+                        (and (stringp description)
+                             (search "notify retains the result" description)
+                             (search "next ordinary user turn without starting an automatic turn" description)
+                             (search "continue also requests an automatic continuation" description))
+                        (format nil "~A describes completion policy truthfully"
+                                (tool-canonical-name tool))))
                      (loop for value across (json-get schema "enum")
                            do (test-assert
                                (member
@@ -47,7 +57,16 @@
                                  (json-object "completion-policy" value)
                                  :tool-name (tool-canonical-name tool))
                                 '(:notify :continue))
-                               "advertised completion selections are executable")))))))
+                               "advertised completion selections are executable")))
+                   (test-assert
+                    (let ((description (and (json-object-p async-schema)
+                                            (json-get async-schema "description"))))
+                      (and (stringp description)
+                           (search "completion-policy" description)
+                           (search "notify only delivers a notice on the next ordinary user turn" description)
+                           (search "never wakes an idle conversation" description)))
+                    (format nil "~A describes async wake behavior truthfully"
+                            (tool-canonical-name tool)))))))
            (test-assert (plusp count) "async schemas are exercised"))
       (tool-registry-close-runtime-state registry)))
   nil)
@@ -134,7 +153,7 @@
              (task-completion-connect primary (lambda ()))
              (unwind-protect
                   (dolist (case '(("continue" "wakes you as new input. Continue independent work or end your turn")
-                                  ("notify" "arrives with your next turn; do not poll")))
+                                  ("notify" "delivered on the next ordinary user turn; it does not wake you. Do not end this turn expecting the result to resume work")))
                     (destructuring-bind (policy expected) case
                       (let ((result
                               (tool-execute

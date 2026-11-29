@@ -129,10 +129,8 @@ The root context never enters a prompt, but its environment holds it in memory."
 (defun rlm--async-parameters ()
   "Return the inspectable background execution tool schema properties."
   (list
-   "async"
-   (tool-boolean-property
-    "Run as a background job and return at once. When completion wakes your session, do not poll it. Defaults to false.")
-   "completion-policy" (tool-completion-policy-property)))
+     "async" (tool-async-property)
+     "completion-policy" (tool-completion-policy-property)))
 
 (-> rlm--shared-frame-parameters (&optional boolean) list)
 (defun rlm--shared-frame-parameters (&optional nested-p)
