@@ -54,7 +54,11 @@ stopped, and INCOMPLETE-P whether an incomplete final record follows it.")
     :initform      0
     :accessor      knowledge-base-revision
     :type          (integer 0)
-    :documentation "How many records the log held; each record is one graph revision.")
+    :documentation "The number of records folded from the log.")
+   (graph-token
+    :initform      (list nil)
+    :accessor      knowledge-base-graph-token
+    :documentation "An identity for the folded base that excludes annealing bookkeeping.")
    (pathname
     :initarg       :pathname
     :initform      nil
@@ -339,7 +343,8 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                  (typep (getf properties :time) 'timestamp))))
          (:experience-recorded
           (experience-record-valid-p record))
-         ((:annealing-reviewed :annealing-signal :annealing-toggled)
+         ((:annealing-reviewed :annealing-signal :annealing-toggled
+           :annealing-rules-reviewed :annealing-rule-signal)
           (annealing-record-valid-p record))
          ((:lisp-procedure-defined :lisp-procedure-retired
            :procedure-defined :procedure-admitted :procedure-retired :procedure-run)
@@ -484,7 +489,7 @@ by a newer generation stays readable after a rollback."
                  (gethash key (knowledge-base-rules base)) entry)
            (when (eq (getf properties :activation) ':automatic)
              (setf (getf entry :active) (length (getf entry :versions))))))
-        ;; Replay-only admission history, removable with the 0.69.0 log migration.
+        ;; :RULE-ADMITTED is replay-only. :RULE-RETIRED still deactivates rules.
         ((:rule-admitted :rule-retired)
          (let* ((key   (list (getf properties :scope) (getf properties :workspace)
                              (getf properties :id)))
@@ -531,7 +536,8 @@ by a newer generation stays readable after a rollback."
                        :time      (getf properties :time)))))
         (:experience-recorded
          (experience-record-apply base record))
-        ((:annealing-reviewed :annealing-signal :annealing-toggled)
+        ((:annealing-reviewed :annealing-signal :annealing-toggled
+          :annealing-rules-reviewed :annealing-rule-signal)
          (annealing-record-apply base record))
         ((:lisp-procedure-defined :lisp-procedure-retired
           :procedure-defined :procedure-admitted :procedure-retired :procedure-run)
@@ -564,6 +570,10 @@ by a newer generation stays readable after a rollback."
         (otherwise
          ;; A record kind from a newer generation: skip it.
          nil)))
+    (unless (member (first record) '(:transaction :experience-recorded :annealing-reviewed
+                                     :annealing-signal :annealing-toggled
+                                     :annealing-rules-reviewed :annealing-rule-signal))
+      (setf (knowledge-base-graph-token base) (list nil)))
     (incf (knowledge-base-revision base))
     base))
 
@@ -575,6 +585,7 @@ The reducer replaces entries instead of modifying them, so folding new records
 into the copy leaves BASE, which readers may still be using, unchanged."
   (let ((copy (make-instance 'knowledge-base :pathname (knowledge-base-pathname base))))
     (setf (knowledge-base-revision copy)          (knowledge-base-revision base)
+          (knowledge-base-graph-token copy)       (knowledge-base-graph-token base)
           (knowledge-base-retracted-order copy)   (deque-copy (knowledge-base-retracted-order base))
           (knowledge-base-archived-supports copy) (knowledge-base-archived-supports base)
           (knowledge-base-archived-claims copy)   (knowledge-base-archived-claims base))

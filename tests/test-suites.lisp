@@ -633,6 +633,9 @@
   test-annealing-empty-review
   test-annealing-pending-and-conflict
   test-annealing-due-lifecycle
+  test-annealing-rule-boundaries
+  test-annealing-rule-lifecycle
+  test-annealing-rule-feedback
   test-annealing-worker-verification
   test-annealing-background-scheduler
   test-annealing-review-progress

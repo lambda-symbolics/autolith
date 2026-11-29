@@ -398,8 +398,16 @@ ordinary requests send them, so the provider can read them from its cache.
 The request binds this to the instructions followed by its reference catalog.")
 
 (defparameter *compaction-experience-instructions*
-  "experiences: one to seven distinct experiences from the newly compacted work, even when none yields a reusable lesson. Each has goal, circumstances, approaches, corrections, outcomes, uncertainty, and refs. Keep each narrative field within 512 characters and each trace within 2048 total narrative characters. Use an empty string for an inapplicable field. State observed outcomes honestly and cite reference handles where available. Split genuinely distinct attempts or outcomes, not repeated accounts of one event. Do not present carried earlier checkpoint notes as fresh evidence. If nothing new happened, provide one trace that explicitly says so without inventing an outcome. These traces share the compaction episode identity and will be reviewed together."
-  "The additional compaction instructions when experience capture is enabled.")
+  "Record one to seven distinct experiences from the newly compacted work, even
+if none yields a reusable lesson. Include goal, circumstances, approaches,
+corrections, outcomes, uncertainty and refs. Use an empty string for narrative
+fields that do not apply. Limit each narrative field to 512 characters and each
+trace to 2048 narrative characters. Describe what happened and cite reference
+handles. Do not count repeated accounts or earlier checkpoints as fresh evidence.
+If nothing new happened, say so in one trace.
+
+For a derivation rule, include the rule ID and revision if known. Identify the relevant facts, the expected and observed results, and any counterexample. Cite a fresh message or tool result from this part of the conversation. You can also cite rule and fact references."
+  "The compaction instructions for recording experience.")
 
 (defparameter *provider-hosted-tools-enabled-p* t
   "Whether the current provider request may advertise hosted provider tools.")

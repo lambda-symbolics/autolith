@@ -154,8 +154,8 @@ Conflicted facts come first, then the rest by predicate and text."
      (dolist (support (getf tree :supports))
        (memory-knowledge--render-support support stream (+ indent 2)))
      (dolist (justification (getf tree :justifications))
-       (format stream "~vTderived by rule ~A v~D~@[ with ~{~A~^, ~}~] from:~%"
-               (+ indent 2) (getf justification :rule) (getf justification :version)
+        (format stream "~vTderived by ~A~@[ with ~{~A~^, ~}~] from:~%"
+                (+ indent 2) (knowledge-justification-label justification)
                (mapcar (lambda (binding)
                          (format nil "~A = ~A" (first binding)
                                  (knowledge-term-display (rest binding))))
@@ -340,26 +340,26 @@ Conflicted facts come first, then the rest by predicate and text."
 (-> memory-knowledge-observe
     (memory-knowledge-resource tool-context
      &key (:query (option string)) (:maximum-results (option integer)))
-    (values memory-observation list))
+    (values memory-observation list (option knowledge-view)))
 (defun memory-knowledge-observe (resource context &key query maximum-results)
-  "Return RESOURCE's current rendering as a revisioned memory observation.
+  "Return a revisioned observation of RESOURCE.
 
-The second value lists the claims the rendering shows as facts."
+Also return the displayed claim IDs and the evaluated view for facts and claims."
   (let* ((configuration (tool-context-configuration context))
          (base          (knowledge-base-read configuration))
          (workspace     (knowledge--workspace configuration))
-         (kind          (memory-knowledge-resource-view-kind resource)))
+         (kind          (memory-knowledge-resource-view-kind resource))
+         (view          (when (member kind '(:facts :claim)) (memory-knowledge-view context))))
     (multiple-value-bind (content claims)
         (ecase kind
           (:facts
            (memory-knowledge--render-facts
-            (memory-knowledge-view context)
+             view
             :query           query
             :maximum-results (min (or maximum-results *memory-knowledge-default-results*)
                                   *memory-knowledge-maximum-results*)))
           (:claim
-           (values (memory-knowledge--render-claim (memory-knowledge-view context)
-                                                   (memory-knowledge-resource-claim resource))
+           (values (memory-knowledge--render-claim view (memory-knowledge-resource-claim resource))
                    (list (memory-knowledge-resource-claim resource))))
           (:predicates
            (memory-knowledge--render-predicates base workspace))
@@ -383,7 +383,7 @@ The second value lists the claims the rendering shows as facts."
       (let ((snapshot (list :kind       kind
                             :identifier (memory-resource-identifier resource)
                             :workspace  workspace
-                            :revision   (knowledge-base-revision base)
+                            :revision   (knowledge-base-revision (if view (knowledge-view-base view) base))
                             :content    content)))
         (values (make-instance 'memory-observation
                                :uri        (resource-uri resource)
@@ -395,7 +395,7 @@ The second value lists the claims the rendering shows as facts."
                                :identifier (memory-resource-identifier resource)
                                :kind       kind
                                :snapshot   snapshot)
-                claims)))))
+                claims view)))))
 
 (defmethod resource-observe
     ((resource memory-knowledge-resource) (context tool-context))
@@ -423,14 +423,14 @@ The second value lists the claims the rendering shows as facts."
     (when (and maximum (not (and (integerp maximum) (plusp maximum))))
       (memory-resource--fail "max-results must be a positive integer."))
     (handler-case
-        (multiple-value-bind (observation claims)
+        (multiple-value-bind (observation claims view)
             (memory-knowledge-observe resource context
                                       :query query :maximum-results maximum)
           ;; A later checkpoint may cite the facts read here, and a change to
           ;; one is then reported.
           (memory-context-note-given (tool-context-configuration context)
                                      (tool-context-conversation context)
-                                     claims)
+                                     claims :view view)
           (tool-success
            (resource-item-read-result
             (resource-observation-state-ensure

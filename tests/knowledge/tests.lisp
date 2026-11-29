@@ -1290,7 +1290,7 @@
           (test-assert (and advice
                             (search "\"fact\":\"leave for review at 2026-10-22 12:20 UTC\""
                                     (context-contribution-evidence advice))
-                            (search "\"derived\":\"departure v1\""
+                            (search "\"derived\":\"workspace departure v1\""
                                     (context-contribution-evidence advice))
                             (search "use them as they are" (context-contribution-instruction advice))
                             (null (knowledge-tests--contribution contributions "knowledge-changes")))
@@ -1381,7 +1381,7 @@
                                      application
                                      (subseq (knowledge-node-identifier departure) 0 7)))))
               (test-assert (and (search "fact  supported" why)
-                                (search "derived by departure v1" why)
+                                (search "derived by workspace departure v1" why)
                                 (search "observation: schedule.txt \"review at 14:00\"" why))
                            "(memory) explains a fact selected by an ID prefix"))
             (let ((forgotten (text (application-memory-forget-entry application travel))))

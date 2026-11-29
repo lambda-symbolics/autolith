@@ -1,7 +1,8 @@
 #+title: Annealing proposal
 #+date: 2026-11-29
 
-The first prototype captures experience and reviews executable Lisp procedures.
+Annealing captures experience and reviews reusable Lisp procedures and
+derivation rules.
 
 * Experience traces
 
@@ -20,7 +21,7 @@ of rereading entire ledgers.
 * Annealing
 
 Schedule annealing after 15 unprocessed traces accumulate. Also trigger a review
-when a procedure becomes due, independently of the trace count.
+when a procedure or rule becomes due, independently of the trace count.
 
 Review a bounded selection of relevant traces and due objects. Create and
 verify reusable definitions, revise or merge existing objects, and retire

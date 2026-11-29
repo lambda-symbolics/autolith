@@ -1362,12 +1362,12 @@
                (line      (find-if (lambda (line) (search "leave for review" line))
                                    (uiop:split-string facts :separator '(#\Newline))))
                (departure (and line (json-get (json-decode line) "id"))))
-          (test-assert (and line (search "\"derived\":\"departure v1\"" line)
+          (test-assert (and line (search "\"derived\":\"workspace departure v1\"" line)
                             (search "\"basis\":[\"observation+user-assertion+model-proposal\"]"
                                     line))
                        "the derived departure is listed with its rule and bases")
           (let ((why (content (read-resource (format nil "memory:claim/~A" departure)))))
-            (test-assert (and (search "derived by rule departure v1 with ?leave = 2026-10-22 12:20 UTC"
+            (test-assert (and (search "derived by workspace departure v1 with ?leave = 2026-10-22 12:20 UTC"
                                       why)
                               (search "schedule.txt \"review at 13:00\" (holds)" why)
                               (search "you said \"half an hour\" (holds)" why))

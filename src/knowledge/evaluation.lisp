@@ -50,7 +50,7 @@
     :initform      nil
     :accessor      knowledge-node-justifications
     :type          list
-    :documentation "(:ID :RULE :VERSION :PREMISES :BINDINGS) for each derivation.")
+    :documentation "The plists that describe the rule, owner, premises and bindings of each derivation.")
    (bases
     :initform      nil
     :accessor      knowledge-node-bases
@@ -118,7 +118,7 @@
     :initform      nil
     :accessor      knowledge-view-errors
     :type          list
-    :documentation "(:RULE :VERSION :MESSAGE) for derivations a computation refused.")
+    :documentation "The plists that describe failed rule computations.")
    (matches
     :initform      0
     :accessor      knowledge-view-matches
@@ -481,11 +481,13 @@ are independent support paths even when their propositions agree."
                           (or (null test) (funcall test node))))
                    (gethash (first atom) (knowledge-view-negated view)))))
 
-(-> knowledge--record-error (knowledge-view list &key (:version integer) (:message string)) null)
-(defun knowledge--record-error (view rule &key version message)
-  "Retain one refused derivation of RULE VERSION with MESSAGE."
+(-> knowledge--record-error
+    (knowledge-view list &key (:version integer) (:message string)) null)
+(defun knowledge--record-error (view entry &key version message)
+  "Record a failed computation of VERSION of rule ENTRY in VIEW."
   (when (< (length (knowledge-view-errors view)) *knowledge-error-limit*)
-    (pushnew (list :rule (getf (rest rule) :id) :version version :message message)
+    (pushnew (list :rule (getf entry :id) :owner (knowledge--rule-owner-key entry)
+                   :version version :message message)
              (knowledge-view-errors view)
              :test #'equal))
   nil)
@@ -533,14 +535,15 @@ are independent support paths even when their propositions agree."
                                            :scope       scope
                                            :workspace   workspace))
                      (premise-identifiers (mapcar #'knowledge-node-identifier premises))
-                     (justification
-                       (knowledge-digest-identifier
-                        #\j (list (getf entry :id) version premise-identifiers))))
+                     (owner               (knowledge--rule-owner-key entry))
+                     (justification       (knowledge-digest-identifier
+                                           #\j (list owner version premise-identifiers))))
                 (unless (find justification (knowledge-node-justifications node)
                               :key (lambda (item) (getf item :id)) :test #'string=)
                   (incf (knowledge-view-matches view))
                   (push (list :id       justification
                               :rule     (getf entry :id)
+                              :owner    owner
                               :version  version
                               :premises premise-identifiers
                               :bindings (loop for binding in (getf (rest rule) :bindings)
@@ -551,7 +554,7 @@ are independent support paths even when their propositions agree."
                     (knowledge--add-basis-set node set))
                   (knowledge--index-supported view node))))))
       (knowledge-error (condition)
-        (knowledge--record-error view rule
+        (knowledge--record-error view entry
                                  :version version
                                  :message (autolith-error-message condition)))))
   nil)
@@ -799,7 +802,8 @@ assessment, including files modified within a filesystem timestamp tick."
   "Return true when cached view ENTRY still describes BASE, the memories, and the files at NOW."
   (let ((view (getf entry :view)))
     (and view
-         (eq (knowledge-view-base view) base)
+         (eq (knowledge-base-graph-token (knowledge-view-base view))
+             (knowledge-base-graph-token base))
          (equal (getf entry :memory-key) memory-key)
          (or (eq memory-key ':missing)
              (< (unix-time->universal-time (third memory-key))
@@ -816,12 +820,11 @@ assessment, including files modified within a filesystem timestamp tick."
     knowledge-view)
 (defun knowledge-view-current (configuration &key workspace
                                                  (sources (source-observation-context-create)))
-  "Return CONFIGURATION's knowledge from WORKSPACE now, reusing an evaluation still valid.
+  "Return the current knowledge view of CONFIGURATION from WORKSPACE.
 
-A view is reused while the knowledge log, the memory log, and every file it
-read are unchanged and no support or evidence has started or stopped being
-valid since. Recall and listings in a session therefore evaluate once per
-change, not once per request. Views are shared and must not be modified."
+Reuse the evaluation if the evaluated knowledge, the memory log and the files
+used as evidence have not changed, and no support or evidence has started or
+stopped applying. Views are shared and must not be modified."
   (with-lock-held (*knowledge-view-cache-lock*)
     (let* ((workspace  (or workspace (knowledge--workspace configuration)))
            (base       (knowledge-base-read configuration))

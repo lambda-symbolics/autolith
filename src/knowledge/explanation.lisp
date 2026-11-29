@@ -62,12 +62,18 @@
     (:unverified
      "could not be checked")))
 
+(-> knowledge-justification-label (list) string)
+(defun knowledge-justification-label (proof)
+  "Return the scope, rule ID and version of PROOF as a label."
+  (format nil "~@[~(~A~) ~]~A v~D" (first (getf proof :owner))
+          (getf proof :rule) (getf proof :version)))
+
 (-> knowledge-node-json (knowledge-view knowledge-node) json-object)
 (defun knowledge-node-json (view node)
   "Return NODE as a complete JSON fact for a model: identity, sentence, values, basis.
 
-Status appears only when the fact is conflicted or otherwise not plainly
-supported; a derived fact names its rule version."
+Include the status unless NODE has plain support. Include the rule scope and
+version if NODE is derived."
   (let ((object (json-object
                  "id" (knowledge-node-identifier node)
                  "fact" (knowledge-node-text node)
@@ -83,8 +89,7 @@ supported; a derived fact names its rule version."
       (setf (gethash "negated" object) t))
     (when (knowledge-node-derived-p node)
       (let ((justification (first (knowledge-node-justifications node))))
-        (setf (gethash "derived" object)
-              (format nil "~A v~D" (getf justification :rule) (getf justification :version)))))
+        (setf (gethash "derived" object) (knowledge-justification-label justification))))
     (unless (eq (knowledge-node-status view node) ':supported)
       (setf (gethash "status" object)
             (string-downcase (symbol-name (knowledge-node-status view node)))))
@@ -205,6 +210,7 @@ explained from the log."
                               :justifications
                               (mapcar (lambda (justification)
                                         (list :rule     (getf justification :rule)
+                                              :owner    (getf justification :owner)
                                               :version  (getf justification :version)
                                               :bindings (getf justification :bindings)
                                               :premises (getf justification :premises)))

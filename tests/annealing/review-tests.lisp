@@ -373,14 +373,15 @@
                        "a review with a copied enabled setting cannot publish while the workspace is paused")
           (procedure-define configuration "unused" "(lambda nil \"Return an unused amount.\" 2)")
           (let* ((resume-at (+ paused-at (* 30 day)))
-                 (pressure  (annealing--pressure entry metadata paused-at)))
+                 (pressure  (annealing--pressure (list :time (getf entry :time) :metadata metadata) paused-at)))
             (setf (config :annealing-p configuration) t)
             (annealing-sync configuration :now resume-at)
             (let* ((resumed (annealing--state (knowledge-tests--reread configuration) workspace))
                    (object  (annealing--object-state resumed "amount"))
                    (unused  (annealing--object-state resumed "unused")))
               (test-assert (and (null (getf resumed :paused-at))
-                                (= pressure (annealing--pressure entry object resume-at))
+                                (= pressure (annealing--pressure (list :time (getf entry :time) :metadata object)
+                                                                 resume-at))
                                 (= 1 (getf object :maturity))
                                 (= resume-at (getf unused :reviewed-at))
                                 (null (annealing-snapshot configuration :now resume-at)))
@@ -395,4 +396,191 @@
             (let ((object (annealing--object-state
                            (annealing--state (knowledge-tests--reread configuration) workspace) "amount")))
               (test-assert (= 2 (getf object :maturity)) "procedure use accumulates maturity again after enabling")))))))
+  nil)
+
+
+;;;; -- Rule Review --
+
+(-> annealing-tests--observe (configuration list) string)
+(defun annealing-tests--observe (configuration proposition)
+  "Assert PROPOSITION as an established fact and return the claim ID."
+  (values (knowledge-assert configuration proposition :basis ':user-assertion
+                            :evidence                        (knowledge-tests--statement (prin1-to-string proposition)))))
+
+(-> annealing-tests--episode (configuration integer string) t)
+(defun annealing-tests--episode (configuration number intent)
+  "Record an episode from the rule review fixture."
+  (experience--record configuration
+                      (list :id (format nil "rule-review/~D" number) :conversation "rule-review"
+                            :cutoff number :continuation (make-continuation :intent intent)
+                            :time (get-universal-time))))
+
+(-> annealing-tests--rule-decision (string &key (:action string) (:source string) (:exercise string)
+                                           (:evidence list)) list)
+(defun annealing-tests--rule-decision (id &key (action "define") (source "") (exercise "") evidence)
+  "Return the inference object for one rule decision."
+  `(:object ("id" ,id) ("kind" "rule") ("action" ,action) ("source" ,source) ("exercise" ,exercise)
+    ("supported" nil) ("reason" "The observed examples support this decision.") ("evidence" (:array ,@evidence))))
+
+(-> annealing-tests--cases (string string &key (:premise string) (:excluded-premise string)) string)
+(defun annealing-tests--cases (expected excluded &key premise excluded-premise)
+  "Return the JSON cases for two observations and their single premises."
+  (format nil "{\"positive\":{\"premises\":[~S],\"expected\":~S},\"negative\":{\"premises\":[~S],\"expected\":~S}}"
+          premise expected excluded-premise excluded))
+
+(-> annealing-tests--review (configuration list &key (:before-result (option function))) keyword)
+(defun annealing-tests--review (configuration decisions &key before-result)
+  "Review the current snapshot with DECISIONS as the inference result."
+  (let ((snapshot (annealing-snapshot configuration :force-p t)))
+    (test-call-with-function-replacements
+     (list (list 'infer (lambda (&rest arguments)
+                          (declare (ignore arguments))
+                          (when before-result (funcall before-result))
+                          (values `(:object ("decisions" (:array ,@decisions))) "rule-fixture" 0))))
+     (lambda () (values (annealing-review configuration snapshot))))))
+
+(-> test-annealing-rule-boundaries () null)
+(defun test-annealing-rule-boundaries ()
+  "Test that Boolean rules need grounded and undisputed cases."
+  (with-test-configuration (configuration)
+    (dolist (predicate '("person.eligible" "person.approved"))
+      (knowledge-define-schema configuration
+                               (knowledge-make-schema :predicate predicate
+                                                      :arguments '((:name "person" :type :entity)))))
+    (let* ((source   "{\"premises\":[[\"person.eligible\",\"?person\"]],\"guards\":[],\"bindings\":[],\"conclusion\":[\"person.approved\",\"?person\"]}")
+           (eligible (annealing-tests--observe configuration '("person.eligible" "A")))
+           (approved (annealing-tests--observe configuration '("person.approved" "A")))
+           (opposed  (annealing-tests--observe configuration '(:not ("person.eligible" "B"))))
+           (excluded (annealing-tests--observe configuration '(:not ("person.approved" "B"))))
+           (other    (annealing-tests--observe configuration '(:not ("person.approved" "C"))))
+           (dispute  (annealing-tests--observe configuration '("person.approved" "B"))))
+      (annealing-tests--observe configuration '("person.eligible" "D"))
+      (annealing-tests--episode configuration 1 "Approve the eligible people.")
+      (flet ((review (negative)
+               (annealing-tests--review
+                configuration
+                (list (annealing-tests--rule-decision
+                       "approve" :source source :evidence '("rule-review/1")
+                       :exercise (annealing-tests--cases approved negative :premise             eligible
+                                                                              :excluded-premise opposed))))))
+        (test-assert (eq ':verification-failed (knowledge-tests--error-code (lambda () (review other))))
+                     "an opposed premise for B does not verify an expected result for C")
+        (test-assert (eq ':verification-failed (knowledge-tests--error-code (lambda () (review excluded))))
+                     "an independent assertion can make the expected observation inadmissible")
+        (knowledge-retract configuration dispute)
+        (test-assert (eq ':published (review excluded))
+                     "observations of ineligibility and nonapproval verify the negative case for B"))
+      (let* ((workspace (knowledge--workspace configuration))
+             (base      (knowledge-tests--reread configuration))
+             (view      (knowledge-tests--view configuration))
+             (state     (annealing--state base workspace)))
+        (test-assert (and (knowledge-view-holds view '("person.approved" "D"))
+                          (null (knowledge-view-holds view '("person.approved" "B")))
+                          (= 1 (getf state :review-count))
+                          (member "rule-review/1" (getf state :processed) :test #'equal))
+                     "only the verified review publishes a rule and consumes the episode"))))
+  nil)
+
+(-> test-annealing-rule-lifecycle () null)
+(defun test-annealing-rule-lifecycle ()
+  "Test that computed conclusions follow the active revision and disappear on retirement."
+  (with-test-configuration (configuration)
+    (dolist (predicate '("item.input" "item.output"))
+      (knowledge-define-schema configuration
+                               (knowledge-make-schema :predicate predicate
+                                                      :arguments '((:name "item" :type :entity)
+                                                                   (:name "amount" :type :number)))))
+    (let* ((workspace (knowledge--workspace configuration))
+           (premise   (annealing-tests--observe configuration '("item.input" "A" 2)))
+           (positive  (annealing-tests--observe configuration '("item.output" "A" 6)))
+           (negative  (annealing-tests--observe configuration '(:not ("item.output" "B" 25))))
+           (boundary  (annealing-tests--observe configuration '("item.input" "B" 4)))
+           (source    "{\"premises\":[[\"item.input\",\"?item\",\"?n\"]],\"guards\":[],\"bindings\":[[\"?result\",[\"*\",\"?n\",~D]]],\"conclusion\":[\"item.output\",\"?item\",\"?result\"]}"))
+      (procedure-define configuration "calculate" "(lambda nil \"Return a number.\" 1)")
+      (flet ((define-rule (factor expected episode &optional before-result)
+               (annealing-tests--review
+                configuration
+                (list (annealing-tests--rule-decision
+                       "calculate" :source (format nil source factor) :evidence (list episode)
+                       :exercise (annealing-tests--cases expected negative :premise             premise
+                                                                              :excluded-premise boundary)))
+                :before-result before-result))
+             (holds (amount)
+               (let ((view (knowledge-tests--view configuration)))
+                 (knowledge-view-holds view (list "item.output" "B" amount)))))
+        (annealing-tests--episode configuration 1 "Triple the input amounts.")
+        (test-assert (eq ':conflict (define-rule 3 positive "rule-review/1"
+                                                (lambda () (annealing-tests--observe configuration '("item.input" "C" 3)))))
+                     "a fact added during inference invalidates publication")
+        (test-assert (and (null (holds 12)) (eq ':published (define-rule 3 positive "rule-review/1")) (holds 12))
+                     "the episode can be retried to publish a computed rule")
+        (knowledge-retract configuration positive)
+        (annealing-tests--episode configuration 2 "Use four times the input amounts instead.")
+        (let ((revised (annealing-tests--observe configuration '("item.output" "A" 8))))
+          (test-assert (and (eq ':published (define-rule 4 revised "rule-review/2"))
+                            (null (holds 12)) (holds 16))
+                       "revising the rule replaces its old conclusions"))
+        (setf (config :annealing-p configuration) nil)
+        (annealing-sync configuration)
+        (let ((view (knowledge-tests--view configuration)))
+          (annealing-note-rule-use configuration view (knowledge-view-holds view '("item.output" "B" 16))))
+        (setf (config :annealing-p configuration) t)
+        (annealing-sync configuration)
+        (test-assert (null (annealing-snapshot configuration :force-p t))
+                     "proof delivery while paused does not make a rule due")
+        (annealing-tests--observe configuration '(:not ("item.output" "B" 16)))
+        (let ((view (knowledge-tests--view configuration)))
+          (annealing-note-rule-use configuration view (knowledge-view-holds view '("item.output" "B" 16))))
+        (test-assert (and (eq ':published
+                              (annealing-tests--review configuration
+                                                      (list (annealing-tests--rule-decision "calculate" :action "retire"))))
+                          (null (holds 16)))
+                     "a conflicting proof makes the rule due for retirement without an episode"))
+      (let* ((base  (knowledge-tests--reread configuration))
+             (state (annealing--state base workspace)))
+        (test-assert (eq ':rule-failure (getf (annealing--object-state state "calculate" ':rule) :review-basis))
+                     "the retirement records the failure that justified the review")
+        (test-assert (and (knowledge-base-procedure base workspace "calculate")
+                          (not (getf (knowledge-base-procedure base workspace "calculate") :retired-p)))
+                     "retiring the rule does not retire the same-ID procedure"))))
+  nil)
+
+(-> test-annealing-rule-feedback () null)
+(defun test-annealing-rule-feedback ()
+  "Test that repeated proofs and diagnostics do not count as new feedback."
+  (with-test-configuration (configuration)
+    (dolist (predicate '("number.input" "number.output"))
+      (knowledge-define-schema configuration
+                               (knowledge-make-schema :predicate predicate
+                                                      :arguments '((:name "number" :type :number)))))
+    (dolist (number '(0 1 2 3))
+      (annealing-tests--observe configuration (list "number.input" number)))
+    (knowledge-propose-rule configuration :id "reciprocal"
+                           :premises          '(("number.input" "?number"))
+                           :bindings          '(("?result" ("/" 1 "?number")))
+                           :conclusion        '("number.output" "?result"))
+    (let ((view      (knowledge-tests--view configuration))
+          (workspace (knowledge--workspace configuration)))
+      (flet ((deliver (number)
+               (annealing-note-rule-use configuration view (knowledge-view-holds view (list "number.output" number))))
+             (metadata ()
+               (annealing--object-state (annealing--state (knowledge-base-read configuration) workspace)
+                                        "reciprocal" ':rule)))
+        (test-assert (knowledge-view-errors view) "the zero input produces a diagnostic")
+        (annealing-note-rule-use configuration view nil)
+        (test-assert (eq ':published
+                         (annealing-tests--review configuration
+                                                 (list (annealing-tests--rule-decision "reciprocal" :action "retain"))))
+                     "a review consumes the urgency from the first diagnostic")
+        (deliver 1)
+        (deliver 1/2)
+        (let ((revision (knowledge-base-revision (knowledge-base-read configuration))))
+          (deliver 1)
+          (test-assert (= revision (knowledge-base-revision (knowledge-base-read configuration)))
+                       "delivering A, B, then A again records only two proofs"))
+        (deliver 1/3)
+        (let ((object (metadata)))
+          (test-assert (and (= 1 (getf object :failures)) (= 3 (getf object :successes))
+                            (= 3 (getf object :maturity)) (not (getf object :urgent-p)))
+                       "new proofs add maturity without counting the diagnostic again")))))
   nil)

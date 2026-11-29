@@ -266,14 +266,16 @@ idsmall references for the offered memories."
   "Return the viewer name that remembers which facts CONVERSATION was given."
   (format nil "recall:~A" (conversation-identifier conversation)))
 
-(-> memory-context-note-given (configuration (option conversation) list) null)
-(defun memory-context-note-given (configuration conversation claims)
-  "Remember that CONVERSATION was given the facts CLAIMS, as they hold now.
+(-> memory-context-note-given
+    (configuration (option conversation) list &key (:view (option knowledge-view))) null)
+(defun memory-context-note-given (configuration conversation claims &key view)
+  "Record rule use and the delivery of CLAIMS from VIEW to CONVERSATION.
 
-A fact it was given before keeps the entry it has, so a change since then is
-still reported."
-  (when (and conversation claims)
-    (let ((view (knowledge-view-current configuration)))
+Keep the earlier snapshot if CONVERSATION was already given a claim."
+  (when (and conversation view)
+    (annealing-note-rule-use configuration view
+                             (remove nil (mapcar (lambda (id) (knowledge-view-node view id)) claims)))
+    (when claims
       (knowledge-viewer-update
        configuration (memory-context-recall-viewer conversation)
        (knowledge-view-workspace view)
@@ -394,6 +396,7 @@ Changes to facts this conversation was given earlier are explained once."
                                     :view    view
                                     :offered facts))))
             (when knowledge-p
+              (annealing-note-rule-use configuration view facts)
               (knowledge-usage-note
                (conversation-identifier (request-context-conversation request))
                :facts             (length facts)

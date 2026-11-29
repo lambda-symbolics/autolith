@@ -615,20 +615,25 @@ evidence references. Traces from the same compaction share an episode identity.
 Pending traces survive compaction and restart in the existing knowledge log.
 
 After 15 unprocessed traces, Autolith starts a bounded background review of
-experience and Lisp procedures. A due procedure also triggers review. Each use
-and each elapsed day adds review pressure at a rate of =1 / (1 + age)=.
-The initial maturity threshold is seven. Supported retention increases age,
-while passive retention resets pressure without increasing age. Failures and
-changed definitions are due immediately.
+experience, Lisp procedures and derivation rules. A due procedure or rule also
+triggers review. Recorded uses and elapsed days add review pressure at a rate
+of =1 / (1 + age)=. The initial maturity threshold is seven. Supported retention
+increases age, while passive retention resets pressure without increasing age.
+Recorded failures and definition changes require immediate review. Rule
+dependency changes also make rules due if a prior dependency set was recorded.
+Dependencies include predicate schemas and upstream rule definitions.
 
 New and revised procedures are compiled and exercised in a disposable worker
-under the current full-access grant. Publication is conditional on the observed
-procedure revisions. A running call uses its captured source, and a later call
-uses the newly published source. Failed or conflicting reviews leave their
-experience pending for retry.
+under the current full-access grant. Rule proposals are checked against predicate
+schemas and detached facts, including expected conclusions and counterexamples.
+Publication is conditional on the observed definitions. Rule publication also
+requires the observed supporting facts and predicate schemas.
+A running procedure call uses its captured source, and a later call uses the
+newly published source. Published rules use the ordinary derivation engine.
+Failed or conflicting reviews leave their experience pending for retry.
 
 The cobalt-blue modeline bar shows review, verification and publication.
-On completion, a colored =◈ annealing= entry contains the short procedure diff
+On completion, a colored =◈ annealing= entry contains the short definition diff
 or the no-change result. Run =(anneal)= to start a review before the threshold.
 
 *** Diagnosis

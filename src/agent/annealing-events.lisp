@@ -4,22 +4,18 @@
 
 (-> annealing-completion-event (list list keyword) list)
 (defun annealing-completion-event (snapshot decisions result)
-  "Return portable :ANNEALING-COMPLETED observer details for this review RESULT.
-
-Pass these details to AGENT-OBSERVER-STATUS. The snapshot's review generation
-keeps the presentation identifier stable across delivery retries.
-Only published decisions are described as changes."
+  "Return the completion event for RESULT and the definition changes if published."
   (let ((added nil) (modified nil) (retired nil) (retained 0))
     (when (eq result ':published)
       (dolist (decision decisions)
-        (let ((identifier (getf decision :id)))
+        (let ((key (annealing--key decision)))
           (cond
             ((equal (getf decision :action) "define")
-             (if (assoc identifier (getf snapshot :observed) :test #'equal)
-                 (push identifier modified)
-                 (push identifier added)))
+             (if (annealing--observed-revision key snapshot)
+                 (push key modified)
+                 (push key added)))
             ((equal (getf decision :action) "retire")
-             (push identifier retired))
+             (push key retired))
             ((equal (getf decision :action) "retain")
              (incf retained))))))
     (list :identifier (knowledge-digest-identifier
@@ -32,16 +28,20 @@ Only published decisions are described as changes."
 
 (-> application--annealing-completion-entry (list) list)
 (defun application--annealing-completion-entry (event)
-  "Return EVENT's short colored result and procedure diff as one transcript entry."
+  "Return the result and the changes in EVENT as a colored transcript entry."
   (let* ((result  (getf event :result))
          (changes (loop for key in '(:added :modified :retired)
                         sum (length (getf event key))))
          (heading
            (case result
              (:published
-              (if (plusp changes)
-                  (format nil "~D change~:P from ~D episode~:P" changes (getf event :episodes))
-                  "no changes warranted"))
+              (cond
+                ((zerop changes)
+                 "no changes warranted")
+                ((zerop (getf event :episodes))
+                 (format nil "~D change~:P" changes))
+                (t
+                 (format nil "~D change~:P from ~D episode~:P" changes (getf event :episodes)))))
              (:conflict
               "publication deferred after a revision conflict")
              (:failed
@@ -54,9 +54,10 @@ Only published decisions are described as changes."
      (loop for (key marker style) in '((:added "+" :success)
                                        (:modified "~" :annealing-notice)
                                        (:retired "-" :failure))
-           for identifiers = (getf event key)
-           when identifiers
-             append (list (terminal-span ':plain (string #\Newline))
-                          (terminal-span style
-                                         (format nil "  ~A ~{~A~^, ~}"
-                                                 marker (mapcar #'sanitize-text identifiers))))))))
+          for objects = (getf event key)
+          when objects
+            append (list (terminal-span ':plain (string #\Newline))
+                         (terminal-span style
+                                        (format nil "  ~A ~{~A~^, ~}" marker
+                                                (loop for (kind id) in objects
+                                                      collect (format nil "~(~A~) ~A" kind (sanitize-text id))))))))))

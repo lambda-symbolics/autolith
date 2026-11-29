@@ -626,11 +626,14 @@ restricted, not well typed, or exceeds its bounds."
 
 (-> knowledge--plan-rule-definition
     (knowledge-base list &key (:scope memory-scope) (:workspace (option string))
-                             (:viewer (option string)) (:source-conversation (option string)))
+                               (:viewer (option string)) (:source-conversation (option string))
+                               (:check-cycle-p boolean) (:now timestamp))
     (values list list boolean))
 (defun knowledge--plan-rule-definition
-    (base rule &key scope workspace viewer source-conversation)
-  "Return definition records, definition result, and write-p for active RULE against BASE."
+    (base rule &key scope workspace viewer source-conversation (check-cycle-p t) (now (get-universal-time)))
+  "Return the records, result and write flag for defining RULE against BASE.
+
+If CHECK-CYCLE-P is false, skip cycle validation."
   (let* ((prepared (knowledge-make-rule
                     :id          (getf rule :id)
                     :premises    (getf rule :premises)
@@ -646,7 +649,8 @@ restricted, not well typed, or exceeds its bounds."
          (key      (list scope workspace (getf rule :id)))
          (entry    (gethash key (knowledge-base-rules base)))
          (latest   (first (last (getf entry :versions)))))
-    (knowledge--check-acyclic base key :rule prepared :workspace viewer)
+    (when check-cycle-p
+      (knowledge--check-acyclic base key :rule prepared :workspace viewer))
     (if (and latest (equal (getf latest :rule) prepared)
              (eql (getf entry :active) (getf latest :version)))
         (values nil (list (getf rule :id) (getf latest :version) nil) nil)
@@ -656,7 +660,7 @@ restricted, not well typed, or exceeds its bounds."
                             :workspace           workspace
                             :rule                prepared
                             :activation          ':automatic
-                            :time                (get-universal-time)
+                            :time                now
                             :source-conversation source-conversation))
                 (list (getf rule :id) (1+ (length (getf entry :versions))) t)
                 t))))
@@ -684,6 +688,22 @@ version was added."
                     :conclusion conclusion :description description)
          :scope scope :workspace workspace :viewer viewer :source-conversation source-conversation))))))
 
+(-> knowledge--plan-rule-retirement
+    (knowledge-base string &key (:scope memory-scope) (:workspace (option string)) (:now timestamp))
+    (values list integer boolean))
+(defun knowledge--plan-rule-retirement (base id &key scope workspace now)
+  "Return the records, latest version and write-p for deactivating RULE ID."
+  (let* ((entry   (gethash (list scope workspace id) (knowledge-base-rules base)))
+         (version (length (getf entry :versions))))
+    (unless entry
+      (knowledge--fail ':unknown-rule id "No ~(~A~) rule ~A exists." scope id))
+    (if (null (getf entry :active))
+        (values nil version nil)
+        (values (list (list :rule-retired :version *knowledge-format-version*
+                            :scope scope :workspace workspace :id id
+                            :rule-version version :time now))
+                version t))))
+
 (-> knowledge-retire-rule (configuration string &key (:scope memory-scope)) integer)
 (defun knowledge-retire-rule (configuration id &key (scope ':workspace))
   "Deactivate rule ID and return its latest version; its conclusions lose that support."
@@ -691,14 +711,5 @@ version was added."
     (knowledge-transact
      configuration
      (lambda (base)
-       (let* ((entry   (gethash (list scope workspace id) (knowledge-base-rules base)))
-              (version (length (getf entry :versions))))
-         (unless entry
-           (knowledge--fail ':unknown-rule id "No ~(~A~) rule ~A exists." scope id))
-         (if (null (getf entry :active))
-             (values nil version nil)
-             (values (list (list :rule-retired
-                                 :version *knowledge-format-version*
-                                 :scope scope :workspace workspace :id id
-                                 :rule-version version :time (get-universal-time)))
-                     version t)))))))
+       (knowledge--plan-rule-retirement base id :scope scope :workspace workspace
+                                               :now (get-universal-time))))))

@@ -50,10 +50,9 @@
 
 (-> application-knowledge--provenance (knowledge-view knowledge-node) (option string))
 (defun application-knowledge--provenance (view node)
-  "Return where NODE comes from: its deriving rule, or its sources' short labels."
+  "Return the label of the rule that derived NODE or the labels of the sources."
   (if-let ((justification (first (knowledge-node-justifications node))))
-      (format nil "derived by ~A v~D" (getf justification :rule)
-              (getf justification :version))
+      (format nil "derived by ~A" (knowledge-justification-label justification))
       (let ((labels (remove-duplicates
 
                      (loop for support in (knowledge-node-supports node)
@@ -220,8 +219,8 @@ MEMORIES-P separates it from a memory listing above it."
    (loop for justification in (getf tree :justifications)
          append (cons (terminal-span
                        ':dim
-                       (format nil "~vTderived by ~A v~D~@[ with ~{~A~^, ~}~] from~%"
-                               indent (getf justification :rule) (getf justification :version)
+                       (format nil "~vTderived by ~A~@[ with ~{~A~^, ~}~] from~%"
+                               indent (knowledge-justification-label justification)
                                (mapcar (lambda (binding)
                                          (format nil "~A = ~A" (first binding)
                                                  (knowledge-term-display (rest binding))))
