@@ -1178,7 +1178,10 @@
   vertex-test--credential-scope-and-streaming)
 
 (define-test-suite bedrock-provider
-  bedrock-test--signature-vectors)
+  bedrock-test--signature-vectors
+  bedrock-test--credential-sources
+  bedrock-test--selection-and-streaming
+  bedrock-test--default-region)
 
 (define-test-suite nous-provider
   nous-provider-test--registration-and-discovery

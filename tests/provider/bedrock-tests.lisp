@@ -2,6 +2,33 @@
 
 ;;;; -- Amazon Bedrock Provider Tests --
 
+(defparameter *bedrock-test-variables*
+  '("AWS_BEARER_TOKEN_BEDROCK" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY"
+    "AWS_SESSION_TOKEN" "AWS_PROFILE" "AWS_REGION" "AWS_DEFAULT_REGION")
+  "The AWS environment variables that every Amazon Bedrock test pins.")
+
+(-> bedrock-test--call-with-sources (pathname list function) t)
+(defun bedrock-test--call-with-sources (path bindings function)
+  "Call FUNCTION with the environment BINDINGS and the shared credentials file at PATH.
+Every other AWS variable of the provider is unset, so the credentials of the
+host are never read."
+  (test-call-with-environment
+   (append (list (list "AWS_SHARED_CREDENTIALS_FILE" (uiop:native-namestring path)))
+           (loop for name in *bedrock-test-variables*
+                 unless (assoc name bindings :test #'string=)
+                   collect (list name nil))
+           bindings)
+   function))
+
+(-> bedrock-test--timestamp-time (string) integer)
+(defun bedrock-test--timestamp-time (timestamp)
+  "Return the universal time of the basic ISO 8601 TIMESTAMP."
+  (flet ((field (start end)
+           "Return the integer between START and END of the timestamp."
+           (parse-integer timestamp :start start :end end)))
+    (encode-universal-time (field 13 15) (field 11 13) (field 9 11)
+                           (field 6 8) (field 4 6) (field 0 4) 0)))
+
 (-> bedrock-test--signature-vectors () null)
 (defun bedrock-test--signature-vectors ()
   "Sign the published POST requests of the AWS Signature Version 4 test suite."
@@ -37,4 +64,184 @@
                      (format nil "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=~A, Signature=~A"
                              names signature)))
          (format nil "the signature over ~A matches the published vector" names)))))
+  nil)
+
+(-> bedrock-test--credential-sources () null)
+(defun bedrock-test--credential-sources ()
+  "Read each local credential source in its documented order and classify unusable sources."
+  (with-test-configuration (base)
+    (let ((path          (merge-pathnames "aws/credentials" (config :state-root base)))
+          (registration  (provider-registration-find "bedrock"))
+          (configuration (configuration-copy base :bedrock-region "us-west-2"))
+          (document      (format nil "# A comment~%[default]~%aws_access_key_id = TESTDEFAULTID~%aws_secret_access_key = test-default-secret~%~%[ work ]~%aws_access_key_id=TESTWORKID~%aws_secret_access_key=test-work-secret~%aws_session_token=test-work-session~%; Another comment~%[partial]~%aws_access_key_id = TESTPARTIALID~%")))
+      (ensure-directories-exist path)
+      (with-open-file (stream path :direction ':output :if-exists ':supersede)
+        (write-string document stream))
+      (dolist (entry '(((("AWS_BEARER_TOKEN_BEDROCK" "test-api-key")
+                         ("AWS_ACCESS_KEY_ID" "TESTENVID")
+                         ("AWS_SECRET_ACCESS_KEY" "test-env-secret"))
+                        :available nil "test-api-key" nil)
+                       ((("AWS_ACCESS_KEY_ID" "TESTENVID")
+                         ("AWS_SECRET_ACCESS_KEY" "test-env-secret")
+                         ("AWS_SESSION_TOKEN" "test-env-session")
+                         ("AWS_PROFILE" "work"))
+                        :available "TESTENVID" "test-env-secret" "test-env-session")
+                       (()
+                        :available "TESTDEFAULTID" "test-default-secret" nil)
+                       ((("AWS_PROFILE" "work"))
+                        :available "TESTWORKID" "test-work-secret" "test-work-session")
+                       ((("AWS_PROFILE" "absent"))
+                        :missing)
+                       ((("AWS_PROFILE" "partial"))
+                        :failed)
+                       ((("AWS_ACCESS_KEY_ID" "TESTENVID"))
+                        :failed)
+                       ((("AWS_BEARER_TOKEN_BEDROCK" "test api key"))
+                        :failed)))
+        (destructuring-bind (bindings status &optional account secret session) entry
+          (bedrock-test--call-with-sources
+           path bindings
+           (lambda ()
+             (test-assert
+              (eq status (provider-credential-status configuration registration :refresh-p nil))
+              (format nil "the sources ~S are ~(~A~)" (mapcar #'first bindings) status))
+             (when (eq status ':available)
+               (with-credentials (credentials (make-instance 'bedrock-credential-manager))
+                 (test-assert
+                  (and (secret-use-active-p)
+                       (equal account (oauth-credentials-account-id credentials))
+                       (equal secret (oauth-credentials-access-token credentials))
+                       (equal session
+                              (and (typep credentials 'bedrock-signing-credentials)
+                                   (bedrock-signing-credentials-session-token credentials))))
+                  (format nil "the sources ~S supply the first credentials in the documented order"
+                          (mapcar #'first bindings)))))))))
+      (bedrock-test--call-with-sources
+       path nil
+       (lambda ()
+         (test-assert
+          (eq ':unconfigured
+              (provider-credential-status (configuration-copy base :bedrock-region "")
+                                          registration :refresh-p nil))
+          "a missing region is reported before any credentials are read")
+         (delete-file path)
+         (test-assert
+          (eq ':missing (provider-credential-status configuration registration :refresh-p nil))
+          "an absent credentials file leaves the credentials missing")))
+      (test-assert (and (not (secret-use-active-p))
+                        (not (probe-file (configuration-auth-path base))))
+                   "no AWS credentials are copied into the state of Autolith")))
+  nil)
+
+(-> bedrock-test--fixture () string)
+(defun bedrock-test--fixture ()
+  "Return a complete Messages SSE response whose text is ok."
+  (format nil "event: message_start~%data: {\"type\":\"message_start\",\"message\":{\"id\":\"bedrock-1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}~%~%event: content_block_start~%data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}~%~%event: content_block_delta~%data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}~%~%event: content_block_stop~%data: {\"type\":\"content_block_stop\",\"index\":0}~%~%event: message_delta~%data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}~%~%event: message_stop~%data: {\"type\":\"message_stop\"}~%~%"))
+
+(-> bedrock-test--selection-and-streaming () null)
+(defun bedrock-test--selection-and-streaming ()
+  "Select the provider, project a request and stream a turn with each kind of credentials."
+  (with-test-configuration (base)
+    (let* ((path          (merge-pathnames "aws/credentials" (config :state-root base)))
+           (model         "anthropic.claude-opus-5-5")
+           (configuration (configuration-copy base :model            model
+                                                   :model-provider   "bedrock"
+                                                   :bedrock-region   "us-west-2"
+                                                   :reasoning-effort "high"))
+           (provider      (provider-create configuration))
+           (conversation  (conversation-create configuration)))
+      (conversation-append-user-message conversation "hi")
+      (let ((request (provider-request-object provider conversation #())))
+        (test-assert (and (typep provider 'bedrock-provider)
+                          (eq (provider-family provider) ':anthropic)
+                          (equal (json-get request "model") model)
+                          (equal (json-get (json-get request "output_config") "effort") "high"))
+                     "a prefixed model identifier keeps the Messages projection and its effort"))
+      (dolist (region '("" "us-west-2.example.com/"))
+        (test-assert
+         (handler-case
+             (progn (provider-create (configuration-copy configuration :bedrock-region region))
+                    nil)
+           (configuration-error () t))
+         (format nil "the region ~S is rejected before any credentials are read" region)))
+      (dolist (entry '(((("AWS_BEARER_TOKEN_BEDROCK" "test-api-key"))
+                        ("test-api-key"))
+                       ((("AWS_ACCESS_KEY_ID" "TESTENVID")
+                         ("AWS_SECRET_ACCESS_KEY" "test-env-secret")
+                         ("AWS_SESSION_TOKEN" "test-env-session"))
+                        ("TESTENVID" "test-env-secret" "test-env-session"))))
+        (destructuring-bind (bindings secrets) entry
+          (let ((posted-headers nil)
+                (posted-body    nil))
+            (bedrock-test--call-with-sources
+             path bindings
+             (lambda ()
+               (test-call-with-function-replacements
+                (list (list 'provider-post-event-stream
+                            (lambda (url body &key headers)
+                              (test-assert
+                               (and *credentials-in-request-scope* (secret-use-active-p)
+                                    (subsetp secrets *provider-active-credential-values*
+                                             :test #'string=)
+                                    (equal url "https://bedrock-mantle.us-west-2.api.aws/anthropic/v1/messages")
+                                    (equal (json-get (json-decode (sb-ext:octets-to-string
+                                                                   body :external-format ':utf-8))
+                                                     "model")
+                                           model))
+                               "the request reaches the regional Messages endpoint inside the secret scope")
+                              (setf posted-headers headers
+                                    posted-body    body)
+                              (values (make-string-input-stream (bedrock-test--fixture)) 200 nil))))
+                (lambda ()
+                  (let ((result (provider-attempt-turn
+                                 provider conversation
+                                 :tool-namespaces #()
+                                 :event-callback  (lambda (event) (declare (ignore event))))))
+                    (test-assert (equal (provider-result-assistant-text result) "ok")
+                                 "the Messages stream completes through the product request path"))))))
+            (test-assert
+             (and (equal (response-header posted-headers "anthropic-version") *anthropic-api-version*)
+                  (notany (lambda (header) (search "test-env-secret" (rest header))) posted-headers))
+             "the request carries the Messages version and never the secret access key")
+            (if (rest secrets)
+                (let ((timestamp (response-header posted-headers "X-Amz-Date")))
+                  (test-assert
+                   (and (null (response-header posted-headers "x-api-key"))
+                        (equal (response-header posted-headers "X-Amz-Security-Token")
+                               "test-env-session")
+                        (equal (response-header posted-headers "Authorization")
+                               (response-header
+                                (aws-signature-headers
+                                 :access-key-id     "TESTENVID"
+                                 :secret-access-key "test-env-secret"
+                                 :session-token     "test-env-session"
+                                 :region            "us-west-2"
+                                 :service           "bedrock-mantle"
+                                 :host              "bedrock-mantle.us-west-2.api.aws"
+                                 :path              "/anthropic/v1/messages"
+                                 :headers           '(("Content-Type" . "application/json"))
+                                 :body              posted-body
+                                 :time              (bedrock-test--timestamp-time timestamp))
+                                "Authorization")))
+                   "an access key signs the posted body for the bedrock-mantle service of the region"))
+                (test-assert
+                 (and (equal (response-header posted-headers "x-api-key") "test-api-key")
+                      (null (response-header posted-headers "Authorization")))
+                 "an API key replaces the signature")))))
+      (test-assert (and (not (secret-use-active-p))
+                        (not (probe-file (configuration-auth-path base))))
+                   "the credentials leave the request scope without a copy in the state of Autolith")))
+  nil)
+
+(-> bedrock-test--default-region () null)
+(defun bedrock-test--default-region ()
+  "Take the region from AWS_DEFAULT_REGION when no other source supplies one."
+  (dolist (entry '(("eu-west-1" "eu-west-1")
+                   (nil "")))
+    (destructuring-bind (default expected) entry
+      (with-test-environment (("AWS_DEFAULT_REGION" default))
+        (with-test-configuration (configuration)
+          (test-assert (equal (config :bedrock-region configuration) expected)
+                       (format nil "AWS_DEFAULT_REGION ~S selects the region ~S"
+                               default expected))))))
   nil)

@@ -302,11 +302,21 @@ text is never persisted. Cache markers may move within the four-breakpoint budge
 
 ;;;; -- Scoped Thinking Binding Recovery --
 
+(-> anthropic--model-name (t) t)
+(defun anthropic--model-name (model)
+  "Return MODEL without the publisher prefix that Amazon Bedrock puts before a model name."
+  (let ((start (and (stringp model) (search "anthropic." model))))
+    (if start
+        (subseq model (+ start (length "anthropic.")))
+        model)))
+
 (-> anthropic--adaptive-model-p (t) boolean)
 (defun anthropic--adaptive-model-p (model)
   "Recognize the direct models with documented default adaptive thinking."
-  (not (null (member model '("claude-fable-5-2" "claude-opus-5-5"
-                             "claude-sonnet-5-5" "claude-haiku-5-5") :test #'equal))))
+  (not (null (member (anthropic--model-name model)
+                     '("claude-fable-5-2" "claude-opus-5-5"
+                       "claude-sonnet-5-5" "claude-haiku-5-5")
+                     :test #'equal))))
 
 (-> anthropic--configure-effort (json-object t) null)
 (defun anthropic--configure-effort (request effort)

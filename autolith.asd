@@ -213,6 +213,8 @@
                                           (:file "provider/anthropic/client")
                                           (:file "provider/vertex")
                                           (:file "provider/bedrock/signature")
+                                          (:file "provider/bedrock/authentication")
+                                          (:file "provider/bedrock/client")
                                           (:file "provider/nous/client")
                                           (:file "provider/opencode/client")
                                           (:file "provider/openrouter/client")
