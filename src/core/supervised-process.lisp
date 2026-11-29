@@ -8,10 +8,14 @@
 
 (-> supervised-process-environment () list)
 (defun supervised-process-environment ()
-  "Pass locale, runtime search paths, certificate paths and DO_NOT_TRACK.
-PATH is required when a saved core reopens native libraries by their basename."
+  "Return the environment for a supervised child.
+
+Use a fixed locale and forward any set runtime paths, certificate paths and
+DO_NOT_TRACK. The runtime paths include PATH, LD_LIBRARY_PATH,
+DYLD_LIBRARY_PATH and DYLD_FALLBACK_LIBRARY_PATH."
   (cons "LANG=en_US.UTF-8"
-        (loop for name in '("PATH" "SYSTEMROOT" "WINDIR" "TEMP" "TMP" "TMPDIR" "SBCL_HOME"
+        (loop for name in '("PATH" "LD_LIBRARY_PATH" "DYLD_LIBRARY_PATH" "DYLD_FALLBACK_LIBRARY_PATH"
+                            "SYSTEMROOT" "WINDIR" "TEMP" "TMP" "TMPDIR" "SBCL_HOME"
                             "SSL_CERT_FILE" "SSL_CERT_DIR" "NIX_SSL_CERT_FILE" "DO_NOT_TRACK")
               for value = (uiop:getenv name)
               when value collect (concatenate 'string name "=" value))))

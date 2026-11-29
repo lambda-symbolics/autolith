@@ -909,12 +909,20 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 (-> test-telemetry-subprocess-cancellation () null)
 (defun test-telemetry-subprocess-cancellation ()
   "Revocation terminates an actual isolated child, without HTTP or native FFI."
-  (with-test-environment (("AUTOLITH_TEST_SUPERVISED_SECRET" "fixture-secret"))
+  (with-test-environment (("AUTOLITH_TEST_SUPERVISED_SECRET" "fixture-secret")
+                          ("LD_LIBRARY_PATH" "/fixture/linux/lib")
+                          ("DYLD_LIBRARY_PATH" "/fixture/macos/lib")
+                          ("DYLD_FALLBACK_LIBRARY_PATH" "/fixture/macos/fallback"))
     (let ((environment (supervised-process-environment))
           (path        (uiop:getenv "PATH")))
       (when path
         (test-assert (member (concatenate 'string "PATH=" path) environment :test #'equal)
                      "Saved-core children inherit the native library search path."))
+      (dolist (binding '("LD_LIBRARY_PATH=/fixture/linux/lib"
+                         "DYLD_LIBRARY_PATH=/fixture/macos/lib"
+                         "DYLD_FALLBACK_LIBRARY_PATH=/fixture/macos/fallback"))
+        (test-assert (member binding environment :test #'equal)
+                     (format nil "The child environment includes the loader binding ~A." binding)))
       (test-assert (not (find "AUTOLITH_TEST_SUPERVISED_SECRET=" environment
                              :test (lambda (prefix entry) (uiop:string-prefix-p prefix entry))))
                    "Unlisted parent environment values are not passed to children.")))
