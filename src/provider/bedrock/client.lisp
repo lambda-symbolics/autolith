@@ -150,18 +150,16 @@ response, with the status and the headers of the response."
     bedrock-provider)
 (defun bedrock--provider-make (configuration manager session-id &key registration)
   "Create the client of the endpoint that serves the model of CONFIGURATION.
-Signal CONFIGURATION-ERROR when the region or the model identifier cannot be
-sent to that endpoint."
-  (let* ((model    (config :model configuration))
-         (mantle-p (bedrock--mantle-model-p model)))
-    (bedrock--region configuration)
-    (unless mantle-p
-      (bedrock--invoke-path model))
-    (make-instance (if mantle-p 'bedrock-mantle-provider 'bedrock-runtime-provider)
-                   :configuration      configuration
-                   :registration       registration
-                   :credential-manager manager
-                   :session-id         session-id)))
+Signal CONFIGURATION-ERROR when CONFIGURATION names no usable region. The
+model need not be one that Amazon Bedrock serves."
+  (bedrock--region configuration)
+  (make-instance (if (bedrock--mantle-model-p (config :model configuration))
+                     'bedrock-mantle-provider
+                     'bedrock-runtime-provider)
+                 :configuration      configuration
+                 :registration       registration
+                 :credential-manager manager
+                 :session-id         session-id))
 
 (-> bedrock--mantle-model-p (string) boolean)
 (defun bedrock--mantle-model-p (model)

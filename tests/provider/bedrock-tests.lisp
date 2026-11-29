@@ -193,6 +193,12 @@ block as a list of integers."
        path nil
        (lambda ()
          (test-assert
+          (eq ':available
+              (provider-credential-status
+               (configuration-copy configuration :model "accounts/fireworks/models/kimi-k3")
+               registration :refresh-p nil))
+          "a selected model of another provider does not hide the Bedrock credentials")
+         (test-assert
           (eq ':unconfigured
               (provider-credential-status (configuration-copy base :bedrock-region "")
                                           registration :refresh-p nil))
@@ -679,7 +685,23 @@ of the last POST."
            (and (getf (second posts) :url)
                 (equal (getf (first posts) :url) (getf (second posts) :url))
                 (equalp (getf (first posts) :content) (getf (second posts) :content)))
-           "a request that is posted again goes out unchanged")))))
+           "a request that is posted again goes out unchanged")
+          (let* ((rejected-p nil)
+                 (posted     (bedrock-test--call-with-response
+                              chunks
+                              (lambda ()
+                                (handler-case
+                                    (provider-open-response-stream
+                                     provider
+                                     (json-object "model" "us.anthropic.claude-opus-4-5-20251101-v1:0"
+                                                  "stream" t)
+                                     :credentials  credentials
+                                     :conversation conversation)
+                                  (configuration-error ()
+                                    (setf rejected-p t)))))))
+            (test-assert
+             (and rejected-p (null posted))
+             "a model identifier that needs percent-encoding is rejected before it is posted"))))))
   nil)
 
 (-> bedrock-test--endpoint-selection () null)
@@ -707,27 +729,30 @@ of the last POST."
                               (provider-credential-manager returned)))
                      "a switch between the endpoints keeps the session and its credential manager"))
       (dolist (model (provider-registration-models (provider-registration-find "bedrock")))
-        (let ((name (provider-model-name model)))
+        (let* ((name          (provider-model-name model))
+               (configuration (configuration name))
+               (posted
+                 (bedrock-test--call-with-response
+                  (bedrock-test--chunks)
+                  (lambda ()
+                    (handler-case
+                        (provider-open-response-stream
+                         (provider-create configuration)
+                         (json-object "model" name "stream" t)
+                         :credentials  (make-instance 'oauth-credentials
+                                                      :access-token  "test-api-key"
+                                                      :refresh-token nil
+                                                      :account-id    nil
+                                                      :expires-at    nil
+                                                      :source-path   (config :state-root base))
+                         :conversation (conversation-create configuration))
+                      (error () nil))))))
+          ;; The Messages endpoint takes the model in the body, the runtime endpoint in the path.
           (test-assert
-           (handler-case (typep (provider-create (configuration name)) 'bedrock-provider)
-             (configuration-error () nil))
-           (format nil "the registered model ~A has a client of one endpoint" name))))
-      (let ((snapshot (provider--registry-snapshot)))
-        (unwind-protect
-             (progn
-               (register-provider
-                "bedrock"
-                :family   ':anthropic
-                :protocol ':messages
-                :models   '((:name "us.anthropic.claude-opus-4-5-20251101-v1:0" :context-window 200000))
-                :factory  #'bedrock-provider-create
-                :endpoint "https://bedrock-runtime.{region}.amazonaws.com"
-                :source   ':runtime)
-               (let ((configuration (configuration "us.anthropic.claude-opus-4-5-20251101-v1:0")))
-                 (test-assert
-                  (handler-case (progn (provider-create configuration) nil)
-                    (configuration-error (condition)
-                      (search "bedrock-runtime" (autolith-error-message condition))))
-                  "a model identifier that needs percent-encoding is rejected before a request")))
-          (provider--registry-restore snapshot)))))
+           (search name (format nil "~A ~A"
+                                (getf posted :url)
+                                (sb-ext:octets-to-string
+                                 (or (getf posted :content) (utf8-string-to-octets ""))
+                                 :external-format ':utf-8)))
+           (format nil "the registered model ~A is posted to one endpoint" name))))))
   nil)
