@@ -2,6 +2,45 @@
 
 ;;;; -- Annealing Publication Boundaries --
 
+(-> test-annealing-empty-review () null)
+(defun test-annealing-empty-review ()
+  "Exercise manual no-op scheduling and evidence eligibility independently of trace thresholds."
+  (with-test-configuration (configuration)
+    (let ((*annealing-jobs*     (make-hash-table :test #'equal))
+          (*annealing-progress* (make-hash-table :test #'equal)))
+      (test-assert (null (annealing-start configuration :force-p t))
+                   "a fresh workspace has no background review to start")
+      (procedure-define configuration "unused" "(lambda nil \"Return a value.\" 1)")
+      (let ((snapshot (annealing-snapshot configuration :force-p t))
+            (revision (knowledge-base-revision (knowledge-base-read configuration))))
+        (test-assert (null snapshot) "manual review excludes unused immature procedures")
+        (when (null snapshot)
+          (test-assert (null (annealing-start configuration :force-p t))
+                       "an empty manual review returns without scheduling")
+          (test-assert (and (zerop (hash-table-count *annealing-jobs*))
+                            (null (annealing-progress-snapshot configuration))
+                            (= revision (knowledge-base-revision (knowledge-base-read configuration))))
+                       "an empty review creates no job, progress or durable review state")))
+      (experience--record configuration
+                          (list :id "manual/1" :conversation "manual" :cutoff 1
+                                :continuation (make-continuation :intent "Finish the task.")
+                                :time         (get-universal-time)))
+      (test-assert (null (annealing-snapshot configuration))
+                   "one pending episode is below the automatic trace threshold")
+      (let ((snapshot (annealing-snapshot configuration :force-p t)))
+        (test-assert (and (= 1 (length (getf snapshot :episodes)))
+                          (null (getf snapshot :objects)))
+                     "manual review accepts pending experience without adding immature procedures"))
+      (annealing-note-use configuration
+                          (knowledge-base-procedure (knowledge-base-read configuration)
+                                                    (knowledge--workspace configuration) "unused")
+                          nil)
+      (let ((snapshot (annealing-snapshot configuration :force-p t)))
+        (test-assert (equal '("unused") (mapcar (lambda (object) (getf object :id))
+                                               (getf snapshot :objects)))
+                     "manual review includes procedures with an actual failure signal"))))
+  nil)
+
 (-> test-annealing-pending-and-conflict () null)
 (defun test-annealing-pending-and-conflict ()
   "Exercise no-change review consumption and stale-source publication conflicts."
@@ -310,7 +349,8 @@
       (application-apply-setting application ':annealing-p t)
       (procedure-run context "amount" nil)
       (let* ((entry                (knowledge-base-procedure (knowledge-base-read configuration) workspace "amount"))
-             (snapshot             (annealing-snapshot configuration :force-p t))
+             (snapshot             (let ((*annealing-maturity-threshold* 1))
+                                     (annealing-snapshot configuration)))
              (review-configuration (configuration-copy configuration)))
         (setf (config :knowledge-mode configuration) ':off)
         (application-apply-setting application ':annealing-p nil)

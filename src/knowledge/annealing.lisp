@@ -196,7 +196,9 @@
 
 (-> annealing-snapshot (configuration &key (:force-p boolean) (:now timestamp)) (option list))
 (defun annealing-snapshot (configuration &key force-p (now (get-universal-time)))
-  "Capture bounded pending episodes and due procedures, or NIL when review is not due."
+  "Capture bounded pending episodes and due procedures, or NIL when review is not due.
+
+FORCE-P bypasses the pending trace threshold, never procedure eligibility."
   (unless (and (annealing-enabled-p configuration) (knowledge-active-p configuration))
     (return-from annealing-snapshot nil))
   (knowledge-call-with-locked-base
@@ -218,7 +220,7 @@
             (entries     (remove-if (lambda (entry) (getf entry :retired-p)) all-entries))
             (due         (loop for entry in entries
                                for metadata = (annealing--object-state state (getf entry :id))
-                               when (or force-p (getf metadata :urgent-p)
+                               when (or (getf metadata :urgent-p)
                                         (and metadata
                                              (not (equal (getf metadata :revision)
                                                          (annealing-procedure-revision entry))))
@@ -228,7 +230,7 @@
                                                :source   (getf entry :source)
                                                :revision (annealing-procedure-revision entry)
                                                :metadata metadata))))
-       (when (or (and force-p (or episodes due))
+       (when (or (and force-p episodes)
                 (>= (annealing--trace-count episodes) *annealing-trace-threshold*) due)
          (copy-tree
           (list :workspace workspace :time now
