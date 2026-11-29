@@ -324,10 +324,18 @@ efforts until upstream publishes its entry.")
                  :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
                 (:name "anthropic.claude-haiku-5-5" :context-window 1000000
                  :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
+                (:name "anthropic.claude-fable-5-1" :context-window 1000000
+                 :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
+                (:name "anthropic.claude-fable-5" :context-window 1000000
+                 :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
                 (:name "anthropic.claude-opus-5" :context-window 1000000
                  :reasoning-efforts ("low" "medium" "high"))
                 (:name "anthropic.claude-sonnet-5" :context-window 1000000
                  :reasoning-efforts ("low" "medium" "high"))
+                (:name "anthropic.claude-opus-4-8" :context-window 1000000
+                 :reasoning-efforts ("none"))
+                (:name "anthropic.claude-opus-4-7" :context-window 1000000
+                 :reasoning-efforts ("none"))
                 (:name "anthropic.claude-haiku-4-5" :context-window 200000
                  :reasoning-efforts ("low" "medium" "high")))
  :factory     #'bedrock-provider-create

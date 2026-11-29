@@ -314,8 +314,8 @@ text is never persisted. Cache markers may move within the four-breakpoint budge
 (defun anthropic--adaptive-model-p (model)
   "Recognize the direct models with documented default adaptive thinking."
   (not (null (member (anthropic--model-name model)
-                     '("claude-fable-5-2" "claude-opus-5-5"
-                       "claude-sonnet-5-5" "claude-haiku-5-5")
+                     '("claude-fable-5-2" "claude-fable-5-1" "claude-fable-5"
+                       "claude-opus-5-5" "claude-sonnet-5-5" "claude-haiku-5-5")
                      :test #'equal))))
 
 (-> anthropic--configure-effort (json-object t) null)

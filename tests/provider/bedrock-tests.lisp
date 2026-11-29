@@ -170,12 +170,18 @@ host are never read."
            (provider      (provider-create configuration))
            (conversation  (conversation-create configuration)))
       (conversation-append-user-message conversation "hi")
-      (let* ((request (provider-request-object provider conversation #()))
-             (output  (json-get request "output_config")))
-        (test-assert (and (equal (json-get request "model") model)
-                          (json-object-p output)
-                          (equal (json-get output "effort") "high"))
-                     "a prefixed model identifier is sent unchanged and keeps its effort"))
+      (dolist (name '("anthropic.claude-opus-5-5" "anthropic.claude-fable-5-1"
+                      "anthropic.claude-fable-5"))
+        (let* ((configuration (configuration-copy configuration :model          name
+                                                                :model-provider "bedrock"))
+               (request       (provider-request-object (provider-create configuration)
+                                                       conversation #()))
+               (output        (json-get request "output_config")))
+          (test-assert (and (equal (json-get request "model") name)
+                            (json-object-p output)
+                            (equal (json-get output "effort") "high"))
+                       (format nil "the model identifier ~A is sent unchanged and keeps its effort"
+                               name))))
       (dolist (region '("" "us-west-2.example.com/"))
         (test-assert
          (handler-case
