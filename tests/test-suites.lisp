@@ -1177,6 +1177,9 @@
   vertex-test--selection-and-projection
   vertex-test--credential-scope-and-streaming)
 
+(define-test-suite bedrock-provider
+  bedrock-test--signature-vectors)
+
 (define-test-suite nous-provider
   nous-provider-test--registration-and-discovery
   nous-provider-test--transport)

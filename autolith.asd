@@ -69,6 +69,8 @@
                             #:image-daemon/runtime
                             #:image-daemon/eval
                             #:image-daemon/messages
+                            #:ironclad/digest/sha256
+                            #:ironclad/mac/hmac
                             #:ironclad/mac/siphash
                             #:lambda-debugger
                             #:lisp-em
@@ -210,6 +212,7 @@
                                           (:file "provider/fireworks/client")
                                           (:file "provider/anthropic/client")
                                           (:file "provider/vertex")
+                                          (:file "provider/bedrock/signature")
                                           (:file "provider/nous/client")
                                           (:file "provider/opencode/client")
                                           (:file "provider/openrouter/client")
@@ -539,6 +542,7 @@
                                           (:file "provider/gemini-code-assist-tests")
                                           (:file "provider/anthropic-tests")
                                           (:file "provider/vertex-tests")
+                                          (:file "provider/bedrock-tests")
                                           (:file "provider/nous-tests")
                                           (:file "provider/fireworks-tests")
                                           (:file "provider/opencode-tests")
