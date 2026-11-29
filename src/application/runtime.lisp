@@ -1269,6 +1269,7 @@ MCP servers. Release acquired resources if construction fails."
                       :client-pane             client-pane)
                      (application-mutation-replay-failures application)
                      mutation-replay-failures)
+              (annealing-sync configuration)
               (application--initialize-connection application)
               (application-connect-task-presentation application)
               (application--load-goal application)
@@ -1598,6 +1599,7 @@ changes also invalidate the cache. External files are sampled at these boundarie
           (application-conversation application) active-conversation
           (application-provider application) provider
           (application-agent application) agent))
+  (annealing-sync configuration)
   (telemetry--call-safely (lambda () (telemetry-attach configuration)))
   (application-refresh-context-meter application)
   nil)
@@ -4267,7 +4269,9 @@ clients as :TEXT, :REASONING and :STATUS events."
        :steering-persisted-callback steering-persisted-function
        :pending-operations-callback pending-operations-function
        :annealing-authorization-callback
-       (lambda () (eq (application-permission-mode application) ':full-access))
+       (lambda ()
+         (and (annealing-enabled-p (application-configuration application))
+              (eq (application-permission-mode application) ':full-access)))
        :command-authorization-callback
        (lambda (command directory)
          (application-authorize-command application command directory))

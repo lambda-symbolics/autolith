@@ -122,8 +122,11 @@ Include the parameters and documentation of the procedures."
      :terminal-behavior :shared)
     (application)
   (let ((configuration (application-configuration application)))
-    (experience-recover-compactions configuration (application-conversation application))
-    (unless (annealing-start configuration :force-p t
-                                          :observer (application-agent-observer application))
-      (application-present application (application-hint-line "no experience or procedures to review"))))
+    (if (annealing-enabled-p configuration)
+        (progn
+          (experience-recover-compactions configuration (application-conversation application))
+          (unless (annealing-start configuration :force-p t
+                                                :observer (application-agent-observer application))
+            (application-present application (application-hint-line "no experience or procedures to review"))))
+        (application-present application (application-hint-line "annealing is disabled; use (settings :annealing-p t) to enable it"))))
   ':continue)

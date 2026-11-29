@@ -2171,6 +2171,10 @@ use the same setters in the settings page and commands."
       ((:idle-compaction-p :prompt-cache-retention-seconds)
        (setf (config name configuration) value)
        (application-idle-compaction-wake application))
+      (:annealing-p
+       (setf (config name configuration) value)
+       (annealing-sync configuration)
+       (unless value (annealing-stop configuration)))
       ((:knowledge-mode :diagnosis-p)
        (setf (config name configuration) value)
        ;; The model's resource operations and documentation depend on the

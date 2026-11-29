@@ -92,22 +92,27 @@ even when a schema asks for an object, and then submit invalid JSON.")
 
 ;;;; -- Public Functions --
 
-(-> continuation-tool-namespaces () vector)
-(defun continuation-tool-namespaces ()
-  "Return the provider tool namespace that declares compaction.submit."
-  (destructuring-bind (namespace name) *continuation-submit-tool*
-    (json-array
-     (json-object
-      "type" "namespace"
-      "name" namespace
-      "description" "Checkpoint submission during compaction."
-      "tools" (json-array
-               (json-object
-                "name" name
-                "description" "Submit the checkpoint that replaces the conversation so far. Autolith asks for this call when it compacts the conversation. Never call it otherwise."
-                "strict" t
-                "parameters" (cl-llm-provider-api:output-schema->json
-                              *continuation-submission-schema*)))))))
+(-> continuation-tool-namespaces (&key (:experience-p boolean)) vector)
+(defun continuation-tool-namespaces (&key (experience-p t))
+  "Return compaction.submit declarations, with experience fields when EXPERIENCE-P."
+  (let ((parameters (cl-llm-provider-api:output-schema->json
+                     *continuation-submission-schema*)))
+    (unless experience-p
+      (remhash "experiences" (json-get parameters "properties"))
+      (setf (gethash "required" parameters)
+            (remove "experiences" (json-get parameters "required") :test #'equal)))
+    (destructuring-bind (namespace name) *continuation-submit-tool*
+      (json-array
+       (json-object
+        "type" "namespace"
+        "name" namespace
+        "description" "Checkpoint submission during compaction."
+        "tools" (json-array
+                 (json-object
+                  "name" name
+                  "description" "Submit the checkpoint that replaces the conversation so far. Autolith asks for this call when it compacts the conversation. Never call it otherwise."
+                  "strict" t
+                  "parameters" parameters)))))))
 
 (-> make-continuation
     (&key (:intent (option string)) (:notes list) (:next list)

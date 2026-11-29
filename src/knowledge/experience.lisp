@@ -126,12 +126,14 @@ Carried checkpoint notes and traces are context, not independent evidence."
     (knowledge-transact
      configuration
      (lambda (base)
-       (let ((existing (gethash (list workspace (getf episode :id))
-                                (knowledge-base-experiences-table base))))
-         (if existing
-             (values nil (copy-tree existing) nil)
-             (values (list (cons ':experience-recorded episode))
-                     (copy-tree episode) t)))))))
+       (if (annealing-enabled-p configuration base)
+           (let ((existing (gethash (list workspace (getf episode :id))
+                                    (knowledge-base-experiences-table base))))
+             (if existing
+                 (values nil (copy-tree existing) nil)
+                 (values (list (cons ':experience-recorded episode))
+                         (copy-tree episode) t)))
+           (values nil nil nil))))))
 
 (-> experience-record-compaction
     (configuration conversation list &key (:cutoff (option (integer 0))))
@@ -141,6 +143,8 @@ Carried checkpoint notes and traces are context, not independent evidence."
 
 Only published envelopes are eligible. CONTINUATION and CUTOFF identify the
 checkpoint to retry, so retrying after a failed write preserves its exact evidence."
+  (unless (annealing-enabled-p configuration)
+    (return-from experience-record-compaction nil))
   (experience-recover-compactions configuration conversation)
   (let ((base      (knowledge-base-read configuration))
         (workspace (knowledge--workspace configuration))
@@ -165,6 +169,8 @@ Resume each unchanged log at its last successful byte position. A failed write
 leaves that position unchanged, so the next safe request retries it. Replaced
 or shortened files restart from zero. Knowledge identities deduplicate replay."
   (with-recursive-lock-held (*knowledge-lock*)
+    (unless (annealing-enabled-p configuration)
+      (return-from experience-recover-compactions 0))
     (let ((count     0)
           (workspace (knowledge--workspace configuration)))
       (dolist (pathname (conversation-storage-pathnames (conversation-pathname conversation)))

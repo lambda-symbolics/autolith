@@ -339,7 +339,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                  (typep (getf properties :time) 'timestamp))))
          (:experience-recorded
           (experience-record-valid-p record))
-         ((:annealing-reviewed :annealing-signal)
+         ((:annealing-reviewed :annealing-signal :annealing-toggled)
           (annealing-record-valid-p record))
          ((:lisp-procedure-defined :lisp-procedure-retired
            :procedure-defined :procedure-admitted :procedure-retired :procedure-run)
@@ -531,7 +531,7 @@ by a newer generation stays readable after a rollback."
                        :time      (getf properties :time)))))
         (:experience-recorded
          (experience-record-apply base record))
-        ((:annealing-reviewed :annealing-signal)
+        ((:annealing-reviewed :annealing-signal :annealing-toggled)
          (annealing-record-apply base record))
         ((:lisp-procedure-defined :lisp-procedure-retired
           :procedure-defined :procedure-admitted :procedure-retired :procedure-run)

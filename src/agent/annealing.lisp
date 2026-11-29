@@ -245,16 +245,28 @@ and exercise are empty strings. No arbitrary top-level forms are accepted."
                                :check-function     (lambda () (job-check-cancellation job))
                                :authority-function authority-function))
            result)
+      (when (eq (job-cancellation-reason job) ':annealing-disabled)
+        (setf result ':disabled)
+        (annealing-progress-update configuration :phase "disabled" :status ':disabled))
       (when (eq result ':failed)
         (annealing-progress-update configuration :phase "failed" :status ':failed))
       (with-lock-held (*annealing-job-lock*)
         (let ((entry (gethash (knowledge--workspace configuration) *annealing-jobs*)))
           (when (eq (getf entry :job) job)
             (setf (getf entry :retry-at)
-                  (if (eq result ':published)
+                  (if (member result '(:published :disabled))
                       0
                       (+ (get-universal-time) *annealing-retry-seconds*))))))
       (annealing--notify observer :snapshot snapshot :decisions decisions :result result))))
+
+(-> annealing-stop (configuration) null)
+(defun annealing-stop (configuration)
+  "Cancel the current workspace review without waiting for it to finish."
+  (let ((job (with-lock-held (*annealing-job-lock*)
+               (getf (gethash (knowledge--workspace configuration) *annealing-jobs*) :job))))
+    (when (and job (not (job-terminal-p job)))
+      (job-cancel job :reason ':annealing-disabled)))
+  nil)
 
 (-> annealing-start
     (configuration &key (:force-p boolean) (:observer (option agent-observer))) (option job))
@@ -262,7 +274,7 @@ and exercise are empty strings. No arbitrary top-level forms are accepted."
   "Start one due workspace review without waiting, or return its running job.
 
 Pending episodes remain durable after a failure. Automatic retries are delayed."
-  (when (knowledge-active-p configuration)
+  (when (and (annealing-enabled-p configuration) (knowledge-active-p configuration))
     (let ((workspace (knowledge--workspace configuration))
           (now       (get-universal-time)))
       (with-lock-held (*annealing-job-lock*)
@@ -300,7 +312,7 @@ Pending episodes remain durable after a failure. Automatic retries are delayed."
   "Recover compacted episodes and schedule review independently of the next provider request."
   (when (knowledge-capture-p configuration)
     (handler-case
-        (progn
+        (when (annealing-enabled-p configuration)
           (experience-recover-compactions configuration conversation)
           (annealing-start configuration :observer observer))
       (error (condition)

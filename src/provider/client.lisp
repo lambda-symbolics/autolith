@@ -384,7 +384,6 @@ intent: what the user wants done, in at most ~:D characters.
 notes: at most ~D notes of at most ~:D characters, each holding one fact. Give every note a kind: decision for a choice that was made and why, constraint for a rule or user preference to keep following, completed for finished work, open for unfinished work, and uncertainty for something not yet known.
 next: the next step, in at most ~:D characters.
 refs and next_refs: the handles from the reference catalog below that show where a note or the next step comes from, at most ~D each. Cite what supports a completed note whenever the catalog lists it. Leave refs empty when the catalog lists nothing that fits, and never write a handle the catalog does not list.
-experiences: one to seven distinct experiences from the newly compacted work, even when none yields a reusable lesson. Each has goal, circumstances, approaches, corrections, outcomes, uncertainty, and refs. Keep each narrative field within 512 characters and each trace within 2048 total narrative characters. Use an empty string for an inapplicable field. State observed outcomes honestly and cite reference handles where available. Split genuinely distinct attempts or outcomes, not repeated accounts of one event. Do not present carried earlier checkpoint notes as fresh evidence. If nothing new happened, provide one trace that explicitly says so without inventing an outcome. These traces share the compaction episode identity and will be reviewed together.
 
 The latest user message is quoted below when there is one, and the next step must agree with it. Messages and results that the catalog lists and the history above does not show are newer. They stay after the checkpoint as they are, so keep the notes and the next step consistent with them. When the conversation starts with an earlier checkpoint, carry over what still holds from it. Name completed rlm.infer and rlm.map frames by their trace identifiers as inference:<trace-id> resources instead of restating their content; the traces stay readable through resource.read."
           *continuation-intent-maximum-characters*
@@ -397,6 +396,10 @@ The latest user message is quoted below when there is one, and the next step mus
 The system prompt, the tool declarations and the history before them stay as
 ordinary requests send them, so the provider can read them from its cache.
 The request binds this to the instructions followed by its reference catalog.")
+
+(defparameter *compaction-experience-instructions*
+  "experiences: one to seven distinct experiences from the newly compacted work, even when none yields a reusable lesson. Each has goal, circumstances, approaches, corrections, outcomes, uncertainty, and refs. Keep each narrative field within 512 characters and each trace within 2048 total narrative characters. Use an empty string for an inapplicable field. State observed outcomes honestly and cite reference handles where available. Split genuinely distinct attempts or outcomes, not repeated accounts of one event. Do not present carried earlier checkpoint notes as fresh evidence. If nothing new happened, provide one trace that explicitly says so without inventing an outcome. These traces share the compaction episode identity and will be reviewed together."
+  "The additional compaction instructions when experience capture is enabled.")
 
 (defparameter *provider-hosted-tools-enabled-p* t
   "Whether the current provider request may advertise hosted provider tools.")

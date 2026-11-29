@@ -626,6 +626,8 @@
 
 (define-test-suite annealing
   test-experience-compaction-recovery
+  test-annealing-disabled-compaction
+  test-annealing-disabled-maturity
   test-annealing-pending-and-conflict
   test-annealing-due-lifecycle
   test-annealing-worker-verification

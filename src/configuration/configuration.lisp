@@ -419,6 +419,14 @@ exist yet, and is only put in directory form."
                                   (list ':active ':passive ':off))
   :default                      ':active)
 
+(define-setting :annealing-p (boolean-setting)
+  :label                     "Annealing"
+  :group                     :behavior
+  :documentation             "Whether experience traces are recorded, procedure maturity accumulates, and background reviews run."
+  :scope                     :durable
+  :environment               "AUTOLITH_ANNEALING"
+  :default                   t)
+
 (define-setting :diagnosis-p (boolean-setting)
   :label                     "Diagnostic probes"
   :group                     :behavior

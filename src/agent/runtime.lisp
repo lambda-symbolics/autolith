@@ -1716,17 +1716,18 @@ repair either, and a checkpoint without notes would only lose history."
     (agent agent-observer conversation
      &key (:tool-namespaces vector) (:recovery compaction-recovery) (:request-context t)
           (:latest-request (option string)) (:references list) (:unsummarized list)
-          (:request-number (integer 0)))
+          (:request-number (integer 0)) (:experience-p boolean))
     (values (option list) (integer 0)))
 (defun agent--request-checkpoint
     (agent observer view
      &key tool-namespaces recovery request-context latest-request references unsummarized
-          request-number)
+           request-number experience-p)
   "Ask the model for a checkpoint of VIEW; return it and the number of requests issued.
 
 Each request declares TOOL-NAMESPACES, the tools of the ordinary requests
 around it with compaction.submit among them, and forces that call where the
-provider supports it. The instructions follow the history.
+provider supports it. EXPERIENCE-P fixes experience generation across retries.
+The instructions follow the history.
 They quote LATEST-REQUEST, the user message that stays after the checkpoint,
 and list REFERENCES. A rejected submission is shown back to the
 model with what to correct. The checkpoint is NIL when
@@ -1736,8 +1737,10 @@ that maximum. A refusal and a terminal failure are signaled."
   (let ((provider                             (agent-provider agent))
         (issued                               0)
         (*compaction-instructions*
-          (format nil "~A~2%~@[The latest user message, which stays after the checkpoint:~%~A~2%~]~A"
+          (format nil "~A~@[~2%~A~]~2%~@[The latest user message, which stays after the checkpoint:~%~A~2%~]~A"
                   *compaction-instructions*
+                  (when experience-p
+                    *compaction-experience-instructions*)
                   (and latest-request
                        (bounded-string latest-request
                                        :limit *agent-compaction-latest-request-characters*))
@@ -1807,11 +1810,12 @@ that maximum. A refusal and a terminal failure are signaled."
 (-> agent--compaction-checkpoint
     (agent agent-observer conversation-compaction
      &key (:view conversation) (:tool-namespaces vector) (:recovery compaction-recovery)
-          (:request-context t) (:unfinished-work list) (:request-number (integer 0)))
+          (:request-context t) (:unfinished-work list) (:request-number (integer 0))
+          (:experience-p boolean))
     (values list (integer 0)))
 (defun agent--compaction-checkpoint
     (agent observer compaction
-     &key view tool-namespaces recovery request-context unfinished-work request-number)
+     &key view tool-namespaces recovery request-context unfinished-work request-number experience-p)
   "Return the checkpoint for COMPACTION and the number of requests it took.
 
 The model writes the checkpoint from VIEW, the history before the retained
@@ -1826,6 +1830,7 @@ previous one's notes and names the records of VIEW as unsummarized."
         (agent--request-checkpoint
          agent observer view
          :tool-namespaces tool-namespaces
+         :experience-p    experience-p
          :recovery        recovery
          :request-context request-context
          :latest-request  (getf (find nil evidence :key (lambda (entry) (getf entry :call-id)))
@@ -1872,10 +1877,11 @@ previous one's notes and names the records of VIEW as unsummarized."
 
 (-> agent--tool-namespaces
     (agent &key (:tools-p boolean) (:tool-restriction-p boolean) (:tool-allowlist (option list))
-                (:compaction-p boolean))
+                (:compaction-p boolean) (:experience-p boolean))
     vector)
 (defun agent--tool-namespaces
-    (agent &key tools-p tool-restriction-p tool-allowlist compaction-p)
+    (agent &key tools-p tool-restriction-p tool-allowlist compaction-p
+                (experience-p (annealing-enabled-p (agent-configuration agent))))
   "Return the tool namespaces AGENT's requests declare.
 
 A request that offers tools also declares compaction.submit, unless AGENT
@@ -1893,7 +1899,8 @@ again. A COMPACTION-P request declares compaction.submit in any case."
                     (tool-registry-provider-schemas (agent-tool-registry agent))))))
     (if (or compaction-p
             (and (plusp (length offered)) (agent-compaction-tool-p agent)))
-        (concatenate 'vector offered (continuation-tool-namespaces))
+        (concatenate 'vector offered
+                     (continuation-tool-namespaces :experience-p experience-p))
         offered)))
 
 (-> agent--validate-compaction-projection
@@ -2032,6 +2039,7 @@ Return issued request count and optional next-request details."
                  (conversation-append-provider-metadata
                   conversation (list :compaction-recovery details))
                  (agent-observer-status observer :compaction-recovery details))))
+            (experience-p                 (annealing-enabled-p (agent-configuration agent)))
             (unfinished-work              nil)
             (*request-context-hurry-up-p* (agent-hurry-up-p agent)))
        ;; Announce compaction before reading job storage, which can take a while.
@@ -2054,7 +2062,9 @@ Return issued request count and optional next-request details."
                                                        :tools-p            tools-p
                                                        :tool-restriction-p tool-restriction-p
                                                        :tool-allowlist     tool-allowlist
-                                                       :compaction-p       t)
+                                                       :compaction-p       t
+                                                       :experience-p       experience-p)
+              :experience-p    experience-p
               :recovery        recovery
               :request-context request-context
               :unfinished-work unfinished-work
@@ -2091,10 +2101,15 @@ Return issued request count and optional next-request details."
                (setf unfinished-work (task-unfinished-work-snapshot agent))
                (let ((*conversation-compaction-publication-function*
                        (lambda () (setf (compaction-report-published-p report) t))))
-                 (apply #'conversation-append-summary
-                        conversation continuation
-                        :unfinished-work unfinished-work
-                        publication)))
+                (knowledge-call-with-locked-base
+                 (agent-configuration agent)
+                 (lambda (base)
+                   (apply #'conversation-append-summary
+                          conversation continuation
+                          :unfinished-work unfinished-work
+                          :experience-p    (and experience-p
+                                                (annealing-enabled-p (agent-configuration agent) base))
+                          publication)))))
              (annealing-prepare (agent-configuration agent) conversation :observer observer)
              (agent-observer-status
               observer :compaction-completed (list :provider-requests issued))

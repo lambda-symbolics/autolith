@@ -697,3 +697,84 @@ it submits a checkpoint."
         (mission-detach first-application)
         (mission-detach second-application))))
   nil)
+
+(-> test-annealing-disabled-compaction () null)
+(defun test-annealing-disabled-compaction ()
+  "Exercise live settings and copied configurations across compaction request and replay boundaries."
+  (loop for (enabled-p final-enabled-p transition) in '((t t :response) (nil nil :response)
+                                                        (t nil :response) (nil t :response)
+                                                        (t nil :schema) (nil t :schema)
+                                                        (t nil :prompt) (nil t :prompt))
+        do (with-test-configuration (base root)
+             (let* ((configuration       (configuration-copy base :working-directory root))
+                    (application         (make-instance 'application :configuration configuration))
+                    (child-configuration (configuration-copy configuration :annealing-p (not enabled-p)))
+                    (captured-p          (and enabled-p final-enabled-p))
+                    (conversation        (conversation-create configuration))
+                    (arguments           (json-encode
+                                          (json-object "intent" "Complete the operation." "notes" #()
+                                                       "next" "" "next_refs" #()
+                                                       "experiences"
+                                                       (json-array (json-object "goal" "Complete the operation."
+                                                                                "circumstances" "A new request."
+                                                                                "approaches" "A bounded attempt."
+                                                                                "corrections" "" "outcomes" "Completed."
+                                                                                "uncertainty" "" "refs" #())))))
+                    (agent               (agent-tests--compaction-agent
+                                          child-configuration conversation
+                                          (list (agent-test-result "no-checkpoint" nil)
+                                                (agent-test-result "checkpoint" (list (agent-test-checkpoint-call arguments))))))
+                    (tool-namespaces     (symbol-function 'agent--tool-namespaces))
+                    (request-checkpoint  (symbol-function 'agent--request-checkpoint))
+                    (stream-turn         (symbol-function 'provider-stream-turn)))
+               (application-apply-setting application ':annealing-p nil)
+               (when enabled-p (application-apply-setting application ':annealing-p t))
+               (conversation-append-user-message conversation "Complete the operation.")
+               (test-call-with-function-replacements
+                (list (list 'agent--tool-namespaces
+                            (lambda (agent &rest options)
+                              (when (and (eq transition ':schema) (getf options :compaction-p))
+                                (application-apply-setting application ':annealing-p final-enabled-p))
+                              (apply tool-namespaces agent options)))
+                      (list 'agent--request-checkpoint
+                            (lambda (agent observer view &rest options)
+                              (when (eq transition ':prompt)
+                                (application-apply-setting application ':annealing-p final-enabled-p))
+                              (apply request-checkpoint agent observer view options)))
+                      (list 'provider-stream-turn
+                            (lambda (provider view &rest options)
+                              (let* ((namespaces (getf options :tool-namespaces))
+                                     (namespace  (find (first *continuation-submit-tool*) namespaces
+                                                       :key  (lambda (entry) (json-get entry "name"))
+                                                       :test #'equal))
+                                     (parameters (json-get (first (coerce (json-get namespace "tools") 'list))
+                                                           "parameters")))
+                                (test-assert
+                                 (eq enabled-p (not (null (json-get (json-get parameters "properties") "experiences"))))
+                                 "experience fields use the request capture, not a copied or later setting")
+                                (test-assert
+                                 (eq enabled-p (not (null (search *compaction-experience-instructions*
+                                                                 *compaction-instructions*))))
+                                 "experience instructions use the same capture across retries")
+                                (when (and (eq transition ':response) (not (eq enabled-p final-enabled-p)))
+                                  (application-apply-setting application ':annealing-p final-enabled-p)))
+                              (apply stream-turn provider view options))))
+                (lambda ()
+                  (test-assert (= 2 (agent-compact-conversation agent (make-instance 'agent-observer)))
+                               "the rejected first response is retried")))
+               (let* ((records (conversation--read-records (conversation-pathname conversation)))
+                      (summary (rest (find ':summary records :key #'first)))
+                      (count   (hash-table-count (knowledge-base-experiences-table
+                                                  (knowledge-tests--reread configuration)))))
+                 (test-assert (and (eq captured-p (not (null (getf summary :experience))))
+                                   (eq captured-p (not (null (getf (getf summary :continuation) :experiences))))
+                                   (= (if captured-p 1 0) count))
+                              "capture requires both an enabled request and an enabled publication boundary")
+                 (unless captured-p
+                   (application-apply-setting application ':annealing-p t)
+                   (experience-recover-compactions configuration
+                                                   (conversation-load (conversation-pathname conversation)))
+                   (test-assert (zerop (hash-table-count (knowledge-base-experiences-table
+                                                          (knowledge-tests--reread configuration))))
+                                "re-enabling does not recover traces discarded at disabled boundaries"))))))
+  nil)

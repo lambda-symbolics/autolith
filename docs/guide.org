@@ -598,6 +598,12 @@ structured knowledge.
 
 *** Annealing
 
+Annealing is enabled by default. Use =(settings :annealing-p nil)= to disable
+experience capture, reviews, and maturity accumulation. An active review is
+cancelled. Disabled time does not count toward maturity after you re-enable
+annealing with =(settings :annealing-p t)=. Existing procedures and pending
+traces are preserved. You can also set =AUTOLITH_ANNEALING= to =off= at startup.
+
 During compaction, the model records one to seven experience traces with their
 evidence references. Traces from the same compaction share an episode identity.
 Pending traces survive compaction and restart in the existing knowledge log.

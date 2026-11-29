@@ -36,23 +36,26 @@
     (and (non-empty-string-p (getf properties :workspace))
          (typep (getf properties :time) 'timestamp)
          (case (first record)
-           (:annealing-reviewed
-            (and (proper-list-p (getf properties :episodes))
-                 (every #'stringp (getf properties :episodes))
-                 (proper-list-p (getf properties :objects))
-                 (every (lambda (object)
-                          (and (knowledge--properties-p object)
-                               (knowledge-rule-name-p (getf object :id))
-                               (typep (getf object :age) '(integer 0))
-                               (typep (getf object :maturity) '(real 0))
-                               (typep (getf object :reviewed-at) 'timestamp)))
-                        (getf properties :objects))))
-           (:annealing-signal
-            (and (knowledge-rule-name-p (getf properties :id))
-                 (stringp (getf properties :revision))
-                 (member (getf properties :outcome) '(:success :failure))))
-           (otherwise
-            nil))
+          (:annealing-toggled
+           (and (member :enabled-p properties)
+                (typep (getf properties :enabled-p) 'boolean)))
+          (:annealing-reviewed
+           (and (proper-list-p (getf properties :episodes))
+                (every #'stringp (getf properties :episodes))
+                (proper-list-p (getf properties :objects))
+                (every (lambda (object)
+                         (and (knowledge--properties-p object)
+                              (knowledge-rule-name-p (getf object :id))
+                              (typep (getf object :age) '(integer 0))
+                              (typep (getf object :maturity) '(real 0))
+                              (typep (getf object :reviewed-at) 'timestamp)))
+                       (getf properties :objects))))
+          (:annealing-signal
+           (and (knowledge-rule-name-p (getf properties :id))
+                (stringp (getf properties :revision))
+                (member (getf properties :outcome) '(:success :failure))))
+          (otherwise
+           nil))
          t)))
 
 (-> annealing--state (knowledge-base string) list)
@@ -60,11 +63,54 @@
   "Return the immutable review state of WORKSPACE in BASE."
   (gethash workspace (knowledge-base-annealing-table base)))
 
+(-> annealing-enabled-p (configuration &optional (option knowledge-base)) boolean)
+(defun annealing-enabled-p (configuration &optional base)
+  "Return the current workspace setting, using locked BASE when supplied."
+  (let ((state (annealing--state (or base (knowledge-base-read configuration))
+                                (knowledge--workspace configuration))))
+    (if (getf state :toggle-count)
+        (not (getf state :paused-at))
+        (config :annealing-p configuration))))
+
 (-> annealing--object-state (list string) list)
 (defun annealing--object-state (state identifier)
   "Return review metadata of IDENTIFIER in STATE, or NIL."
   (find identifier (getf state :objects) :key (lambda (object) (getf object :id))
         :test                                 #'equal))
+
+(-> annealing--resume-objects
+    (knowledge-base &key (:workspace string) (:state list) (:now timestamp)) list)
+(defun annealing--resume-objects (base &key workspace state now)
+  "Return procedure metadata with the paused interval excluded from baseline maturity."
+  (loop for entry in (knowledge-base-procedures base workspace)
+        for identifier = (getf entry :id)
+        for prior = (annealing--object-state state identifier)
+        for revision = (annealing-procedure-revision entry)
+        for object = (if (equal revision (getf prior :revision))
+                         (copy-list prior)
+                       (list :id identifier :revision revision :age 0 :maturity 0
+                             :urgent-p (and prior t)))
+        for baseline = (or (getf object :reviewed-at) (getf entry :time) now)
+        do (setf (getf object :reviewed-at)
+                 (+ baseline (max 0 (- now (max baseline (getf state :paused-at))))))
+        collect object))
+
+(-> annealing-sync (configuration &key (:now timestamp)) null)
+(defun annealing-sync (configuration &key (now (get-universal-time)))
+  "Persist a changed annealing setting and pause or resume time-based maturity at NOW."
+  (let* ((workspace (knowledge--workspace configuration))
+         (enabled-p (config :annealing-p configuration))
+         (state     (annealing--state (knowledge-base-read configuration) workspace)))
+    (unless (eq enabled-p (not (getf state :paused-at)))
+      (knowledge-transact
+       configuration
+       (lambda (base)
+         (if (eq enabled-p (not (getf (annealing--state base workspace) :paused-at)))
+             (values nil nil nil)
+             (values (list (list :annealing-toggled :workspace workspace
+                                 :enabled-p enabled-p :time now))
+                     nil t))))))
+  nil)
 
 (-> annealing-record-apply (knowledge-base list) null)
 (defun annealing-record-apply (base record)
@@ -73,6 +119,17 @@
          (workspace  (getf properties :workspace))
          (state      (copy-list (annealing--state base workspace))))
     (case (first record)
+      (:annealing-toggled
+       (incf (getf state :toggle-count 0))
+       (if (getf properties :enabled-p)
+           (progn
+             (when (getf state :paused-at)
+               (setf (getf state :objects)
+                   (annealing--resume-objects base :workspace workspace :state state
+                                                  :now (getf properties :time))))
+             (remf state :paused-at))
+           (unless (getf state :paused-at)
+             (setf (getf state :paused-at) (getf properties :time)))))
       (:annealing-reviewed
        (incf (getf state :review-count 0))
        (setf (getf state :processed)
@@ -117,16 +174,17 @@
 (-> annealing-note-use (configuration list boolean) null)
 (defun annealing-note-use (configuration entry success-p)
   "Record an actual call to procedure ENTRY and whether it succeeded."
-  (when (knowledge-capture-p configuration)
+  (when (and (annealing-enabled-p configuration) (knowledge-capture-p configuration))
     (knowledge-transact
      configuration
      (lambda (base)
-       (declare (ignore base))
-       (values (list (list :annealing-signal :workspace (knowledge--workspace configuration)
-                           :id (getf entry :id) :revision (annealing-procedure-revision entry)
-                           :outcome          (if success-p ':success ':failure)
-                           :time             (get-universal-time)))
-               nil t))))
+       (if (not (annealing-enabled-p configuration base))
+           (values nil nil nil)
+           (values (list (list :annealing-signal :workspace (knowledge--workspace configuration)
+                               :id (getf entry :id) :revision (annealing-procedure-revision entry)
+                               :outcome          (if success-p ':success ':failure)
+                               :time             (get-universal-time)))
+                   nil t)))))
   nil)
 
 (-> annealing--pressure (list list timestamp) (real 0))
@@ -139,9 +197,13 @@
 (-> annealing-snapshot (configuration &key (:force-p boolean) (:now timestamp)) (option list))
 (defun annealing-snapshot (configuration &key force-p (now (get-universal-time)))
   "Capture bounded pending episodes and due procedures, or NIL when review is not due."
+  (unless (and (annealing-enabled-p configuration) (knowledge-active-p configuration))
+    (return-from annealing-snapshot nil))
   (knowledge-call-with-locked-base
    configuration
    (lambda (base)
+     (unless (annealing-enabled-p configuration base)
+       (return-from annealing-snapshot nil))
      (let* ((workspace   (knowledge--workspace configuration))
             (state       (annealing--state base workspace))
             (episodes    (sort
@@ -171,6 +233,7 @@
          (copy-tree
           (list :workspace workspace :time now
                 :review-count (getf state :review-count 0)
+                :toggle-count (getf state :toggle-count 0)
                 :episodes     (annealing--select-episodes episodes)
                 :objects      (subseq due 0 (min (length due) *annealing-procedure-limit*))
                 :observed     (loop for entry in all-entries
@@ -197,7 +260,7 @@
 (defun annealing-publish (configuration snapshot decisions &key (now (get-universal-time)))
   "Atomically publish verified DECISIONS if the observed procedure revisions still match.
 
-Return :PUBLISHED or :CONFLICT. Conflicts leave episodes and due objects pending."
+Return :PUBLISHED, :CONFLICT or :DISABLED. Unpublished episodes and objects stay pending."
   (dolist (decision decisions)
     (when (and (equal (getf decision :action) "define")
                (not (getf decision :verified-p)))
@@ -210,61 +273,64 @@ Return :PUBLISHED or :CONFLICT. Conflicts leave episodes and due objects pending
        (let* ((workspace (getf snapshot :workspace))
               (state     (annealing--state base workspace))
               (episodes  (mapcar (lambda (episode) (getf episode :id)) (getf snapshot :episodes))))
-         (unless (and (equal workspace (knowledge--workspace configuration))
-                      (= (getf snapshot :review-count 0) (getf state :review-count 0))
-                      (not (intersection episodes (getf state :processed) :test #'equal))
-                      (every
-                       (lambda (decision)
-                         (let* ((identifier (getf decision :id))
-                                (current    (knowledge-base-procedure base workspace identifier))
-                                (observed   (assoc identifier (getf snapshot :observed) :test #'equal)))
-                           (and (equal (rest observed) (annealing-procedure-revision current))
-                                (let ((prior (find identifier (getf snapshot :objects)
-                                                   :key  (lambda (object) (getf object :id))
-                                                   :test #'equal)))
-                                  (or (null prior)
-                                      (equal (getf (getf prior :metadata) :reviewed-at)
-                                             (getf (annealing--object-state state identifier)
-                                                   :reviewed-at)))))))
-                       decisions))
-           (return (values nil ':conflict nil)))
-         (let ((definitions nil) (objects nil))
-           (dolist (decision decisions)
-             (let* ((identifier (getf decision :id))
-                    (current    (knowledge-base-procedure base workspace identifier))
-                    (prior      (annealing--object-state state identifier))
-                    (captured   (getf (find identifier (getf snapshot :objects)
-                                           :key (lambda (object) (getf object :id)) :test #'equal)
-                                     :metadata))
-                    (definition (annealing--decision-record decision workspace now))
-                    (retained-p (equal (getf decision :action) "retain"))
-                    (object     (if definition
-                                    (list :uses 0 :successes 0 :failures 0)
-                                    (copy-list prior))))
-               (when definition (push definition definitions))
-               (setf (getf object :id) identifier
-                     (getf object :revision)
-                     (if definition
-                         (annealing-procedure-revision
-                          (procedure-entry-reduce current definition))
-                         (annealing-procedure-revision current))
-                     (getf object :age) (if retained-p
-                                               (+ (getf prior :age 0)
-                                                  (if (getf decision :supported-p) 1 0))
-                                               0)
-                     (getf object :maturity)
-                     (if definition
-                         0
-                         (max 0 (- (getf prior :maturity 0) (getf captured :maturity 0))))
-                     (getf object :urgent-p)
-                     (and retained-p (> (getf prior :failures 0) (getf captured :failures 0)))
-                     (getf object :reviewed-at) now
-                     (getf object :reason) (getf decision :reason)
-                     (getf object :evidence) (getf decision :evidence)
-                     (getf object :verified) (getf decision :verified-p))
-               (push object objects)))
-           (values
-            (append (nreverse definitions)
-                    (list (list :annealing-reviewed :workspace workspace :time now
-                                :episodes episodes :objects (nreverse objects))))
-            ':published t)))))))
+        (unless (annealing-enabled-p configuration base)
+          (return (values nil ':disabled nil)))
+        (unless (and (equal workspace (knowledge--workspace configuration))
+                     (= (getf snapshot :review-count 0) (getf state :review-count 0))
+                    (= (getf snapshot :toggle-count 0) (getf state :toggle-count 0))
+                    (not (intersection episodes (getf state :processed) :test #'equal))
+                    (every
+                     (lambda (decision)
+                       (let* ((identifier (getf decision :id))
+                              (current    (knowledge-base-procedure base workspace identifier))
+                              (observed   (assoc identifier (getf snapshot :observed) :test #'equal)))
+                         (and (equal (rest observed) (annealing-procedure-revision current))
+                              (let ((prior (find identifier (getf snapshot :objects)
+                                                 :key  (lambda (object) (getf object :id))
+                                                 :test #'equal)))
+                                (or (null prior)
+                                    (equal (getf (getf prior :metadata) :reviewed-at)
+                                           (getf (annealing--object-state state identifier)
+                                                 :reviewed-at)))))))
+                     decisions))
+          (return (values nil ':conflict nil)))
+        (let ((definitions nil) (objects nil))
+          (dolist (decision decisions)
+            (let* ((identifier (getf decision :id))
+                   (current    (knowledge-base-procedure base workspace identifier))
+                   (prior      (annealing--object-state state identifier))
+                   (captured   (getf (find identifier (getf snapshot :objects)
+                                          :key (lambda (object) (getf object :id)) :test #'equal)
+                                    :metadata))
+                   (definition (annealing--decision-record decision workspace now))
+                   (retained-p (equal (getf decision :action) "retain"))
+                   (object     (if definition
+                                   (list :uses 0 :successes 0 :failures 0)
+                                   (copy-list prior))))
+              (when definition (push definition definitions))
+              (setf (getf object :id) identifier
+                    (getf object :revision)
+                    (if definition
+                        (annealing-procedure-revision
+                         (procedure-entry-reduce current definition))
+                        (annealing-procedure-revision current))
+                    (getf object :age) (if retained-p
+                                              (+ (getf prior :age 0)
+                                                 (if (getf decision :supported-p) 1 0))
+                                              0)
+                    (getf object :maturity)
+                    (if definition
+                        0
+                        (max 0 (- (getf prior :maturity 0) (getf captured :maturity 0))))
+                    (getf object :urgent-p)
+                    (and retained-p (> (getf prior :failures 0) (getf captured :failures 0)))
+                    (getf object :reviewed-at) now
+                    (getf object :reason) (getf decision :reason)
+                    (getf object :evidence) (getf decision :evidence)
+                    (getf object :verified) (getf decision :verified-p))
+              (push object objects)))
+          (values
+           (append (nreverse definitions)
+                   (list (list :annealing-reviewed :workspace workspace :time now
+                               :episodes episodes :objects (nreverse objects))))
+           ':published t)))))))
