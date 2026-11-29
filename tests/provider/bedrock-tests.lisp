@@ -239,6 +239,16 @@ block as a list of integers."
                             (equal (json-get output "effort") "high"))
                        (format nil "the model identifier ~A is sent unchanged and keeps its effort"
                                name))))
+      (dolist (name '("anthropic.claude-opus-4-8" "global.anthropic.claude-sonnet-4-6"))
+        (let* ((configuration (configuration-copy configuration :model          name
+                                                                :model-provider "bedrock"))
+               (request       (provider-request-object (provider-create configuration)
+                                                       conversation #())))
+          (test-assert (and (equal (json-get request "model") name)
+                            (not (nth-value 1 (gethash "thinking" request)))
+                            (not (nth-value 1 (gethash "output_config" request))))
+                       (format nil "the model identifier ~A is sent without thinking or an effort"
+                               name))))
       (dolist (region '("" "us-west-2.example.com/"))
         (test-assert
          (handler-case
