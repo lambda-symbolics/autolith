@@ -633,6 +633,7 @@
   test-annealing-due-lifecycle
   test-annealing-worker-verification
   test-annealing-background-scheduler
+  test-annealing-review-progress
   test-annealing-modeline)
 
 (define-test-suite diagnosis

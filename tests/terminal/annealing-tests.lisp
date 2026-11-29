@@ -2,6 +2,41 @@
 
 ;;;; -- Annealing Modeline Boundary --
 
+(-> test-annealing-review-progress () null)
+(defun test-annealing-review-progress ()
+  "Exercise animated idle-client progress while a real review waits for inference."
+  (with-test-configuration (configuration)
+    (let* ((*annealing-progress* (make-hash-table :test #'equal))
+           (host                 (channel-presentation-create :rows 24 :columns 80))
+           (client               (terminal-ui-create :terminal (make-instance 'recording-terminal))))
+      (setf (terminal-ui-completion-root host) (config :working-directory configuration))
+      (experience--record configuration
+                          (list :id "progress/1" :conversation "progress" :cutoff 1
+                                :continuation (make-continuation :intent "Finish the task.")
+                                :time         (get-universal-time)))
+      (flet ((review (&rest arguments)
+               (declare (ignore arguments))
+               (test-assert (zerop (getf (annealing-progress-snapshot configuration) :total))
+                            "provider waiting has no measured completion total")
+               (terminal-ui-refresh-status host)
+               (multiple-value-bind (fields signature) (channel-presentation-state host ':annealing)
+                 (declare (ignore signature))
+                 (apply #'presentation-apply client ':annealing fields))
+               (test-assert (not (equal (terminal-ui--animation-signature-at client 1)
+                                        (terminal-ui--animation-signature-at client 1.2)))
+                            "an idle hosted client requests repaints throughout provider waiting")
+               (test-assert (not (equal (terminal-ui--annealing-spans client 1 30)
+                                        (terminal-ui--annealing-spans client 1.2 30)))
+                            "the actual provider-wait bar moves between repaint ticks")
+               (values '(:object ("decisions" (:array))) "progress-fixture" 0)))
+        (test-call-with-function-replacements
+         (list (list 'infer #'review))
+         (lambda ()
+           (test-assert (eq ':published
+                            (annealing-review configuration (annealing-snapshot configuration :force-p t)))
+                        "the animated review completes and publishes normally"))))))
+  nil)
+
 (-> test-annealing-modeline () null)
 (defun test-annealing-modeline ()
   "Exercise shared workspace progress, hosted transport, repainting and width budgets."

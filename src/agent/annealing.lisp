@@ -194,7 +194,7 @@ and exercise are empty strings. No arbitrary top-level forms are accepted."
 (defun annealing-review
     (configuration snapshot &key (check-function (constantly nil)) authority-function)
   "Review and publish SNAPSHOT at the procedure lookup boundary, returning status and decisions."
-  (annealing-progress-update configuration :phase "review" :completed 0 :total 100)
+  (annealing-progress-update configuration :phase "review" :completed 0 :total 0)
   (funcall check-function)
   (let* ((value     (infer *annealing-review-instructions*
                          :context         (annealing--review-context snapshot)
