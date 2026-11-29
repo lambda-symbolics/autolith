@@ -240,8 +240,9 @@ screen after leaving the alternate buffer."
     (fullscreen-terminal-ui list integer) (values string string list list))
 (defun terminal-ui-fullscreen--markdown-content (ui record width)
   "Render RECORD's original Markdown at WIDTH, retaining its structural separators."
-  (multiple-value-bind (spans tail)
-      (terminal-ui--markdown-render (getf record :markdown) width)
+  (multiple-value-bind (spans tail state)
+      (terminal-ui--markdown-render (getf record :markdown) width :state (getf record :markdown-state))
+    (setf (getf record :markdown-state) state)
     (let ((prefix (getf record :prefix "")))
       (multiple-value-bind (text display regions)
           (if (getf (getf record :markdown) :stream-p)
@@ -297,7 +298,7 @@ screen after leaving the alternate buffer."
     (let* ((previous (gethash identifier (fullscreen-terminal-ui-presentation-records ui)))
            (record   (if previous (copy-list previous)
                          (list :identifier identifier :tag (list identifier)
-                               :identifiers (list identifier) :group nil
+                                :identifiers (list identifier) :group nil :markdown-state nil
                                :prefix (if (terminal-ui--separated-p
                                             (terminal-ui-compact-tail-group ui) nil)
                                            (string #\Newline) "")))))

@@ -1379,6 +1379,7 @@
         (loop for part in parts
               for width in '(72 32 61 40)
               do (funcall send-text part)
+                 (fullscreen-test--assert-markdown-replay active (terminal-columns terminal))
                  (terminal-ui-resize active width :rows 16)
                  (fullscreen-test--assert-markdown-replay active width)
                  (test-assert (= 1 (fullscreen-test--chunk-count active))
@@ -1434,7 +1435,24 @@
         (terminal-ui-stream-markdown active ':pending :source source :finished-p t)
         (test-assert (and (= 1 (fullscreen-test--chunk-count active))
                           (null (terminal-ui-stream-tail active)))
-                     "finishing a tail-only stream commits it once"))))
+                     "finishing a tail-only stream commits it once")))
+    (let* ((terminal  (make-instance 'recording-terminal :columns 60 :rows 12))
+           (ui        (fullscreen-test--ui terminal))
+           (source    (format nil "```rust~%fn first() {}~%fn second() {}~%fn third() {"))
+           (highlight #'highlight-lines)
+           (calls     0))
+      (with-terminal-ui (active ui)
+        (test-call-with-function-replacements
+         (list (list 'highlight-lines
+                     (lambda (&rest arguments)
+                       (incf calls)
+                       (apply highlight arguments))))
+         (lambda ()
+           (terminal-ui-stream-markdown active ':incremental :source source)
+           (setf calls 0)
+           (terminal-ui-stream-markdown active ':incremental :source (concatenate 'string source "}"))
+           (test-assert (= 1 calls) "Only the unfinished code line is highlighted again.")
+           (fullscreen-test--assert-markdown-replay active 60))))))
   nil)
 
 (-> test-terminal-fullscreen-markdown-rollback-residency () null)

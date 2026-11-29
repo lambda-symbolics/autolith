@@ -2291,28 +2291,49 @@ and the modeline last, so the response being received stays in view."
                         (terminal-ui--mention-decorator
                           (lambda (name) (second (assoc name mentions :test #'string=))))))))
 
-(-> terminal-ui--markdown-render (list integer) (values list list))
-(defun terminal-ui--markdown-render (publication width)
-  "Replay PUBLICATION's source at WIDTH, returning committed spans and speculative rows.
-
-A fresh renderer reconstructs fence and table state. Only a finished publication
-flushes the renderer; resizing an open stream does not complete its pending line."
+(-> terminal-ui--markdown-render (list integer &key (:state list)) (values list list list))
+(defun terminal-ui--markdown-render (publication width &key state)
+  "Return committed spans, speculative rows and reusable local state at WIDTH.
+Append-only streams consume new text once. Replay after resizing, source replacement,
+mention changes or completion, when trailing whitespace must be trimmed."
   (let* ((stream-p   (getf publication :stream-p))
          (finished-p (getf publication :finished-p))
          (source     (getf publication :source))
-         (text       (if finished-p
-                         (string-right-trim '(#\Space #\Tab #\Newline #\Return) source)
-                         source))
-         (renderer   (terminal-ui--markdown-renderer width :mentions (getf publication :mentions))))
-    (multiple-value-bind (rows tail)
-        (termdown:markdown-render-chunk renderer text :finished-p       finished-p
-                                                      :trailing-empty-p (not stream-p))
-      (values
-       (append (getf publication :header)
-               (loop for row in (if (and stream-p finished-p) (append rows (list nil)) rows)
-                      append (append row (list (terminal-span ':plain (string #\Newline)))))
-               (getf publication :footer))
-       tail))))
+         (mentions   (getf publication :mentions))
+         (previous   (getf state :source ""))
+         (reuse-p    (and stream-p (not finished-p)
+                          (getf state :renderer)
+                          (eql width (getf state :width))
+                          (equal mentions (getf state :mentions))
+                          (eq #'highlight-lines (getf state :highlighter))
+                          (<= (length previous) (length source))
+                          (string= previous source :end2 (length previous))))
+         (renderer   (if reuse-p (getf state :renderer)
+                         (terminal-ui--markdown-renderer width :mentions mentions)))
+         (text       (cond
+                       (finished-p
+                        (string-right-trim '(#\Space #\Tab #\Newline #\Return) source))
+                       (reuse-p
+                        (subseq source (length previous)))
+                       (t
+                        source))))
+    ;; A failed render may have advanced the renderer. Retry from source in that case.
+    (setf (getf state :renderer) nil)
+    (multiple-value-bind (rows tail pending)
+        (termdown:markdown-render-chunk renderer text
+                                        :pending          (if reuse-p (getf state :pending) "")
+                                        :finished-p       finished-p
+                                        :trailing-empty-p (not stream-p))
+      (let ((committed (if reuse-p (append (getf state :rows) rows) rows)))
+        (values
+         (append (getf publication :header)
+                 (loop for row in (if (and stream-p finished-p) (append committed (list nil)) committed)
+                       append (append row (list (terminal-span ':plain (string #\Newline)))))
+                 (getf publication :footer))
+         tail
+         (when (and stream-p (not finished-p))
+           (list :width width :source source :mentions mentions :highlighter #'highlight-lines
+                 :renderer renderer :rows committed :pending pending)))))))
 
 (defgeneric terminal-ui-stream-markdown (ui identifier &key source header mentions finished-p)
   (:documentation "Publish a semantic Markdown stream under a stable IDENTIFIER at UI's pane width."))
