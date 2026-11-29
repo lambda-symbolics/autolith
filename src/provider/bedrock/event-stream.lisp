@@ -75,8 +75,8 @@
 (-> event-stream-read-message (stream) (option event-stream-message))
 (defun event-stream-read-message (stream)
   "Read one message from the binary STREAM, or return NIL at the end of STREAM.
-Signal EVENT-STREAM-ERROR for a message that breaks the encoding and
-END-OF-FILE for a message that STREAM ends inside."
+Signal EVENT-STREAM-ERROR for a message that breaks the encoding or that
+STREAM ends inside."
   (when-let ((prelude (event-stream--read-octets stream 12 :start-p t)))
     (let* ((total-length   (event-stream--integer prelude 0 4))
            (headers-length (event-stream--integer prelude 4 4))
@@ -115,8 +115,8 @@ END-OF-FILE for a message that STREAM ends inside."
     (option (simple-array (unsigned-byte 8) (*))))
 (defun event-stream--read-octets (stream count &key start-p)
   "Read COUNT octets from STREAM.
-Return NIL when START-P is true and STREAM is at its end. Signal END-OF-FILE
-when STREAM ends after some of the octets."
+Return NIL when START-P is true and STREAM is at its end. Signal
+EVENT-STREAM-ERROR when STREAM ends after some of the octets."
   (let* ((octets (make-array count :element-type '(unsigned-byte 8)))
          (end    (read-sequence octets stream)))
     (cond
@@ -125,7 +125,7 @@ when STREAM ends after some of the octets."
       ((and start-p (zerop end))
        nil)
       (t
-       (error 'end-of-file :stream stream)))))
+       (event-stream--fail ':truncated "The stream ends inside a message.")))))
 
 (-> event-stream--integer (vector integer integer &key (:signed-p boolean)) integer)
 (defun event-stream--integer (octets start count &key signed-p)
@@ -201,6 +201,6 @@ when STREAM ends after some of the octets."
   ((kind
     :initarg       :kind
     :reader        event-stream-error-kind
-    :type          (member :checksum :headers-length :payload-length :header :duplicate-header)
+    :type          (member :checksum :headers-length :payload-length :header :duplicate-header :truncated)
     :documentation "The rule of the encoding that the message breaks."))
   (:documentation "A message that breaks the AWS event stream encoding."))
