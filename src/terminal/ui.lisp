@@ -1984,18 +1984,20 @@ Total worked time joins the meter when every segment fits."
 (-> terminal-ui--annealing-spans (terminal-ui real integer) list)
 (defun terminal-ui--annealing-spans (ui now maximum-width)
   "Render shared annealing progress within MAXIMUM-WIDTH cells using the common bar."
-  (let ((progress (terminal-ui--annealing-progress ui)))
-    (when (and progress (>= maximum-width 11))
+  (let* ((progress    (terminal-ui--annealing-progress ui))
+         (label       "ANNEALING ")
+         (label-width (text-cell-width label)))
+    (when (and progress (>= maximum-width (+ label-width 4)))
       (let* ((total       (getf progress :total))
              (fraction    (and (plusp total)
                                (min 1 (/ (getf progress :completed) total))))
-             (suffix      (if (and fraction (>= maximum-width 16))
+             (suffix      (if (and fraction (>= maximum-width (+ label-width 9)))
                               (format nil " ~3D%" (floor (* 100 fraction)))
                               ""))
-             (track-width (min 16 (- maximum-width 7 (text-cell-width suffix))))
+             (track-width (min 16 (- maximum-width label-width (text-cell-width suffix))))
              (head        (if fraction 0 (mod (floor (* now 5)) track-width)))
              (end         (if fraction (round (* fraction track-width)) (+ head 2))))
-        (append (list (terminal-span ':annealing-progress "anneal "))
+        (append (list (terminal-span ':annealing-progress label))
                 (clinedi:progress-bar-spans
                  track-width head end
                  :track-style ':status-progress-track
@@ -2005,10 +2007,10 @@ Total worked time joins the meter when every segment fits."
 
 (-> terminal-ui--status-row-at (terminal-ui real integer) list)
 (defun terminal-ui--status-row-at (ui now row-width)
-  "Return UI's modeline spans across ROW-WIDTH cells.
+  "Return modeline spans for UI across ROW-WIDTH cells.
 
-Annealing progress precedes the activity on the left. The transcript position,
-worked time and context meter or compaction bar are right-aligned, in that order."
+Activity is left-aligned. The transcript position, worked time, context meter or
+compaction bar and annealing progress are right-aligned, in that order."
   (let* ((annealing      (terminal-ui--annealing-spans ui now (min 30 (floor row-width 2))))
          (progress-width (if annealing (+ (termdown:spans-width annealing) 2) 0))
          (remaining      (- row-width progress-width))
@@ -2019,13 +2021,14 @@ worked time and context meter or compaction bar are right-aligned, in that order
       (let* ((right   (append position
                               (when (and position right)
                                 (list (terminal-span ':status-plain "  ")))
-                              right))
-             (padding (- remaining
+                              right
+                              (when (and (or position right) annealing)
+                                (list (terminal-span ':status-plain "  ")))
+                              annealing))
+             (padding (- row-width
                          (termdown:spans-width left)
                          (termdown:spans-width right))))
-        (append annealing
-                (when annealing (list (terminal-span ':status-plain "  ")))
-                left
+        (append left
                 (when (and (plusp padding)
                            (or right (terminal-styled-p (terminal-ui-terminal ui))))
                   (list (terminal-span ':status-plain

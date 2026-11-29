@@ -131,7 +131,7 @@ neutral bright black because basic terminals cannot tint a row."
     (cons ':annealing-notice
           (make-style :foreground (indexed-color 25 :fallback ':blue) :bold t))
     (cons ':annealing-progress
-          (make-style :foreground (indexed-color 25 :fallback ':blue)
+          (make-style :foreground (indexed-color 32 :fallback ':bright-blue)
                       :background (indexed-color 236 :fallback ':black)
                       :bold       t)))
    (loop for name in *terminal-brand-gradient-names*
@@ -239,9 +239,9 @@ quiet text uses soft blue."
         (:syntax-link (:foreground ,secondary :underline t))))
      (list (cons ':annealing-notice
                  (make-style :foreground (indexed-color 25 :fallback ':blue) :bold t))
-           (cons ':annealing-progress
-                 (make-style :foreground (indexed-color 25 :fallback ':blue)
-                             :background canvas-darker :bold t)))
+          (cons ':annealing-progress
+                (make-style :foreground (indexed-color 32 :fallback ':bright-blue)
+                            :background canvas-darker :bold t)))
      (loop for name in *terminal-brand-gradient-names*
            for hex in *almighty-gradient*
            collect (cons name (make-style :foreground (hex-color hex) :bold t)))

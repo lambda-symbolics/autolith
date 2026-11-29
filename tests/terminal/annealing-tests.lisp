@@ -33,9 +33,14 @@
       (terminal-ui-set-context-usage client :used 12000 :window 100000
                                            :compaction-limit 80000)
       (terminal-ui-set-status client "working")
-      (dolist (width '(1 8 16 24 32 40 60 80 120))
-        (test-assert (<= (termdown:spans-width (terminal-ui--status-row-at client 1 width)) width)
-                     "annealing and ordinary modeline segments share the available cells"))
+      (dolist (width '(1 8 16 24 26 27 28 32 37 38 40 60 80 120))
+        (let ((row      (terminal-ui--status-row-at client 1 width))
+              (progress (terminal-ui--annealing-spans client 1 (min 30 (floor width 2)))))
+          (test-assert (<= (termdown:spans-width row) width)
+                       "annealing and ordinary modeline segments share the available cells")
+          (when progress
+            (test-assert (equal progress (last row (length progress)))
+                         "annealing progress occupies the rightmost modeline cells"))))
       (test-assert (find ':annealing-progress (terminal-ui--status-row-at client 1 80)
                          :key #'first)
                    "a running review contributes its progress bar to the modeline")
