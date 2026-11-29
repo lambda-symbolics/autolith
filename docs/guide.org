@@ -17,6 +17,19 @@ use =nix profile install github:lambda-symbolics/autolith=.
 Nix supports x86-64 and ARM64 Linux and Apple silicon macOS. On first launch,
 the images are built under =${XDG_DATA_HOME:-~/.local/share}/autolith/nix/images/=.
 
+** Homebrew
+
+Autolith is packaged in its own tap, which uses the supported macOS releases.
+Tap the repository once, then install the command:
+
+#+BEGIN_SRC sh
+brew tap lambda-symbolics/autolith https://github.com/lambda-symbolics/autolith
+brew install autolith
+#+END_SRC
+
+Update it with =brew upgrade autolith=. Do not run =(autolith update)=, which
+installs a separate copy outside the Homebrew prefix.
+
 ** Linux, macOS, and BSD
 :PROPERTIES:
 :CUSTOM_ID: linux-binary-release
