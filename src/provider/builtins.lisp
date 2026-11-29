@@ -311,6 +311,8 @@ efforts until upstream publishes its entry.")
  :source      ':builtin)
 
 ;; Model identifiers: https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock
+;; Context windows: the Context window section of
+;; https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy
 (register-provider
  "bedrock"
  :description "Claude on Amazon Bedrock"
@@ -322,9 +324,9 @@ efforts until upstream publishes its entry.")
                  :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
                 (:name "anthropic.claude-haiku-5-5" :context-window 1000000
                  :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
-                (:name "anthropic.claude-opus-5" :context-window 200000
+                (:name "anthropic.claude-opus-5" :context-window 1000000
                  :reasoning-efforts ("low" "medium" "high"))
-                (:name "anthropic.claude-sonnet-5" :context-window 200000
+                (:name "anthropic.claude-sonnet-5" :context-window 1000000
                  :reasoning-efforts ("low" "medium" "high"))
                 (:name "anthropic.claude-haiku-4-5" :context-window 200000
                  :reasoning-efforts ("low" "medium" "high")))
