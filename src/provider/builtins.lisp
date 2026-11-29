@@ -340,6 +340,10 @@ efforts until upstream publishes its entry.")
                  :reasoning-efforts ("none"))
                 (:name "anthropic.claude-opus-4-7" :context-window 1000000
                  :reasoning-efforts ("none"))
+                (:name "global.anthropic.claude-opus-4-6-v1" :context-window 1000000
+                 :reasoning-efforts ("none"))
+                (:name "global.anthropic.claude-sonnet-4-6" :context-window 1000000
+                 :reasoning-efforts ("none"))
                 (:name "anthropic.claude-haiku-4-5" :context-window 200000
                  :reasoning-efforts ("low" "medium" "high")))
  :factory     #'bedrock-provider-create

@@ -690,6 +690,12 @@ of the last POST."
                           (eq (provider-credential-manager mantle)
                               (provider-credential-manager returned)))
                      "a switch between the endpoints keeps the session and its credential manager"))
+      (dolist (model (provider-registration-models (provider-registration-find "bedrock")))
+        (let ((name (provider-model-name model)))
+          (test-assert
+           (handler-case (typep (provider-create (configuration name)) 'bedrock-provider)
+             (configuration-error () nil))
+           (format nil "the registered model ~A has a client of one endpoint" name))))
       (let ((snapshot (provider--registry-snapshot)))
         (unwind-protect
              (progn
