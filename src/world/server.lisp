@@ -1695,7 +1695,7 @@ forgotten again when no thread could start."
                                 (lambda (configuration conversation)
                                   (declare (ignore conversation))
                                   (acp-mcp-create-tool-registry
-                                   configuration (coerce servers 'list))))))
+                                   configuration (coerce (json-decode servers) 'list))))))
          (host   (make-instance 'world-host :application application)))
     (setf (application-world-server application) server)
     (with-lock-held ((world-server-lock server))

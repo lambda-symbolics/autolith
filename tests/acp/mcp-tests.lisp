@@ -275,3 +275,73 @@
         (test-assert (and expected (equal expected (rejection (cons sse malformed))))
                      "malformed declarations take precedence over native SSE policy"))))
   nil)
+
+(-> test-acp-session-mcp-daemon-roundtrip () null)
+(defun test-acp-session-mcp-daemon-roundtrip ()
+  "Open an ACP session with nested MCP declarations through the world daemon wire."
+  (with-test-configuration (configuration root)
+    (let* ((*mcp-server-registrations* nil)
+           (value                      (format nil "fixture \"quoted\"~%λ"))
+           (transports                 nil)
+           (declarations
+             (list (agentcomms:acp-mcp-server-stdio
+                    "client-stdio" "stdio-fixture" :arguments '("an argument")
+                    :environment                              (list (agentcomms:acp-env-variable "MCP_FIXTURE_SETTING" value)))
+                   (agentcomms:acp-mcp-server-http
+                    "client-http" "https://example.invalid/mcp"
+                    :headers (list (agentcomms:acp-http-header "X-Fixture" value))))))
+      (test-call-with-function-replacements
+       (list
+        (list 'make-mcp-stdio-transport
+              (lambda (command &rest options)
+                (test-assert (and (equal command "stdio-fixture")
+                                  (equal (getf options :arguments) '("an argument")))
+                             "the stdio command and arguments reach transport construction")
+                (let ((transport
+                        (make-instance 'acp-mcp-test-transport
+                                       :handler   (acp-mcp-test--handler "stdio fixture")
+                                       :projector (getf options :ingress-projector)
+                                       :bindings  (getf options :environment-function))))
+                  (push transport transports)
+                  transport)))
+        (list 'make-mcp-streamable-http-transport
+              (lambda (url &rest options)
+                (test-assert (equal url "https://example.invalid/mcp")
+                             "the HTTP URL reaches transport construction")
+                (let ((transport
+                        (make-instance 'acp-mcp-test-transport
+                                       :handler  (acp-mcp-test--handler "HTTP fixture")
+                                       :scope    (getf options :exchange-scope-function)
+                                       :bindings (getf options :headers-function))))
+                  (push transport transports)
+                  transport))))
+       (lambda ()
+         (acp-session-test--call-with-client
+          configuration
+          (lambda (service client)
+            (let* ((identifier (agentcomms:client-new-session
+                                client (namestring root) :mcp-servers declarations))
+                   (session    (acp-service--session service identifier))
+                   (registry   (application-tool-registry (acp-session-test--application session))))
+              (unwind-protect
+                   (progn
+                     (test-assert (= 2 (length (mcp-manager-runtimes
+                                                (mcp-tool-registry-manager registry))))
+                                  "both client MCP declarations survive the real daemon packet")
+                     (test-assert
+                      (some (lambda (transport)
+                              (member (concatenate 'string "MCP_FIXTURE_SETTING=" value)
+                                      (acp-mcp-test-observed-bindings transport) :test #'equal))
+                            transports)
+                      "nested environment strings survive JSON and daemon framing")
+                     (test-assert
+                      (some (lambda (transport)
+                              (equal (assoc "X-Fixture"
+                                            (remove-if-not #'consp
+                                                           (acp-mcp-test-observed-bindings transport))
+                                            :test #'equal)
+                                     (cons "X-Fixture" value)))
+                            transports)
+                      "nested HTTP header strings survive JSON and daemon framing"))
+                (agentcomms:client-close-session client identifier)))))))))
+  nil)

@@ -1937,7 +1937,8 @@
   test-acp-mcp-overlay-discovery-call-and-cleanup
   test-acp-mcp-http-startup-failure-redaction
   test-acp-mcp-overlay-duplicate-validation
-  test-acp-mcp-overlay-list-validation-order)
+  test-acp-mcp-overlay-list-validation-order
+  test-acp-session-mcp-daemon-roundtrip)
 
 (define-test-suite acp-launcher
   test-source-worker-bootstrap-output

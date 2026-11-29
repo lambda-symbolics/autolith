@@ -132,7 +132,7 @@ sharing one it already served."
                                 (when new-p
                                   (list :new-p t))
                                 (when mcp-servers
-                                  (list :mcp-servers mcp-servers))
+                                  (list :mcp-servers (json-encode (coerce mcp-servers 'vector))))
                                 (when switch-p
                                   (list :switch-p t))
                                 (list :progress-p      t
