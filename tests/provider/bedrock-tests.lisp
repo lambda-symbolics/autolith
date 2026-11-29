@@ -379,10 +379,11 @@ block as a list of integers."
       (destructuring-bind (label hex headers payload) entry
         (let ((message (message (octets hex))))
           (test-assert
-           (and (equal headers
+           (and message
+                (equal headers
                        (loop for (name . value) in (event-stream-message-headers message)
                              collect (cons name (plain value))))
-                (equal payload (utf8-octets-to-string (event-stream-message-payload message))))
+                (equalp (utf8-string-to-octets payload) (event-stream-message-payload message)))
            (format nil "the published message with ~A decodes to its headers and payload" label)))))
     (dolist (entry `(("a corrupted total length"
                       ,(octets "0100001d00000000fd528c5a7b27666f6f273a27626172277dc3653936")
@@ -417,13 +418,15 @@ block as a list of integers."
       (destructuring-bind (label octets kind) entry
         (test-assert
          (eq kind (handler-case (progn (message octets) ':accepted)
-                    (event-stream-error (condition) (event-stream-error-kind condition))))
+                    (event-stream-error (condition) (event-stream-error-kind condition))
+                    (error () ':unclassified)))
          (format nil "a message with ~A is rejected" label))))
     (test-assert
      (equalp (octets "0000003d0000002007fd83960c636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e7b27666f6f273a27626172277d8d9c08b1")
              (bedrock-test--frame '(("content-type" . "application/json")) "{'foo':'bar'}"))
      "the message encoder of these tests reproduces a published message")
-    (test-assert (null (message (octets "")))
+    (test-assert (null (handler-case (message (octets ""))
+                         (event-stream-error () ':rejected)))
                  "the end of the stream between two messages is not an error"))
   nil)
 
@@ -444,8 +447,8 @@ block as a list of integers."
                                   (and (plusp (length text))
                                        (format nil "~A~%" text)))))))
     (test-assert
-     (equal (list (read-line stream) (peek-char nil stream) (read-line stream)
-                  (read-line stream nil ':end))
+     (equal (list (read-line stream nil ':end) (peek-char nil stream nil ':end)
+                  (read-line stream nil ':end) (read-line stream nil ':end))
             '("first" #\s "second" :end))
      "the text of each message is read in order, without the messages that give none")
     (close stream)
@@ -499,15 +502,18 @@ of the last POST."
                        (bedrock-test--chunks)
                        (lambda ()
                          (test-assert
-                          (equal "ok" (provider-result-assistant-text
-                                       (provider-attempt-turn
-                                        provider conversation
-                                        :tool-namespaces #()
-                                        :event-callback  (lambda (event) (declare (ignore event))))))
+                          (equal "ok" (handler-case
+                                          (provider-result-assistant-text
+                                           (provider-attempt-turn
+                                            provider conversation
+                                            :tool-namespaces #()
+                                            :event-callback  (lambda (event) (declare (ignore event)))))
+                                        (provider-error () nil)))
                           (format nil "the chunks of the event stream complete the turn with ~A" kind))))))))
                (headers      (getf posted :headers))
-               (body         (json-decode (sb-ext:octets-to-string (getf posted :content)
-                                                                   :external-format ':utf-8))))
+               (body         (json-decode (sb-ext:octets-to-string
+                                           (or (getf posted :content) (utf8-string-to-octets "{}"))
+                                           :external-format ':utf-8))))
           (test-assert
            (equal (getf posted :url)
                   (concatenate 'string "https://bedrock-runtime.us-west-2.amazonaws.com" invoke-path))
@@ -525,9 +531,6 @@ of the last POST."
              (and (json-object-p output)
                   (equal (json-get output "effort") "high")))
            (format nil "the inference profile of a current model keeps its effort with ~A" kind))
-          (test-assert
-           (getf (conversation-anthropic-request-state conversation) :prefix)
-           (format nil "the dispatched request is left as it was built with ~A" kind))
           (if (rest bindings)
               (test-assert
                (equal (response-header headers "Authorization")
@@ -596,7 +599,9 @@ of the last POST."
                                            (t
                                             ':terminal))
                                          (provider-error-code condition)
-                                         (cl-llm-provider-api:provider-api-error-message condition)))))))
+                                         (cl-llm-provider-api:provider-api-error-message condition)))
+                                 (error ()
+                                   (list ':crashed nil ""))))))
                       outcome))))))
         (dolist (entry `(("a throttling exception"
                           ,(exception "throttlingException" "Too many requests")
@@ -639,31 +644,42 @@ of the last POST."
                     (search text actual-text))
                (format nil "~A ends the turn as ~(~A~)" label kind)))))
         (let* ((conversation (conversation-create configuration))
-               (posted
-                 (bedrock-test--call-with-response
-                  chunks
-                  (lambda ()
-                    (provider-open-response-stream
-                     provider
-                     (json-object "model" "global.anthropic.claude-fable-5-2"
-                                  "stream" t
-                                  "thinking" (json-object
-                                              "type" "adaptive"
-                                              "block_binding" (json-object
-                                                               "prefix_mismatch_behavior" "drop_block")))
-                     :credentials  (make-instance 'oauth-credentials
-                                                  :access-token  "test-api-key"
-                                                  :refresh-token nil
-                                                  :account-id    nil
-                                                  :expires-at    nil
-                                                  :source-path   path)
-                     :conversation conversation))))
-               (body         (json-decode (sb-ext:octets-to-string (getf posted :content)
-                                                                   :external-format ':utf-8))))
+               (request      (json-object
+                              "model" "global.anthropic.claude-fable-5-2"
+                              "stream" t
+                              "thinking" (json-object
+                                          "type" "adaptive"
+                                          "block_binding" (json-object
+                                                           "prefix_mismatch_behavior" "drop_block"))))
+               (credentials  (make-instance 'oauth-credentials
+                                            :access-token  "test-api-key"
+                                            :refresh-token nil
+                                            :account-id    nil
+                                            :expires-at    nil
+                                            :source-path   path))
+               (posts        (loop repeat 2
+                                   collect (bedrock-test--call-with-response
+                                            chunks
+                                            (lambda ()
+                                              (handler-case
+                                                  (provider-open-response-stream
+                                                   provider request
+                                                   :credentials  credentials
+                                                   :conversation conversation)
+                                                (error () nil))))))
+               (body         (json-decode (sb-ext:octets-to-string
+                                           (or (getf (first posts) :content)
+                                               (utf8-string-to-octets "{}"))
+                                           :external-format ':utf-8))))
           (test-assert
            (and (equalp (json-get body "anthropic_beta") #("thinking-binding-controls-2026-08-01"))
-                (null (response-header (getf posted :headers) "anthropic-beta")))
-           "a beta of the request is named in the body and not in a header")))))
+                (null (response-header (getf (first posts) :headers) "anthropic-beta")))
+           "a beta of the request is named in the body and not in a header")
+          (test-assert
+           (and (getf (second posts) :url)
+                (equal (getf (first posts) :url) (getf (second posts) :url))
+                (equalp (getf (first posts) :content) (getf (second posts) :content)))
+           "a request that is posted again goes out unchanged")))))
   nil)
 
 (-> bedrock-test--endpoint-selection () null)
