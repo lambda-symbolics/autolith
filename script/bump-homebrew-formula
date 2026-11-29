@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+usage()
+{
+  printf 'Usage: %s [VERSION]\n' "$(basename "$0")" >&2
+  printf '\n' >&2
+  printf 'Rewrite Formula/autolith.rb with the macOS release hashes for VERSION.\n' >&2
+  printf 'VERSION defaults to the content of the VERSION file.\n' >&2
+}
+
+case ${1:-} in
+  --help|-h)
+    usage
+    exit 0
+    ;;
+esac
+if [[ $# -gt 1 ]]; then
+  usage
+  exit 64
+fi
+
+source_root=$(CDPATH= cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+formula=$source_root/Formula/autolith.rb
+version=${1:-$(tr -d '[:space:]' < "$source_root/VERSION")}
+release_repository=${AUTOLITH_RELEASE_REPOSITORY:-${GITHUB_REPOSITORY:-lambda-symbolics/autolith}}
+base_url=${AUTOLITH_RELEASE_BASE_URL:-https://github.com/$release_repository/releases/download}
+base_url=${base_url%/}
+
+if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  printf 'Invalid version: %s\n' "$version" >&2
+  exit 64
+fi
+
+current=$(sed -n 's/.*autolith-v\([0-9][0-9.]*\)-arm64-darwin\.tar\.gz.*/\1/p' "$formula")
+if [[ -z $current ]]; then
+  printf 'Cannot read the current version from %s\n' "$formula" >&2
+  exit 1
+fi
+if [[ $current == "$version" ]]; then
+  printf 'Formula is already at %s\n' "$version"
+  exit 0
+fi
+
+# Print the SHA-256 recorded next to the named release asset.
+sha_of()
+{
+  local name=$1
+  local sha
+
+  sha=$(curl -fsSL "$base_url/v$version/$name.sha256" | awk '{print $1}')
+  if [[ ! $sha =~ ^[0-9a-f]{64}$ ]]; then
+    printf 'Cannot read the SHA-256 of %s below %s\n' "$name" "$base_url" >&2
+    exit 1
+  fi
+  printf '%s\n' "$sha"
+}
+
+arm64_sha=$(sha_of "autolith-v$version-arm64-darwin.tar.gz")
+x86_64_sha=$(sha_of "autolith-v$version-x86_64-darwin.tar.gz")
+arm64_url="$base_url/v$version/autolith-v$version-arm64-darwin.tar.gz"
+x86_64_url="$base_url/v$version/autolith-v$version-x86_64-darwin.tar.gz"
+
+sed -i.bak \
+  -e "/-arm64-darwin\.tar\.gz\"$/s|url \".*\"|url \"$arm64_url\"|" \
+  -e "/-x86_64-darwin\.tar\.gz\"$/s|url \".*\"|url \"$x86_64_url\"|" \
+  -e "/-arm64-darwin\.tar\.gz\"$/,/sha256/s|sha256 \"[0-9a-f]*\"|sha256 \"$arm64_sha\"|" \
+  -e "/-x86_64-darwin\.tar\.gz\"$/,/sha256/s|sha256 \"[0-9a-f]*\"|sha256 \"$x86_64_sha\"|" \
+  "$formula"
+rm -f "$formula.bak"
+
+printf 'Formula now builds %s\n' "$version"
