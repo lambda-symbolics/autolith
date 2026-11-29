@@ -621,7 +621,8 @@
 (define-test-suite procedures
   test-procedure-definition
   test-procedure-syntax
-  test-procedure-persistence)
+  test-procedure-persistence
+  test-task-method-catalog)
 
 (define-test-suite diagnosis
   test-diagnosis-predictions

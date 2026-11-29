@@ -560,6 +560,11 @@ retrying. If damaged contracts block ordinary calls, ask the agent to call
 =contracts.reset=. This archives the original log and clears all contracts and
 saved diagnoses without clearing facts or notes.
 
+With structured knowledge active, ordinary model requests include a catalog of
+visible task methods: task signatures, conditions, and descriptions. The agent
+can expand a matching task with =plan.expand= without first listing
+=memory:methods=. Prefer a procedure when executable reuse covers the workflow.
+
 *** Procedures
 
 Procedures are Lisp functions that are stored in the workspace. The agent
@@ -574,7 +579,11 @@ prompt:
   (resource.read :uri (format nil "workspace:reports/~A.org" quarter)))
 #+END_SRC
 
-The agent receives a catalog of active procedures in the request context. The agent runs procedures with =procedure.run=. The tool calls have the approvals of the conversation in which the agent runs the procedure.
+The agent receives active procedure signatures and documentation in ordinary
+request context and runs procedures with =procedure.run=. Procedure and task
+method catalogs each include up to 32 entries, with up to 512 characters per
+entry and a reference to the complete collection. The tool calls have the
+approvals of the conversation in which the agent runs the procedure.
 
 #+BEGIN_SRC lisp
 (procedures)

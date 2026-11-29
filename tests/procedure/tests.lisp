@@ -158,3 +158,44 @@
                           (procedure-catalog-context request))
                      "legacy step-procedure history does not replace or retire a Lisp procedure"))))
   nil)
+
+(-> test-task-method-catalog () null)
+(defun test-task-method-catalog ()
+  "Test automatic method discovery, workspace isolation, and bounded context."
+  (with-test-configuration (base root)
+    (let* ((configuration (configuration-copy base :working-directory root))
+           (other-root    (merge-pathnames "other/" root))
+           (conversation  (conversation-create configuration))
+           (request       (make-instance 'request-context :configuration  configuration
+                                                         :conversation    conversation
+                                                         :tool-namespaces #())))
+      (ensure-directories-exist other-root)
+      (flet ((define-method (configuration id scope)
+               (knowledge-define-method
+                configuration :id id :task (list id "?target") :scope scope
+                :steps       (list (json-object "step" "Inspect {?target}."))
+                :description (format nil "Prepare ~A for reuse." id))))
+        (define-method configuration "local-prepare" ':workspace)
+        (define-method configuration "global-prepare" ':global)
+        (define-method (configuration-copy configuration :working-directory other-root)
+          "foreign-prepare" ':workspace))
+      (let* ((catalog (task-method-catalog-context request))
+             (text    (context-contribution-instruction catalog)))
+        (test-assert (and (typep catalog 'anchored-context-contribution)
+                          (search "local-prepare" text)
+                          (search "global-prepare" text)
+                          (not (search "foreign-prepare" text))
+                          (search "?target" text))
+                     "ordinary requests expose local and global task signatures but not another workspace"))
+      (let ((*knowledge-catalog-entry-limit*           1)
+            (*knowledge-catalog-entry-character-limit* 40))
+        (test-assert (< (length (context-contribution-instruction
+                                 (task-method-catalog-context request))) 500)
+                     "catalog limits bound request context while definitions stay available"))
+      (let ((compaction (make-instance 'request-context :configuration configuration
+                                                      :conversation    conversation
+                                                      :compaction-p    t
+                                                      :tool-namespaces #())))
+        (test-assert (null (task-method-catalog-context compaction))
+                     "compaction does not receive the reusable-method catalog"))))
+  nil)
