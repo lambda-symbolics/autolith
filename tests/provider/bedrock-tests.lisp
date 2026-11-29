@@ -570,13 +570,13 @@ of the last POST."
                                                    :bedrock-region "us-west-2"))
            (provider      (provider-create configuration))
            (chunks        (bedrock-test--chunks)))
-      (flet ((exception (type message)
-               "Return the stream of one exception message of TYPE."
+      (flet ((exception (type message &optional (key "message"))
+               "Return the stream of one exception message of TYPE, whose text is under KEY."
                (bedrock-test--frame
                 `((":exception-type" . ,type)
                   (":content-type" . "application/json")
                   (":message-type" . "exception"))
-                (json-encode (json-object "message" message))))
+                (json-encode (json-object key message))))
 
              (attempt (octets)
                "Return the class name, the code and the message of the failure of one turn that reads OCTETS."
@@ -623,6 +623,9 @@ of the last POST."
                           :retryable "server_error" "modelStreamErrorException: Try again")
                          ("a validation exception"
                           ,(exception "validationException" "Malformed input")
+                          :terminal "validationException" "validationException: Malformed input")
+                         ("an exception with a capitalized message"
+                          ,(exception "validationException" "Malformed input" "Message")
                           :terminal "validationException" "validationException: Malformed input")
                          ("a published error message"
                           ,(ironclad:hex-string-to-byte-array

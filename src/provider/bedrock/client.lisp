@@ -257,7 +257,9 @@ error event, with a retryable code where Amazon Bedrock asks for a retry."
     (let ((type (header ":message-type")))
       (cond
         ((equal type "exception")
-         (failure (header ":exception-type") (json-get (payload) "message")))
+         (failure (header ":exception-type")
+                  (let ((payload (payload)))
+                    (or (json-get payload "message") (json-get payload "Message")))))
         ((equal type "error")
          (failure (header ":error-code") (header ":error-message")))
         ((equal (header ":event-type") "chunk")
