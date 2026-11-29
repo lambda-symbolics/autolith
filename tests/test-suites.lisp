@@ -195,6 +195,7 @@
   test-telemetry-worker-redactor-contract
   test-telemetry-worker-narratives
   test-telemetry-subprocess-cancellation
+  test-supervised-process-loader-path
   test-supervised-request-readerless-pipe-cancellation
   test-supervised-request-delayed-io-cancellation
   test-telemetry-concurrent-process-retirement

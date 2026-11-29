@@ -856,6 +856,19 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 
 ;;;; -- Supervision and Authentication --
 
+(-> test-supervised-process-loader-path () null)
+(defun test-supervised-process-loader-path ()
+  "Saved-core children receive the dynamic loader search path only when it is set."
+  (with-test-environment (("LD_LIBRARY_PATH" "/fixture/openssl/lib"))
+    (test-assert (member "LD_LIBRARY_PATH=/fixture/openssl/lib" (supervised-process-environment)
+                         :test #'equal)
+                 "A set LD_LIBRARY_PATH reaches the child."))
+  (with-test-environment (("LD_LIBRARY_PATH" nil))
+    (test-assert (notany (lambda (entry) (uiop:string-prefix-p "LD_LIBRARY_PATH=" entry))
+                         (supervised-process-environment))
+                 "An unset LD_LIBRARY_PATH is not invented for the child."))
+  nil)
+
 (-> test-telemetry-subprocess-cancellation () null)
 (defun test-telemetry-subprocess-cancellation ()
   "Revocation terminates an actual isolated child, without HTTP or native FFI."
