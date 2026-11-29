@@ -1659,9 +1659,12 @@ to test project permissions, billing, location, and model access.
 
 See Google's [[https://docs.cloud.google.com/docs/authentication/application-default-credentials][ADC guide]] and Anthropic's [[https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed][Vertex guide]] for cloud setup.
 
-Use =bedrock= for Claude on Amazon Bedrock. Requests go to the Messages API of
-the =bedrock-mantle= endpoint in your AWS region. Model identifiers carry the
-=anthropic.= prefix:
+Use =bedrock= for Claude on Amazon Bedrock. A model identifier that starts
+with =anthropic.= goes to the Messages API of the =bedrock-mantle= endpoint in
+your AWS region. An inference profile, such as
+=global.anthropic.claude-fable-5-2=, goes to =InvokeModelWithResponseStream=
+on the =bedrock-runtime= endpoint. Only that endpoint serves Claude Fable 5.2,
+Claude Opus 4.6, and Claude Sonnet 4.6:
 
 #+BEGIN_SRC sh
 export AWS_REGION=us-east-1
@@ -1671,11 +1674,16 @@ export AWS_ACCESS_KEY_ID=your-access-key-id
 export AWS_SECRET_ACCESS_KEY=your-secret-access-key
 
 autolith --model bedrock/anthropic.claude-opus-5-5
+# Or a model of the bedrock-runtime endpoint:
+autolith --model bedrock/global.anthropic.claude-fable-5-2
 #+END_SRC
 
-Enable access to the model in the Amazon Bedrock console. An AWS access key
-needs the =bedrock-mantle:CreateInference= permission. An Amazon Bedrock API
-key also needs =bedrock-mantle:CallWithBearerToken=.
+Enable access to the model in the Amazon Bedrock console. On the
+=bedrock-mantle= endpoint, an AWS access key needs the
+=bedrock-mantle:CreateInference= permission, and an Amazon Bedrock API key
+also needs =bedrock-mantle:CallWithBearerToken=. On the =bedrock-runtime=
+endpoint, the two permissions are =bedrock:InvokeModelWithResponseStream= and
+=bedrock:CallWithBearerToken=.
 
 Autolith uses the first credentials it finds. It checks
 =AWS_BEARER_TOKEN_BEDROCK= first, then =AWS_ACCESS_KEY_ID= with
@@ -1700,11 +1708,19 @@ Run =autolith auth bedrock= to check that local credentials exist. This does
 not contact AWS. Send a prompt to test the credentials, the region, and model
 access.
 
-Amazon Bedrock serves some models, such as Claude Fable 5.2 and Claude Opus
-4.6, only on its =bedrock-runtime= endpoint. This adapter does not use that
-endpoint.
+Use =(models :provider "bedrock")= to list the models. Autolith registers the
+=global= inference profiles. Another inference profile, such as a =us= one,
+needs its own =register-provider= entry in =init.lisp=. An identifier for the
+=bedrock-runtime= endpoint may hold only letters, digits, hyphens, periods,
+and underscores, so Autolith rejects a profile ARN and an identifier with a
+colon.
 
-See Anthropic's [[https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock][Amazon Bedrock guide]] and the AWS [[https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html][API key guide]] for cloud setup.
+Claude Opus 4.8, Claude Opus 4.7, Claude Opus 4.6, and Claude Sonnet 4.6 think
+only when a request turns adaptive thinking on. Autolith does not send that
+setting for them, so they answer without thinking and take no reasoning
+effort.
+
+See Anthropic's guides for the [[https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock][bedrock-mantle endpoint]] and the [[https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy][bedrock-runtime endpoint]], and the AWS [[https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html][API key guide]], for cloud setup.
 
 #+BEGIN_SRC sh
 autolith auth nous
