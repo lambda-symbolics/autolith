@@ -580,10 +580,16 @@ prompt:
 #+END_SRC
 
 The agent receives active procedure signatures and documentation in ordinary
-request context and runs procedures with =procedure.run=. Procedure and task
-method catalogs each include up to 32 entries, with up to 512 characters per
-entry and a reference to the complete collection. The tool calls have the
-approvals of the conversation in which the agent runs the procedure.
+request context and runs procedures with =procedure.run=. Visible procedures
+and task methods are ranked by terms from the latest user request, the active
+goal, and the current plan step. At equal relevance, task methods with matching
+condition facts come first. Use =plan.expand= with concrete arguments to check
+whether a method applies to the intended task.
+
+The ranking is computed before the catalog limits are applied. Each catalog
+includes up to 32 entries, with up to 512 characters per entry and a reference
+to the complete collection. The tool calls have the approvals of the
+conversation in which the agent runs the procedure.
 
 #+BEGIN_SRC lisp
 (procedures)

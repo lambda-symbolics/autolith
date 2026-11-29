@@ -199,3 +199,78 @@
         (test-assert (null (task-method-catalog-context compaction))
                      "compaction does not receive the reusable-method catalog"))))
   nil)
+
+(-> test-procedure-context-ranking () null)
+(defun test-procedure-context-ranking ()
+  "Test retrieval before catalog truncation from user input, goals and active plan steps."
+  (with-test-configuration (base root)
+    (let* ((configuration                   (configuration-copy base :working-directory root))
+           (*knowledge-catalog-entry-limit* 1))
+      (dotimes (index 40)
+        (procedure-define configuration (format nil "a-filler-~2,'0D" index)
+                          "(lambda nil \"Return a value.\" nil)"))
+      (procedure-define configuration "z-deploy" "(lambda nil \"Deploy the release.\" nil)")
+      (procedure-define configuration "z-recover" "(lambda nil \"Recover the backup.\" nil)")
+      (dolist (case '(("DEPLOY the release" nil nil "z-deploy")
+                      ("yes" "Recover the backup" nil "z-recover")
+                      ("yes" nil ((:text "Recover the backup" :status :done)
+                                  (:text "Deploy the release" :status :doing)) "z-deploy")
+                      ("yes" nil ((:text "Recover the backup" :status :pending)) "z-recover")))
+        (destructuring-bind (input goal steps expected) case
+          (if steps (plan-update configuration steps) (plan-clear configuration))
+          (let ((conversation (conversation-create configuration)))
+            (conversation-append-user-message conversation input)
+            (let* ((request (make-instance 'request-context :configuration configuration
+                                                          :conversation    conversation
+                                                          :goal-context goal :tool-namespaces #()))
+                   (text    (context-contribution-instruction (procedure-catalog-context request))))
+              (test-assert (search (format nil "~%- ~A" expected) text)
+                           "relevant procedures reach context ahead of unrelated definitions")))))
+      (procedure-retire configuration "z-recover")
+      (let ((conversation (conversation-create configuration)))
+        (conversation-append-user-message conversation "Recover the backup")
+        (test-assert
+         (not (search "z-recover"
+                      (context-contribution-instruction
+                       (procedure-catalog-context
+                        (make-instance 'request-context :configuration   configuration
+                                                        :conversation    conversation
+                                                        :tool-namespaces #())))))
+         "retired procedures are excluded before relevance ranking"))))
+  nil)
+
+(-> test-task-method-context-ranking () null)
+(defun test-task-method-context-ranking ()
+  "Test method retrieval and condition support before catalog truncation."
+  (with-test-configuration (base root)
+    (let* ((configuration                   (configuration-copy base :working-directory root))
+           (conversation                    (conversation-create configuration))
+           (request                         (make-instance 'request-context :configuration configuration
+                                                                           :conversation conversation :tool-namespaces #()))
+           (*knowledge-catalog-entry-limit* 1))
+      (dolist (predicate '("project.ready" "project.checked"))
+        (knowledge-define-schema
+         configuration (knowledge-make-schema :predicate predicate
+                                              :arguments '((:name "project" :type :entity)))))
+      (dotimes (index 40)
+        (knowledge-define-method
+         configuration :id (format nil "a-filler-~2,'0D" index) :task '("inspect" "?project")
+         :steps (list (json-object "step" "Inspect {?project}."))))
+      (dolist (id '("z-first" "z-second"))
+        (knowledge-define-method
+         configuration :id id :task '("deploy" "?project")
+         :when  (list (list "project.ready" "?project") (list "project.checked" id))
+         :steps (list (json-object "step" "Deploy {?project}."))))
+      (conversation-append-user-message conversation "Deploy the project")
+      (knowledge-tests--said configuration "project.ready" '("example") :quote "Example is ready.")
+      (knowledge-tests--said configuration "project.checked" '("z-second") :quote "Second is checked.")
+      (test-assert
+       (search (format nil "~%- z-second")
+               (context-contribution-instruction (task-method-catalog-context request)))
+       "fact-supported methods precede equal-relevance methods whose conditions lack support")
+      (knowledge-tests--said configuration "project.checked" '("z-first") :quote "First is checked.")
+      (test-assert
+       (search (format nil "~%- z-first")
+               (context-contribution-instruction (task-method-catalog-context request)))
+       "method ranking reflects new facts on the next request")))
+  nil)

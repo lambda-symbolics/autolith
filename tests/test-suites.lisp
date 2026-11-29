@@ -622,7 +622,9 @@
   test-procedure-definition
   test-procedure-syntax
   test-procedure-persistence
-  test-task-method-catalog)
+  test-task-method-catalog
+  test-procedure-context-ranking
+  test-task-method-context-ranking)
 
 (define-test-suite annealing
   test-experience-compaction-recovery
