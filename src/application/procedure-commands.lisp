@@ -112,3 +112,18 @@ Include the parameters and documentation of the procedures."
        (application-procedure-retire-entry application identifier)
        (application-failure-line "usage: (retire-procedure \"ID\"). Run (procedures) to list them.")))
   ':continue)
+
+(define-application-command application--builtin-anneal-command
+    (:name              "anneal"
+     :argument          nil
+     :description       "review workspace experience and procedures in the background."
+     :tip               "starts a bounded annealing review without waiting for the threshold"
+     :busy-behavior     :apply
+     :terminal-behavior :shared)
+    (application)
+  (let ((configuration (application-configuration application)))
+    (experience-recover-compactions configuration (application-conversation application))
+    (unless (annealing-start configuration :force-p t
+                                          :observer (application-agent-observer application))
+      (application-present application (application-hint-line "no experience or procedures to review"))))
+  ':continue)

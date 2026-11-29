@@ -4266,6 +4266,8 @@ clients as :TEXT, :REASONING and :STATUS events."
        :steering-callback           steering-function
        :steering-persisted-callback steering-persisted-function
        :pending-operations-callback pending-operations-function
+       :annealing-authorization-callback
+       (lambda () (eq (application-permission-mode application) ':full-access))
        :command-authorization-callback
        (lambda (command directory)
          (application-authorize-command application command directory))

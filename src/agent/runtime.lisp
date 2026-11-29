@@ -45,6 +45,12 @@
     :type     (option function)
     :documentation
     "The optional function applying queued user operations at a safe boundary.")
+   (annealing-authorization-callback
+    :initarg       :annealing-authorization-callback
+    :initform      nil
+    :reader        callback-agent-observer-annealing-authorization-callback
+    :type          (option function)
+    :documentation "The optional predicate reading current background Lisp authority without prompting.")
    (command-authorization-callback
     :initarg       :command-authorization-callback
     :initform      nil
@@ -467,25 +473,27 @@ recorded as automatic input that the transcript shows as that operation."
      (:steering-callback (option function))
      (:steering-persisted-callback (option function))
      (:pending-operations-callback (option function))
+     (:annealing-authorization-callback (option function))
      (:command-authorization-callback (option function))
      (:tool-authorization-callback (option function))
      (:client-evaluation-callback (option function)))
     callback-agent-observer)
 (defun callback-agent-observer-create
     (&key text-callback reasoning-callback status-callback steering-callback
-      steering-persisted-callback pending-operations-callback
+      steering-persisted-callback pending-operations-callback annealing-authorization-callback
       command-authorization-callback tool-authorization-callback client-evaluation-callback)
   "Create an observer backed by optional presentation callbacks."
   (make-instance 'callback-agent-observer
-                 :text-callback                  text-callback
-                 :reasoning-callback             reasoning-callback
-                 :status-callback                status-callback
-                 :steering-callback              steering-callback
-                 :steering-persisted-callback    steering-persisted-callback
-                 :pending-operations-callback    pending-operations-callback
-                 :command-authorization-callback command-authorization-callback
-                 :tool-authorization-callback    tool-authorization-callback
-                 :client-evaluation-callback     client-evaluation-callback))
+                 :text-callback                    text-callback
+                 :reasoning-callback               reasoning-callback
+                 :status-callback                  status-callback
+                 :steering-callback                steering-callback
+                 :steering-persisted-callback      steering-persisted-callback
+                 :pending-operations-callback      pending-operations-callback
+                 :annealing-authorization-callback annealing-authorization-callback
+                 :command-authorization-callback   command-authorization-callback
+                 :tool-authorization-callback      tool-authorization-callback
+                 :client-evaluation-callback       client-evaluation-callback))
 
 (-> agent-create
     (&key (:configuration configuration) (:provider (option model-provider))
@@ -1836,11 +1844,12 @@ previous one's notes and names the records of VIEW as unsummarized."
   (let ((metadata (provider-result-metadata result)))
     (and metadata (provider-response-metadata-reasoning-context metadata))))
 
-(-> agent--prepare-provider-request (agent) (integer 0))
-(defun agent--prepare-provider-request (agent)
+(-> agent--prepare-provider-request (agent &optional (option agent-observer)) (integer 0))
+(defun agent--prepare-provider-request (agent &optional observer)
   "Bound cold-cache history for AGENT; a retention estimate alone never rewrites it."
   (let ((provider      (agent-provider agent))
         (configuration (agent-configuration agent)))
+    (annealing-prepare configuration (agent-conversation agent) :observer observer)
     (conversation-prepare-provider-request
      (agent-conversation agent)
      :identity     (list (provider-family provider) (config :model configuration))
@@ -2011,7 +2020,7 @@ Return issued request count and optional next-request details."
   (compaction-report-call
    (agent-configuration agent)
    (lambda (report)
-     (agent--prepare-provider-request agent)
+     (agent--prepare-provider-request agent observer)
      (let* ((conversation                 (agent-conversation agent))
             (compaction                   (conversation-compaction-portable-capture
                                            (conversation-compaction-capture conversation)))
@@ -2086,6 +2095,7 @@ Return issued request count and optional next-request details."
                         conversation continuation
                         :unfinished-work unfinished-work
                         publication)))
+             (annealing-prepare (agent-configuration agent) conversation :observer observer)
              (agent-observer-status
               observer :compaction-completed (list :provider-requests issued))
              (values issued next-request-details))))))
@@ -2124,7 +2134,7 @@ compaction before the user message."
            (agent-tool-registry agent)
            :only-dirty-p t))
         ;; Estimate after the same cold-cache projection preparation as the send.
-        (agent--prepare-provider-request agent)
+        (agent--prepare-provider-request agent observer)
         (when (agent-should-compact-p agent
                                       :tools-p               tools-p
                                       :tool-restriction-p    tool-restriction-p
@@ -2165,7 +2175,7 @@ compaction before the user message."
                (verified-model  nil)
                (result
                  (loop
-                   (agent--prepare-provider-request agent)
+                    (agent--prepare-provider-request agent observer)
                    (incf request-number)
                    (let ((output-limit
                            (if (and next-request-details (getf next-request-details :announced-p))

@@ -626,6 +626,10 @@
 
 (define-test-suite annealing
   test-experience-compaction-recovery
+  test-annealing-pending-and-conflict
+  test-annealing-due-lifecycle
+  test-annealing-worker-verification
+  test-annealing-background-scheduler
   test-annealing-modeline)
 
 (define-test-suite diagnosis

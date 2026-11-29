@@ -1,11 +1,11 @@
 #+title: Annealing proposal
 #+date: 2026-11-29
 
-Design proposal. Implementation is deferred.
+The first prototype captures experience and reviews executable Lisp procedures.
 
 * Experience traces
 
-During each conversation compaction, create 1 to N experience traces. Include:
+During each conversation compaction, create 1 to 7 experience traces. Include:
 
 - The goal and relevant circumstances.
 - Decisions, attempted approaches, and corrections.
@@ -19,8 +19,8 @@ of rereading entire ledgers.
 
 * Annealing
 
-Schedule annealing after enough unprocessed traces accumulate. Also consider
-an independent trigger after enough symbolic objects become due for review.
+Schedule annealing after 15 unprocessed traces accumulate. Also trigger a review
+when a procedure becomes due, independently of the trace count.
 
 Review a bounded selection of relevant traces and due objects. Create and
 verify reusable definitions, revise or merge existing objects, and retire
