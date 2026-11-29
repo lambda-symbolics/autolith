@@ -143,6 +143,9 @@ modal reader so the view can act on it."
 (defparameter *channel-view-event-batch-size* 256
   "Maximum presentation events applied per UI pass before checking for input.")
 
+(defparameter *channel-view-event-batch-seconds* 0.008
+  "Maximum elapsed seconds in an event batch before checking for input, excluding its last event.")
+
 (defvar *channel-view-delivering* nil
   "The view this thread is currently draining, preventing nested modal polling from redelivering.")
 
@@ -337,15 +340,18 @@ time avoids retaining a second transcript in the bounded live event queue."
 
 (-> channel-view--drain-events (channel-view) null)
 (defun channel-view--drain-events (view)
-  "Apply a bounded batch on the UI owner, including during boot and modal polling."
+  "Apply events in queue order within count and elapsed-time limits on the UI owner."
   (unless (eq *channel-view-delivering* view)
-    (let ((*channel-view-delivering* view))
+    (let ((*channel-view-delivering* view)
+          (deadline                  (+ (get-internal-real-time)
+                                        (ceiling (* *channel-view-event-batch-seconds* internal-time-units-per-second)))))
       (loop repeat *channel-view-event-batch-size*
             do (let ((event (with-lock-held ((channel-view-queue-lock view))
                               (unless (deque-empty-p (channel-view-events view))
                                 (deque-pop-front (channel-view-events view))))))
                  (unless event (return))
-                 (channel-subscription-event view event)))))
+                 (channel-subscription-event view event)
+                 (when (>= (get-internal-real-time) deadline) (return))))))
   nil)
 
 (defmethod channel-subscription-forget ((view channel-view) &key wire-p)

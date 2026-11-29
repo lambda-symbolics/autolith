@@ -369,6 +369,32 @@
              (world-terminal-screen-close screen)))))))
   nil)
 
+(-> test-channel-view-input-fairness () null)
+(defun test-channel-view-input-fairness ()
+  "Handle keyboard input between time-limited batches without changing event order."
+  (with-test-configuration (configuration)
+    (let* ((terminal                           (make-instance 'scripted-terminal :columns 80 :events '((:insert "x") (:insert "y"))))
+           (screen                             (world-terminal-screen-create :terminal terminal))
+           (view                               (channel-view-create configuration "fairness" screen))
+           (*channel-view-event-batch-seconds* 0))
+      (unwind-protect
+           (with-terminal-ui (ui (channel-view-ui view))
+             (channel-subscription-receive-event view '(:ui :operation :turn :active-p t))
+             (channel-subscription-receive-event view '(:ui :operation :turn :active-p nil))
+             (channel-view--step view)
+             (test-assert (and (channel-view-turn-active-p view)
+                               (= 1 (deque-count (channel-view-events view)))
+                               (string= "x" (line-editor-text (terminal-ui-editor ui))))
+                          "The first key is handled before the next queued presentation event.")
+             (channel-view--step view)
+             (test-assert (and (not (channel-view-turn-active-p view))
+                               (deque-empty-p (channel-view-events view))
+                               (string= "xy" (line-editor-text (terminal-ui-editor ui))))
+                          "The next pass applies the remaining event and handles the next key."))
+        (channel-view--close-events view)
+        (world-terminal-screen-close screen))))
+  nil)
+
 (-> test-channel-view-detach () null)
 (defun test-channel-view-detach ()
   "Detach through transport shutdown without acquiring a stalled writer's lock."

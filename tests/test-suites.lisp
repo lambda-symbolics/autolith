@@ -768,6 +768,7 @@
   test-client-input-queue-lifecycle
   test-channel-view-drafts
   test-channel-view-history-delivery
+  test-channel-view-input-fairness
   test-channel-view-detach
   test-channel-view-initial-replay
   test-channel-view-durable-history
