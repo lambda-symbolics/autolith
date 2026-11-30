@@ -1953,7 +1953,8 @@ Total worked time joins the meter when every segment fits."
 (-> terminal-ui--status-position-spans (terminal-ui integer) list)
 (defun terminal-ui--status-position-spans (ui row-width)
   "Return UI's transcript position when ROW-WIDTH also fits the activity and meter."
-  (let ((position (terminal-ui-transcript-position ui))
+  (let ((position (unless (terminal-ui-status-position-suppressed-p ui)
+                    (terminal-ui-transcript-position ui)))
         (meter-width
           (cond
             ((terminal-ui-compacting-p ui)
@@ -3218,7 +3219,8 @@ seen can offer the notice again."
 (defmethod terminal-ui-set-context-usage ((ui terminal-ui) &key used window compaction-limit
                                            (estimated-p nil))
   "Set context usage, window, compaction limit, and its measurement provenance."
-  (unless (<= compaction-limit window)
+  (unless (or (null used) (null window) (null compaction-limit)
+              (<= compaction-limit window))
     (error 'terminal-error
            :message   "The context compaction limit cannot exceed its window."
            :operation ':set-context-usage

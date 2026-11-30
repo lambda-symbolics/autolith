@@ -1735,7 +1735,8 @@ FAILED-P records that ITEM is the result of a failed tool call."
   (values (gethash item (conversation-input-item-families conversation))))
 
 (-> conversation-input-items-for-family
-    (conversation keyword &key (:include-ephemeral-p boolean) (:model (option string)))
+    (conversation (option keyword)
+     &key (:include-ephemeral-p boolean) (:model (option string)))
     list)
 (defun conversation-input-items-for-family
     (conversation family &key (include-ephemeral-p t) model)
@@ -3532,7 +3533,7 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
          "The conversation header identifier disagrees with its storage identity."))
       (unless
           (and (or (null model-provider) (non-empty-string-p model-provider))
-               (or (and (null model) (null reasoning-effort) (null model-provider))
+               (or (null model)
                    (conversation--persisted-model-selection-p model reasoning-effort)))
         (invalid "The conversation header has an invalid model selection."))
       (when (and prompt-cache-key (not (non-empty-string-p prompt-cache-key)))

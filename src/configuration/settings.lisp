@@ -11,8 +11,8 @@
 (defparameter *product-command-name* "autolith"
   "This is the launcher command name for user-facing text if AUTOLITH_COMMAND_NAME is unset or empty.")
 
-(defparameter *default-model* "gpt-6.1-sol"
-  "The default model requested from the subscription provider.")
+(defparameter *default-model* nil
+  "The model selected by default, or NIL when a fresh installation selects none.")
 
 (defparameter *default-reasoning-effort* "high"
   "The user-visible default reasoning effort.")
@@ -319,9 +319,18 @@ gpt-6.1-terra is assumed to support it, like gpt-5.6-terra, until upstream lists
     ("accounts/fireworks/models/kimi-k3" . 1048576))
   "Provider context window sizes in tokens for known models.")
 
-(-> model-family (string &optional (option string)) keyword)
+(-> configuration-model-selected-p (configuration) boolean)
+(defun configuration-model-selected-p (configuration)
+  "Return true when CONFIGURATION has a selected model."
+  (non-empty-string-p (config :model configuration)))
+
+(-> model-family ((option string) &optional (option string)) (option keyword))
 (defun model-family (model &optional provider)
-  "Return MODEL's provider family, respecting an explicit PROVIDER."
+  "Return MODEL's provider family, respecting an explicit PROVIDER.
+
+Return NIL when no model is selected."
+  (unless (non-empty-string-p model)
+    (return-from model-family nil))
   (or (and (fboundp 'provider-model-family)
            (provider-model-family model :provider (and (non-empty-string-p provider) provider)))
       (cond
@@ -332,17 +341,20 @@ gpt-6.1-terra is assumed to support it, like gpt-5.6-terra, until upstream lists
         (t
          ':codex))))
 
-(-> configuration--reasoning-efforts-for (string &optional (option string)) list)
+(-> configuration--reasoning-efforts-for ((option string) &optional (option string)) list)
 (defun configuration--reasoning-efforts-for (model &optional provider)
   "Return reasoning efforts for MODEL in PROVIDER, or the global defaults."
-  (or (and (fboundp 'provider-model-reasoning-efforts-for)
+  (or (and (non-empty-string-p model)
+           (fboundp 'provider-model-reasoning-efforts-for)
            (provider-model-reasoning-efforts-for
             model :provider (and (non-empty-string-p provider) provider)))
       (copy-list *supported-reasoning-efforts*)))
 
-(-> configuration--model-supported-p (string) boolean)
+(-> configuration--model-supported-p ((option string)) boolean)
 (defun configuration--model-supported-p (model)
   "Return true when an effective provider registration serves MODEL."
+  (unless (non-empty-string-p model)
+    (return-from configuration--model-supported-p nil))
   (if (fboundp 'provider-registration-for-model)
       (not (null (provider-registration-for-model model)))
       (not (null (member model *supported-models* :test #'string=)))))
@@ -355,9 +367,11 @@ gpt-6.1-terra is assumed to support it, like gpt-5.6-terra, until upstream lists
              (not (provider-registration-find (provider--canonical-name provider))))
     (format nil "Unknown provider ~S." provider)))
 
-(-> configuration--model-problem (string t) (option string))
+(-> configuration--model-problem ((option non-empty-string) t) (option string))
 (defun configuration--model-problem (model configuration)
   "Return why MODEL is unavailable in CONFIGURATION's selected provider."
+  (unless (non-empty-string-p model)
+    (return-from configuration--model-problem nil))
   (handler-case
       (let ((provider (config :model-provider configuration)))
         (unless (if (and (non-empty-string-p provider) (fboundp 'provider-resolve-model))
@@ -376,7 +390,7 @@ gpt-6.1-terra is assumed to support it, like gpt-5.6-terra, until upstream lists
                    model (config :model-provider configuration))))
     (unless (member effort efforts :test #'string=)
       (format nil "Unsupported reasoning effort ~S for model ~A. The choices are ~{~A~^, ~}."
-              effort model efforts))))
+              effort (or model "not selected") efforts))))
 
 (-> configuration--model-prices-problem (t t) (option string))
 (defun configuration--model-prices-problem (value configuration)
@@ -496,10 +510,13 @@ gpt-6.1-terra is assumed to support it, like gpt-5.6-terra, until upstream lists
                           (merge-pathnames ".grok/"
                                            (user-homedir-pathname)))))
 
-(-> configuration--provider-endpoint-for (string &optional (option string)) string)
+(-> configuration--provider-endpoint-for
+    ((option string) &optional (option string))
+    (option non-empty-string))
 (defun configuration--provider-endpoint-for (model &optional provider)
   "Return MODEL's environment override, registered endpoint, or family default.
 
+Return NIL when no model is selected.
 AUTOLITH_PROVIDER_ENDPOINT overrides the Codex family endpoint,
 AUTOLITH_GROK_PROVIDER_ENDPOINT overrides the Grok family endpoint,
 AUTOLITH_NOUS_PROVIDER_ENDPOINT overrides the Nous family endpoint,
@@ -507,6 +524,8 @@ AUTOLITH_FIREWORKS_PROVIDER_ENDPOINT overrides the Fireworks family endpoint,
 AUTOLITH_OPENCODE_PROVIDER_ENDPOINT overrides the OpenCode family endpoint,
 AUTOLITH_OPENROUTER_PROVIDER_ENDPOINT overrides the OpenRouter family endpoint,
 and AUTOLITH_MISTRAL_PROVIDER_ENDPOINT overrides the Mistral family endpoint."
+  (unless (non-empty-string-p model)
+    (return-from configuration--provider-endpoint-for nil))
   (let* ((family (model-family model provider))
          (override
            (case family
@@ -566,12 +585,16 @@ and AUTOLITH_MISTRAL_PROVIDER_ENDPOINT overrides the Mistral family endpoint."
                           model)))))))
 
 (-> configuration--context-window-for
-    (string &optional (option string) (option configuration)) integer)
+    ((option string) &optional (option string) (option configuration)) integer)
 (defun configuration--context-window-for (model &optional provider configuration)
   "Return MODEL's window from an explicit override, Codex defaults, or metadata.
 
 Known built-in ChatGPT models prefer Codex defaults unless CONFIGURATION opts
-out. Other providers use their registry metadata, then the conservative fallback."
+out. Other providers use their registry metadata, then the conservative fallback.
+An unselected model uses the conservative fallback."
+  (unless (non-empty-string-p model)
+    (return-from configuration--context-window-for
+      (environment-positive-integer "AUTOLITH_CONTEXT_WINDOW" *default-context-window*)))
   (let* ((provider (and (non-empty-string-p provider) provider))
          (codex-window
            (and (or (null configuration)

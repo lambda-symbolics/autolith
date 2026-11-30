@@ -153,9 +153,9 @@ are kept.
 
 * First session
 
-1. *Connect a model provider.* To use ChatGPT, run =autolith auth chatgpt=
-   and follow the prompts. If you use =nix run=, run
-   =nix run github:lambda-symbolics/autolith -- auth chatgpt= instead.
+1. *Connect a model provider.* Run =autolith auth PROVIDER= with a registered
+   provider and follow the prompts. For ChatGPT, use =autolith auth chatgpt=.
+   With =nix run=, put =--= before =auth=.
    To use a local model, see [[https://lambda-symbolics.com/autolith/docs/configure-autolith#run-a-local-model][Set up local inference]].
 2. *Open a channel.* Run =autolith= or =nix run github:lambda-symbolics/autolith=
    in the directory where you want to work. Type a request or Lisp form at the
@@ -951,10 +951,10 @@ For durable settings, the first available source wins:
 2. The environment variable for the setting.
 3. The saved value in =preferences.sexp=.
 
-If a saved provider or model is unavailable, Autolith uses a registered choice
-and shows a notice. Register the provider again to recover the saved choice at
-next startup. Invalid command-line or environment choices produce an error.
-Use =--model= or =AUTOLITH_MODEL= to select a model served by the provider.
+If a saved provider or model is unavailable, Autolith drops it and shows a
+notice. The modeline then shows =no model=. Register the provider again or
+choose another model. Invalid command-line or environment choices produce an
+error. Use =--model= or =AUTOLITH_MODEL= to select a model served by the provider.
 
 In Lisp, read settings with =(config :model)= or pass an explicit configuration
 with =(config :model configuration)=. Change the current value with
@@ -1439,6 +1439,9 @@ to request it.
 For a different wire protocol, use the Lisp extension point =register-provider=
 with a factory that returns a =model-provider=. The Chat Completions helper
 always uses Chat Completions.
+
+A fresh installation selects no model. The modeline shows =no model= until you
+choose one; onboarding asks for a model after sign-in.
 
 Select a model with =(model "glm-5.3-flash" :provider "neuralwatt")= or
 =(model "neuralwatt/glm-5.3-flash")=. Use =(models :provider "neuralwatt")=

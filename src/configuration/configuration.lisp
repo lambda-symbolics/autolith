@@ -241,8 +241,8 @@ exist yet, and is only put in directory form."
 (define-setting :model (choice-setting)
   :label               "Model"
   :group               :model
-  :documentation       "The provider model identifier."
-  :type                'non-empty-string
+  :documentation       "The provider model identifier, or NIL when no model is selected."
+  :type                '(option non-empty-string)
   :scope               :durable
   :environment         "AUTOLITH_MODEL"
   :deferrable-p        t
@@ -381,8 +381,8 @@ exist yet, and is only put in directory form."
 (define-setting :provider-endpoint (derived-setting)
   :label                           "Provider endpoint"
   :group                           :model
-  :documentation                   "The streaming Responses endpoint."
-  :type                            'non-empty-string
+  :documentation                   "The streaming Responses endpoint, or NIL when no model is selected."
+  :type                            '(option non-empty-string)
   :visible-p                       nil
   :function                        (lambda (configuration)
                                      (configuration--provider-endpoint-for
@@ -654,7 +654,7 @@ selects its own registration, rather than inheriting the previous provider."
          (model         (getf overrides :model))
          (provider-cell (loop for tail on overrides by (partial #'nthcdr 2)
                               when (eq (first tail) ':model-provider) return tail)))
-    (when (and (stringp model) (fboundp 'provider-resolve-model)
+    (when (and (non-empty-string-p model) (fboundp 'provider-resolve-model)
                (or (null provider-cell) (stringp (second provider-cell))))
       (let ((provider (if provider-cell
                           (second provider-cell)

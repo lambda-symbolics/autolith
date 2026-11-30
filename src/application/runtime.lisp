@@ -876,7 +876,7 @@ the conversation. A warning follows if the previous runtime was not fully restor
                    (application--validate-provider-registration
                     old-provider configuration))
                  (setf new-provider
-                       (provider-create
+                       (application--provider
                         configuration
                         :reasoning-summaries-p
                         (application-reasoning-traces-p application))
@@ -1121,26 +1121,42 @@ once per process; APPLICATION--BUILD then constructs each application."
           (image-state-load configuration :pristine-p t)
           (image-state-load configuration))))
 
+(-> application--provider
+    (configuration &key
+                   (:previous-provider (option model-provider))
+                   (:reasoning-summaries-p boolean))
+    (option model-provider))
+(defun application--provider (configuration &key previous-provider reasoning-summaries-p)
+  "Return CONFIGURATION's provider, reusing PREVIOUS-PROVIDER when supplied.
+
+Return NIL while no model is selected."
+  (when (configuration-model-selected-p configuration)
+    (if previous-provider
+        (provider-with-configuration previous-provider configuration)
+        (provider-create configuration :reasoning-summaries-p reasoning-summaries-p))))
+
 (-> application--prepare-connection-provider
     (configuration &key (:previous-provider (option model-provider)))
-    (values model-provider installation-provenance (option update-availability)))
+    (values (option model-provider) installation-provenance (option update-availability)))
 (defun application--prepare-connection-provider (configuration &key previous-provider)
   "Return a fresh provider, installation provenance, and cached update availability.
-Validate PREVIOUS-PROVIDER against the effective registrations before replacing it."
+
+The provider is NIL while no model is selected. Validate PREVIOUS-PROVIDER
+against the effective registrations before replacing it."
   (let* ((provenance (installation-provenance-detect configuration))
          (update     (update-availability-current configuration provenance)))
     (when previous-provider
       (application--validate-provider-registration previous-provider configuration))
-    (values (provider-create configuration
-                             :reasoning-summaries-p
-                             (config :reasoning-traces-p configuration))
+    (values (application--provider
+             configuration
+             :reasoning-summaries-p (config :reasoning-traces-p configuration))
             provenance
             update)))
 
 (-> application--make-connected-application
     (&key (:configuration configuration) (:conversation conversation)
           (:conversation-lease (option conversation-lease))
-          (:provider model-provider) (:tool-registry tool-registry) (:worker t)
+          (:provider (option model-provider)) (:tool-registry tool-registry) (:worker t)
           (:permission-state permission-state)
           (:permission-mode (member :ask :auto :sandboxed :full-access))
           (:pristine-p boolean) (:installation-provenance installation-provenance)
@@ -1498,7 +1514,7 @@ MCP servers. Release acquired resources if construction fails."
         (application-update-check-thread application) nil)
   application)
 
-(-> application--context-estimate-key (application keyword) list)
+(-> application--context-estimate-key (application (option keyword)) list)
 (defun application--context-estimate-key (application family)
   "Identify known request inputs without rebuilding prompt, session, or schemas.
 
@@ -1559,18 +1575,24 @@ changes also invalidate the cache. External files are sampled at these boundarie
       (when ui
         (terminal-ui-set-idle-status-details
          ui (application--status-details application))
-        ;; No agent reads the inbox, so it has no context to measure.
-        (unless (conversation-inbox-p (application-conversation application))
-          (multiple-value-bind (used estimated-p)
-              (application-context-usage application)
-           (let ((configuration (application-configuration application)))
-             (terminal-ui-set-context-usage
-              ui
-              :used        used
-              :estimated-p estimated-p
-              :window      (config :context-window configuration)
-              :compaction-limit
-              (configuration-compaction-token-limit configuration))))))))
+        (let ((configuration (application-configuration application)))
+          (setf (terminal-ui-status-position-suppressed-p ui)
+                (not (configuration-model-selected-p configuration)))
+          ;; No agent reads the inbox, and an unselected model has no context
+          ;; to measure.
+          (if (and (not (conversation-inbox-p (application-conversation application)))
+                   (configuration-model-selected-p configuration))
+              (multiple-value-bind (used estimated-p)
+                  (application-context-usage application)
+                (terminal-ui-set-context-usage
+                 ui
+                 :used        used
+                 :estimated-p estimated-p
+                 :window      (config :context-window configuration)
+                 :compaction-limit
+                 (configuration-compaction-token-limit configuration)))
+              (terminal-ui-set-context-usage
+               ui :used nil :window nil :compaction-limit nil))))))
   nil)
 
 (-> application--install-configuration
@@ -1583,9 +1605,7 @@ changes also invalidate the cache. External files are sampled at these boundarie
                                   (application-conversation application)))
          (previous-provider   (application-provider application))
          (provider
-           (if previous-provider
-               (provider-with-configuration previous-provider configuration)
-               (provider-create configuration)))
+           (application--provider configuration :previous-provider previous-provider))
          (agent               (agent-create :participant-state (application-participant-state application)
                                              :configuration    configuration
                                             :provider          provider
@@ -1624,7 +1644,7 @@ still uses APPLICATION's active conversation."
 
 (-> application--prepare-runtime-replacement
     (application configuration conversation &key (:share-mcp-p boolean))
-    (values model-provider tool-registry agent list))
+    (values (option model-provider) tool-registry agent list))
 (defun application--prepare-runtime-replacement
     (application configuration conversation &key share-mcp-p)
   "Prepare a new provider, registry, and agent without changing APPLICATION.
@@ -1639,10 +1659,7 @@ retiring the old registry."
          (let* ((previous-provider (application-provider application))
                 (previous-registry (application-tool-registry application))
                 (provider
-                  (if previous-provider
-                      (provider-with-configuration
-                       previous-provider configuration)
-                      (provider-create configuration))))
+                  (application--provider configuration :previous-provider previous-provider)))
            (multiple-value-setq (registry retained)
              (application--create-tool-registry
               configuration
@@ -3714,6 +3731,9 @@ continuation turns, so the notice names what woke the model."
 (-> configuration-status-details (configuration &key (:inbox-p boolean)) terminal-styled-text)
 (defun configuration-status-details (configuration &key inbox-p)
   "Return the model, effort, Fast mode and repository spans for CONFIGURATION."
+  (when (and (not inbox-p) (not (configuration-model-selected-p configuration)))
+    (return-from configuration-status-details
+      (list (terminal-span ':status-model "no model"))))
   (let ((branch (application--git-branch (config :working-directory configuration))))
     (append
      (if inbox-p

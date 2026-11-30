@@ -402,8 +402,10 @@ notice preference is on, so enabling it mid-session takes effect immediately."
      (list (terminal-span ':brand (format nil "# settings~%")))
      (application--field-rows
       (list
-       (list "model" (config :model configuration))
-       (list "effort" (config :reasoning-effort configuration))
+       (list "model" (or (config :model configuration) "no model"))
+       (list "effort" (if (configuration-model-selected-p configuration)
+                          (config :reasoning-effort configuration)
+                          "no model"))
        (list "codex fast"
              (cond
                ((configuration-codex-fast-mode-active-p configuration)
@@ -691,7 +693,11 @@ combination."
   "Return effective provider names whose local credentials are available."
   (let ((configuration (application-configuration application)))
     (loop for registration in (provider-registrations)
-          when (eq (provider-credential-status configuration registration :refresh-p nil) ':available)
+          when (handler-case
+                   (eq (provider-credential-status
+                        configuration registration :refresh-p nil)
+                       ':available)
+                 (error () nil))
             collect (provider-registration-name registration))))
 
 (-> application--offered-provider-p (string (option string) list) boolean)
@@ -707,7 +713,8 @@ combination."
   (let* ((configuration    (application-configuration application))
          (current          (configuration-model-registration configuration))
          (current-provider (and current (provider-registration-name current)))
-         (credentialed     (application--credentialed-provider-names application)))
+         (credentialed     (unless provider
+                             (application--credentialed-provider-names application))))
     (loop for registration in (provider-registrations)
           for name = (provider-registration-name registration)
           when (if provider
@@ -1453,12 +1460,16 @@ searches every task directory."
       (terminal-ui-edit-input ui ':left)))
   nil)
 
-(-> application--pick-model (application &key (:provider (option string))) (values (option string) (option string)))
-(defun application--pick-model (application &key provider)
-  "Return the picked exact model and provider as two values, or two NILs."
+(-> application--pick-model
+    (application &key (:provider (option string)) (:items (option list)))
+    (values (option string) (option string)))
+(defun application--pick-model (application &key provider items)
+  "Return the picked exact model and provider as two values, or two NILs.
+
+ITEMS supplies an already computed picker list."
   (let* ((configuration (application-configuration application))
          (registration  (configuration-model-registration configuration))
-         (items         (application--model-items application :provider provider))
+         (items         (or items (application--model-items application :provider provider)))
          (selection
            (application--pick-identifier
             application :title "pick the model" :items items :visible-count 15

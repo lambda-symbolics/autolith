@@ -1443,8 +1443,11 @@ otherwise is sent whole."
 
 (defmethod channel-presentation-state ((ui channel-presentation) (operation (eql :idle-details)))
   "Describe the static details of the idle modeline."
-  (let ((details (terminal-ui-idle-status-details ui)))
-    (values (list :details (presentation-entry->wire details)) details)))
+  (let ((details    (terminal-ui-idle-status-details ui))
+        (suppressed (terminal-ui-status-position-suppressed-p ui)))
+    (values (list :details             (presentation-entry->wire details)
+                  :suppress-position-p suppressed)
+            (list details suppressed))))
 
 (defmethod terminal-ui-set-idle-status-details :around ((ui channel-presentation) details)
   "Tell the clients the idle modeline details."
@@ -1765,18 +1768,21 @@ A DELTA extends the source this UI already holds for the block."
     ((ui terminal-ui) (operation (eql :context))
      &key used window compaction-limit estimated-p &allow-other-keys)
   "Show the context meter, once the channel measured one."
-  (when (and (typep used '(integer 0)) (typep window '(integer 1))
-             (typep compaction-limit '(integer 1)) (<= compaction-limit window))
-    (terminal-ui-set-context-usage ui :used             used
-                                      :window           window
-                                      :compaction-limit compaction-limit
-                                      :estimated-p      (not (null estimated-p))))
+  (if (and (typep used '(integer 0)) (typep window '(integer 1))
+           (typep compaction-limit '(integer 1)) (<= compaction-limit window))
+      (terminal-ui-set-context-usage ui :used             used
+                                        :window           window
+                                        :compaction-limit compaction-limit
+                                        :estimated-p      (not (null estimated-p)))
+      (terminal-ui-set-context-usage ui :used nil :window nil :compaction-limit nil))
   nil)
 
 (defmethod presentation-apply
-    ((ui terminal-ui) (operation (eql :idle-details)) &key details &allow-other-keys)
-  "Show the idle modeline details."
+    ((ui terminal-ui) (operation (eql :idle-details))
+     &key details suppress-position-p &allow-other-keys)
+  "Show the idle modeline details and whether its transcript position is hidden."
   (terminal-ui-set-idle-status-details ui (presentation-wire->entry details))
+  (setf (terminal-ui-status-position-suppressed-p ui) (not (null suppress-position-p)))
   nil)
 
 (defmethod presentation-apply

@@ -116,9 +116,10 @@
     :documentation "The paths and model choices governing this agent.")
    (provider
     :initarg       :provider
+    :initform      nil
     :accessor      agent-provider
-    :type          model-provider
-    :documentation "The replaceable streaming model provider.")
+    :type          (option model-provider)
+    :documentation "The replaceable streaming model provider, or NIL before a model is selected.")
    (participant-state
     :initarg       :participant-state
     :initform      (make-instance 'participant-state)
@@ -502,7 +503,9 @@ INITARGS supplies subclass assignment metadata, never participant state."
     (error 'configuration-error :message "AGENT-CREATE requires a CONFIGURATION instance."))
   (apply #'make-instance class
          :configuration     configuration
-         :provider          (or provider (provider-create configuration))
+         :provider          (or provider
+                                (and (configuration-model-selected-p configuration)
+                                     (provider-create configuration)))
          :participant-state (or participant-state
                                 (make-instance 'participant-state
                                                :conversation (or conversation
@@ -574,6 +577,11 @@ request that carries its expansion."
               (user-message-input-image-pathnames content))
     (error 'agent-loop-error
            :message         "A user turn requires text or an image."
+           :conversation-id (conversation-identifier (agent-conversation agent))
+           :request-number  nil))
+  (unless (agent-provider agent)
+    (error 'agent-loop-error
+           :message         "No model is selected. Authenticate a provider and select a model with (model)."
            :conversation-id (conversation-identifier (agent-conversation agent))
            :request-number  nil))
   (call-with-skill-logical-turn
