@@ -388,6 +388,11 @@ for its values, such as a division by zero."
   "Return PREMISE's pattern without its negation."
   (if (knowledge-negation-p premise) (second premise) premise))
 
+(-> knowledge--pattern-variables (list) list)
+(defun knowledge--pattern-variables (pattern)
+  "Return the variables in PATTERN, including in negated patterns."
+  (remove-if-not #'knowledge-variable-p (rest (knowledge-rule-premise-atom pattern))))
+
 (-> knowledge-rule-premise-predicates (list) list)
 (defun knowledge-rule-premise-predicates (rule)
   "Return the predicates RULE's premises read."

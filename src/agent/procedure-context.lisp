@@ -32,28 +32,14 @@
                  :test #'string= :from-end t)))
     (subseq terms 0 (min (length terms) *knowledge-catalog-query-term-limit*))))
 
-(-> knowledge-catalog--rank
-    (list list &key (:text-function function) (:supported-function function)) list)
-(defun knowledge-catalog--rank
-    (entries terms &key (text-function #'identity) (supported-function (constantly nil)))
-  "Return ENTRIES ranked by TERMS, with supported entries first at equal relevance."
+(-> knowledge-catalog--rank (list list) list)
+(defun knowledge-catalog--rank (rows terms)
+  "Return ROWS in descending order by the number of TERMS that occur in each row."
   (let ((scored
-          (loop for entry in entries
-                for text = (funcall text-function entry)
-                for relevance = (count-if (lambda (term) (search term text :test #'char-equal)) terms)
-                collect (cons (+ (* 2 relevance) (if (funcall supported-function entry) 1 0))
-                              entry))))
+          (loop for row in rows
+                collect (cons (count-if (lambda (term) (search term row :test #'char-equal)) terms)
+                              row))))
     (mapcar #'rest (stable-sort scored #'> :key #'first))))
-
-(-> knowledge-catalog--method-row (list) string)
-(defun knowledge-catalog--method-row (entry)
-  "Return the task signature, conditions and description from method ENTRY."
-  (let ((method (rest (getf entry :method))))
-    (format nil "~A (~(~A~)): ~A~@[ when ~{~A~^ and ~}~]~@[. ~A~]"
-            (getf method :id) (getf entry :scope)
-            (knowledge-pattern-text (getf method :task))
-            (mapcar #'knowledge-pattern-text (getf method :when))
-            (getf method :description))))
 
 (-> knowledge-catalog--base (request-context) (option knowledge-base))
 (defun knowledge-catalog--base (request)
@@ -115,40 +101,4 @@ Run an existing procedure with procedure.run instead of reconstructing its workf
                                                 (autolith-error-message condition)))))
                     (knowledge-catalog--terms request)))))
 
-(-> task-method-catalog-context (request-context) (option context-contribution))
-(defun task-method-catalog-context (request)
-  "Return visible task signatures and conditions without copying workflow steps."
-  (when-let ((base (knowledge-catalog--base request)))
-    (let* ((workspace (knowledge--workspace (request-context-configuration request)))
-           (entries   (sort
-                       (loop for entry being the hash-values of (knowledge-base-methods-table base)
-                             when (knowledge-visible-p (getf entry :scope) (getf entry :workspace)
-                                                       workspace)
-                               collect entry)
-                       (lambda (left right)
-                         (or (and (eq (getf left :scope) ':workspace)
-                                  (eq (getf right :scope) ':global))
-                             (and (eq (getf left :scope) (getf right :scope))
-                                  (string< (getf (rest (getf left :method)) :id)
-                                           (getf (rest (getf right :method)) :id))))))))
-      (let* ((view   (and entries
-                          (some (lambda (entry) (getf (rest (getf entry :method)) :when)) entries)
-                          (knowledge-view-current (request-context-configuration request))))
-             (ranked (knowledge-catalog--rank
-                      entries (knowledge-catalog--terms request)
-                      :text-function #'knowledge-catalog--method-row
-                      :supported-function
-                      (lambda (entry)
-                        (let ((conditions (getf (rest (getf entry :method)) :when)))
-                          (or (null conditions)
-                              (not (null (knowledge-view-solve view conditions :limit 1)))))))))
-        (knowledge-catalog--contribution
-         :identifier   "task-method-catalog"
-         :introduction "## Task methods
-
-Use plan.expand with a listed task and its arguments to reuse its planning steps. Conditions must hold for a method to apply. Prefer an executable procedure when it covers the workflow."
-         :resource     "memory:methods"
-         :rows         (mapcar #'knowledge-catalog--method-row ranked))))))
-
 (register-context-contributor "procedure-catalog" 'procedure-catalog-context :source ':built-in)
-(register-context-contributor "task-method-catalog" 'task-method-catalog-context :source ':built-in)

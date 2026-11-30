@@ -159,47 +159,6 @@
                      "legacy step-procedure history does not replace or retire a Lisp procedure"))))
   nil)
 
-(-> test-task-method-catalog () null)
-(defun test-task-method-catalog ()
-  "Test automatic method discovery, workspace isolation, and bounded context."
-  (with-test-configuration (base root)
-    (let* ((configuration (configuration-copy base :working-directory root))
-           (other-root    (merge-pathnames "other/" root))
-           (conversation  (conversation-create configuration))
-           (request       (make-instance 'request-context :configuration  configuration
-                                                         :conversation    conversation
-                                                         :tool-namespaces #())))
-      (ensure-directories-exist other-root)
-      (flet ((define-method (configuration id scope)
-               (knowledge-define-method
-                configuration :id id :task (list id "?target") :scope scope
-                :steps       (list (json-object "step" "Inspect {?target}."))
-                :description (format nil "Prepare ~A for reuse." id))))
-        (define-method configuration "local-prepare" ':workspace)
-        (define-method configuration "global-prepare" ':global)
-        (define-method (configuration-copy configuration :working-directory other-root)
-          "foreign-prepare" ':workspace))
-      (let* ((catalog (task-method-catalog-context request))
-             (text    (context-contribution-instruction catalog)))
-        (test-assert (and (typep catalog 'anchored-context-contribution)
-                          (search "local-prepare" text)
-                          (search "global-prepare" text)
-                          (not (search "foreign-prepare" text))
-                          (search "?target" text))
-                     "ordinary requests expose local and global task signatures but not another workspace"))
-      (let ((*knowledge-catalog-entry-limit*           1)
-            (*knowledge-catalog-entry-character-limit* 40))
-        (test-assert (< (length (context-contribution-instruction
-                                 (task-method-catalog-context request))) 500)
-                     "catalog limits bound request context while definitions stay available"))
-      (let ((compaction (make-instance 'request-context :configuration configuration
-                                                      :conversation    conversation
-                                                      :compaction-p    t
-                                                      :tool-namespaces #())))
-        (test-assert (null (task-method-catalog-context compaction))
-                     "compaction does not receive the reusable-method catalog"))))
-  nil)
-
 (-> test-procedure-context-ranking () null)
 (defun test-procedure-context-ranking ()
   "Test retrieval before catalog truncation from user input, goals and active plan steps."
@@ -237,40 +196,4 @@
                                                         :conversation    conversation
                                                         :tool-namespaces #())))))
          "retired procedures are excluded before relevance ranking"))))
-  nil)
-
-(-> test-task-method-context-ranking () null)
-(defun test-task-method-context-ranking ()
-  "Test method retrieval and condition support before catalog truncation."
-  (with-test-configuration (base root)
-    (let* ((configuration                   (configuration-copy base :working-directory root))
-           (conversation                    (conversation-create configuration))
-           (request                         (make-instance 'request-context :configuration configuration
-                                                                           :conversation conversation :tool-namespaces #()))
-           (*knowledge-catalog-entry-limit* 1))
-      (dolist (predicate '("project.ready" "project.checked"))
-        (knowledge-define-schema
-         configuration (knowledge-make-schema :predicate predicate
-                                              :arguments '((:name "project" :type :entity)))))
-      (dotimes (index 40)
-        (knowledge-define-method
-         configuration :id (format nil "a-filler-~2,'0D" index) :task '("inspect" "?project")
-         :steps (list (json-object "step" "Inspect {?project}."))))
-      (dolist (id '("z-first" "z-second"))
-        (knowledge-define-method
-         configuration :id id :task '("deploy" "?project")
-         :when  (list (list "project.ready" "?project") (list "project.checked" id))
-         :steps (list (json-object "step" "Deploy {?project}."))))
-      (conversation-append-user-message conversation "Deploy the project")
-      (knowledge-tests--said configuration "project.ready" '("example") :quote "Example is ready.")
-      (knowledge-tests--said configuration "project.checked" '("z-second") :quote "Second is checked.")
-      (test-assert
-       (search (format nil "~%- z-second")
-               (context-contribution-instruction (task-method-catalog-context request)))
-       "fact-supported methods precede equal-relevance methods whose conditions lack support")
-      (knowledge-tests--said configuration "project.checked" '("z-first") :quote "First is checked.")
-      (test-assert
-       (search (format nil "~%- z-first")
-               (context-contribution-instruction (task-method-catalog-context request)))
-       "method ranking reflects new facts on the next request")))
   nil)

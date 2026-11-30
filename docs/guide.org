@@ -527,7 +527,7 @@ use:
 (knowledge-usage-report (application-conversation *active-application*))
 #+END_SRC
 
-*** Plans, methods, gates, and contracts
+*** Plans, gates, and contracts
 
 Use facts when a plan or action depends on something you can check. For the
 review example, a plan step can say =Leave at {?leave}= and require
@@ -535,9 +535,6 @@ review example, a plan step can say =Leave at {?leave}= and require
 /blocked/. When the time changes, the displayed step follows it. A completed
 step is flagged if its recorded facts later stop holding.
 
-- A /method/ describes how to do a task under stated conditions. Ask the agent
-  to run =plan.expand= to expand a task into ordered steps. Inspect definitions
-  in =memory:methods=.
 - A /fact gate/ checks a mission against accepted evidence. By default it
   requires an undisputed observation or a statement from you. For example:
 
@@ -550,8 +547,8 @@ step is flagged if its recorded facts later stop holding.
   report. If the prerequisite fails, the tool is not called. A predicted
   effect only counts if the contract explicitly accepts it.
 
-Agents propose methods and contracts with =method-define= and
-=contract-define= on =memory:facts=. Inspect contracts in =memory:contracts=.
+Agents propose contracts with =contract-define= on =memory:facts=. Inspect
+contracts in =memory:contracts=.
 Review the complete =contract.admit= request before enabling a new version.
 Imported contracts also need local approval. A tool result marked
 =externalSuccess: true= and =contractRecording: "failed"= means the action
@@ -559,11 +556,6 @@ succeeded and only the evidence recording failed. Check the result before
 retrying. If damaged contracts block ordinary calls, ask the agent to call
 =contracts.reset=. This archives the original log and clears all contracts and
 saved diagnoses without clearing facts or notes.
-
-With structured knowledge active, ordinary model requests include a catalog of
-visible task methods: task signatures, conditions, and descriptions. The agent
-can expand a matching task with =plan.expand= without first listing
-=memory:methods=. Prefer a procedure when executable reuse covers the workflow.
 
 *** Procedures
 
@@ -580,16 +572,13 @@ prompt:
 #+END_SRC
 
 The agent receives active procedure signatures and documentation in ordinary
-request context and runs procedures with =procedure.run=. Visible procedures
-and task methods are ranked by terms from the latest user request, the active
-goal, and the current plan step. At equal relevance, task methods with matching
-condition facts come first. Use =plan.expand= with concrete arguments to check
-whether a method applies to the intended task.
+request context and runs procedures with =procedure.run=. Procedures are ranked
+by terms from the latest user request, the active goal, and the current plan step.
 
-The ranking is computed before the catalog limits are applied. Each catalog
-includes up to 32 entries, with up to 512 characters per entry and a reference
-to the complete collection. The tool calls have the approvals of the
-conversation in which the agent runs the procedure.
+The ranking is computed before the catalog limits are applied. The catalog
+contains up to 32 entries of up to 512 characters each. Read =memory:procedures=
+for complete definitions. Tool calls use the approvals of the conversation in
+which the agent runs the procedure.
 
 #+BEGIN_SRC lisp
 (procedures)

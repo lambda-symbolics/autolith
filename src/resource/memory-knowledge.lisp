@@ -13,7 +13,7 @@
     :initarg       :view-kind
     :reader        memory-knowledge-resource-view-kind
     :type          keyword
-    :documentation "Which knowledge view: :FACTS, :CLAIM, :PREDICATES, :RULES, :METHODS, :CONTRACTS, :PROCEDURES, or :CHANGES.")
+    :documentation "The kind of structured knowledge in this resource.")
    (claim
     :initarg       :claim
     :initform      nil
@@ -43,8 +43,6 @@
        (make ':rules))
       ((string= identifier "changes")
        (make ':changes))
-      ((string= identifier "methods")
-       (make ':methods))
       ((string= identifier "contracts")
        (make ':contracts))
       ((string= identifier "procedures")
@@ -165,34 +163,6 @@ Conflicted facts come first, then the rest by predicate and text."
      (when (getf tree :conflicts)
        (format stream "~vTconflicts with ~{~A~^, ~}~%" (+ indent 2) (getf tree :conflicts)))))
   nil)
-
-(-> memory-knowledge--render-methods (knowledge-base (option string)) string)
-(defun memory-knowledge--render-methods (base workspace)
-  "Return the task methods visible from WORKSPACE with their conditions and steps."
-  (let ((entries (sort (loop for entry being the hash-values of (knowledge-base-methods-table base)
-                             when (knowledge-visible-p (getf entry :scope) (getf entry :workspace)
-                                                       workspace)
-                               collect entry)
-                       #'string< :key (lambda (entry) (getf (rest (getf entry :method)) :id)))))
-    (with-output-to-string (stream)
-      (format stream "collection: methods~%count: ~D~%" (length entries))
-      (dolist (entry entries)
-        (let ((method (rest (getf entry :method))))
-          (format stream "~%~A ~(~A~): ~A~@[ when ~{~A~^ and ~}~]~%~{  ~A~%~}~@[  ~A~%~]"
-                  (getf method :id) (getf entry :scope)
-                  (knowledge-pattern-text (getf method :task))
-                  (mapcar #'knowledge-pattern-text (getf method :when))
-                  (mapcar (lambda (step)
-                            (if (eq (first step) :task)
-                                (format nil "task ~A" (knowledge-pattern-text (second step)))
-                                (format nil "step ~S~@[ requires ~{~A~^ and ~}~]"
-                                        (second step)
-                                        (mapcar #'knowledge-pattern-text
-                                                (getf (rest (rest step)) :requires)))))
-                          (getf method :steps))
-                  (getf method :description))))
-      (unless entries
-        (format stream "~%No methods are defined.")))))
 
 (-> memory-knowledge--render-contracts (knowledge-base (option string)) string)
 (defun memory-knowledge--render-contracts (base workspace)
@@ -365,8 +335,6 @@ Also return the displayed claim IDs and the evaluated view for facts and claims.
            (memory-knowledge--render-predicates base workspace))
           (:rules
            (memory-knowledge--render-rules base workspace))
-          (:methods
-           (memory-knowledge--render-methods base workspace))
           (:contracts
            (memory-knowledge--render-contracts base workspace))
           (:procedures
@@ -871,24 +839,6 @@ never the time a later assertion cites it."
     (t
      (knowledge-term-display expression))))
 
-(-> memory-knowledge--define-method (tool-context hash-table) string)
-(defun memory-knowledge--define-method (context operation)
-  "Apply one method-define OPERATION and describe the result."
-  (memory-knowledge--fields operation "method-define"
-                            :allowed  '("op" "id" "task" "when" "steps" "description" "scope")
-                            :required '("id" "task" "steps"))
-  (multiple-value-bind (identifier changed-p)
-      (knowledge-define-method (tool-context-configuration context)
-                               :id                  (gethash "id" operation)
-                               :task                (gethash "task" operation)
-                               :when                (gethash "when" operation #())
-                               :steps               (gethash "steps" operation)
-                               :description         (gethash "description" operation)
-                               :scope               (memory-knowledge--scope operation)
-                               :source-conversation (conversation-identifier
-                                                     (tool-context-conversation context)))
-    (format nil "~:[Method ~A is unchanged~;Defined method ~A~]." changed-p identifier)))
-
 (-> memory-knowledge--define-contract (tool-context hash-table) string)
 (defun memory-knowledge--define-contract (context operation)
   "Propose a contract and admit its exact content only after command authorization."
@@ -951,14 +901,12 @@ never the time a later assertion cites it."
        (memory-knowledge--retract context operation))
       ((equal name "rule-propose")
        (memory-knowledge--propose context operation))
-      ((equal name "method-define")
-       (memory-knowledge--define-method context operation))
       ((equal name "contract-define")
        (memory-knowledge--define-contract context operation))
       ((equal name "recipe-use")
        (memory-knowledge--use-recipe context operation))
       (t
-       (memory-resource--fail "memory:facts accepts predicate-define, fact-assert, fact-retract, rule-propose, method-define, contract-define, and recipe-use.")))))
+       (memory-resource--fail "memory:facts accepts predicate-define, fact-assert, fact-retract, rule-propose, contract-define, and recipe-use.")))))
 
 (defmethod resource-tool-edit :around
     ((resource memory-knowledge-resource) (tool resource-edit-tool)

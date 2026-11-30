@@ -456,6 +456,22 @@ Return the extended environment and whether matching succeeded."
                    (return-from knowledge--unify (values nil nil)))))
     (values result t)))
 
+(-> knowledge--instantiate-term (t list) t)
+(defun knowledge--instantiate-term (item environment)
+  "Return the value from ENVIRONMENT if ITEM is a bound variable. Otherwise return ITEM."
+  (if (knowledge-variable-p item)
+      (if-let ((binding (assoc item environment :test #'string=))) (rest binding) item)
+      item))
+
+(-> knowledge--instantiate-pattern (list list) list)
+(defun knowledge--instantiate-pattern (pattern environment)
+  "Replace the bound variables in PATTERN with their values from ENVIRONMENT."
+  (if (knowledge-negation-p pattern)
+      (list :not (knowledge--instantiate-pattern (second pattern) environment))
+      (cons (first pattern)
+            (mapcar (lambda (item) (knowledge--instantiate-term item environment))
+                    (rest pattern)))))
+
 (-> knowledge--instantiate (list list) list)
 (defun knowledge--instantiate (pattern environment)
   "Return PATTERN with its variables replaced by their values in ENVIRONMENT."

@@ -63,8 +63,7 @@ At task start, retrieve applicable symbolic objects from the goal and current
 state. Record actual use, outcomes, and missed opportunities in later traces.
 Evaluate successful reuse and avoided reconstruction rather than object counts.
 
-Prefer executable Lisp procedures as the foundation. Add task-method planning
-information without duplicating executable workflows. Use rules for recurring
+Reuse executable workflows as Lisp procedures. Use rules for recurring
 derivations over maintained facts.
 
 * Open decisions

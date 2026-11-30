@@ -27,7 +27,7 @@
         (let* ((owned    (lambda (record)
                            (and (member (first record)
                                         '(:schema-defined :claim-asserted :rule-defined
-                                          :rule-admitted :rule-retired :method-defined
+                                          :rule-admitted :rule-retired
                                           :contract-defined :lisp-procedure-defined
                                           :lisp-procedure-retired :procedure-defined
                                           :procedure-admitted :procedure-retired

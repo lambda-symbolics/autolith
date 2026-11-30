@@ -593,7 +593,6 @@
   test-knowledge-view-cache
   test-knowledge-plan-steps
   test-knowledge-plan-changes
-  test-knowledge-task-methods
   test-knowledge-fact-gates
   test-knowledge-cross-scope-conflicts
   test-knowledge-admissible-support
@@ -622,9 +621,7 @@
   test-procedure-definition
   test-procedure-syntax
   test-procedure-persistence
-  test-task-method-catalog
-  test-procedure-context-ranking
-  test-task-method-context-ranking)
+  test-procedure-context-ranking)
 
 (define-test-suite annealing
   test-experience-compaction-recovery

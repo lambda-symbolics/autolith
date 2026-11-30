@@ -169,7 +169,6 @@
                                           (:file "knowledge/evaluation")
                                           (:file "knowledge/explanation")
                                           (:file "knowledge/viewers")
-                                          (:file "knowledge/methods")
                                           (:file "knowledge/contracts")
                                           (:file "knowledge/recipes")
                                           (:file "knowledge/diagnosis")

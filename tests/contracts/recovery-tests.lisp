@@ -15,21 +15,13 @@
                                         :conversation conversation :registry registry)))
       (knowledge-define-contract configuration :id "global-probe" :tool "resource.read"
                                  :scope ':global)
-      ;; A mixed transaction must retain the unrelated method alongside damaged metadata.
       (sexp-store:log-append
        pathname
        (list :transaction :version 1
              :records
              (list '(:contract-defined :version 1 :contract nil)
                    '(:diagnosis-defined :version 1 :diagnosis nil)
-                   '(:diagnosis-recorded :version 1 :case nil)
-                   (list :method-defined :version 1 :scope ':workspace
-                         :workspace (knowledge--workspace configuration)
-                         :time      (get-universal-time)
-                         :method    (knowledge-make-method
-                                     :id "retained-method" :task #("retain")
-                                     :steps           (vector (json-object "step" "Retain evidence."))
-                                     :schema-function (constantly nil)))))
+                    '(:diagnosis-recorded :version 1 :case nil)))
        :repair-tail-p nil)
       (test-assert (handler-case (progn (knowledge-base-read configuration) nil)
                      (knowledge-error () t))
@@ -64,9 +56,7 @@
                             (zerop (hash-table-count (knowledge-base-diagnosis-cases-table base))))
                        "saved probes and diagnosis history are abandoned")
           (test-assert (= 1 (hash-table-count (knowledge-base-claims base)))
-                       "unrelated facts survive recovery")
-          (test-assert (= 1 (hash-table-count (knowledge-base-methods-table base)))
-                       "unrelated records inside a mixed transaction survive recovery"))
+                       "unrelated facts survive recovery"))
         (test-assert
          (tool-result-success-p
           (test-resource-call registry context :namespace "resource" :name "read"

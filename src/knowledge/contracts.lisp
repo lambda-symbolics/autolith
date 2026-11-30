@@ -503,9 +503,8 @@ Preserve unrelated members of an atomic transaction."
 Read forms with evaluation disabled, bypassing semantic validation and replay.
 Archive the original bytes privately, then atomically publish the retained log
 under the ordinary knowledge writer lock. Preserve facts, evidence, rules,
-methods, procedures and prose memories. Return the removed count and archive
-pathname, or zero and NIL when no log exists. New contracts may be defined
-normally afterward."
+procedures and prose memories. Return the removed count and archive pathname,
+or zero and NIL if no log exists. New contracts may be defined normally afterward."
   (let ((pathname (configuration-knowledge-path configuration)))
     (knowledge--translate-store-errors
      (lambda ()
