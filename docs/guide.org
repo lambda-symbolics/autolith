@@ -595,11 +595,11 @@ cancelled. Disabled time does not count toward maturity after you re-enable
 annealing with =(settings :annealing-p t)=. Existing procedures and pending
 traces are preserved. You can also set =AUTOLITH_ANNEALING= to =off= at startup.
 
-During compaction, the model records one to seven experience traces with their
-evidence references. Traces from the same compaction share an episode identity.
-Pending traces survive compaction and restart in the existing knowledge log.
+During compaction, the model can record up to seven experience traces. Each
+has its own ID, a conversation range, and any cited references. Pending traces
+survive compaction and restart in the knowledge log.
 
-After 15 unprocessed traces, Autolith starts a bounded background review of
+At 15 pending traces, Autolith starts a bounded background review of
 experience, Lisp procedures and derivation rules. A due procedure or rule also
 triggers review. Recorded uses and elapsed days add review pressure at a rate
 of =1 / (1 + age)=. The initial maturity threshold is seven. Supported retention
@@ -615,7 +615,10 @@ Publication is conditional on the observed definitions. Rule publication also
 requires the observed supporting facts and predicate schemas.
 A running procedure call uses its captured source, and a later call uses the
 newly published source. Published rules use the ordinary derivation engine.
-Failed or conflicting reviews leave their experience pending for retry.
+A review can resolve some traces and defer others. Decisions can cite only
+traces explicitly marked reviewed. Unattempted traces are selected first,
+then the least recently deferred. A defer-only review delays the next
+automatic attempt. Failed or conflicting reviews consume no traces.
 
 The cobalt-blue modeline bar shows review, verification and publication.
 On completion, a colored =◈ annealing= entry contains the short definition diff

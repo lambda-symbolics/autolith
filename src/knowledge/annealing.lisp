@@ -9,7 +9,7 @@
   "The review pressure at which an object is due.")
 
 (defparameter *annealing-trace-limit* 21
-  "The most traces selected for review without splitting a compaction episode.")
+  "The most independent traces selected for one review.")
 
 (defparameter *annealing-object-limit* 8
   "The most due objects included in one review.")
@@ -91,20 +91,55 @@
                                      (multiple-value-list
                                       (knowledge-base-schema base predicate :workspace workspace)))))))))
 
-(-> annealing--trace-count (list) (integer 0))
-(defun annealing--trace-count (episodes)
-  "Count pending traces in EPISODES, including a single legacy envelope trace."
-  (loop for episode in episodes sum (max 1 (length (getf episode :traces)))))
+(-> annealing--trace-before-p (experience-trace experience-trace list) boolean)
+(defun annealing--trace-before-p (left right state)
+  "Prefer unattempted traces, then the least recently deferred, with stable ties."
+  (let* ((deferred      (getf state :deferred))
+         (left-attempt  (rest (assoc (experience-trace-id left) deferred :test #'equal)))
+         (right-attempt (rest (assoc (experience-trace-id right) deferred :test #'equal)))
+         (left-time     (experience-trace-time left))
+         (right-time    (experience-trace-time right)))
+    (cond
+      ((not (eql left-attempt right-attempt))
+       (or (null left-attempt) (and right-attempt (< left-attempt right-attempt))))
+      ((/= left-time right-time)
+       (< left-time right-time))
+      (t
+       (and (string< (experience-trace-id left) (experience-trace-id right)) t)))))
 
-(-> annealing--select-episodes (list) list)
-(defun annealing--select-episodes (episodes)
-  "Select the oldest complete episode groups within the review trace allowance."
-  (loop with count = 0
-        for episode in episodes
-        for size = (max 1 (length (getf episode :traces)))
-        while (<= (+ count size) *annealing-trace-limit*)
-        do (incf count size)
-        collect episode))
+(-> annealing--trace-dispositions-p (t) boolean)
+(defun annealing--trace-dispositions-p (dispositions)
+  "Check that each trace ID has exactly one well-formed submitted disposition."
+  (and (proper-list-p dispositions)
+       (let ((seen (make-hash-table :test #'equal)))
+         (every (lambda (entry)
+                  (and (plist-schema-p entry :required-keys '(:id :disposition)
+                                             :allowed-keys  '(:id :disposition))
+                       (non-empty-string-p (getf entry :id))
+                       (member (getf entry :disposition) '(:reviewed :deferred))
+                       (not (gethash (getf entry :id) seen))
+                       (setf (gethash (getf entry :id) seen) t)))
+                dispositions))))
+
+(-> annealing--reviewed-trace-ids (list) list)
+(defun annealing--reviewed-trace-ids (dispositions)
+  "Return the IDs explicitly marked reviewed."
+  (loop for entry in dispositions
+        when (eq (getf entry :disposition) ':reviewed)
+          collect (getf entry :id)))
+
+(-> annealing--normalize-dispositions (list list) list)
+(defun annealing--normalize-dispositions (snapshot dispositions)
+  "Check submitted IDs against SNAPSHOT and defer selected traces left out of the submission."
+  (let ((ids (mapcar (lambda (trace) (getf trace :id)) (getf snapshot :traces))))
+    (unless (and (annealing--trace-dispositions-p dispositions)
+                 (every (lambda (entry) (member (getf entry :id) ids :test #'equal)) dispositions))
+      (knowledge--fail ':invalid-review nil "Each disposition must name a different selected trace."))
+    (loop for id in ids
+          collect (list :id id :disposition
+                        (or (getf (find id dispositions :key (lambda (entry) (getf entry :id)) :test #'equal)
+                                  :disposition)
+                            ':deferred)))))
 
 (-> annealing-record-valid-p (list) boolean)
 (defun annealing-record-valid-p (record)
@@ -117,8 +152,9 @@
            (and (member :enabled-p properties)
                 (typep (getf properties :enabled-p) 'boolean)))
           ((:annealing-reviewed :annealing-rules-reviewed)
-           (and (proper-list-p (getf properties :episodes))
-                (every #'stringp (getf properties :episodes))
+           (and (annealing--trace-dispositions-p (getf properties :trace-dispositions))
+                (or (eq (first record) ':annealing-reviewed)
+                    (null (getf properties :trace-dispositions)))
                 (proper-list-p (getf properties :objects))
                 (every (lambda (object)
                          (and (knowledge--properties-p object)
@@ -228,8 +264,13 @@
                (setf (getf state :paused-at) (getf properties :time)))))
         (:annealing-reviewed
          (incf (getf state :review-count 0))
-         (setf (getf state :processed)
-               (union (getf properties :episodes) (getf state :processed) :test #'equal))
+         (dolist (entry (getf properties :trace-dispositions))
+           (let* ((id       (getf entry :id))
+                  (deferred (remove id (getf state :deferred) :key #'first :test #'equal)))
+             (if (eq (getf entry :disposition) ':reviewed)
+                 (pushnew id (getf state :processed) :test #'equal)
+                 (push (cons id (getf state :review-count)) deferred))
+             (setf (getf state :deferred) deferred)))
          (mapc #'save-object (getf properties :objects))
          (setf (getf state :last-review) properties))
         (:annealing-rules-reviewed
@@ -378,7 +419,7 @@
 
 (-> annealing-snapshot (configuration &key (:force-p boolean) (:now timestamp)) (option list))
 (defun annealing-snapshot (configuration &key force-p (now (get-universal-time)))
-  "Capture pending episodes and due objects, or return NIL if no review is due.
+  "Capture pending traces and due objects, or return NIL if no review is due.
 
 FORCE-P bypasses the trace threshold without making immature objects due."
   (unless (knowledge-active-p configuration)
@@ -388,32 +429,33 @@ FORCE-P bypasses the trace threshold without making immature objects due."
          (state     (annealing--state base workspace)))
     (unless (annealing-enabled-p configuration base)
       (return-from annealing-snapshot nil))
-    (let* ((episodes (sort (loop for key being the hash-keys of (knowledge-base-experiences-table base)
-                                   using (hash-value episode)
-                                 when (and (equal (first key) workspace)
-                                           (not (member (getf episode :id) (getf state :processed)
-                                                        :test #'equal)))
-                                   collect episode)
-                           #'< :key (lambda (episode) (getf episode :time))))
-           (entries  (annealing--entries base workspace))
-           (objects  (loop for (kind . entry) in entries
-                           when (if (eq kind ':rule) (getf entry :active) (not (getf entry :retired-p)))
-                             collect (annealing--object base workspace kind :entry entry :state state)))
-           (due      (sort (remove-if-not (lambda (object)
-                                           (or (annealing--urgent-p object)
-                                               (>= (annealing--pressure object now)
-                                                   *annealing-maturity-threshold*)))
-                                        objects)
-                           (lambda (left right)
-                             (if (eq (annealing--urgent-p left) (annealing--urgent-p right))
-                                 (> (annealing--pressure left now) (annealing--pressure right now))
-                                 (annealing--urgent-p left))))))
-      (when (or (and force-p episodes) (>= (annealing--trace-count episodes) *annealing-trace-threshold*) due)
+    (let* ((traces  (sort (loop for key being the hash-keys of (knowledge-base-experience-traces-table base)
+                                 using (hash-value trace)
+                               when (and (equal (first key) workspace)
+                                         (not (member (second key) (getf state :processed) :test #'equal)))
+                                 collect trace)
+                          (lambda (left right) (annealing--trace-before-p left right state))))
+           (entries (annealing--entries base workspace))
+           (objects (loop for (kind . entry) in entries
+                          when (if (eq kind ':rule) (getf entry :active) (not (getf entry :retired-p)))
+                            collect (annealing--object base workspace kind :entry entry :state state)))
+           (due     (sort (remove-if-not (lambda (object)
+                                          (or (annealing--urgent-p object)
+                                              (>= (annealing--pressure object now)
+                                                  *annealing-maturity-threshold*)))
+                                       objects)
+                          (lambda (left right)
+                            (if (eq (annealing--urgent-p left) (annealing--urgent-p right))
+                                (> (annealing--pressure left now) (annealing--pressure right now))
+                                (annealing--urgent-p left))))))
+      (when (or (and force-p traces) (>= (length traces) *annealing-trace-threshold*) due)
         (list* :base base
                (copy-tree
                 (list :workspace workspace :time now :review-count (getf state :review-count 0)
                       :toggle-count (getf state :toggle-count 0)
-                      :episodes     (annealing--select-episodes episodes)
+                      :traces       (loop for trace in traces
+                                          repeat *annealing-trace-limit*
+                                          collect (rest (experience-trace->record trace)))
                       :objects      (subseq due 0 (min (length due) *annealing-object-limit*))
                       :observed     (loop for (kind . entry) in entries
                                           collect (cons (list kind (getf entry :id))
@@ -626,12 +668,17 @@ output may differ from the value in TARGET."
   "Return the observed revision for KEY in SNAPSHOT."
   (rest (assoc key (getf snapshot :observed) :test #'equal)))
 
-(-> annealing-publish (configuration list list &key (:now timestamp) (:rule-facts (option list))) keyword)
-(defun annealing-publish (configuration snapshot decisions &key (now (get-universal-time)) rule-facts)
-  "Publish verified DECISIONS against SNAPSHOT in one transaction.
+(-> annealing-publish (configuration list list &key (:now timestamp) (:rule-facts (option list))
+                                                    (:trace-dispositions list)) keyword)
+(defun annealing-publish (configuration snapshot decisions &key (now (get-universal-time)) rule-facts
+                                                               trace-dispositions)
+  "Publish verified decisions and trace dispositions against SNAPSHOT in one transaction.
 
-Return :PUBLISHED, :CONFLICT or :DISABLED. Keep episodes pending if publication fails."
+Return :PUBLISHED, :CONFLICT or :DISABLED. No trace is consumed if publication fails."
+  (setf trace-dispositions (annealing--normalize-dispositions snapshot trace-dispositions))
   (dolist (decision decisions)
+    (unless (subsetp (getf decision :evidence) (annealing--reviewed-trace-ids trace-dispositions) :test #'equal)
+      (knowledge--fail ':invalid-review (getf decision :id) "Cite only traces explicitly marked reviewed."))
     (when (and (or (equal (getf decision :action) "define")
                    (and (eq (annealing--kind decision) ':rule) (getf decision :supported-p)))
                (not (getf decision :verified-p)))
@@ -653,13 +700,16 @@ Return :PUBLISHED, :CONFLICT or :DISABLED. Keep episodes pending if publication 
          (block nil
            (let* ((workspace (getf snapshot :workspace))
                   (state     (annealing--state base workspace))
-                  (episodes  (mapcar (lambda (episode) (getf episode :id)) (getf snapshot :episodes))))
+                  (ids       (mapcar (lambda (entry) (getf entry :id)) trace-dispositions)))
              (unless (annealing-enabled-p configuration base)
                (return (values nil ':disabled nil)))
              (unless (and (equal workspace (knowledge--workspace configuration))
                           (= (getf snapshot :review-count 0) (getf state :review-count 0))
                           (= (getf snapshot :toggle-count 0) (getf state :toggle-count 0))
-                          (not (intersection episodes (getf state :processed) :test #'equal))
+                          (not (intersection ids (getf state :processed) :test #'equal))
+                          (every (lambda (id)
+                                   (gethash (list workspace id) (knowledge-base-experience-traces-table base)))
+                                 ids)
                           (or (not rule-review-p)
                               (and (eq (knowledge-base-graph-token (getf snapshot :base))
                                        (knowledge-base-graph-token base))
@@ -684,7 +734,8 @@ Return :PUBLISHED, :CONFLICT or :DISABLED. Keep episodes pending if publication 
                (values
                 (append records
                         (list (list :annealing-reviewed :workspace workspace :time now
-                                    :episodes episodes :objects (remove ':rule objects :key #'annealing--kind)))
+                                    :trace-dispositions trace-dispositions
+                                    :objects            (remove ':rule objects :key #'annealing--kind)))
                         (when rules
                           (list (list :annealing-rules-reviewed :workspace workspace :time now :objects rules))))
                 ':published t)))))))))

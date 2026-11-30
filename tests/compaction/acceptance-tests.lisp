@@ -764,9 +764,9 @@ it submits a checkpoint."
                                "the rejected first response is retried")))
                (let* ((records (conversation--read-records (conversation-pathname conversation)))
                       (summary (rest (find ':summary records :key #'first)))
-                      (count   (hash-table-count (knowledge-base-experiences-table
+                      (count   (hash-table-count (knowledge-base-experience-traces-table
                                                   (knowledge-tests--reread configuration)))))
-                 (test-assert (and (eq captured-p (not (null (getf summary :experience))))
+                  (test-assert (and (eq captured-p (not (null (getf summary :experience-traces))))
                                    (eq captured-p (not (null (getf (getf summary :continuation) :experiences))))
                                    (= (if captured-p 1 0) count))
                               "capture requires both an enabled request and an enabled publication boundary")
@@ -774,7 +774,7 @@ it submits a checkpoint."
                    (application-apply-setting application ':annealing-p t)
                    (experience-recover-compactions configuration
                                                    (conversation-load (conversation-pathname conversation)))
-                   (test-assert (zerop (hash-table-count (knowledge-base-experiences-table
+                   (test-assert (zerop (hash-table-count (knowledge-base-experience-traces-table
                                                           (knowledge-tests--reread configuration))))
-                                "re-enabling does not recover traces discarded at disabled boundaries"))))))
+                               "re-enabling does not recover traces discarded at disabled boundaries"))))))
   nil)

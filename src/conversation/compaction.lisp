@@ -146,11 +146,11 @@ adopted context brought from another conversation."
     (conversation &key (:compaction conversation-compaction)
                        (:replacement-items list) (:record list)
                        (:unfinished-work list) (:validate-projection (option function))
-                       (:experience-p boolean))
+                        (:experience-p boolean) (:workspace (option string)))
     list)
 (defun conversation-compaction--publish
     (conversation &key compaction replacement-items record unfinished-work validate-projection
-                       (experience-p t))
+                        (experience-p t) workspace)
   "Validate carry-forward state, publish one checkpoint, then install it.
 
 The cutoff describes the provider snapshot. THROUGH-SEQ covers the commit
@@ -195,11 +195,12 @@ boundary, including arrivals encoded in CARRY-FORWARD, as required by chunks."
                         (conversation-compaction--serialize-item projection item))
                       (nthcdr (length replacement-items) items))
               (getf (rest record) :unfinished-work) unfinished-work)
-        ;; Publish the episode with its summary before indexing the knowledge log.
-        (when experience-p
-          (setf (getf (rest record) :experience)
-                (experience-checkpoint conversation (getf (rest record) :continuation)
-                                       (getf (rest record) :cutoff-seq))))
+        ;; Publish flat traces with the summary before indexing the knowledge log.
+        (when (and experience-p workspace)
+          (when-let ((traces (experience-checkpoint conversation (getf (rest record) :continuation)
+                                                     :workspace workspace
+                                                     :cutoff    (getf (rest record) :cutoff-seq))))
+            (setf (getf (rest record) :experience-traces) traces)))
         ;; Prepare all state before durable publication, including transient items.
         (clinker-transcript:projection-replace
          projection (append items ephemeral-items))
@@ -229,11 +230,11 @@ boundary, including arrivals encoded in CARRY-FORWARD, as required by chunks."
 (-> conversation-append-summary
     (conversation list &key (:compaction (option conversation-compaction))
                             (:unfinished-work list) (:validate-projection (option function))
-                            (:recovery list) (:experience-p boolean))
+                              (:recovery list) (:experience-p boolean) (:workspace (option string)))
     list)
 (defun conversation-append-summary
     (conversation continuation &key compaction unfinished-work validate-projection recovery
-                                    (experience-p t))
+                                    (experience-p t) workspace)
   "Persist CONTINUATION with captured protocol context and arrivals as one checkpoint.
 
 The record also holds the checkpoint's rendered text, for search and for
@@ -249,6 +250,7 @@ readers that do not know the typed form."
      :record              (list :summary :content content :continuation continuation
                                 :recovery recovery)
      :experience-p        experience-p
+     :workspace           workspace
      :unfinished-work     unfinished-work
      :validate-projection validate-projection)))
 

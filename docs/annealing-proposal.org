@@ -6,17 +6,16 @@ derivation rules.
 
 * Experience traces
 
-During each conversation compaction, create 1 to 7 experience traces. Include:
+During each conversation compaction, record up to seven fresh traces. Include:
 
 - The goal and relevant circumstances.
 - Decisions, attempted approaches, and corrections.
 - Observed outcomes and unresolved uncertainty.
-- Evidence references, scope, and an episode identity.
+- Any references used to describe the experience.
 
-Require at least one episode record, without requiring a reusable lesson.
-Group traces from the same episode to avoid counting repeated accounts as
-independent evidence. Retrieve specific supporting passages as needed instead
-of rereading entire ledgers.
+Each trace has its own identity and a conversation range. The range identifies
+where to look, not whether accounts corroborate each other. Retrieve specific
+supporting passages as needed.
 
 * Annealing
 
@@ -27,8 +26,9 @@ Review a bounded selection of relevant traces and due objects. Create and
 verify reusable definitions, revise or merge existing objects, and retire
 unhelpful objects. A review may conclude that no change is warranted.
 
-Track completed reviews across both triggers. Preserve pending experience
-across conversation compactions.
+Track the disposition of each trace separately. Only explicit review consumes
+a trace. Omitted or deferred traces stay pending, and decisions cite only
+explicitly reviewed traces.
 
 * Maturity and age
 

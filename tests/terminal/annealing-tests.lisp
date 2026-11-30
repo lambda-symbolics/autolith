@@ -11,9 +11,7 @@
            (client               (terminal-ui-create :terminal (make-instance 'recording-terminal))))
       (setf (terminal-ui-completion-root host) (config :working-directory configuration))
       (experience--record configuration
-                          (list :id "progress/1" :conversation "progress" :cutoff 1
-                                :continuation (make-continuation :intent "Finish the task.")
-                                :time         (get-universal-time)))
+                          (list (experience-tests--record configuration "progress/1" "Finish the task.")))
       (flet ((review (&rest arguments)
                (declare (ignore arguments))
                (test-assert (zerop (getf (annealing-progress-snapshot configuration) :total))
@@ -28,7 +26,9 @@
                (test-assert (not (equal (terminal-ui--annealing-spans client 1 30)
                                         (terminal-ui--annealing-spans client 1.2 30)))
                             "the actual provider-wait bar moves between repaint ticks")
-               (values '(:object ("decisions" (:array))) "progress-fixture" 0)))
+               (values '(:object ("decisions" (:array))
+                         ("trace_dispositions" (:array (:object ("id" "progress/1") ("disposition" "reviewed")))))
+                       "progress-fixture" 0)))
         (test-call-with-function-replacements
          (list (list 'infer #'review))
          (lambda ()
@@ -97,15 +97,17 @@
              (observer    (application-agent-observer application))
              (event       (annealing-completion-event
                            '(:workspace "test" :review-count 3 :time 1
-                             :episodes ((:id "episode")) :observed (((:procedure "update") . "revision")))
+                              :observed (((:procedure "update") . "revision")))
                            '((:kind :rule :id "update" :action "define")
                              (:kind :procedure :id "update" :action "define")
                              (:kind :rule :id "old" :action "retire"))
-                           ':published))
+                            ':published :dispositions '((:id "trace-a" :disposition :reviewed)
+                                                        (:id "trace-b" :disposition :deferred))))
              (events      nil))
         (test-assert (and (equal (getf event :added) '((:rule "update")))
-                          (equal (getf event :modified) '((:procedure "update"))))
-                     "a rule and a procedure with the same ID are separate changes")
+                          (equal (getf event :modified) '((:procedure "update")))
+                          (= 1 (getf event :reviewed) (getf event :deferred)))
+                     "the event distinguishes both definition kinds and trace dispositions")
         (setf (channel-presentation-publish-function host)
               (lambda (event) (push event events)))
         (agent-observer-status observer ':annealing-completed event)

@@ -179,9 +179,6 @@ references it may cite. UNSUMMARIZED passes to MAKE-CONTINUATION."
                    legacy))
              *continuation-submission-schema*))
        (values nil "the arguments do not match the schema of compaction.submit"))
-      ((and (nth-value 1 (gethash "experiences" object))
-            (zerop (length (json-get object "experiences"))))
-       (values nil "experiences must contain one to seven distinct bounded traces"))
       (t
        (let* ((continuation
                 (make-continuation
@@ -225,10 +222,10 @@ references it may cite. UNSUMMARIZED passes to MAKE-CONTINUATION."
            (format nil "the next step has more than ~:D characters"
                    *continuation-next-maximum-characters*))
           ((and experiences
-                (not (and (<= 1 (length experiences) *continuation-experience-limit*)
+                 (not (and (<= (length experiences) *continuation-experience-limit*)
                           (= (length experiences) (length (remove-duplicates experiences :test #'equal)))
                           (every #'continuation-experience-p experiences))))
-           "experiences must contain one to seven distinct bounded traces")
+           "experiences must contain at most seven distinct bounded traces")
           ((> (length notes) *continuation-maximum-notes*)
            (format nil "there are more than ~D notes" *continuation-maximum-notes*))
           ((notevery #'non-empty-string-p (mapcar #'note-text notes))

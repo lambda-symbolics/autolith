@@ -127,11 +127,11 @@ stopped, and INCOMPLETE-P whether an incomplete final record follows it.")
     :reader        knowledge-base-contracts-table
     :type          hash-table
     :documentation "Action contract entries by (SCOPE WORKSPACE IDENTIFIER): the latest definition.")
-   (experiences
+   (experience-traces
     :initform      (make-hash-table :test #'equal)
-    :reader        knowledge-base-experiences-table
+    :reader        knowledge-base-experience-traces-table
     :type          hash-table
-    :documentation "Compaction episode plists by (WORKSPACE IDENTIFIER).")
+    :documentation "Independent experience traces by (WORKSPACE IDENTIFIER).")
    (annealing
     :initform      (make-hash-table :test #'equal)
     :reader        knowledge-base-annealing-table
@@ -330,8 +330,8 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                             (typep (getf admission :by) '(or knowledge-admitter non-empty-string))
                             (typep (getf admission :time) 'timestamp))))
                  (typep (getf properties :time) 'timestamp))))
-         (:experience-recorded
-          (experience-record-valid-p record))
+         (:experience-trace-recorded
+          (experience-trace-record-valid-p record))
          ((:annealing-reviewed :annealing-signal :annealing-toggled
            :annealing-rules-reviewed :annealing-rule-signal)
           (annealing-record-valid-p record))
@@ -514,7 +514,7 @@ by a newer generation stays readable after a rollback."
                        :scope     (getf properties :scope)
                        :workspace (getf properties :workspace)
                        :time      (getf properties :time)))))
-        (:experience-recorded
+        (:experience-trace-recorded
          (experience-record-apply base record))
         ((:annealing-reviewed :annealing-signal :annealing-toggled
           :annealing-rules-reviewed :annealing-rule-signal)
@@ -550,7 +550,7 @@ by a newer generation stays readable after a rollback."
         (otherwise
          ;; A record kind from a newer generation: skip it.
          nil)))
-    (unless (member (first record) '(:transaction :experience-recorded :annealing-reviewed
+    (unless (member (first record) '(:transaction :experience-trace-recorded :annealing-reviewed
                                      :annealing-signal :annealing-toggled
                                      :annealing-rules-reviewed :annealing-rule-signal))
       (setf (knowledge-base-graph-token base) (list nil)))
@@ -581,8 +581,8 @@ into the copy leaves BASE, which readers may still be using, unchanged."
                                        (list #'knowledge-base-rules #'knowledge-base-rules)
                                        (list #'knowledge-base-contracts-table
                                              #'knowledge-base-contracts-table)
-                                       (list #'knowledge-base-experiences-table
-                                             #'knowledge-base-experiences-table)
+                                       (list #'knowledge-base-experience-traces-table
+                                             #'knowledge-base-experience-traces-table)
                                        (list #'knowledge-base-annealing-table
                                              #'knowledge-base-annealing-table)
                                        (list #'knowledge-base-procedures-table

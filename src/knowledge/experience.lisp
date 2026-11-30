@@ -148,139 +148,72 @@
 (defvar *experience-recovery-positions* (make-hash-table :test #'equal)
   "Conversation log identities and successfully indexed byte positions by workspace and path.")
 
-(-> experience-checkpoint (conversation list (integer 0)) list)
-(defun experience-checkpoint (conversation continuation cutoff)
-  "Return one durable episode with one to seven fresh bounded experience traces.
-
-Carried checkpoint notes and traces are context, not independent evidence."
-  (let* ((identifier    (conversation-identifier conversation))
-         (episode-id    (format nil "~A/~D" identifier cutoff))
-         (previous      (conversation-continuation conversation))
-         (fresh-after   (or (lastcar (conversation-compaction-sequences conversation)) 0))
-         (fresh-references
-           (remove-if-not
-            (lambda (reference)
-              (and (equal (getf reference :conversation) identifier)
-                   (typep (getf reference :sequence) '(integer 0))
-                   (< fresh-after (getf reference :sequence) (1+ cutoff))))
-            (getf continuation :references)))
-         (fresh-handles (mapcar (lambda (reference) (getf reference :handle)) fresh-references)))
-    (flet ((fresh-row-p (row prior)
-             (and (> cutoff fresh-after)
-                  (not (member row prior :test #'equal))
-                  (or (null (getf row :refs))
-                      (intersection (getf row :refs) fresh-handles :test #'equal)))))
-      (let* ((notes       (remove-if-not (lambda (note) (fresh-row-p note (getf previous :notes)))
-                                         (getf continuation :notes)))
-             (experiences (remove-if-not
-                           (lambda (trace) (fresh-row-p trace (getf previous :experiences)))
-                           (getf continuation :experiences)))
-             (envelope    (list :id episode-id :conversation identifier :cutoff cutoff
-                                :fresh-after  fresh-after
-                                :continuation (make-continuation :intent   (getf continuation :intent)
-                                                                 :notes    notes
-                                                               :references (getf continuation :references))
-                                :time         (get-universal-time))))
-        (setf (getf envelope :traces)
-              (if experiences
-                  (loop for trace in experiences
-                        for index from 1
-                        collect (append (list :id      (format nil "~A/~D" episode-id index)
-                                              :episode episode-id)
-                                        (copy-tree trace)
-                                        (list :references
-                                              (remove-if-not
-                                               (lambda (reference)
-                                                 (member (getf reference :handle) (getf trace :refs)
-                                                         :test #'equal))
-                                               (getf continuation :references)))))
-                  (list (experience--fallback-trace envelope))))
-        envelope))))
-
-(-> experience--fallback-trace (list) list)
-(defun experience--fallback-trace (episode)
-  "Derive one bounded trace for a legacy checkpoint, without claiming a lesson."
-  (let* ((continuation (getf episode :continuation))
-         (notes        (getf continuation :notes))
-         (references   (getf continuation :references)))
-    (flet ((note-text (kinds)
-             (bounded-string
-              (format nil "~{~A~^ ~}"
-                      (loop for note in notes
-                            when (member (getf note :kind) kinds)
-                              collect (getf note :text)))
-              :limit 400)))
-      (list :id (format nil "~A/1" (getf episode :id)) :episode (getf episode :id)
-            :goal          (bounded-string (or (getf continuation :intent) "Continue the conversation.") :limit 512)
-            :circumstances "Conversation compaction checkpoint."
-            :approaches (note-text '(:decision)) :corrections ""
-            :outcomes (note-text '(:completed)) :uncertainty (note-text '(:uncertainty :open))
-            :refs          (subseq (mapcar (lambda (reference) (getf reference :handle)) references)
-                                   0 (min (length references) *continuation-row-maximum-references*))
-            :references    references))))
-
-(-> experience-record-valid-p (t) boolean)
-(defun experience-record-valid-p (record)
-  "Return true when RECORD contains a bounded, scoped compaction episode."
-  (and (consp record)
-       (eq (first record) ':experience-recorded)
-       (knowledge--properties-p (rest record))
-       (let ((episode (rest record)))
-         (and (non-empty-string-p (getf episode :id))
-              (non-empty-string-p (getf episode :workspace))
-              (non-empty-string-p (getf episode :conversation))
-              (typep (getf episode :cutoff) '(integer 0))
-              (typep (getf episode :time) 'timestamp)
-              (continuation-p (getf episode :continuation))
-              (or (null (getf episode :traces))
-                  (and (proper-list-p (getf episode :traces))
-                       (<= 1 (length (getf episode :traces)) *continuation-experience-limit*)
-                       (every
-                        (lambda (trace)
-                          (and (non-empty-string-p (getf trace :id))
-                               (equal (getf trace :episode) (getf episode :id))
-                               (continuation-experience-p
-                                (alexandria:remove-from-plist trace :id :episode :references))))
-                        (getf episode :traces))))))
-       t))
+(-> experience-checkpoint (conversation list &key (:workspace string) (:cutoff (integer 0))) list)
+(defun experience-checkpoint (conversation continuation &key workspace cutoff)
+  "Encode independent traces newly described by CONTINUATION, with their provenance."
+  (let* ((identifier (conversation-identifier conversation))
+         (after      (or (lastcar (conversation-compaction-sequences conversation)) 0))
+         (previous   (getf (conversation-continuation conversation) :experiences))
+         (references (getf continuation :references))
+         (time       (get-universal-time)))
+    (loop for row in (getf continuation :experiences)
+          unless (member row previous :test #'equal)
+            collect
+            (let* ((sources (cons (list :kind ':conversation-range :conversation identifier
+                                        :after after :through cutoff)
+                                  (loop for reference in references
+                                        when (member (getf reference :handle) (getf row :refs) :test #'equal)
+                                          collect (list :kind ':reference :reference reference))))
+                   (record  (list* ':experience-trace-recorded :id (make-identifier) :workspace workspace
+                                   :time time :sources sources
+                                   (loop for field in *continuation-experience-fields*
+                                         append (list field (getf row field))))))
+              (experience-trace->record (record->experience-trace record))))))
 
 (-> experience-record-apply (knowledge-base list) null)
 (defun experience-record-apply (base record)
-  "Fold RECORD into BASE, replacing the same episode instead of counting it twice."
-  (let ((episode (copy-tree (rest record))))
-    (unless (getf episode :traces)
-      (setf (getf episode :traces) (list (experience--fallback-trace episode))))
-    (setf (gethash (list (getf episode :workspace) (getf episode :id))
-                   (knowledge-base-experiences-table base))
-          episode))
+  "Fold one flat trace into BASE, without counting duplicate publications."
+  (let* ((trace (record->experience-trace record))
+         (key   (list (experience-trace-workspace trace) (experience-trace-id trace)))
+         (table (knowledge-base-experience-traces-table base)))
+    (if-let ((prior (gethash key table)))
+      (unless (equal (experience-trace->record prior) (experience-trace->record trace))
+        (knowledge--fail ':conflicting-experience-trace (second key) "A trace ID names two different records."))
+      (setf (gethash key table) trace)))
   nil)
 
-(-> experience--record (configuration list) list)
-(defun experience--record (configuration envelope)
-  "Idempotently materialize a durable ENVELOPE in the existing knowledge log."
-  (let* ((episode   (copy-tree envelope))
-         (workspace (knowledge--workspace configuration)))
-    (setf (getf episode :workspace) workspace)
-    (unless (getf episode :traces)
-      (setf (getf episode :traces) (list (experience--fallback-trace episode))))
-    (unless (experience-record-valid-p (cons ':experience-recorded episode))
-      (knowledge--fail ':invalid-experience (getf episode :id)
-                       "The compaction experience envelope is malformed."))
-    (knowledge-transact
-     configuration
-     (lambda (base)
-       (if (annealing-enabled-p configuration base)
-           (let ((existing (gethash (list workspace (getf episode :id))
-                                    (knowledge-base-experiences-table base))))
-             (if existing
-                 (values nil (copy-tree existing) nil)
-                 (values (list (cons ':experience-recorded episode))
-                         (copy-tree episode) t)))
-           (values nil nil nil))))))
+(-> experience--record (configuration list) (integer 0))
+(defun experience--record (configuration records)
+  "Index the workspace's trace RECORDS atomically, returning the number added."
+  (unless (proper-list-p records)
+    (knowledge--fail ':invalid-experience-trace nil "The checkpoint trace list is malformed."))
+  (knowledge-transact
+   configuration
+   (lambda (base)
+     (let ((fresh     nil)
+           (workspace (knowledge--workspace configuration))
+           (seen      (make-hash-table :test #'equal))
+           (table     (knowledge-base-experience-traces-table base)))
+       (when (annealing-enabled-p configuration base)
+         (dolist (record records)
+           (let* ((trace (record->experience-trace record))
+                  (key   (list (experience-trace-workspace trace) (experience-trace-id trace))))
+             (when (equal (first key) workspace)
+               (let ((prior (or (gethash key table) (gethash key seen))))
+                 (cond
+                   (prior
+                    (unless (equal (experience-trace->record trace) (experience-trace->record prior))
+                      (knowledge--fail ':conflicting-experience-trace (second key)
+                                       "A trace ID names two different records.")))
+                   (t
+                    (setf (gethash key seen) trace)
+                    (push record fresh))))))))
+       (setf fresh (nreverse fresh))
+       (values fresh (length fresh) (not (null fresh)))))))
 
 (-> experience-recover-compactions (configuration conversation) (integer 0))
 (defun experience-recover-compactions (configuration conversation)
-  "Index durable compaction envelopes and return how many were encountered.
+  "Index flat traces from durable compaction records and return how many were added.
 
 Resume each unchanged log at its last successful byte position. A failed write
 leaves that position unchanged, so the next safe request retries it. Replaced
@@ -305,10 +238,9 @@ or shortened files restart from zero. Knowledge identities deduplicate replay."
             (let ((next
                     (sexp-store:log-map
                      (lambda (record)
-                       (when (and (consp record) (eq (first record) ':summary)
-                                  (getf (rest record) :experience))
-                         (experience--record configuration (getf (rest record) :experience))
-                         (incf count)))
+                        (when (and (consp record) (eq (first record) ':summary)
+                                   (getf (rest record) :experience-traces))
+                          (incf count (experience--record configuration (getf (rest record) :experience-traces)))))
                      pathname :start-position position)))
               (setf (gethash key *experience-recovery-positions*) (list identity next))))))
       count)))

@@ -2,9 +2,9 @@
 
 ;;;; -- Annealing Completion Events --
 
-(-> annealing-completion-event (list list keyword) list)
-(defun annealing-completion-event (snapshot decisions result)
-  "Return the completion event for RESULT and the definition changes if published."
+(-> annealing-completion-event (list list keyword &key (:dispositions list)) list)
+(defun annealing-completion-event (snapshot decisions result &key dispositions)
+  "Return the publication outcome, trace counts, and published definition changes."
   (let ((added nil) (modified nil) (retired nil) (retained 0))
     (when (eq result ':published)
       (dolist (decision decisions)
@@ -22,7 +22,12 @@
                        #\a (list (getf snapshot :workspace) (getf snapshot :review-count)
                                  (getf snapshot :time) result))
           :result     result
-          :episodes   (length (getf snapshot :episodes))
+          :reviewed   (if (eq result ':published)
+                          (length (annealing--reviewed-trace-ids dispositions))
+                          0)
+          :deferred   (if (eq result ':published)
+                          (count ':deferred dispositions :key (lambda (entry) (getf entry :disposition)))
+                          0)
           :added (nreverse added) :modified (nreverse modified)
           :retired (nreverse retired) :retained retained)))
 
@@ -35,13 +40,12 @@
          (heading
            (case result
              (:published
-              (cond
-                ((zerop changes)
-                 "no changes warranted")
-                ((zerop (getf event :episodes))
-                 (format nil "~D change~:P" changes))
-                (t
-                 (format nil "~D change~:P from ~D episode~:P" changes (getf event :episodes)))))
+               (let ((reviewed (getf event :reviewed 0))
+                     (deferred (getf event :deferred 0)))
+                 (format nil "~A~{, ~A~}"
+                         (if (zerop changes) "no changes warranted" (format nil "~D change~:P" changes))
+                         (append (when (plusp reviewed) (list (format nil "~D trace~:P reviewed" reviewed)))
+                                 (when (plusp deferred) (list (format nil "~D trace~:P deferred" deferred)))))))
              (:conflict
               "publication deferred after a revision conflict")
              (:failed

@@ -2124,6 +2124,7 @@ Return issued request count and optional next-request details."
                    (apply #'conversation-append-summary
                           conversation continuation
                           :unfinished-work unfinished-work
+                           :workspace      (knowledge--workspace (agent-configuration agent))
                           :experience-p    (and experience-p
                                                 (annealing-enabled-p (agent-configuration agent) base))
                           publication)))))
