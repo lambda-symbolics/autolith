@@ -19,18 +19,17 @@ Give one decision for each due pair of kind and ID. You may propose up to four
 definitions for objects that are not due. Prefer improving an existing
 workspace definition to adding a duplicate. Use global rules as context.
 
-In =trace_dispositions=, submit at most one entry per selected trace ID. Mark a
-trace =reviewed= when you have considered it, even if it warrants no change.
-Mark it =deferred= or omit it if it needs another review. When there are no
-traces to mark, use an empty array.
+Consider every selected trace. A successful review consumes the whole selection.
+If no objects are due and no change is warranted, submit an empty =decisions=
+array.
 
-Cite only traces marked =reviewed= in =evidence= and explain how their outcomes
-support the decision. Include contradictory evidence that matters. For a
-definition or retirement, cite a supporting trace or explain a recorded rule
-failure or dependency change. If evidence supports keeping a definition, mark
-retention as supported. Passive retention is useful when evidence is
-inconclusive. Use empty =source= and =exercise= strings for retirement and
-passive retention. Finish with one =annealing.submit= call by itself.
+Cite selected trace IDs in =evidence= and explain how their outcomes support the
+decision. Include contradictory evidence that matters. For a definition or
+retirement, cite a supporting trace or explain a recorded rule failure or
+dependency change. If evidence supports keeping a definition, mark retention as
+supported. Passive retention is useful when evidence is inconclusive. Use empty
+=source= and =exercise= strings for retirement and passive retention. Finish
+with one =annealing.submit= call by itself.
 
 * Exercise a procedure
 

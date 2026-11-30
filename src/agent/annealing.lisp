@@ -3,7 +3,7 @@
 ;;;; -- Bounded Background Annealing --
 
 (defparameter *annealing-retry-seconds* 300
-  "The minimum delay after a failure, conflict or defer-only automatic review.")
+  "The minimum delay after a failure or conflict in an automatic review.")
 
 (defgeneric annealing-authorized-p (observer)
   (:documentation "Return true when OBSERVER has current background Lisp authority without prompting."))
@@ -41,14 +41,8 @@
                                  ("reason" (:type :string))
                                  ("evidence" (:type :array :items (:type :string))))
         :required               ("id" "kind" "action" "source" "exercise" "supported" "reason" "evidence")
-         :additional-properties nil)))
-     ("trace_dispositions"
-      (:type :array :items
-       (:type       :object
-        :properties (("id" (:type :string))
-                     ("disposition" (:type :string :enum ("reviewed" "deferred"))))
-        :required ("id" "disposition") :additional-properties nil))))
-    :required ("decisions" "trace_dispositions") :additional-properties nil)
+         :additional-properties nil))))
+    :required ("decisions") :additional-properties nil)
   "The schema of a review of traces, procedures and rules.")
 
 (defparameter *annealing-review-call-budget* 10
@@ -127,24 +121,11 @@
           append (list key (list :premises (coerce (gethash "premises" item) 'list)
                                  :expected (gethash "expected" item))))))
 
-(-> annealing--submitted-dispositions (list list) list)
-(defun annealing--submitted-dispositions (value snapshot)
-  "Decode the native submission, validating IDs and treating omitted traces as deferred."
-  (annealing--normalize-dispositions
-   snapshot
-   (loop for entry in (rest (annealing--field value "trace_dispositions"))
-         collect (list :id          (annealing--field entry "id")
-                       :disposition (cond
-                                      ((equal (annealing--field entry "disposition") "reviewed")
-                                       ':reviewed)
-                                      ((equal (annealing--field entry "disposition") "deferred")
-                                       ':deferred))))))
-
-(-> annealing--decisions (list list list) list)
-(defun annealing--decisions (value snapshot dispositions)
-  "Validate VALUE against SNAPSHOT and the explicitly reviewed trace IDs."
+(-> annealing--decisions (list list) list)
+(defun annealing--decisions (value snapshot)
+  "Validate VALUE against SNAPSHOT and its selected trace IDs."
   (let* ((entries   (rest (annealing--field value "decisions")))
-         (reviewed  (annealing--reviewed-trace-ids dispositions))
+         (trace-ids (annealing--selected-trace-ids snapshot))
          (due       (mapcar #'annealing--key (getf snapshot :objects)))
          (seen      nil)
          (decisions nil))
@@ -182,7 +163,7 @@
                      (not (member key seen :test #'equal))
                      (member action '("retain" "define" "retire") :test #'equal)
                      (non-empty-string-p reason) (<= (length reason) 2048)
-                     (subsetp evidence reviewed :test #'equal)
+                     (subsetp evidence trace-ids :test #'equal)
                      (or define-p object)
                      (or retain-p evidence basis)
                      (or (not supported-p) (eq kind ':rule) evidence
@@ -283,24 +264,23 @@
 
 (-> annealing-review
     (configuration list &key (:check-function function) (:authority-function (option function)))
-    (values keyword list list))
+    (values keyword list))
 (defun annealing-review
     (configuration snapshot &key (check-function (constantly nil)) authority-function)
-  "Review SNAPSHOT and return publication status, decisions and trace dispositions."
+  "Review SNAPSHOT and return publication status and decisions."
   (annealing-progress-update configuration :phase "review" :completed 0 :total 0)
   (funcall check-function)
-  (let* ((facts        (annealing--fact-snapshot snapshot :memories (memory-list configuration :visibility ':all)))
-         (value        (infer (annealing--review-task)
-                              :context         (annealing--review-context snapshot facts)
-                              :contract        *annealing-review-contract*
-                              :submission-tool *annealing-review-submission-tool*
-                              :configuration   configuration
-                              :capabilities    ':read
-                              :budget          (rlm-budget-create :calls  *annealing-review-call-budget*
-                                                                  :tokens 160000)))
-         (dispositions (annealing--submitted-dispositions value snapshot))
-         (decisions    (annealing--decisions value snapshot dispositions))
-         (staged       (annealing--stage snapshot decisions :now (getf snapshot :time))))
+  (let* ((facts     (annealing--fact-snapshot snapshot :memories (memory-list configuration :visibility ':all)))
+         (value     (infer (annealing--review-task)
+                           :context         (annealing--review-context snapshot facts)
+                           :contract        *annealing-review-contract*
+                           :submission-tool *annealing-review-submission-tool*
+                           :configuration   configuration
+                           :capabilities    ':read
+                           :budget          (rlm-budget-create :calls  *annealing-review-call-budget*
+                                                               :tokens 160000)))
+         (decisions (annealing--decisions value snapshot))
+         (staged    (annealing--stage snapshot decisions :now (getf snapshot :time))))
     (loop for decision in decisions
           for index from 0
           do (funcall check-function)
@@ -316,21 +296,20 @@
                 (setf (getf decision :verified-p) t))))
     (funcall check-function)
     (annealing-progress-update configuration :phase "publish" :completed 90 :total 100)
-    (let ((result (annealing-publish configuration snapshot decisions :rule-facts       facts
-                                                                    :trace-dispositions dispositions)))
+    (let ((result (annealing-publish configuration snapshot decisions :rule-facts facts)))
       (annealing-progress-update configuration
                                  :phase (if (eq result ':published) "complete" "conflict")
                                  :completed 100 :total 100 :status result)
-      (values result decisions dispositions))))
+      (values result decisions))))
 
 (-> annealing--notify
-    ((option agent-observer) &key (:snapshot list) (:decisions list) (:result keyword) (:dispositions list)) null)
-(defun annealing--notify (observer &key snapshot decisions result dispositions)
+    ((option agent-observer) &key (:snapshot list) (:decisions list) (:result keyword)) null)
+(defun annealing--notify (observer &key snapshot decisions result)
   "Send the review result and any published changes to OBSERVER."
   (when observer
     (handler-case
         (agent-observer-status observer ':annealing-completed
-                                 (annealing-completion-event snapshot decisions result :dispositions dispositions))
+                               (annealing-completion-event snapshot decisions result))
       (error () nil)))
   nil)
 
@@ -339,12 +318,11 @@
                                 (:authority-function function)) keyword)
 (defun annealing--run-job (configuration snapshot job &key observer authority-function)
   "Review SNAPSHOT, finalize retry timing and report completion on every exit."
-  (let ((result       ':failed)
-        (decisions    nil)
-        (dispositions nil))
+  (let ((result    ':failed)
+        (decisions nil))
     (unwind-protect
          (progn
-           (multiple-value-setq (result decisions dispositions)
+           (multiple-value-setq (result decisions)
              (annealing-review configuration snapshot
                                :check-function     (lambda () (job-check-cancellation job))
                                :authority-function authority-function))
@@ -358,13 +336,10 @@
         (let ((entry (gethash (knowledge--workspace configuration) *annealing-jobs*)))
           (when (eq (getf entry :job) job)
             (setf (getf entry :retry-at)
-                  (if (or (eq result ':disabled)
-                          (and (eq result ':published)
-                               (or (null dispositions) (annealing--reviewed-trace-ids dispositions))))
+                  (if (member result '(:disabled :published))
                       0
                       (+ (get-universal-time) *annealing-retry-seconds*))))))
-      (annealing--notify observer :snapshot snapshot :decisions decisions :result result
-                                  :dispositions dispositions))))
+      (annealing--notify observer :snapshot snapshot :decisions decisions :result result))))
 
 (-> annealing-stop (configuration) null)
 (defun annealing-stop (configuration)
@@ -380,7 +355,7 @@
 (defun annealing-start (configuration &key force-p observer)
   "Start one due workspace review or return the job that is already running.
 
-Delay automatic retries after failures, conflicts and reviews that only defer traces."
+Delay automatic retries after failures and conflicts."
   (when (and (annealing-enabled-p configuration) (knowledge-active-p configuration))
     (let ((workspace (knowledge--workspace configuration))
           (now       (get-universal-time)))

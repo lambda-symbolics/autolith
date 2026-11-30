@@ -615,10 +615,10 @@ Publication is conditional on the observed definitions. Rule publication also
 requires the observed supporting facts and predicate schemas.
 A running procedure call uses its captured source, and a later call uses the
 newly published source. Published rules use the ordinary derivation engine.
-A review can resolve some traces and defer others. Decisions can cite only
-traces explicitly marked reviewed. Unattempted traces are selected first,
-then the least recently deferred. A defer-only review delays the next
-automatic attempt. Failed or conflicting reviews consume no traces.
+Reviews select the oldest pending traces first. Decisions can cite only traces
+selected for that review. Successful publication consumes every selected trace,
+even when no definition changes are warranted. Failed or conflicting reviews
+consume no traces.
 
 The cobalt-blue modeline bar shows review, verification and publication.
 On completion, a colored =◈ annealing= entry contains the short definition diff

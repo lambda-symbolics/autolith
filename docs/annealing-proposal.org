@@ -26,9 +26,9 @@ Review a bounded selection of relevant traces and due objects. Create and
 verify reusable definitions, revise or merge existing objects, and retire
 unhelpful objects. A review may conclude that no change is warranted.
 
-Track the disposition of each trace separately. Only explicit review consumes
-a trace. Omitted or deferred traces stay pending, and decisions cite only
-explicitly reviewed traces.
+Select pending traces oldest first. Decisions can cite only traces in the
+selection. Successful publication consumes the entire selection, including
+when the review warrants no change.
 
 * Maturity and age
 

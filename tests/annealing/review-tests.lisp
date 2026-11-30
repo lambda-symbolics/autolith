@@ -56,7 +56,7 @@
                                                    (list :conversation identifier :sequence sequence)))
            (trace         (experience-tests--record configuration "build/1" "Review the build timings."))
            (now           (getf (rest trace) :time))
-           (arguments     "{\"decisions\":[],\"trace_dispositions\":[{\"id\":\"build/1\",\"disposition\":\"reviewed\"}]}"))
+           (arguments     "{\"decisions\":[]}"))
       (setf (getf (rest trace) :sources)
             (list (list :kind ':conversation-range :conversation identifier :after 0 :through sequence)
                   (list :kind ':reference :reference reference)))
@@ -162,7 +162,7 @@
 
 (-> test-annealing-pending-and-conflict () null)
 (defun test-annealing-pending-and-conflict ()
-  "Exercise independent selection, partial review, and stale-source conflicts."
+  "Exercise bounded trace selection, no-change consumption, and stale-source conflicts."
   (with-test-configuration (base root)
     (let* ((configuration               (configuration-copy base :working-directory root))
            (*annealing-trace-threshold* 15)
@@ -175,33 +175,22 @@
       (test-assert (null (annealing-snapshot configuration :now now))
                    "fourteen pending traces do not trigger review")
       (experience--record configuration (list (experience-tests--record configuration "trace-15" "Another attempt." :time now)))
-      (let* ((snapshot (annealing-snapshot configuration :now now))
-             (reviewed '(:id "trace-02" :disposition :reviewed)))
+      (let ((snapshot (annealing-snapshot configuration :now now)))
         (test-assert (= 14 (length (getf snapshot :traces)))
                      "the threshold and selection limit count individual traces")
-        (dolist (invalid (list (list reviewed reviewed)
-                               (list reviewed '(:id "trace-02" :disposition :deferred))
-                               '((:id "trace-15" :disposition :reviewed))))
-          (test-assert (eq ':invalid-review
-                           (knowledge-tests--error-code
-                            (lambda () (annealing-publish configuration snapshot nil :trace-dispositions invalid))))
-                       "duplicate, contradictory and unselected dispositions are rejected"))
         (test-assert (eq ':invalid-review
                          (knowledge-tests--error-code
-                          (lambda () (annealing-publish configuration snapshot '((:evidence ("trace-01")))
-                                                        :trace-dispositions (list reviewed)))))
-                     "a decision cannot cite an omitted trace")
-        (test-assert (eq ':published (annealing-publish configuration snapshot nil :now now
-                                                         :trace-dispositions            (list reviewed)))
-                     "only one trace is explicitly reviewed")
+                           (lambda () (annealing-publish configuration snapshot '((:evidence ("trace-15")))))))
+                     "a decision cannot cite a trace outside the selection")
+        (test-assert (eq ':published (annealing-publish configuration snapshot nil :now now))
+                     "a review with no decisions publishes successfully")
         (let* ((pending  (annealing-snapshot configuration :force-p t :now now))
                (ids      (mapcar (lambda (item) (getf item :id)) (getf pending :traces)))
                (revision (knowledge-base-revision (knowledge-base-read configuration))))
-          (test-assert (and (= 14 (length ids)) (equal (first ids) "trace-15")
-                            (not (member "trace-02" ids :test #'equal))
+          (test-assert (and (equal ids '("trace-15"))
                             (eq ':conflict (annealing-publish configuration snapshot nil :now now))
                             (= revision (knowledge-base-revision (knowledge-base-read configuration))))
-                       "unattempted work comes first, omitted traces stay pending, and stale review cannot append")))
+                       "a no-change review consumes its whole selection and stale review cannot append")))
       (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 1)")
       (let ((snapshot (annealing-snapshot configuration :force-p t :now now)))
         (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 2)")
@@ -209,7 +198,7 @@
          (eq ':conflict
              (annealing-publish configuration snapshot
                                 '((:id "amount" :action "retain" :reason "Keep the observed behavior."))
-                                :now now :trace-dispositions '((:id "trace-15" :disposition :reviewed))))
+                                :now now))
          "a concurrently changed source revision rejects the stale review")
         (test-assert (equal "trace-15" (getf (first (getf (annealing-snapshot configuration :force-p t :now now)
                                                          :traces)) :id))
@@ -300,8 +289,7 @@
                                           (list "id" "increment") (list "action" "define")
                                           (list "source" source) (list "exercise" exercise)
                                           (list "supported" t) (list "reason" "Reuse the observed operation.")
-                                          (list "evidence" (list :array "worker/1")))))
-                        '("trace_dispositions" (:array (:object ("id" "worker/1") ("disposition" "reviewed")))))
+                                          (list "evidence" (list :array "worker/1"))))))
                   "test-trace" 0)))
           (test-call-with-function-replacements
            (list (list 'infer #'review))
@@ -344,7 +332,6 @@
            (granted-p                   t)
            (seen-grants                 nil)
            (fail-p                      nil)
-           (defer-p                     nil)
            (jobs                        nil)
            (request-thread              nil)
            (callback                    (make-instance 'callback-agent-observer
@@ -367,12 +354,7 @@
                (push (funcall authority-function) seen-grants)
                (when fail-p
                  (error 'simple-error :format-control "Simulated background review failure."))
-               (let* ((submitted    (unless defer-p
-                                      (loop for trace in (getf snapshot :traces)
-                                            collect (list :id (getf trace :id) :disposition ':reviewed))))
-                      (dispositions (annealing--normalize-dispositions snapshot submitted)))
-                 (values (annealing-publish configuration snapshot nil :trace-dispositions dispositions)
-                         nil dispositions))))
+               (values (annealing-publish configuration snapshot nil) nil)))
         (unwind-protect
              (test-call-with-function-replacements
               (list (list 'annealing-review #'review))
@@ -416,22 +398,12 @@
                                     (null (annealing-start configuration :observer observer))
                                     (= 2 (length events)))
                                "failure preserves pending experience and backs off automatic retry"))
-                (setf fail-p nil defer-p t)
-                (let ((deferred (annealing-start configuration :force-p t :observer observer)))
-                  (push deferred jobs)
-                  (test-assert (and deferred (bt:wait-on-semaphore entered :timeout 5))
-                               "manual review can retry pending work during backoff")
-                  (bt:signal-semaphore release)
-                  (multiple-value-bind (snapshot terminal-p) (job-await deferred :timeout-seconds 5)
-                    (test-assert (and terminal-p (eq (getf snapshot :state) ':completed)
-                                      (annealing-snapshot configuration)
-                                      (null (annealing-start configuration :observer observer)))
-                                 "a published defer-only review leaves work pending and delays automatic retry")))
+                (setf fail-p nil)
                 (let* ((application (make-instance 'application :configuration configuration))
                        (cancelled   (annealing-start configuration :force-p t :observer observer)))
                   (push cancelled jobs)
                   (test-assert (and cancelled (bt:wait-on-semaphore entered :timeout 5))
-                               "a forced review can be disabled while it is running")
+                               "a forced retry can start during backoff")
                   (application-apply-setting application ':annealing-p nil)
                   (test-assert (and (job-cancellation-requested-p cancelled)
                                     (null (annealing-start configuration :force-p t :observer observer)))
@@ -561,11 +533,7 @@
      (list (list 'infer (lambda (&rest arguments)
                           (declare (ignore arguments))
                           (when before-result (funcall before-result))
-                          (values `(:object ("decisions" (:array ,@decisions))
-                                    ("trace_dispositions"
-                                     (:array ,@(loop for trace in (getf snapshot :traces)
-                                                     collect `(:object ("id" ,(getf trace :id))
-                                                                ("disposition" "reviewed"))))))
+                          (values `(:object ("decisions" (:array ,@decisions)))
                                   "rule-fixture" 0))))
      (lambda () (values (annealing-review configuration snapshot))))))
 
