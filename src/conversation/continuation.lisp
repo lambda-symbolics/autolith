@@ -153,32 +153,30 @@ unsummarized ranges."
                                            (continuation--ranges evidence))))
 
 (-> continuation-submission
-    (string list &key (:unsummarized list)) (values list (option string)))
+    (string list &key (:unsummarized list)) (values list (option string) list))
 (defun continuation-submission (arguments references &key unsummarized)
-  "Return the checkpoint ARGUMENTS describe, or NIL and why they are not usable.
+  "Return the checkpoint, a rejection reason and diagnostics for omitted experiences.
 
 ARGUMENTS is the JSON text of one compaction.submit call. REFERENCES are the
-references it may cite. UNSUMMARIZED passes to MAKE-CONTINUATION."
-  (let ((object (handler-case (cl-llm-provider-api:output-json-decode arguments)
-                  (cl-llm-provider-api:output-value-error ()
-                    nil))))
+references it may cite. UNSUMMARIZED passes to MAKE-CONTINUATION. Invalid
+experiences are omitted without rejecting an otherwise valid checkpoint."
+  (let* ((object (handler-case (cl-llm-provider-api:output-json-decode arguments)
+                   (cl-llm-provider-api:output-value-error ()
+                     nil)))
+         (core   (when (hash-table-p object)
+                   (let ((copy (alexandria:copy-hash-table object)))
+                     (setf (gethash "experiences" copy) #())
+                     copy))))
     (cond
-      ((> (utf8-string-length arguments) *continuation-submission-maximum-octets*)
-       (values nil (format nil "the arguments are larger than ~:D bytes"
-                           *continuation-submission-maximum-octets*)))
       ((null object)
-       (values nil "the arguments are not valid JSON"))
-      ((not (hash-table-p object))
-       (values nil "the arguments do not match the schema of compaction.submit"))
-      ;; Pre-annealing saved submissions are readable until the next format migration.
-      ((not (cl-llm-provider-api:output-schema-valid-p
-             (if (nth-value 1 (gethash "experiences" object))
-                 object
-                 (let ((legacy (alexandria:copy-hash-table object)))
-                   (setf (gethash "experiences" legacy) #())
-                   legacy))
-             *continuation-submission-schema*))
-       (values nil "the arguments do not match the schema of compaction.submit"))
+       (values nil "the arguments are not valid JSON" nil))
+      ((null core)
+       (values nil "the arguments do not match the schema of compaction.submit" nil))
+      ((> (utf8-string-length (json-encode core)) *continuation-submission-maximum-octets*)
+       (values nil (format nil "the checkpoint arguments are larger than ~:D bytes"
+                           *continuation-submission-maximum-octets*) nil))
+      ((not (cl-llm-provider-api:output-schema-valid-p core *continuation-submission-schema*))
+       (values nil "the arguments do not match the schema of compaction.submit" nil))
       (t
        (let* ((continuation
                 (make-continuation
@@ -186,13 +184,14 @@ references it may cite. UNSUMMARIZED passes to MAKE-CONTINUATION."
                  :notes        (map 'list #'continuation--note (json-get object "notes"))
                  :next         (list :text (json-get object "next")
                                      :refs (coerce (json-get object "next_refs") 'list))
-                 :experiences  (map 'list #'continuation--experience (json-get object "experiences"))
                  :references   references
                  :unsummarized unsummarized))
-              (problem      (continuation-problem continuation)))
+              (problem (continuation-problem continuation)))
          (if problem
-             (values nil problem)
-             (values continuation nil)))))))
+             (values nil problem nil)
+             (multiple-value-bind (checkpoint omissions)
+                 (continuation--with-experiences object continuation references)
+               (values checkpoint nil omissions))))))))
 
 (-> continuation-problem (list) (option string))
 (defun continuation-problem (continuation)
@@ -386,6 +385,56 @@ An entry that is :RETAINED-P stays after the checkpoint and is left out."
        (every #'stringp (getf value :refs))
        (<= (length (getf value :refs)) *continuation-row-maximum-references*)
        t))
+
+(-> continuation--with-experiences (hash-table list list) (values list list))
+(defun continuation--with-experiences (object checkpoint references)
+  "Add valid experiences from OBJECT to CHECKPOINT, returning it and omission diagnostics."
+  (let ((rows      (json-get object "experiences"))
+        (accepted  nil)
+        (omissions nil)
+        (candidate (alexandria:copy-hash-table object)))
+    (cond
+      ((null rows)
+       nil)
+      ((not (and (vectorp rows) (not (stringp rows))))
+       (push (list :problem "experiences is not an array") omissions))
+      (t
+       (loop for row across rows
+             for index from 1
+             do (when (> index *continuation-experience-limit*)
+                  (push (list :index index :problem "the experience limit was reached") omissions)
+                  (return))
+                (setf (gethash "experiences" candidate) (vector row))
+                (let* ((trace (when (cl-llm-provider-api:output-schema-valid-p
+                                     candidate *continuation-submission-schema*)
+                                (continuation--experience row)))
+                       (next  (when trace
+                                (make-continuation
+                                 :intent       (getf checkpoint :intent)
+                                 :notes        (getf checkpoint :notes)
+                                 :next         (getf checkpoint :next)
+                                 :references   references
+                                 :unsummarized (getf checkpoint :unsummarized)
+                                 :experiences  (append accepted (list trace)))))
+                       (problem
+                         (cond
+                           ((null trace)
+                            "the experience does not match the schema")
+                           ((loop for field in *continuation-experience-fields*
+                                  when (> (length (getf trace field)) 512)
+                                    return (format nil "~(~A~) has ~D characters, more than 512"
+                                                   field (length (getf trace field)))))
+                           ((not (continuation-experience-p trace))
+                            "the experience has an empty goal or exceeds the narrative or reference bounds")
+                           ((member trace accepted :test #'equal)
+                            "the experience is a duplicate")
+                           (t
+                            (continuation-problem next)))))
+                  (if problem
+                      (push (list :index index :problem (bounded-string problem :limit 512)) omissions)
+                      (setf accepted   (append accepted (list trace))
+                            checkpoint next))))))
+    (values checkpoint (nreverse omissions))))
 
 (-> continuation--experience (hash-table) list)
 (defun continuation--experience (object)

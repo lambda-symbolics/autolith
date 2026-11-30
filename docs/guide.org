@@ -598,6 +598,8 @@ traces are preserved. You can also set =AUTOLITH_ANNEALING= to =off= at startup.
 During compaction, the model can record up to seven experience traces. Each
 has its own ID, a conversation range, and any cited references. Pending traces
 survive compaction and restart in the knowledge log.
+Invalid traces are omitted without rejecting a valid compaction checkpoint.
+Diagnostics for those omissions are recorded in the provider metadata.
 
 At 15 pending traces, Autolith starts a bounded background review of
 experience, Lisp procedures and derivation rules. A due procedure or rule also

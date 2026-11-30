@@ -1651,15 +1651,17 @@ output cap."))
     (agent agent-observer &key (:request-number (integer 1))
                                (:usage t)
                                (:response-id (option string))
-                               (:problem (option string)))
+                               (:problem (option string))
+                               (:experience-omissions list))
     null)
 (defun agent--note-compaction-request
-    (agent observer &key request-number usage response-id problem)
+    (agent observer &key request-number usage response-id problem experience-omissions)
   "Persist and report one compaction request's USAGE under REQUEST-NUMBER.
 
 The request re-reads the prompt and generates output under the configured
 effort, so it stays visible to usage accounting instead of hiding behind the
-compaction record. PROBLEM says why the request gave no usable checkpoint."
+compaction record. PROBLEM says why the request gave no usable checkpoint.
+EXPERIENCE-OMISSIONS lists diagnostics for ancillary traces that were not accepted."
   (let ((details
           (append (list :request-number request-number
                         :compaction     ':summary
@@ -1667,15 +1669,17 @@ compaction record. PROBLEM says why the request gave no usable checkpoint."
                         :usage          (agent--portable-value
                                          (provider-usage-normalize usage)))
                   (when problem
-                    (list :problem problem)))))
+                    (list :problem problem))
+                  (when experience-omissions
+                    (list :experience-omissions experience-omissions)))))
     (conversation-append-provider-metadata (agent-conversation agent) details)
     (agent-observer-status observer :compaction-request-completed details))
   nil)
 
 (-> agent--compaction-submission
-    (provider-result list list) (values list (option string)))
+    (provider-result list list) (values list (option string) list))
 (defun agent--compaction-submission (result references unsummarized)
-  "Return the checkpoint RESULT submits, or NIL and why RESULT submits none.
+  "Return the checkpoint RESULT submits, a rejection reason and experience omission diagnostics.
 
 RESULT must contain one finished compaction.submit call without alphanumeric
 text. Private reasoning is allowed. The call can be finished even if the turn
@@ -1687,13 +1691,13 @@ is marked :CONTINUE. Pass REFERENCES and UNSUMMARIZED to CONTINUATION-SUBMISSION
        :call-id-p          #'non-empty-string-p)
     (ecase reason
       (:wrong-call
-       (values nil "the response must hold exactly one compaction.submit call"))
+       (values nil "the response must hold exactly one compaction.submit call" nil))
       (:incomplete-call
-       (values nil "the compaction.submit call is incomplete"))
+       (values nil "the compaction.submit call is incomplete" nil))
       ((nil)
        (let ((text (provider-result-assistant-text result)))
          (if (and (stringp text) (some #'alphanumericp text))
-             (values nil "the response holds text beside the call")
+             (values nil "the response holds text beside the call" nil)
              (continuation-submission arguments references :unsummarized unsummarized)))))))
 
 (-> agent--advance-compaction-view (conversation provider-result string) null)
@@ -1794,16 +1798,17 @@ that maximum. A refusal and a terminal failure are signaled."
                   (compaction-report-capture-result *compaction-report-context* result))
                (incf issued)
                (if (typep result 'provider-result)
-                   (multiple-value-bind (continuation problem)
+                   (multiple-value-bind (continuation problem experience-omissions)
                        (agent--compaction-submission result references unsummarized)
                      ;; Every completed paid request is accounted for before its
                      ;; response decides anything.
                      (agent--note-compaction-request
                       agent observer
-                      :request-number (+ request-number issued)
-                      :usage          (provider-result-usage result)
-                      :response-id    (provider-result-response-id result)
-                      :problem        problem)
+                      :request-number       (+ request-number issued)
+                      :usage                (provider-result-usage result)
+                      :response-id          (provider-result-response-id result)
+                      :problem              problem
+                      :experience-omissions experience-omissions)
                      (when (some #'provider--output-refusal-p
                                  (provider-result-output-items result))
                        (error 'provider-protocol-error
