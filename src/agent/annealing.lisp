@@ -101,33 +101,32 @@ other decisions, leave exercise empty."
   "Return NAME from a native tagged inference OBJECT."
   (second (assoc name (rest object) :test #'equal)))
 
-(-> annealing--json-object (string list &key (:optional list)) hash-table)
-(defun annealing--json-object (text required &key optional)
-  "Read a JSON object from TEXT with REQUIRED and OPTIONAL keys."
+(-> annealing--json-object (string list) hash-table)
+(defun annealing--json-object (text schema)
+  "Decode TEXT as a JSON object that satisfies SCHEMA."
   (let ((object (handler-case (json-decode text) (json-error () nil))))
-    (unless (and (hash-table-p object)
-                 (every (lambda (key) (nth-value 1 (gethash key object))) required)
-                 (loop for key being the hash-keys of object
-                       always (or (member key required :test #'equal) (member key optional :test #'equal))))
-      (knowledge--fail ':invalid-review text "Expected a JSON object with keys ~{~A~^, ~}." required))
+    (unless (cl-llm-provider-api:output-schema-valid-p object schema)
+      (knowledge--fail ':invalid-review text "Expected a JSON object with keys ~{~A~^, ~}."
+                       (getf schema :required)))
     object))
-
-(-> annealing--json-array-p (t) boolean)
-(defun annealing--json-array-p (value)
-  "Return true if VALUE is a decoded JSON array."
-  (and (vectorp value) (not (stringp value))))
 
 (-> annealing--rule-source (string) list)
 (defun annealing--rule-source (text)
   "Read a rule definition from JSON TEXT."
-  (let* ((object      (annealing--json-object text '("premises" "guards" "bindings" "conclusion")
-                                            :optional '("description")))
+  (let* ((object
+           (annealing--json-object
+            text '(:type :object :required ("premises" "guards" "bindings" "conclusion")
+                   :additional-properties nil
+                   :properties (("premises" nil) ("guards" nil) ("bindings" nil)
+                                ("conclusion" nil) ("description" nil)))))
          (premises    (gethash "premises" object))
          (guards      (gethash "guards" object))
          (bindings    (gethash "bindings" object))
          (conclusion  (gethash "conclusion" object))
          (description (gethash "description" object)))
-    (unless (and (every #'annealing--json-array-p (list premises guards bindings conclusion))
+    (unless (and (every (lambda (value)
+                          (cl-llm-provider-api:output-schema-valid-p value '(:type :array)))
+                        (list premises guards bindings conclusion))
                  (typep description '(option string)))
       (knowledge--fail ':invalid-review text "Use arrays for rule patterns, guards and bindings."))
     (list :premises premises :guards guards :bindings bindings
@@ -136,15 +135,21 @@ other decisions, leave exercise empty."
 (-> annealing--rule-cases (string) list)
 (defun annealing--rule-cases (text)
   "Read the positive and negative rule cases from JSON TEXT."
-  (let ((object (annealing--json-object text '("positive" "negative"))))
+  (let ((object
+          (annealing--json-object
+           text '(:type :object :required ("positive" "negative") :additional-properties nil
+                  :properties (("positive" nil) ("negative" nil)))))
+        (schema '(:type :object :required ("premises" "expected") :additional-properties t
+                  :properties (("premises" (:type :array :min-items 1 :items (:type :string)))
+                               ("expected" (:type :string))))))
     (loop for (key name) in '((:positive "positive") (:negative "negative"))
           for item = (gethash name object)
-          for premises = (and (hash-table-p item) (gethash "premises" item))
-          for expected = (and (hash-table-p item) (gethash "expected" item))
-          unless (and (annealing--json-array-p premises) (plusp (length premises))
-                      (every #'non-empty-string-p premises) (non-empty-string-p expected))
+          unless (and (cl-llm-provider-api:output-schema-valid-p item schema)
+                      (every #'non-empty-string-p (gethash "premises" item))
+                      (non-empty-string-p (gethash "expected" item)))
             do (knowledge--fail ':invalid-review text "Each rule case needs premise IDs and an expected fact ID.")
-          append (list key (list :premises (coerce premises 'list) :expected expected)))))
+          append (list key (list :premises (coerce (gethash "premises" item) 'list)
+                                 :expected (gethash "expected" item))))))
 
 (-> annealing--decisions (list list) list)
 (defun annealing--decisions (value snapshot)
