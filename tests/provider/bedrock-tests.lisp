@@ -769,3 +769,100 @@ of the last POST."
                                  :external-format ':utf-8)))
            (format nil "the registered model ~A is posted to one endpoint" name))))))
   nil)
+
+(-> bedrock-test--prices () null)
+(defun bedrock-test--prices ()
+  "Price each model by its routing, its region, the prompt length and the cache lifetime."
+  ;; The expected rates are cells of the two Anthropic tables at
+  ;; https://aws.amazon.com/bedrock/pricing/ on 2026-11-30: global cross-Region
+  ;; inference, and geographic and in-Region inference in US East (N. Virginia)
+  ;; and in AWS GovCloud (US).
+  (with-test-configuration (base)
+    (flet ((price (model &key (region "us-east-1") tokens (ttl ':5m) (prices ""))
+             "Return the price of MODEL in REGION for a prompt of TOKENS tokens."
+             (let ((configuration (configuration-copy base :model            model
+                                                           :model-provider   "bedrock"
+                                                           :bedrock-region   region
+                                                           :prompt-cache-ttl ttl
+                                                           :model-prices     prices)))
+               (provider-model-price (provider-create configuration) configuration
+                                     :usage (and tokens (json-object "input_tokens" tokens))))))
+      (dolist (entry '(("anthropic.claude-opus-5-5" ()
+                        22/5 11/50 11/2 22)
+                       ("anthropic.claude-opus-5-5" (:ttl :1h)
+                        22/5 11/50 44/5 22)
+                       ("anthropic.claude-opus-5-5" (:region "us-gov-west-1")
+                        24/5 6/25 6 24)
+                       ("global.anthropic.claude-fable-5-2" ()
+                        8 1/5 10 40)
+                       ("global.anthropic.claude-opus-4-6-v1" (:region "eu-central-1")
+                        5 1/2 25/4 25)
+                       ("anthropic.claude-haiku-5-5" (:tokens 100000)
+                        11/100 11/1000 11/80 11/20)
+                       ("anthropic.claude-haiku-5-5" (:tokens 100001)
+                        11/20 11/200 11/16 11/4)))
+        (destructuring-bind (model options input cache-read cache-write output) entry
+          (let ((price (apply #'price model options)))
+            (test-assert
+             (and price
+                  (= input (model-price-input price))
+                  (= cache-read (cl-llm-provider-api:model-price-cache-read price))
+                  (= cache-write (model-price-cache-write price))
+                  (= output (cl-llm-provider-api:model-price-output price)))
+             (format nil "~A with the options ~S takes its published price" model options)))))
+      (test-assert (null (price "anthropic.claude-haiku-5-5"))
+                   "the tiered price of Claude Haiku 5.5 needs a prompt length")
+      (let ((configured (price "anthropic.claude-opus-5-5"
+                               :prices "{\"anthropic.claude-opus-5-5\": {\"input\": 7, \"cache_read\": 1, \"output\": 9}}")))
+        (test-assert (and configured (= 7 (model-price-input configured)))
+                     "a configured price replaces the list price"))
+      (let ((global    (price "global.anthropic.claude-fable-5-2"))
+            (in-region (price "anthropic.claude-opus-5-5")))
+        (test-assert (and global in-region
+                          (search "global" (cl-llm-provider-api:model-price-source global))
+                          (search "in-Region" (cl-llm-provider-api:model-price-source in-region)))
+                     "the source of a price names the rate that applies"))
+      (dolist (model (provider-registration-models (provider-registration-find "bedrock")))
+        (let ((name (provider-model-name model)))
+          (test-assert (price name :tokens 1)
+                       (format nil "the registered model ~A has a list price" name))))))
+  nil)
+
+(-> bedrock-test--cost-limit () null)
+(defun bedrock-test--cost-limit ()
+  "Record the cost of a request and refuse the next request at the cost limit."
+  (with-test-configuration (base)
+    (let* ((path                   (merge-pathnames "aws/credentials" (config :state-root base)))
+           (configuration          (configuration-copy base :model          "anthropic.claude-opus-5-5"
+                                                            :model-provider "bedrock"
+                                                            :bedrock-region "us-east-1"))
+           (provider               (provider-create configuration))
+           (conversation           (conversation-create configuration))
+           (*provider-cost-ledger* (make-cost-ledger)))
+      (conversation-append-user-message conversation "hi")
+      (flet ((turn (provider)
+               "Stream one turn of PROVIDER, whose response reports one input and one output token."
+               (bedrock-test--call-with-sources
+                path '(("AWS_BEARER_TOKEN_BEDROCK" "test-api-key"))
+                (lambda ()
+                  (test-call-with-function-replacements
+                   (list (list 'provider-post-event-stream
+                               (lambda (url body &key headers)
+                                 (declare (ignore url body headers))
+                                 (values (make-string-input-stream (bedrock-test--fixture)) 200 nil))))
+                   (lambda ()
+                     (provider-stream-turn provider conversation
+                                           :tool-namespaces #()
+                                           :event-callback  (lambda (event) (declare (ignore event))))))))))
+        (turn provider)
+        (test-assert
+         (and (equal (getf (cost-ledger-summary *provider-cost-ledger*) :counts)
+                     '(:reported 0 :estimated 1 :unpriced 0 :unknown 0))
+              (= (cost-ledger-total *provider-cost-ledger*) (/ (+ 22/5 22) 1000000)))
+         "a request is recorded at the in-Region price of one input and one output token")
+        (let ((limited (provider-with-configuration
+                        provider (configuration-copy configuration :cost-limit 1/100000))))
+          (test-assert (handler-case (progn (turn limited) nil)
+                         (cost-limit-reached () t))
+                       "a request past the cost limit is refused")))))
+  nil)

@@ -1186,6 +1186,8 @@
   bedrock-test--runtime-streaming
   bedrock-test--runtime-failures
   bedrock-test--endpoint-selection
+  bedrock-test--prices
+  bedrock-test--cost-limit
   bedrock-test--default-region)
 
 (define-test-suite nous-provider

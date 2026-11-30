@@ -217,6 +217,7 @@
                                           (:file "provider/bedrock/event-stream")
                                           (:file "provider/bedrock/authentication")
                                           (:file "provider/bedrock/client")
+                                          (:file "provider/bedrock/prices")
                                           (:file "provider/nous/client")
                                           (:file "provider/opencode/client")
                                           (:file "provider/openrouter/client")
