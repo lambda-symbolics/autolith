@@ -621,6 +621,7 @@
   test-procedure-context-ranking)
 
 (define-test-suite annealing
+  test-experience-trace-record
   test-experience-compaction-recovery
   test-annealing-disabled-compaction
   test-annealing-disabled-maturity

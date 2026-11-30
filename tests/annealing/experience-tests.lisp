@@ -1,5 +1,43 @@
 (in-package #:autolith)
 
+;;;; -- Trace Records --
+
+(-> test-experience-trace-record () null)
+(defun test-experience-trace-record ()
+  "Test that a trace record preserves the narrative and provenance across conversion."
+  (let* ((origin    '(:kind :conversation-range :conversation "builder" :after 5 :through 19))
+         (reference '(:kind :reference
+                      :reference (:kind :tool-result :handle "proof" :label "The build report"
+                                  :conversation "worker" :sequence 11 :call-id "build")))
+         (record    (list :experience-trace-recorded :id "opaque/id" :workspace "/workspace/" :time 4010000000
+                          :goal "Build the tool." :circumstances "The old cache was warm."
+                          :approaches "I ran the incremental build." :corrections "I removed one stale object."
+                          :outcomes "The build took 18 seconds." :uncertainty "The clean build was not timed."
+                          :sources (list origin reference)))
+         (trace     (record->experience-trace record))
+         (encoded   (experience-trace->record trace)))
+    (test-assert (and (typep trace 'experience-trace) (equal encoded record))
+                 "portable conversion retains the trace ID, narrative and cited record")
+    (setf (getf (rest encoded) :sources) nil)
+    (test-assert (equal (experience-trace->record trace) record)
+                 "editing a returned record does not change the trace object")
+    (setf (getf (rest encoded) :sources) (list origin))
+    (test-assert (equal (experience-trace-sources (record->experience-trace encoded)) (list origin))
+                 "the origin alone is valid provenance without a resolved citation")
+    (dolist (sources (list nil
+                           (list reference)
+                           (list '(:kind :conversation-range :conversation "builder" :after 20 :through 19))
+                           (list origin '(:kind :reference
+                                          :reference (:handle "truncated" :kind :tool-result :label "Missing sequence"
+                                                      :conversation "worker")))))
+      (setf (getf (rest encoded) :sources) sources)
+      (test-assert (and (not (experience-trace-record-valid-p encoded))
+                        (handler-case (progn (record->experience-trace encoded) nil)
+                          (knowledge-error () t)))
+                   "invalid sources are rejected at the portable record boundary")))
+  nil)
+
+
 ;;;; -- Durable Compaction Episodes --
 
 (-> experience-tests--append-summary (conversation list) string)
