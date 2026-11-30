@@ -330,6 +330,44 @@ exit 64
                    "recovery leaves source edits, committed parent and operation untouched")))
   nil)
 
+(-> recovery-tests--check-sbcl-version-selection (recovery-context string) null)
+(defun recovery-tests--check-sbcl-version-selection (context commit)
+  "Test that automatic rollback skips checkpoints from another SBCL version."
+  (let* ((root    (recovery-context-generation-root context))
+         (foreign (recovery-tests--generation root "foreign" :commit commit :created-at 20))
+         (current (recovery-tests--generation root "current" :commit commit :created-at 10)))
+    (flet ((write-generation (generation sbcl-version)
+             (let ((core       (recovery-generation-core-pathname generation))
+                   (properties (copy-list (sbcl-generations:generation-metadata generation))))
+               (setf (getf properties :sbcl-version) sbcl-version)
+               (recovery-tests--write-form
+                (recovery-generation-manifest-pathname generation)
+                (list* :generation :version 1
+                       :id         (recovery-generation-identifier generation)
+                       :created-at (recovery-generation-created-at generation)
+                       :core       (namestring core)
+                       properties))
+               (with-open-file (stream core :direction ':output :element-type '(unsigned-byte 8))
+                 (file-position stream 1048576)
+                 (write-byte 0 stream)))))
+      (write-generation foreign "2.6.4-test")
+      (recovery-tests--write-form
+       (recovery-context-current-pathname context)
+       (list :current-generation :id "foreign"
+             :manifest           (namestring (recovery-generation-manifest-pathname foreign))))
+      (let ((*error-output* (make-string-output-stream)))
+        (test-assert (null (recovery-selected-generation-or-fallback context))
+                     "automatic rollback finds no candidate in a foreign-only store")
+        (test-assert (zerop (length (get-output-stream-string *error-output*)))
+                     "a foreign selection does not emit a recovery warning")
+        (write-generation current (lisp-implementation-version))
+        (let ((candidate (recovery-selected-generation-or-fallback context)))
+          (test-assert (and candidate (string= "current" (recovery-generation-identifier candidate)))
+                       "automatic rollback chooses the compatible checkpoint over the newer foreign selection"))
+        (test-assert (zerop (length (get-output-stream-string *error-output*)))
+                     "selecting the compatible fallback does not emit a warning about the foreign checkpoint"))))
+  nil)
+
 (-> test-recovery-generation-revision-boundary () null)
 (defun test-recovery-generation-revision-boundary ()
   "Test automatic recovery revision matching and explicit rollback exceptions."
@@ -351,6 +389,7 @@ exit 64
          (generations    (list stale current-a current-b)))
     (unwind-protect
          (let ((*error-output* (make-broadcast-stream)))
+           (recovery-tests--check-sbcl-version-selection context current-commit)
            (when (recovery-jj-p (asdf:system-source-directory :autolith))
              (recovery-tests--jj-source-checkout root))
            (test-call-with-function-replacements

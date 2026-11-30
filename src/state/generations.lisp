@@ -232,20 +232,32 @@ structured type and message survive the round trip."
       (generation-compatible-p generation)
     (list :compatible compatible :reason reason :reason-code reason-code)))
 
+(-> generation--foreign-sbcl-version-p (generation) boolean)
+(defun generation--foreign-sbcl-version-p (generation)
+  "Return true if GENERATION was saved by another SBCL version."
+  (let ((saved-version (getf (generation-metadata generation) :sbcl-version)))
+    (and (non-empty-string-p saved-version)
+         (not (string= saved-version (lisp-implementation-version))))))
+
 (-> generation-health-summary (configuration) list)
 (defun generation-health-summary (configuration)
-  "Return retained generations, compatible counts and selected/fallback health."
-  (let* ((generations     (generation-list configuration))
-         (compatible      (remove-if-not #'generation-compatible-p generations))
-         (selected        (generation-selected configuration))
-         (selected-health (and selected (generation-health selected))))
-    (list :generations     generations
-          :retained        (length generations)
-          :compatible      (length compatible)
-          :selected        selected
-          :selected-health selected-health
-          :fallback        (unless (getf selected-health :compatible)
-                             (first compatible)))))
+  "Return checkpoint health without generations saved by other SBCL versions."
+  (let* ((retained           (generation-list configuration))
+         (generations        (remove-if #'generation--foreign-sbcl-version-p retained))
+         (compatible         (remove-if-not #'generation-compatible-p generations))
+         (recorded-selection (generation-selected configuration))
+         (selected           (unless (and recorded-selection
+                                          (generation--foreign-sbcl-version-p recorded-selection))
+                               recorded-selection))
+         (selected-health    (and selected (generation-health selected))))
+    (list :generations          generations
+          :retained-generations retained
+          :retained             (length generations)
+          :compatible           (length compatible)
+          :selected             selected
+          :selected-health      selected-health
+          :fallback             (unless (getf selected-health :compatible)
+                                  (first compatible)))))
 
 (-> generation-health-warning (list) (option string))
 (defun generation-health-warning (summary)
@@ -258,15 +270,13 @@ structured type and message survive the round trip."
                    (zerop (getf summary :compatible))))
       (with-output-to-string (stream)
         (when invalid-selected-p
-          (format stream "the selected checkpoint cannot start: ~A; "
-                  (string-right-trim "." (princ-to-string (getf selected-health :reason)))))
+          (format stream "The selected checkpoint is unusable: ~A. "
+                  (string-right-trim "." (getf selected-health :reason))))
         (if-let ((fallback (getf summary :fallback)))
-            (format stream "(rollback) can start checkpoint ~A instead; "
+            (format stream "Run (rollback ~S) to restore another checkpoint."
                     (generation-identifier fallback))
-            (write-string "no retained checkpoint can start, so (rollback) has nothing to go back to; "
-                          stream))
-        (write-string "(checkpoint) saves one that can, and (checkpoint :allow-dirty t) saves it with uncommitted source changes"
-                      stream)))))
+            (write-string "No compatible checkpoint is available. Run (checkpoint) to save a new one."
+                          stream))))))
 
 (-> generation-find (configuration string) (option generation))
 (defun generation-find (configuration identifier)
@@ -351,11 +361,11 @@ between that process's exit and the boot of the saved core."
 (defun generation-render-list (configuration)
   "Return retained checkpoint health, identities and rollback availability."
   (let* ((summary     (generation-health-summary configuration))
-         (generations (getf summary :generations))
+         (generations (getf summary :retained-generations))
          (warning     (generation-health-warning summary)))
     (with-output-to-string (stream)
       (format stream "Retained ~D; compatible ~D; rollback ~:[unavailable~;available~].~%"
-              (getf summary :retained)
+              (length generations)
               (getf summary :compatible)
               (plusp (getf summary :compatible)))
       (when warning
