@@ -1295,7 +1295,8 @@ session identifier for upstream routing affinity from the first request.
 
 Use =(status)= to inspect this process's model-request costs. Autolith uses
 reported charges when available, as with OpenRouter. Otherwise it uses a
-model-price snapshot: the built-in Anthropic API list prices, or
+model-price snapshot: the built-in list prices of the Anthropic API and of
+Amazon Bedrock, or
 =(settings :model-prices "{\"model\": {\"input\": 2, \"cache_read\": 0.2, \"output\": 10}}")=
 in US dollars per million tokens, keyed by the model name from =(model)=. A
 missing cache_write rate charges cache writes as input. Requests without a
@@ -1719,6 +1720,12 @@ Claude Opus 4.8, Claude Opus 4.7, Claude Opus 4.6, and Claude Sonnet 4.6 think
 only when a request turns adaptive thinking on. Autolith does not send that
 setting for them, so they answer without thinking and take no reasoning
 effort.
+
+Autolith estimates the cost of a Bedrock request from the list prices of AWS.
+A =global= inference profile takes the price of global cross-Region inference.
+A bare identifier or a geographic profile takes the price of geographic and
+in-Region inference, which is 10 percent higher, or 20 percent higher in the
+AWS GovCloud regions. =(settings :model-prices ...)= replaces these prices.
 
 See Anthropic's guides for the [[https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock][bedrock-mantle endpoint]] and the [[https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy][bedrock-runtime endpoint]], and the AWS [[https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html][API key guide]], for cloud setup.
 
