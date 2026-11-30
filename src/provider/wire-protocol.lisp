@@ -462,21 +462,28 @@ entry with supports_search_tool."
   (declare (ignore provider))
   (provider-wire-function-name--encode namespace name))
 
+(-> provider-codex-eager-namespace-p (t) boolean)
+(defun provider-codex-eager-namespace-p (namespace)
+  "Return true if NAMESPACE cannot be deferred for the current request."
+  (or (json-string= namespace (first *continuation-submit-tool*))
+      (and (consp *provider-tool-choice*)
+           (json-string= namespace (first *provider-tool-choice*)))))
+
 (defmethod provider-wire-tools
     ((provider codex-subscription-provider) (tool-namespaces vector))
   "Use native deferred namespaces on capable Codex models, else eager tools.
 
-The compaction namespace is always eager: a compaction request forces its
-tool, and a deferred tool cannot be forced. Every request declares it the
-same way, so ordinary and compaction requests share one cached prefix."
+A forced tool must be eager. The compaction namespace is eager on all
+requests so that ordinary and compaction requests share one cached prefix."
   (if (provider-deferred-tool-loading-p provider)
-      (flet ((compaction-p (entry)
-               "Return true when ENTRY is the compaction namespace."
-               (json-string= (json-get entry "name") (first *continuation-submit-tool*))))
+      (flet ((eager-p (entry)
+               "Return true if ENTRY is an eager namespace."
+               (and (json-string= (json-get entry "type") "namespace")
+                    (provider-codex-eager-namespace-p (json-get entry "name")))))
         (concatenate 'vector
-                     (provider-deferred-wire-tools (remove-if #'compaction-p tool-namespaces)
+                     (provider-deferred-wire-tools (remove-if #'eager-p tool-namespaces)
                                                    :description *codex-tool-search-description*)
-                     (call-next-method provider (remove-if-not #'compaction-p tool-namespaces))))
+                     (call-next-method provider (remove-if-not #'eager-p tool-namespaces))))
       (call-next-method)))
 
 (defmethod provider-wire-input-item
@@ -494,7 +501,8 @@ it empty made the model search the same namespace again on every round."
     ((and (provider-deferred-tool-loading-p provider)
           (json-object-p item)
           (function-call-item-p item)
-          (non-empty-string-p (json-get item "namespace")))
+          (non-empty-string-p (json-get item "namespace"))
+          (not (provider-codex-eager-namespace-p (json-get item "namespace"))))
      item)
     (t
      (call-next-method))))
@@ -578,7 +586,9 @@ A compaction request keeps the anchored contributions where ordinary requests
 placed them and ends with the compaction instructions instead of other
 context, so it shares that cached prefix. It delivers no context."
   (let* ((configuration       (provider-configuration provider))
-         (hosted-tools        (provider-responses-hosted-tools provider configuration))
+         (hosted-tools
+           (unless (and (consp *provider-tool-choice*) (not *provider-hosted-tools-enabled-p*))
+             (provider-responses-hosted-tools provider configuration)))
          (hosted-web-search-p (provider-hosted-web-search-tools-p hosted-tools))
          (request-namespaces
            (provider-request-tool-namespaces configuration tool-namespaces

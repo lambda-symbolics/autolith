@@ -631,6 +631,7 @@
   test-annealing-disabled-compaction
   test-annealing-disabled-maturity
   test-annealing-empty-review
+  test-annealing-forced-submission
   test-annealing-pending-and-conflict
   test-annealing-due-lifecycle
   test-annealing-rule-boundaries
@@ -1189,6 +1190,7 @@
   anthropic-provider-test--ephemeral-cache-boundary
   anthropic-provider-test--inherited-reference-order
   anthropic-provider-test--compaction-request
+  anthropic-provider-test--forced-submission
   anthropic-provider-test--transport)
 
 (define-test-suite vertex-provider

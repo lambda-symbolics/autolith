@@ -715,6 +715,41 @@ a Responses function-call output has."
            (test-assert
             (eq (provider-wire-input-item provider call) call)
             "native namespaced calls replay without flattening")
+           (let* ((*provider-tool-choice* '("annealing" "submit"))
+                  (submission             (rlm--submission-namespaces *provider-tool-choice* *annealing-review-contract*))
+                  (mixed                  (provider-wire-tools provider (concatenate 'vector schemas submission)))
+                  (call                   (agent-test-call :call-id "submission-1" :namespace "annealing"
+                                                           :name "submit" :arguments "{\"decisions\":[]}")))
+             (test-assert
+              (and (equal (map 'list (lambda (tool) (json-get tool "type")) mixed)
+                          '("namespace" "tool_search" "function"))
+                   (eq (json-get (aref (json-get (aref mixed 0) "tools") 0) "defer_loading") t))
+              "an explicitly forced namespace is eager while other namespaces are deferred")
+             (conversation-append-provider-item conversation call)
+             (conversation-append-tool-result conversation "submission-1" :output "Correct the submission.")
+             (let* ((request   (provider-request-object provider conversation submission))
+                    (tools     (json-get request "tools"))
+                    (choice    (json-get request "tool_choice"))
+                    (input     (json-get request "input"))
+                    (replayed  (find-if #'function-call-item-p input))
+                    (output    (find-if #'function-call-output-item-p input))
+                    (wire-name (provider-wire-tool-name provider "annealing" "submit")))
+               (test-assert
+                (and (= (length tools) 1)
+                     (equal (json-get (aref tools 0) "type") "function")
+                     (equal (json-get (aref tools 0) "name") wire-name)
+                     (eq (json-get (aref tools 0) "strict") t)
+                     (equalp (json-get (json-get (aref tools 0) "parameters") "required") #("decisions"))
+                     (equal (json-get choice "type") "function")
+                     (equal (json-get choice "name") wire-name))
+                "the forced choice names the only function and the function declares strict arguments")
+               (test-assert
+                (and replayed output
+                     (equal (json-get replayed "name") wire-name)
+                     (null (json-get replayed "namespace"))
+                     (equal (json-get replayed "call_id") "submission-1")
+                     (equal (json-get output "call_id") "submission-1"))
+                "a rejected eager call and its output replay with the same call identifier")))
            (let* ((future-configuration
                     (configuration-copy configuration
                                         :model                 "gpt-5.7-codex"

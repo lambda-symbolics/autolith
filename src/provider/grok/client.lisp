@@ -195,8 +195,10 @@ user's to judge."
     ((provider grok-subscription-provider)
      (conversation conversation)
      &key &allow-other-keys)
-  "Arm Grok's per-turn doom-loop resample budget around one streamed turn."
-  (let ((*grok-doom-loop-resamples-remaining* *grok-doom-loop-resample-limit*))
+  "Set the stream resample budget unless the caller handles submission retries."
+  (let ((*grok-doom-loop-resamples-remaining*
+          (unless (and (consp *provider-tool-choice*) (not *provider-hosted-tools-enabled-p*))
+            *grok-doom-loop-resample-limit*)))
     (call-next-method)))
 
 (-> grok--empty-response-p (provider-result) boolean)
@@ -214,12 +216,14 @@ user's to judge."
     ((provider grok-subscription-provider)
      (conversation conversation)
      &key compaction-p &allow-other-keys)
-  "Reject responses with no assistant message or tool call, except during compaction.
+  "Reject empty results outside compaction and caller-managed submissions.
 
 Treat reasoning-only or truncated empty completions as transient failures with
-bounded retries. Validate results inside attempt outcome wrappers."
+bounded retries."
   (let ((result (call-next-method)))
     (when (and (not compaction-p)
+               ;; Pass completed empty responses to the submission loop for accounting and repair.
+               (not (and (consp *provider-tool-choice*) (not *provider-hosted-tools-enabled-p*)))
                (grok--empty-response-p result))
       (error 'provider-result-rejected
              :result      result

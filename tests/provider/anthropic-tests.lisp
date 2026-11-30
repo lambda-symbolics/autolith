@@ -363,6 +363,31 @@
                "compaction instructions follow the history, and the goal context stays out")))))))
   nil)
 
+(-> anthropic-provider-test--forced-submission () null)
+(defun anthropic-provider-test--forced-submission ()
+  "Test that a forced submission sets the named choice without adaptive thinking."
+  (with-test-configuration (configuration)
+    (setf (config :model configuration) "claude-opus-5-5"
+          (config :reasoning-effort configuration) "high")
+    (let* ((provider     (anthropic-provider-create configuration))
+           (conversation (conversation-create configuration))
+           (tool         '("annealing" "submit"))
+           (tools        (rlm--submission-namespaces tool *annealing-review-contract*)))
+      (conversation-append-user-message conversation "Review the episode.")
+      (let* ((ordinary               (provider-request-object provider conversation tools))
+             (*provider-tool-choice* tool)
+             (forced                 (provider-request-object provider conversation tools))
+             (choice                 (json-get forced "tool_choice")))
+        (test-assert
+         (and (json-get ordinary "thinking")
+              (equal (json-get ordinary "model") (json-get forced "model"))
+              (equal (json-get choice "type") "tool")
+              (equal (json-get choice "name") (provider-wire-tool-name provider "annealing" "submit"))
+              (null (json-get forced "thinking"))
+              (null (json-get forced "output_config")))
+         "the named choice omits incompatible thinking and retains the configured model"))))
+  nil)
+
 (-> anthropic-provider-test--transport () null)
 (defun anthropic-provider-test--transport ()
   "Test Anthropic transport endpoints, headers, and UTF-8 request bodies."

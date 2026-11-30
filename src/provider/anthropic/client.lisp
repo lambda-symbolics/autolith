@@ -154,9 +154,12 @@ instructions and delivers no context."
                                                      configuration)
                              :failed-output-p       (partial #'conversation-item-failed-p
                                                              conversation))))))
-    (let ((request (provider-request-object provider projection effective-tools)))
-      (anthropic--configure-effort request (config :reasoning-effort configuration))
-      (anthropic--apply-binding-policy request conversation)
+    (let* ((request (provider-request-object provider projection effective-tools))
+           (choice  (json-get request "tool_choice")))
+      ;; Anthropic does not allow adaptive thinking with a forced named tool.
+      (unless (and (json-object-p choice) (json-string= (json-get choice "type") "tool"))
+        (anthropic--configure-effort request (config :reasoning-effort configuration))
+        (anthropic--apply-binding-policy request conversation))
       (anthropic--preserve-tool-prefix
        request conversation :history durable-items
        :eligible-p                   (and (not compaction-p) (null ephemeral-items))

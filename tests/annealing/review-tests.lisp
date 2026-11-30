@@ -41,6 +41,88 @@
                      "manual review includes procedures with an actual failure signal"))))
   nil)
 
+(-> test-annealing-forced-submission () null)
+(defun test-annealing-forced-submission ()
+  "Test that only a valid native submission lets a review consume pending evidence."
+  (with-test-configuration (configuration)
+    (let ((arguments "{\"decisions\":[]}")
+          (now       (get-universal-time)))
+      (experience--record configuration
+                          (list :id "native/1" :conversation "native" :cutoff 1
+                                :continuation (make-continuation :intent "Review the episode.")
+                                :time         now))
+      (let ((snapshot (annealing-snapshot configuration :force-p t :now now)))
+        (labels ((submit (identifier source)
+                   (agent-test-call :call-id identifier :namespace "annealing"
+                                    :name "submit" :arguments source))
+
+                 (review (provider)
+                   (test-call-with-function-replacements
+                    (list (list 'rlm--environment (lambda () (values provider configuration))))
+                    (lambda () (annealing-review configuration snapshot))))
+
+                 (rejected (results)
+                   (let* ((provider    (make-instance 'scripted-provider :results results))
+                          (partial     (handler-case (progn (review provider) nil)
+                                         (rlm-partial-result (condition) condition)))
+                          (observation (and partial (rlm-partial-result-observation partial)))
+                          (trace       (getf observation :trace)))
+                     (test-assert
+                      (and (non-empty-string-p trace)
+                           (eq (rlm-budget-exhausted-dimension partial) ':calls)
+                           (= (getf observation :tokens-remaining) (- 160000 6))
+                           (rlm--trace-segments configuration trace)
+                           (equal (scripted-provider-tool-choices provider)
+                                  '(("annealing" "submit") ("annealing" "submit") ("annealing" "submit")))
+                           (equal (scripted-provider-tool-schema-counts provider) '(1 1 1)))
+                      "three rejected submissions exhaust the call budget, charge six tokens and leave a private trace")
+                     (test-assert (annealing-snapshot configuration :force-p t :now now)
+                                  "a rejected review leaves the episode pending")
+                     provider)))
+          (let* ((provider
+                   (rejected
+                    (list (agent-test-result "plain" (list (agent-test-message arguments)))
+                          (agent-test-result "fenced"
+                                             (list (agent-test-message (format nil "```json~%~A~%```" arguments))))
+                          (agent-test-result "trailing"
+                                             (list (submit "not-replayable" (concatenate 'string arguments " {}")))))))
+                 (history (first (scripted-provider-input-snapshots provider))))
+            (test-assert (and (eq (item-role (first (last history))) ':user)
+                              (notany #'function-call-output-item-p history))
+                         "a text-only response is followed by a user repair message"))
+          (let* ((provider
+                   (rejected
+                    (list (agent-test-result "wrong"
+                                             (list (agent-test-call :call-id "repeated" :name "submit"
+                                                                    :arguments arguments)))
+                          (agent-test-result "multiple"
+                                             (list (submit "repeated" arguments) (submit "second" arguments)))
+                          (agent-test-result "schema"
+                                             (list (submit "wrong-type" "{\"decisions\":false}"))))))
+                 (history (first (scripted-provider-input-snapshots provider)))
+                 (calls   (remove-if-not #'function-call-item-p history))
+                 (outputs (remove-if-not #'function-call-output-item-p history)))
+            (test-assert
+             (and (= 3 (length calls) (length outputs))
+                  (equal (mapcar (lambda (call) (json-get call "call_id")) calls)
+                         (mapcar (lambda (output) (json-get output "call_id")) outputs))
+                  (= 3 (length (remove-duplicates calls :key (lambda (call) (json-get call "call_id"))
+                                                       :test #'equal))))
+             "rejected calls receive one output each after repeated identifiers are reconciled"))
+          (let* ((unfinished (submit "unfinished" arguments))
+                 (provider
+                   (make-instance 'scripted-provider
+                                  :results (list (agent-test-result "unfinished" (list unfinished))
+                                                 (agent-test-result "accepted" (list (submit "accepted" arguments)))))))
+            (setf (gethash "status" unfinished) "incomplete")
+            (test-assert (eq (review provider) ':published)
+                         "one completed submission with valid arguments publishes the review")
+            (test-assert (and (= 2 (length (scripted-provider-input-snapshots provider)))
+                              (notany #'function-call-item-p (first (scripted-provider-input-snapshots provider)))
+                              (null (annealing-snapshot configuration :force-p t :now now)))
+                         "an unfinished call is omitted from replay and only the valid retry consumes the episode"))))))
+  nil)
+
 (-> test-annealing-pending-and-conflict () null)
 (defun test-annealing-pending-and-conflict ()
   "Exercise no-change review consumption and stale-source publication conflicts."

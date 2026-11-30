@@ -92,6 +92,17 @@
                      (json-array "reasoning.encrypted_content"
                                  "no_inline_citations"))
              "enabled Grok search requests citation metadata")
+            (let* ((*provider-tool-choice*            '("annealing" "submit"))
+                   (*provider-hosted-tools-enabled-p* nil)
+                   (submission                        (rlm--submission-namespaces *provider-tool-choice* *annealing-review-contract*))
+                   (request                           (provider-request-object provider conversation submission))
+                   (tools                             (json-get request "tools")))
+              (test-assert
+               (and (= (length tools) 1)
+                    (equal (json-get (aref tools 0) "type") "function")
+                    (equal (json-get (json-get request "tool_choice") "name")
+                           (json-get (aref tools 0) "name")))
+               "a forced submission that disables hosted tools declares one function"))
             (let* ((disabled
                      (configuration-copy configuration
                                            :web-search-mode ':disabled))
@@ -304,6 +315,35 @@
                           retry-events))
               "resample retries surface immediate retry events")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
+  (with-test-configuration (configuration)
+    (setf (config :model configuration) "grok-4.7")
+    (let* ((provider                          (grok-provider-create configuration))
+           (conversation                      (conversation-create configuration))
+           (*provider-tool-choice*            '("annealing" "submit"))
+           (*provider-hosted-tools-enabled-p* nil)
+           (tools                             (rlm--submission-namespaces *provider-tool-choice*
+                                                                            *annealing-review-contract*))
+           (requests                          0))
+      (credential-source-save
+       (credential-manager-primary-source (provider-credential-manager provider))
+       (provider-tests--credentials configuration))
+      (conversation-append-user-message conversation "Review the episode.")
+      (test-call-with-function-replacements
+       (list (list 'provider-open-response-stream
+                   (lambda (provider request &key credentials conversation)
+                     (declare (ignore provider request credentials conversation))
+                     (unless (= (incf requests) 1)
+                       (error "A forced submission must not retry inside the provider."))
+                     (values (make-string-input-stream
+                              (grok-provider-test--doom-loop-stream '("tail_repetition:2@thinking")))
+                             200 nil))))
+       (lambda ()
+         (let ((result (provider-stream-turn provider conversation
+                                              :tool-namespaces tools :event-callback #'identity)))
+           (test-assert (and (= requests 1)
+                             (equal (provider-result-response-id result) "grok-doom-1")
+                             (grok--empty-response-p result))
+                        "a forced submission returns the completed empty result without resampling"))))))
   (test-assert
    (grok--empty-response-p
     (make-instance 'provider-result

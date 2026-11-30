@@ -23,6 +23,9 @@
   (with-recursive-lock-held ((serialized-agent-observer-lock observer))
     (annealing-authorized-p (serialized-agent-observer-delegate observer))))
 
+(defparameter *annealing-review-submission-tool* '("annealing" "submit")
+  "The namespace and name of the tool for submitting a review.")
+
 (defparameter *annealing-review-contract*
   '(:type :object
     :properties
@@ -298,10 +301,11 @@ other decisions, leave exercise empty."
   (funcall check-function)
   (let* ((facts     (annealing--fact-snapshot snapshot :memories (memory-list configuration :visibility ':all)))
          (value     (infer *annealing-review-instructions*
-                           :context       (annealing--review-context snapshot facts)
-                           :contract      *annealing-review-contract*
-                           :configuration configuration
-                           :budget        (rlm-budget-create :calls 3 :tokens 160000 :depth 0)))
+                            :context         (annealing--review-context snapshot facts)
+                            :contract        *annealing-review-contract*
+                            :submission-tool *annealing-review-submission-tool*
+                            :configuration   configuration
+                            :budget          (rlm-budget-create :calls 3 :tokens 160000 :depth 0)))
          (decisions (annealing--decisions value snapshot))
          (staged    (annealing--stage snapshot decisions :now (getf snapshot :time))))
     (loop for decision in decisions
