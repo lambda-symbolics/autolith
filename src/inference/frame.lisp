@@ -400,27 +400,25 @@ With no activity CALLBACK, return a no-op provider callback."
 (-> rlm--submission-value (list list list) (values t boolean (option string)))
 (defun rlm--submission-value (items tool schema)
   "Return the validated arguments of the sole completed TOOL call in ITEMS."
-  (let* ((calls (remove-if-not (lambda (item)
-                                 (or (function-call-item-p item)
-                                     (cl-llm-provider-api:provider-tool-search-call-p item)))
-                               items))
-         (call  (first calls)))
-    (cond
-      ((not (and (null (rest calls))
-                 (function-call-item-p call)
-                 (equal (list (json-get call "namespace") (json-get call "name")) tool)))
-       (values nil nil "The response must contain exactly one call to the submission tool."))
-      ((not (and (rlm--complete-submission-call-p call)
-                 (stringp (json-get call "arguments"))))
-       (values nil nil "The submission call is incomplete."))
-      (t
-       (handler-case
-           (let ((value (cl-llm-provider-api:output-json-decode (json-get call "arguments"))))
-             (if (cl-llm-provider-api:output-schema-valid-p value schema)
-                 (values (cl-llm-provider-api:output-json->sexp value) t nil)
-                 (values nil nil "The submission arguments do not match the tool schema.")))
-         (cl-llm-provider-api:output-value-error ()
-           (values nil nil "The submission arguments are not one JSON object.")))))))
+  (let ((calls (remove-if-not (lambda (item)
+                                (or (function-call-item-p item)
+                                    (cl-llm-provider-api:provider-tool-search-call-p item)))
+                              items)))
+    (multiple-value-bind (arguments reason)
+        (cl-llm-provider-api:provider-submission-arguments calls tool :call-id-p #'non-empty-string-p)
+      (ecase reason
+        (:wrong-call
+         (values nil nil "The response must contain exactly one call to the submission tool."))
+        (:incomplete-call
+         (values nil nil "The submission call is incomplete."))
+        ((nil)
+         (handler-case
+             (let ((value (cl-llm-provider-api:output-json-decode arguments)))
+               (if (cl-llm-provider-api:output-schema-valid-p value schema)
+                   (values (cl-llm-provider-api:output-json->sexp value) t nil)
+                   (values nil nil "The submission arguments do not match the tool schema.")))
+           (cl-llm-provider-api:output-value-error ()
+             (values nil nil "The submission arguments are not one JSON object."))))))))
 
 (-> rlm--repair-submission (conversation list string &key (:items list)) null)
 (defun rlm--repair-submission (conversation tool problem &key items)

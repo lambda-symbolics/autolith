@@ -1654,30 +1654,24 @@ compaction record. PROBLEM says why the request gave no usable checkpoint."
 (defun agent--compaction-submission (result references unsummarized)
   "Return the checkpoint RESULT submits, or NIL and why RESULT submits none.
 
-RESULT must hold exactly one finished compaction.submit call and no visible
-text; private reasoning may accompany the call. A tool call can leave the
-turn ':CONTINUE, so turn completion says nothing here. REFERENCES and
-UNSUMMARIZED pass to CONTINUATION-SUBMISSION."
-  (let* ((calls (provider-result-tool-calls result))
-         (call  (first calls))
-         (text  (provider-result-assistant-text result))
-         (problem
-           (cond
-             ((not (and call
-                        (null (rest calls))
-                        (equal (list (json-get call "namespace") (json-get call "name"))
-                               *continuation-submit-tool*)))
-              "the response must hold exactly one compaction.submit call")
-             ((not (and (non-empty-string-p (json-get call "call_id"))
-                        (member (json-get call "status") '(nil "completed") :test #'equal)
-                        (stringp (json-get call "arguments"))))
-              "the compaction.submit call is incomplete")
-             ((and (stringp text) (some #'alphanumericp text))
-              "the response holds text beside the call"))))
-    (if problem
-        (values nil problem)
-        (continuation-submission (json-get call "arguments") references
-                                 :unsummarized unsummarized))))
+RESULT must contain one finished compaction.submit call without alphanumeric
+text. Private reasoning is allowed. The call can be finished even if the turn
+is marked :CONTINUE. Pass REFERENCES and UNSUMMARIZED to CONTINUATION-SUBMISSION."
+  (multiple-value-bind (arguments reason)
+      (cl-llm-provider-api:provider-submission-arguments
+       (provider-result-tool-calls result) *continuation-submit-tool*
+       :allow-nil-status-p t
+       :call-id-p          #'non-empty-string-p)
+    (ecase reason
+      (:wrong-call
+       (values nil "the response must hold exactly one compaction.submit call"))
+      (:incomplete-call
+       (values nil "the compaction.submit call is incomplete"))
+      ((nil)
+       (let ((text (provider-result-assistant-text result)))
+         (if (and (stringp text) (some #'alphanumericp text))
+             (values nil "the response holds text beside the call")
+             (continuation-submission arguments references :unsummarized unsummarized)))))))
 
 (-> agent--advance-compaction-view (conversation provider-result string) null)
 (defun agent--advance-compaction-view (view result problem)
