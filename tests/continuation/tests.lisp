@@ -280,13 +280,13 @@
   (with-test-configuration (configuration)
     (setf (config :knowledge-mode configuration) ':active)
     (knowledge-tests--define-appointments configuration)
-    (knowledge-propose-rule configuration
-                            :id         "departure"
-                            :premises   '(("event.start" "?event" "?start")
-                                          ("event.travel" "?event" "?travel")
-                                          ("event.buffer" "?event" "?buffer"))
-                            :bindings   '(("?leave" ("-" "?start" ("+" "?travel" "?buffer"))))
-                            :conclusion '("event.departure" "?event" "?leave"))
+    (test-define-rule configuration
+                      :id         "departure"
+                      :premises   '(("event.start" "?event" "?start")
+                                    ("event.travel" "?event" "?travel")
+                                    ("event.buffer" "?event" "?buffer"))
+                      :bindings   '(("?leave" ("-" "?start" ("+" "?travel" "?buffer"))))
+                      :conclusion '("event.departure" "?event" "?leave"))
     (knowledge-tests--said configuration "event.start" '("review" "2026-10-22T13:00:00Z")
                        :quote "the review is at one")
     (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")

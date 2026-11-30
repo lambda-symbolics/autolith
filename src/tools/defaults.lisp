@@ -244,34 +244,7 @@ KNOWLEDGE-P adds structured knowledge operations on memory:facts."
           (json-object
            "id" (tool-string-property "A claim or support identifier.")
            "reason" (tool-string-property "Why it no longer holds."))
-          '("id"))
-         (operation-schema
-          "rule-propose"
-          (json-object
-           "id" (tool-string-property "Lowercase rule name; proposing it again makes a new version.")
-           "premises" (json-object "type" "array"
-                                   "items" (json-object "description" "One premise pattern.")
-                                   "description" "Patterns such as [\"event.start\", \"?event\", \"?start\"], or [\"not\", PATTERN] matching an explicitly asserted negation.")
-           "guards" (json-object "type" "array"
-                                 "items" (json-object "description" "One comparison.")
-                                 "description" "Comparisons such as [\"<\", \"?a\", \"?b\"].")
-           "bindings" (json-object "type" "array"
-                                   "items" (json-object "description" "One variable and its expression.")
-                                   "description" "New variables such as [\"?leave\", [\"-\", \"?start\", \"?travel\"]], computed with + - * / min max abs date start-of-day weekday days hours minutes in-unit.")
-           "conclusion" (json-object "type" "array"
-                                     "items" (json-object "description" "A predicate name, variable, or value.")
-                                     "description" "The pattern the rule concludes, using bound variables.")
-           "description" (tool-string-property "What the rule does.")
-           "scope" (memory-scope-property))
-          '("id" "premises" "conclusion"))
-         (operation-schema
-          "recipe-use"
-          (json-object
-           "recipe" (cl-llm-provider-api:provider-enum-schema
-                     (knowledge-recipe-identifiers)
-                     "The starter recipe from memory:recipes to define.")
-           "scope" (memory-scope-property))
-          '("recipe"))))
+          '("id"))))
       (vector
        (operation-schema
         "replace-lines"

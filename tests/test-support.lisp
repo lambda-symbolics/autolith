@@ -18,6 +18,25 @@
         (error "Test failed: ~A" description)))
   nil)
 
+(-> test-define-rule
+    (configuration &key (:id string) (:premises sequence) (:guards sequence)
+                         (:bindings sequence) (:conclusion t) (:description (option string))
+                         (:scope memory-scope) (:source-conversation (option string)))
+    (values string integer boolean))
+(defun test-define-rule (configuration &key id premises guards bindings conclusion description
+                                            (scope ':workspace) source-conversation)
+  "Install a rule fixture. Return its ID, version and whether a version was added."
+  (let ((workspace (knowledge--owner configuration scope))
+        (viewer    (knowledge--workspace configuration)))
+    (values-list
+     (knowledge-transact
+      configuration
+      (lambda (base)
+        (knowledge--plan-rule-definition
+         base (list :id id :premises premises :guards guards :bindings bindings
+                    :conclusion conclusion :description description)
+         :scope scope :workspace workspace :viewer viewer :source-conversation source-conversation))))))
+
 (-> test-entry-text ((or string list)) string)
 (defun test-entry-text (entry)
   "Return the plain text of a presented transcript ENTRY."

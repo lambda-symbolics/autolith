@@ -170,7 +170,6 @@
                                           (:file "knowledge/explanation")
                                           (:file "knowledge/viewers")
                                           (:file "knowledge/contracts")
-                                          (:file "knowledge/recipes")
                                           (:file "knowledge/diagnosis")
                                           (:file "state/memory-status")
                                           (:file "state/papercuts")

@@ -66,12 +66,25 @@ bindings. Replace external calls with local functions in the exercise. Do not
 use the network or mutate the host. Leave source and exercise empty for a
 retained procedure.
 
-For a rule definition, give source as a JSON object encoded in a string. Use
-premises, guards, bindings, conclusion and an optional description. Use the same
-arrays and expressions as memory:facts rule-propose. Use the listed predicate
-schemas. For a definition or supported retention, give exercise as a JSON
-object encoded in a string. It must have positive and negative objects. Each
-contains a premises array of fact IDs in rule premise order, with positive rule
+For a rule definition, give source as a JSON object encoded in a string. Include
+arrays for premises, guards, bindings and conclusion. Use empty arrays when
+there are no guards or bindings. You may also include a description string.
+
+Use the listed predicate schemas. An atom such as [\"event.start\", \"?event\", \"?start\"]
+has a predicate followed by its arguments in schema order. A string starting
+with ? is a variable. At least one premise must be positive. Write an explicitly
+negated premise or conclusion as [\"not\", ATOM]. Bind variables in positive
+premises before using them in negated premises. Write each binding as a new
+variable and an expression, for example [\"?leave\", [\"-\", \"?start\", \"?travel\"]].
+Expressions can use literals, bound variables and prefix calls to +, -, *, /,
+min, max, abs, date, start-of-day, weekday, days, hours, minutes and in-unit.
+Write each guard as a prefix comparison such as [\"<\", \"?leave\", \"?start\"].
+The comparisons are <, <=, >, >=, = and /=. Use bound variables in the guards
+and conclusion.
+
+For a definition or supported retention, give exercise as a JSON object
+encoded in a string. It must have positive and negative objects. Each contains
+a premises array of fact IDs in rule premise order, with positive rule
 premises first, and an expected fact ID.
 
 - Positive: Match every premise at the same polarity. Derive the observed

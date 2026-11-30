@@ -637,10 +637,11 @@
                                                       :arguments '((:name "number" :type :number)))))
     (dolist (number '(0 1 2 3))
       (annealing-tests--observe configuration (list "number.input" number)))
-    (knowledge-propose-rule configuration :id "reciprocal"
-                           :premises          '(("number.input" "?number"))
-                           :bindings          '(("?result" ("/" 1 "?number")))
-                           :conclusion        '("number.output" "?result"))
+    (test-define-rule configuration
+                      :id         "reciprocal"
+                      :premises   '(("number.input" "?number"))
+                      :bindings   '(("?result" ("/" 1 "?number")))
+                      :conclusion '("number.output" "?result"))
     (let ((view      (knowledge-tests--view configuration))
           (workspace (knowledge--workspace configuration)))
       (flet ((deliver (number)

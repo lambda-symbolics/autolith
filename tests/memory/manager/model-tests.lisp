@@ -202,9 +202,10 @@
        configuration (knowledge-make-schema :predicate "manager.copy"
                                             :arguments '((:name "subject" :type :entity) (:name "value" :type :number))
                                             :template  "{subject} copies {value}"))
-      (knowledge-propose-rule configuration :id "manager-copy"
-                              :premises         '(("manager.value" "?subject" "?value"))
-                              :conclusion       '("manager.copy" "?subject" "?value"))
+      (test-define-rule configuration
+                        :id         "manager-copy"
+                        :premises   '(("manager.value" "?subject" "?value"))
+                        :conclusion '("manager.copy" "?subject" "?value"))
       (let* ((direct  (memory-manager-model-tests--item application claim))
              (derived (find "direct copies 1" (application-memory-manager-items application)
                             :test #'string= :key #'memory-manager-item-title)))

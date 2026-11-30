@@ -47,8 +47,6 @@
        (make ':contracts))
       ((string= identifier "procedures")
        (make ':procedures))
-      ((string= identifier "recipes")
-       (make ':recipes))
       ((and (uiop:string-prefix-p "claim/" identifier)
             (> (length identifier) (length "claim/")))
        (make ':claim (subseq identifier (length "claim/"))))
@@ -262,27 +260,6 @@ Conflicted facts come first, then the rest by predicate and text."
       (unless entries
         (format stream "~%No predicates are defined. Define one with predicate-define on memory:facts.")))))
 
-(-> memory-knowledge--render-recipes () string)
-(defun memory-knowledge--render-recipes ()
-  "Return the starter recipes with the predicates they define and the rules they propose."
-  (with-output-to-string (stream)
-    (format stream "collection: recipes~%count: ~D~%" (length *knowledge-recipes*))
-    (dolist (recipe *knowledge-recipes*)
-      (let ((properties (rest recipe)))
-        (format stream "~%~A: ~A~%  predicates: ~{~A~^, ~}~%  rules: ~{~A~^; ~}~%"
-                (getf properties :id) (getf properties :description)
-                (mapcar (lambda (predicate)
-                          (format nil "~A(~{~A~^, ~})" (second predicate)
-                                  (mapcar (lambda (argument) (getf argument :name))
-                                          (getf (rest (rest predicate)) :arguments))))
-                        (getf properties :predicates))
-                (mapcar (lambda (rule)
-                          (format nil "~A: ~{~A~^ and ~} => ~A" (getf rule :id)
-                                 (mapcar #'knowledge-pattern-text (getf rule :premises))
-                                 (knowledge-pattern-text (getf rule :conclusion))))
-                        (getf properties :rules)))))
-    (format stream "~%Use one with a recipe-use operation on memory:facts, then record its facts.")))
-
 (-> memory-knowledge--render-rules (knowledge-base (option string)) string)
 (defun memory-knowledge--render-rules (base workspace)
   "Return the rules visible from WORKSPACE with each version's state."
@@ -339,8 +316,6 @@ Also return the displayed claim IDs and the evaluated view for facts and claims.
            (memory-knowledge--render-contracts base workspace))
           (:procedures
            (memory-knowledge--render-procedures base workspace))
-          (:recipes
-           (memory-knowledge--render-recipes))
           (:changes
            ;; The viewer key is persisted; it is not a resource address.
            (memory-knowledge--render-changes
@@ -707,92 +682,6 @@ never the time a later assertion cites it."
                                        (tool-context-conversation context)))))
     (format nil "Retracted ~D support~:P of ~A." (length retracted) (gethash "id" operation))))
 
-(-> memory-knowledge--propose (tool-context hash-table) string)
-(defun memory-knowledge--propose (context operation)
-  "Apply one rule-propose OPERATION and describe the result."
-  (memory-knowledge--fields operation "rule-propose"
-                            :allowed  '("op" "id" "premises" "guards" "bindings" "conclusion"
-                                        "description" "scope")
-                            :required '("id" "premises" "conclusion"))
-  (let ((configuration (tool-context-configuration context))
-        (scope         (memory-knowledge--scope operation)))
-    (multiple-value-bind (identifier version new-p)
-        (knowledge-propose-rule configuration
-                                :id                  (gethash "id" operation)
-                                :premises            (gethash "premises" operation)
-                                :guards              (gethash "guards" operation #())
-                                :bindings            (gethash "bindings" operation #())
-                                :conclusion          (gethash "conclusion" operation)
-                                :description         (gethash "description" operation)
-                                :scope               scope
-                                :source-conversation (conversation-identifier
-                                                      (tool-context-conversation context)))
-      (memory-knowledge--rule-definition-result identifier version new-p))))
-
-(-> memory-knowledge--rule-definition-result (string integer boolean) string)
-(defun memory-knowledge--rule-definition-result (identifier version new-p)
-  "Describe the active rule IDENTIFIER's VERSION after a definition."
-  (format nil "Rule ~A version ~D is ~:[unchanged and active~;active~]."
-          identifier version new-p))
-
-(-> memory-knowledge--use-recipe (tool-context hash-table) string)
-(defun memory-knowledge--use-recipe (context operation)
-  "Apply one recipe-use OPERATION atomically, including its active rules."
-  (memory-knowledge--fields operation "recipe-use"
-                             :allowed  '("op" "recipe" "scope")
-                             :required '("recipe"))
-  (let* ((configuration (tool-context-configuration context))
-         (scope         (memory-knowledge--scope operation))
-         (recipe        (knowledge-recipe (gethash "recipe" operation))))
-    (unless recipe
-      (memory-resource--fail "Recipe ~S is not one of ~{~A~^, ~}; read memory:recipes."
-                             (gethash "recipe" operation) (knowledge-recipe-identifiers)))
-    (let* ((workspace       (knowledge--owner configuration scope))
-           (viewer          (knowledge--workspace configuration))
-           (source          (conversation-identifier (tool-context-conversation context)))
-           (result
-             (knowledge-transact
-              configuration
-              (lambda (base)
-                (let ((staged    (knowledge--copy-base base))
-                      (records   nil)
-                      (messages  nil)
-                      (proposals nil))
-                  (labels ((apply-records (planned)
-                             (dolist (record planned)
-                               (knowledge--reduce (configuration-knowledge-path configuration)
-                                                  staged record))))
-                    (dolist (schema (knowledge-recipe-schemas recipe))
-                      (multiple-value-bind (planned defined version write-p)
-                          (knowledge--plan-schema-definition
-                           staged schema :scope scope :workspace workspace :source-conversation source)
-                        (when write-p
-                          (setf records (nconc records planned)))
-                        (apply-records planned)
-                        (push (format nil "Defined ~A version ~D."
-                                      (knowledge-schema-predicate defined) version)
-                              messages)))
-                    (dolist (rule (getf (rest recipe) :rules))
-                      (multiple-value-bind (planned proposal write-p)
-                          (knowledge--plan-rule-definition
-                           staged rule :scope scope :workspace workspace :viewer viewer
-                                       :source-conversation source)
-                        (when write-p
-                          (setf records (nconc records planned)))
-                        (apply-records planned)
-                        (push proposal proposals)))
-                    (values records
-                            (list (nreverse messages) (nreverse proposals))
-                            (not (null records))))))))
-           (schema-messages (first result))
-           (proposals       (second result)))
-      (format nil "~{~A~^ ~}"
-              (append schema-messages
-                      (mapcar (lambda (proposal)
-                                (destructuring-bind (identifier version new-p) proposal
-                                  (memory-knowledge--rule-definition-result identifier version new-p)))
-                            proposals))))))
-
 (-> memory-knowledge--rule-text (list) string)
 (defun memory-knowledge--rule-text (rule)
   "Return RULE's premises, guards, bindings and conclusion as text."
@@ -899,14 +788,10 @@ never the time a later assertion cites it."
        (memory-knowledge--assert context operation))
       ((equal name "fact-retract")
        (memory-knowledge--retract context operation))
-      ((equal name "rule-propose")
-       (memory-knowledge--propose context operation))
       ((equal name "contract-define")
        (memory-knowledge--define-contract context operation))
-      ((equal name "recipe-use")
-       (memory-knowledge--use-recipe context operation))
       (t
-       (memory-resource--fail "memory:facts accepts predicate-define, fact-assert, fact-retract, rule-propose, contract-define, and recipe-use.")))))
+       (memory-resource--fail "memory:facts accepts predicate-define, fact-assert, fact-retract, and contract-define.")))))
 
 (defmethod resource-tool-edit :around
     ((resource memory-knowledge-resource) (tool resource-edit-tool)

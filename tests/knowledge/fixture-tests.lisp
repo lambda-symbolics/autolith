@@ -170,175 +170,11 @@
   (knowledge-term-display (knowledge-make-instant (+ *knowledge-fixture-day* (* 60 minutes)))))
 
 
-;;;; -- Starter Recipes --
-
-(-> test-knowledge-recipes () null)
-(defun test-knowledge-recipes ()
-  "Use starter recipes as a first vocabulary, so recorded facts derive at once."
-  (knowledge-fixture--call-with
-   "recipes"
-   (lambda (fixture)
-     (let ((listing (knowledge-fixture--read fixture "memory:recipes")))
-       (knowledge-fixture--check fixture
-                                 (and (search "appointments:" listing)
-                                      (search "service-dependencies:" listing)
-                                      (search "departure: event.start(?event, ?start)" listing))
-                                 "memory:recipes lists each recipe with its predicates and rules"))
-     (let ((result (knowledge-fixture--edit fixture (json-object "op" "recipe-use"
-                                                                 "recipe" "service-dependencies"))))
-       (knowledge-fixture--check fixture
-                                 (search "Defined service.status version 1." result)
-                                 "recipe-use defines the predicates"))
-     (knowledge-fixture--say fixture "The api depends on the db, and the db is down.")
-     (knowledge-fixture--edit
-      fixture
-      (knowledge-fixture--assert "service.depends-on" '("api" "db")
-                                 (json-object "user" "The api depends on the db"))
-      (knowledge-fixture--assert "service.status" '("db" "down")
-                                 (json-object "user" "the db is down")))
-     (knowledge-fixture--check fixture
-                               (knowledge-fixture--holds fixture '("service.at-risk" "api" "db"))
-                               "facts recorded in a recipe's vocabulary derive through its rules")
-     (knowledge-fixture--edit fixture (json-object "op" "recipe-use" "recipe" "appointments"))
-     (knowledge-fixture--say fixture "The review starts at 13:00 UTC, travel takes 30 minutes, and I want 10 minutes of buffer.")
-     (knowledge-fixture--edit
-      fixture
-      (knowledge-fixture--assert "event.start" '("review" "2026-10-22T13:00:00Z")
-                                 (json-object "user" "The review starts at 13:00 UTC"))
-      (knowledge-fixture--assert "event.travel" '("review" "PT30M")
-                                 (json-object "user" "travel takes 30 minutes"))
-      (knowledge-fixture--assert "event.buffer" '("review" "PT10M")
-                                 (json-object "user" "10 minutes of buffer")))
-     (knowledge-fixture--check fixture
-                               (knowledge-fixture--holds
-                                fixture '("event.departure" "review" (:instant "2026-10-22T12:20:00Z")))
-                               "the appointments recipe derives when to leave")
-     (knowledge-fixture--check fixture
-                               (search "is unchanged and active"
-                                       (knowledge-fixture--edit
-                                        fixture (json-object "op" "recipe-use"
-                                                             "recipe" "service-dependencies")))
-                               "using a recipe again changes nothing")
-     (knowledge-fixture--check fixture
-                               (handler-case
-                                   (progn
-                                     (knowledge-fixture--edit
-                                      fixture (json-object "op" "recipe-use" "recipe" "taxes"))
-                                     nil)
-                                 (error (condition)
-                                   (search "is not one of appointments, service-dependencies"
-                                           (princ-to-string condition))))
-                               "an unknown recipe names the ones that exist")))
-  nil)
-
-(-> test-knowledge-recipe-atomicity () null)
-(defun test-knowledge-recipe-atomicity ()
-  "Refuse a conflicting recipe without persisting any of its definitions."
-  (labels ((log-bytes (path)
-             (with-open-file (stream path :element-type '(unsigned-byte 8))
-               (let ((bytes (make-array (file-length stream)
-                                        :element-type '(unsigned-byte 8))))
-                 (read-sequence bytes stream)
-                 bytes)))
-
-           (recipe-call (fixture operation)
-             (tool-registry-execute-call
-              (knowledge-fixture-registry fixture)
-              (json-object "namespace" "resource"
-                           "name" "edit"
-                           "arguments"
-                           (json-encode
-                            (json-object "uri" "memory:facts"
-                                         "base-revision"
-                                         (test-resource-field
-                                          (knowledge-fixture--read fixture "memory:facts" "max-results" 1)
-                                          "Revision: ")
-                                         "operations" (vector operation))))
-              (knowledge-fixture-context fixture))))
-    (knowledge-fixture--call-with
-     "recipe-atomicity-conflict"
-     (lambda (fixture)
-       (knowledge-fixture--edit
-        fixture
-        (knowledge-fixture--define "event.travel"
-                                   '(("event" "entity") ("value" "string"))
-                                   :key '("event")))
-       (knowledge-fixture--say fixture "The old travel value is recorded.")
-       (knowledge-fixture--edit
-        fixture
-        (knowledge-fixture--assert "event.travel" '("review" "old")
-                                     (json-object "user" "The old travel value")))
-       (let* ((path      (configuration-knowledge-path
-                          (knowledge-fixture-configuration fixture)))
-              (before    (log-bytes path))
-              (result    (recipe-call fixture
-                                      (json-object "op" "recipe-use"
-                                                   "recipe" "appointments")))
-              (after     (log-bytes path))
-              (base      (knowledge-base-read
-                          (knowledge-fixture-configuration fixture)))
-              (workspace (knowledge--workspace
-                          (knowledge-fixture-configuration fixture))))
-         (knowledge-fixture--check
-          fixture
-          (and (not (tool-result-success-p result))
-               (search "Claims already use event.travel"
-                       (tool-result-content result)))
-          "a later recipe conflict is reported through resource.edit")
-         (knowledge-fixture--check
-          fixture
-          (and (equalp before after)
-               (null (knowledge-base-schema base "event.start" :workspace workspace))
-               (null (knowledge-base-schema base "event.departure" :workspace workspace))
-               (null (knowledge-base-rule base "departure" :workspace workspace)))
-          "a failed recipe leaves earlier predicates, rules, and its log unchanged"))))
-    (knowledge-fixture--call-with
-     "recipe-atomicity-cycle"
-     (lambda (fixture)
-       (knowledge-fixture--edit
-        fixture
-        (knowledge-fixture--define "event.start"
-                                   '(("event" "entity") ("time" "instant"))
-                                   :key '("event"))
-        (knowledge-fixture--define "event.departure"
-                                   '(("event" "entity") ("time" "instant"))
-                                   :key '("event"))
-        (json-object "op" "rule-propose"
-                     "id" "inverse-departure"
-                     "premises" #(#("event.departure" "?event" "?time"))
-                     "conclusion" #("event.start" "?event" "?time")))
-       (let* ((path      (configuration-knowledge-path
-                          (knowledge-fixture-configuration fixture)))
-              (before    (log-bytes path))
-              (result    (recipe-call fixture
-                                      (json-object "op" "recipe-use"
-                                                   "recipe" "appointments")))
-              (after     (log-bytes path))
-              (base      (knowledge-base-read
-                          (knowledge-fixture-configuration fixture)))
-              (workspace (knowledge--workspace
-                          (knowledge-fixture-configuration fixture))))
-         (knowledge-fixture--check
-          fixture
-          (and (not (tool-result-success-p result))
-               (or (search "cycle" (string-downcase (tool-result-content result)))
-                   (search "predicate depend" (string-downcase (tool-result-content result)))))
-          "a recipe rule cycle is rejected after staging its definitions")
-         (knowledge-fixture--check
-          fixture
-          (and (equalp before after)
-               (null (knowledge-base-schema base "event.travel" :workspace workspace))
-               (null (knowledge-base-schema base "event.buffer" :workspace workspace))
-               (null (knowledge-base-rule base "departure" :workspace workspace)))
-          "rule validation failure leaves the recipe log unchanged"))))
-   nil))
-
-
 ;;;; -- Appointment Family --
 
 (-> knowledge-fixture--appointment-vocabulary () list)
 (defun knowledge-fixture--appointment-vocabulary ()
-  "Return the operations defining the appointment vocabulary and departure rule."
+  "Return the operations defining the appointment predicates."
   (list (knowledge-fixture--define "event.start" '(("event" "entity") ("time" "instant"))
                                    :key '("event") :template "{event} starts at {time}")
         (knowledge-fixture--define "event.travel" '(("event" "entity") ("duration" "duration"))
@@ -346,13 +182,7 @@
         (knowledge-fixture--define "event.buffer" '(("event" "entity") ("duration" "duration"))
                                    :key '("event"))
         (knowledge-fixture--define "event.departure" '(("event" "entity") ("time" "instant"))
-                                   :key '("event") :template "leave for {event} at {time}")
-        (json-object "op" "rule-propose" "id" "departure"
-                     "premises" #(#("event.start" "?event" "?start")
-                                  #("event.travel" "?event" "?travel")
-                                  #("event.buffer" "?event" "?buffer"))
-                     "bindings" #(#("?leave" #("-" "?start" #("+" "?travel" "?buffer"))))
-                     "conclusion" #("event.departure" "?event" "?leave"))))
+                                   :key '("event") :template "leave for {event} at {time}")))
 
 (-> knowledge-fixture--appointment (integer integer) null)
 (defun knowledge-fixture--appointment (index variant)
@@ -389,6 +219,14 @@
          (knowledge-fixture--say fixture (format nil "Travel takes ~D minutes, and I want ~D minutes of buffer."
                                                  travel buffer))
          (apply #'knowledge-fixture--edit fixture (knowledge-fixture--appointment-vocabulary))
+         (test-define-rule
+          (knowledge-fixture-configuration fixture)
+          :id         "departure"
+          :premises   '(("event.start" "?event" "?start")
+                        ("event.travel" "?event" "?travel")
+                        ("event.buffer" "?event" "?buffer"))
+          :bindings   '(("?leave" ("-" "?start" ("+" "?travel" "?buffer"))))
+          :conclusion '("event.departure" "?event" "?leave"))
          (knowledge-fixture--edit
           fixture
           (start-fact start)
@@ -485,19 +323,13 @@
 
 (-> knowledge-fixture--document-vocabulary () list)
 (defun knowledge-fixture--document-vocabulary ()
-  "Return the operations defining service limits, usage, and the over-limit rule."
+  "Return the operations defining the service limit, usage and excess predicates."
   (list (knowledge-fixture--define "service.limit" '(("service" "entity") ("limit" "quantity" "MB"))
                                    :key '("service") :template "{service} may use {limit}")
         (knowledge-fixture--define "service.usage" '(("service" "entity") ("usage" "quantity" "MB"))
                                    :key '("service") :template "{service} uses {usage}")
         (knowledge-fixture--define "service.over" '(("service" "entity") ("excess" "quantity" "MB"))
-                                   :key '("service") :template "{service} is {excess} over its limit")
-        (json-object "op" "rule-propose" "id" "over-limit"
-                     "premises" #(#("service.limit" "?service" "?limit")
-                                  #("service.usage" "?service" "?usage"))
-                     "guards" #(#(">" "?usage" "?limit"))
-                     "bindings" #(#("?excess" #("-" "?usage" "?limit")))
-                     "conclusion" #("service.over" "?service" "?excess"))))
+                                   :key '("service") :template "{service} is {excess} over its limit")))
 
 (-> knowledge-fixture--document (integer integer) null)
 (defun knowledge-fixture--document (index variant)
@@ -550,6 +382,14 @@
          (write-spec limit)
          (write-metrics usage)
          (apply #'knowledge-fixture--edit fixture (knowledge-fixture--document-vocabulary))
+         (test-define-rule
+          (knowledge-fixture-configuration fixture)
+          :id         "over-limit"
+          :premises   '(("service.limit" "?service" "?limit")
+                        ("service.usage" "?service" "?usage"))
+          :guards     '((">" "?usage" "?limit"))
+          :bindings   '(("?excess" ("-" "?usage" "?limit")))
+          :conclusion '("service.over" "?service" "?excess"))
          (knowledge-fixture--edit fixture
                                   (limit-fact limit "README.md" "SPEC.md")
                                   (usage-fact usage))
@@ -626,7 +466,7 @@
 
 (-> knowledge-fixture--sales-vocabulary () list)
 (defun knowledge-fixture--sales-vocabulary ()
-  "Return the operations defining sales facts and the margin and loss rules."
+  "Return the operations defining the sales predicates."
   (list (knowledge-fixture--define "sale.amount" '(("order" "entity") ("amount" "quantity" "EUR"))
                                    :key '("order"))
         (knowledge-fixture--define "sale.cost" '(("order" "entity") ("cost" "quantity" "EUR"))
@@ -634,16 +474,7 @@
         (knowledge-fixture--define "sale.margin" '(("order" "entity") ("margin" "quantity" "EUR"))
                                    :key '("order") :template "{order} margin {margin}")
         (knowledge-fixture--define "sale.loss" '(("order" "entity"))
-                                   :template "{order} loses money")
-        (json-object "op" "rule-propose" "id" "margin"
-                     "premises" #(#("sale.amount" "?order" "?amount")
-                                  #("sale.cost" "?order" "?cost"))
-                     "bindings" #(#("?margin" #("-" "?amount" "?cost")))
-                     "conclusion" #("sale.margin" "?order" "?margin"))
-        (json-object "op" "rule-propose" "id" "loss"
-                     "premises" #(#("sale.margin" "?order" "?margin"))
-                     "guards" #(#("<" "?margin" #.(json-object "magnitude" 0 "unit" "EUR")))
-                     "conclusion" #("sale.loss" "?order"))))
+                                   :template "{order} loses money")))
 
 (-> knowledge-fixture--sales (integer integer) null)
 (defun knowledge-fixture--sales (index variant)
@@ -690,6 +521,19 @@
                   (knowledge-fixture--holds fixture '("sale.loss" "?o"))))
          (write-csv rows)
          (apply #'knowledge-fixture--edit fixture (knowledge-fixture--sales-vocabulary))
+         (test-define-rule
+          (knowledge-fixture-configuration fixture)
+          :id         "margin"
+          :premises   '(("sale.amount" "?order" "?amount")
+                        ("sale.cost" "?order" "?cost"))
+          :bindings   '(("?margin" ("-" "?amount" "?cost")))
+          :conclusion '("sale.margin" "?order" "?margin"))
+         (test-define-rule
+          (knowledge-fixture-configuration fixture)
+          :id         "loss"
+          :premises   '(("sale.margin" "?order" "?margin"))
+          :guards     (list (list "<" "?margin" (json-object "magnitude" 0 "unit" "EUR")))
+          :conclusion '("sale.loss" "?order"))
          (apply #'knowledge-fixture--edit fixture (mapcan #'row-facts rows))
          (knowledge-fixture--check fixture (equal (margins) (expected rows))
                                    "each row's margin is amount minus cost")

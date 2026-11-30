@@ -574,9 +574,10 @@
         (knowledge-define-schema
          configuration (knowledge-make-schema :predicate predicate
                                               :arguments '((:name "report" :type :entity)))))
-      (knowledge-propose-rule configuration :id "sendable"
-                              :premises         '(("report.ready" "?r"))
-                              :conclusion       '("report.sendable" "?r"))
+      (test-define-rule configuration
+                        :id         "sendable"
+                        :premises   '(("report.ready" "?r"))
+                        :conclusion '("report.sendable" "?r"))
       (knowledge-assert configuration '("report.ready" "q3")
                   :evidence observed :basis ':observation)
       (flet ((gate (pattern)
@@ -742,53 +743,6 @@
                  "durations written as text become duration literals"))
   nil)
 
-(-> test-knowledge-rule-lifecycle () null)
-(defun test-knowledge-rule-lifecycle ()
-  "Test automatic activation, versioning, retirement, and cycle refusal of stored rules."
-  (with-test-configuration (configuration)
-    (knowledge-tests--define-appointments configuration)
-    (let ((workspace (namestring (config :working-directory configuration))))
-      (multiple-value-bind (id version new-p)
-          (apply #'knowledge-propose-rule configuration (knowledge-tests--departure-rule))
-        (test-assert (and (string= id "departure") (= version 1) new-p
-                          (knowledge-base-active-rules (knowledge-base-read configuration)
-                                                       :workspace workspace))
-                     "a new rule is recorded active"))
-      (test-assert (null (nth-value 2 (apply #'knowledge-propose-rule configuration
-                                             (knowledge-tests--departure-rule))))
-                   "proposing the same rule again adds no version")
-      (apply #'knowledge-propose-rule configuration
-             :description "Leave earlier." (knowledge-tests--departure-rule))
-      (let ((active (knowledge-base-active-rules (knowledge-tests--reread configuration)
-                                                 :workspace workspace)))
-        (test-assert (and (= 1 (length active)) (= 2 (second (first active))))
-                     "a new definition automatically replaces the active version"))
-      (knowledge-define-schema
-       configuration
-       (knowledge-make-schema :predicate "event.reminder"
-                              :arguments '((:name "event" :type :entity)
-                                           (:name "time" :type :instant))))
-      (knowledge-propose-rule configuration
-                              :id         "reminder"
-                              :premises   '(("event.departure" "?event" "?leave"))
-                              :bindings   '(("?ping" ("-" "?leave" "PT10M")))
-                              :conclusion '("event.reminder" "?event" "?ping"))
-      (test-assert (eq (knowledge-tests--error-code
-                        (lambda ()
-                          (knowledge-propose-rule configuration
-                                                  :id         "loop"
-                                                  :premises   '(("event.reminder" "?event" "?t"))
-                                                  :conclusion '("event.start" "?event" "?t"))))
-                    ':rule-cycle)
-             "a rule closing a cycle through active rules is refused")
-      (knowledge-retire-rule configuration "departure")
-      (test-assert (equal (mapcar (lambda (item) (getf (first item) :id))
-                                  (knowledge-base-active-rules (knowledge-tests--reread configuration)
-                                                               :workspace workspace))
-                          '("reminder"))
-                   "a retired rule is no longer active after a restart")))
-  nil)
-
 (-> knowledge-tests--view (configuration &key (:now timestamp)) knowledge-view)
 (defun knowledge-tests--view (configuration &key (now (get-universal-time)))
   "Return CONFIGURATION's knowledge evaluated from its workspace at NOW."
@@ -832,13 +786,13 @@
     (multiple-value-bind (configuration workspace)
         (memory-source-tests--workspace base root)
       (knowledge-tests--define-appointments configuration)
-      (knowledge-propose-rule configuration
-                              :id         "departure"
-                              :premises   '(("event.start" "?event" "?start")
-                                            ("event.travel" "?event" "?travel")
-                                            ("event.buffer" "?event" "?buffer"))
-                              :bindings   '(("?leave" ("-" "?start" ("+" "?travel" "?buffer"))))
-                              :conclusion '("event.departure" "?event" "?leave"))
+      (test-define-rule configuration
+                        :id         "departure"
+                        :premises   '(("event.start" "?event" "?start")
+                                      ("event.travel" "?event" "?travel")
+                                      ("event.buffer" "?event" "?buffer"))
+                        :bindings   '(("?leave" ("-" "?start" ("+" "?travel" "?buffer"))))
+                        :conclusion '("event.departure" "?event" "?leave"))
       (let ((schedule (test-write-text
                        (merge-pathnames "schedule.txt" workspace)
                        (format nil "Design review at 13:00 UTC on 22 October.~%"))))
@@ -913,7 +867,7 @@
 (-> knowledge-tests--admit-departure (configuration &key (:negation boolean)) null)
 (defun knowledge-tests--admit-departure (configuration &key negation)
   "Admit the departure rule, requiring an explicit not-cancelled claim when NEGATION."
-  (apply #'knowledge-propose-rule configuration
+  (apply #'test-define-rule configuration
          (if negation
              (knowledge-tests--departure-rule)
              (list :id         "departure"
@@ -1059,12 +1013,12 @@
                                 :predicate "event.pace"
                                 :arguments '((:name "event" :type :entity)
                                              (:name "ratio" :type :number))))
-      (knowledge-propose-rule configuration
-                              :id         "pace"
-                              :premises   '(("event.travel" "?event" "?travel")
-                                            ("event.buffer" "?event" "?buffer"))
-                              :bindings   '(("?ratio" ("/" "?travel" "?buffer")))
-                              :conclusion '("event.pace" "?event" "?ratio"))
+      (test-define-rule configuration
+                        :id         "pace"
+                        :premises   '(("event.travel" "?event" "?travel")
+                                      ("event.buffer" "?event" "?buffer"))
+                        :bindings   '(("?ratio" ("/" "?travel" "?buffer")))
+                        :conclusion '("event.pace" "?event" "?ratio"))
       (let ((view (knowledge-tests--view configuration :now 2000)))
        (test-assert (and (= 1 (length (knowledge-view-holds view '("event.pace" "?e" "?r"))))
                          (search "Division by zero"
@@ -1887,13 +1841,15 @@
            (knowledge-make-schema :predicate predicate
                                   :arguments '((:name "report" :type :entity)))
            :scope ':global))
-        (knowledge-propose-rule configuration :id "eligible"
-                                :premises         '(("report.ready" "?r"))
-                                :conclusion       '("report.eligible" "?r"))
+        (test-define-rule configuration
+                          :id         "eligible"
+                          :premises   '(("report.ready" "?r"))
+                          :conclusion '("report.eligible" "?r"))
         (knowledge-tests--said configuration "report.known" '("q3") :quote "q3 is known")
-        (knowledge-propose-rule configuration :id "blocked"
-                                :premises         '(("report.known" "?r") (:not ("report.ready" "?r")))
-                                :conclusion       '("report.blocked" "?r"))
+        (test-define-rule configuration
+                          :id         "blocked"
+                          :premises   '(("report.known" "?r") (:not ("report.ready" "?r")))
+                          :conclusion '("report.blocked" "?r"))
         (knowledge-assert configuration global :scope ':global
                   :evidence                           (knowledge-observe :source  '(:user :quote "global report status")
                                                                          :adapter "user/1")
@@ -1955,10 +1911,10 @@
                                  (knowledge-make-schema
                                   :predicate predicate
                                   :arguments '((:name "item" :type :entity)))))
-      (knowledge-propose-rule configuration
-                              :id         "readiness"
-                              :premises   '(("item.exists" "?x") (:not ("item.blocked" "?x")))
-                              :conclusion '("item.ready" "?x"))
+      (test-define-rule configuration
+                        :id         "readiness"
+                        :premises   '(("item.exists" "?x") (:not ("item.blocked" "?x")))
+                        :conclusion '("item.ready" "?x"))
       (knowledge-tests--said configuration "item.exists" '("a") :quote "a exists")
       (knowledge-assert configuration
                         (knowledge-tests--claim configuration "item.blocked" '("a") :negated t)
@@ -2001,12 +1957,14 @@
                                  (knowledge-make-schema
                                   :predicate predicate
                                   :arguments '((:name "item" :type :entity)))))
-      (knowledge-propose-rule configuration :id "ready"
-                              :premises         '(("item.exists" "?x"))
-                              :conclusion       '("item.ready" "?x"))
-      (knowledge-propose-rule configuration :id "send"
-                        :premises               '(("item.ready" "?x"))
-                        :conclusion             '("item.sent" "?x"))
+      (test-define-rule configuration
+                        :id         "ready"
+                        :premises   '(("item.exists" "?x"))
+                        :conclusion '("item.ready" "?x"))
+      (test-define-rule configuration
+                        :id         "send"
+                        :premises   '(("item.ready" "?x"))
+                        :conclusion '("item.sent" "?x"))
       (knowledge-tests--said configuration "item.exists" '("a") :quote "a exists")
       (knowledge-tests--said configuration "item.exists" '("a") :quote "a does not exist" :negated t)
       (knowledge-tests--said configuration "item.exists" '("b") :quote "b exists")
@@ -2084,10 +2042,11 @@
          configuration (knowledge-make-schema
                         :predicate predicate
                         :arguments '((:name "item" :type :entity)))))
-      (knowledge-propose-rule configuration :id "failed-contradiction"
-                              :premises         '(("item.exists" "?x"))
-                              :bindings         '(("?unused" ("/" 1 0)))
-                              :conclusion       '(:not ("item.ready" "?x")))
+      (test-define-rule configuration
+                        :id         "failed-contradiction"
+                        :premises   '(("item.exists" "?x"))
+                        :bindings   '(("?unused" ("/" 1 0)))
+                        :conclusion '(:not ("item.ready" "?x")))
       (knowledge-tests--said configuration "item.exists" '("a") :quote "a exists")
       (let ((source (test-write-text (merge-pathnames "ready.txt" root) "a is ready")))
         (knowledge-assert configuration '("item.ready" "a") :basis ':observation
@@ -2109,9 +2068,10 @@
          configuration (knowledge-make-schema
                         :predicate predicate
                         :arguments '((:name "item" :type :entity)))))
-      (knowledge-propose-rule configuration :id "negative-alternatives"
-                              :premises         '(("item.exists" "?x") (:not ("item.blocked" "?x")))
-                              :conclusion       '("item.ready" "?x"))
+      (test-define-rule configuration
+                        :id         "negative-alternatives"
+                        :premises   '(("item.exists" "?x") (:not ("item.blocked" "?x")))
+                        :conclusion '("item.ready" "?x"))
       (knowledge-tests--said configuration "item.exists" '("a") :quote "a exists")
       ;; Distinct visible scopes provide independent proofs of the same negation.
       (dolist (reverse-p '(nil t))
@@ -2279,9 +2239,10 @@
                                    (knowledge-make-schema
                                     :predicate "report.drafted"
                                     :arguments '((:name "report" :type :entity))))
-          (knowledge-propose-rule configuration :id "draft-ready"
-                                  :premises         '(("report.drafted" "?report"))
-                                  :conclusion       '("report.ready" "?report"))
+          (test-define-rule configuration
+                            :id         "draft-ready"
+                            :premises   '(("report.drafted" "?report"))
+                            :conclusion '("report.ready" "?report"))
           (knowledge-tests--said configuration "report.drafted" '("q3") :quote "q3 is drafted")
           (knowledge-tests--said configuration "report.drafted" '("q3") :quote "q3 is not drafted" :negated t)
           (when (eq mode ':active)

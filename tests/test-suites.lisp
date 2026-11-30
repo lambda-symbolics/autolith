@@ -576,7 +576,6 @@
   test-knowledge-quotation-context
   test-knowledge-rule-validation
   test-knowledge-rule-computations
-  test-knowledge-rule-lifecycle
   test-knowledge-derivation
   test-knowledge-justifications-and-conflicts
   test-knowledge-evaluation-bounds
@@ -610,8 +609,6 @@
   test-symbolic-command-styles)
 
 (define-test-suite knowledge-fixtures
-  test-knowledge-recipes
-  test-knowledge-recipe-atomicity
   test-knowledge-appointment-fixtures
   test-knowledge-document-fixtures
   test-knowledge-sales-fixtures

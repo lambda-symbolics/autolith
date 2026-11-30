@@ -489,14 +489,11 @@ A fact records a typed value and what supports it. For instance, the assertion
 file. The two sources are kept separately. A derived fact keeps the basis of
 its premises: a calculation based on an assumption is still an assumption.
 
-For an example, ask the agent to use the =appointments= recipe:
-
-1. Give it the start time of the review, 30 minutes of travel, and a 10-minute
-   buffer.
-2. Run =(rules)= to inspect the active departure rule.
-3. Change the start from 13:00 to 13:15. The derived departure changes from
-   12:20 to 12:35 without another model request to run the rule. Run
-   =(memories)= to see the updated departure time.
+New rules are published through [[*Annealing][annealing]] after they are checked against
+observed facts. For example, if an active departure rule subtracts 30 minutes
+of travel and a 10-minute buffer from a meeting start time, changing the start
+from 13:00 to 13:15 changes the derived departure from 12:20 to 12:35. Run
+=(memories)= to see the updated departure time.
 
 #+BEGIN_SRC lisp
 (rules)
@@ -512,10 +509,9 @@ a cited file changes. Web evidence expires after a week and tool output after
 a day; observe it again to renew it.
 
 Agents can inspect =memory:facts=, =memory:claim/ID=, =memory:predicates=,
-=memory:rules= and =memory:changes=. The =memory:recipes= resource lists
-=appointments= and =service-dependencies=. Use =recipe-use= on =memory:facts=
-to define the predicates and activate the rules. The same resource accepts
-=predicate-define=, =fact-assert=, =fact-retract=, and =rule-propose=.
+=memory:rules= and =memory:changes=. They can use =predicate-define= to define
+vocabulary, =fact-assert= to record a fact and =fact-retract= to retract a fact
+in =memory:facts=.
 
 Set =knowledge-mode= in =(settings)= or through =AUTOLITH_KNOWLEDGE=. Use
 =active= to record and recall knowledge, =passive= to record without giving

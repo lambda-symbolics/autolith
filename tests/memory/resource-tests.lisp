@@ -1343,21 +1343,21 @@
                                    "arguments" (vector "review" "PT30M")
                                    "sources" (vector (json-object "user" "half an hour")))
                       (json-object "op" "fact-assert" "predicate" "event.buffer"
-                                   "arguments" (vector "review" "PT10M"))
-                      (json-object "op" "rule-propose" "id" "departure"
-                                   "premises" (vector (vector "event.start" "?event" "?start")
-                                                      (vector "event.travel" "?event" "?travel")
-                                                      (vector "event.buffer" "?event" "?buffer"))
-                                   "bindings" (vector (vector "?leave"
-                                                              (vector "-" "?start"
-                                                                      (vector "+" "?travel"
-                                                                              "?buffer"))))
-                                   "conclusion" (vector "event.departure" "?event" "?leave")))))
+                                   "arguments" (vector "review" "PT10M")))))
           (test-assert (and (tool-result-success-p defined)
                             (search "Defined event.start version 1" (content defined))
                             (search "now holds: review starts at 2026-10-22 13:00 UTC"
                                     (content defined)))
-                       "one edit defines predicates, asserts facts, and defines a rule"))
+                       "one edit defines predicates and asserts facts"))
+        (test-define-rule
+         configuration
+         :id                  "departure"
+         :premises            '(("event.start" "?event" "?start")
+                                ("event.travel" "?event" "?travel")
+                                ("event.buffer" "?event" "?buffer"))
+         :bindings            '(("?leave" ("-" "?start" ("+" "?travel" "?buffer"))))
+         :conclusion          '("event.departure" "?event" "?leave")
+         :source-conversation (conversation-identifier conversation))
         (let* ((facts     (content (read-resource "memory:facts")))
                (line      (find-if (lambda (line) (search "leave for review" line))
                                    (uiop:split-string facts :separator '(#\Newline))))

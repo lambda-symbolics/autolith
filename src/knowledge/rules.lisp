@@ -670,29 +670,6 @@ If CHECK-CYCLE-P is false, skip cycle validation."
                 (list (getf rule :id) (1+ (length (getf entry :versions))) t)
                 t))))
 
-(-> knowledge-propose-rule
-    (configuration &key (:id string) (:premises t) (:guards t) (:bindings t)
-                       (:conclusion t) (:description (option string))
-                       (:scope memory-scope) (:source-conversation (option string)))
-    (values string integer boolean))
-(defun knowledge-propose-rule (configuration &key id premises guards bindings conclusion description
-                                         (scope ':workspace) source-conversation)
-  "Validate, record, and activate a new version of rule ID.
-
-An unchanged active definition adds no version. Redefining an inactive rule
-activates a new version. Return the rule ID, its version, and whether a
-version was added."
-  (let ((workspace (knowledge--owner configuration scope))
-        (viewer    (knowledge--workspace configuration)))
-    (values-list
-     (knowledge-transact
-      configuration
-      (lambda (base)
-        (knowledge--plan-rule-definition
-         base (list :id id :premises premises :guards guards :bindings bindings
-                    :conclusion conclusion :description description)
-         :scope scope :workspace workspace :viewer viewer :source-conversation source-conversation))))))
-
 (-> knowledge--plan-rule-retirement
     (knowledge-base string &key (:scope memory-scope) (:workspace (option string)) (:now timestamp))
     (values list integer boolean))

@@ -500,9 +500,9 @@ Inspect the sources before relying on recalled information.
 * Follow facts through rules
 :PROPERTIES:
 :ID: symbolic-rules
-:VERSION: 3
+:VERSION: 4
 :END:
-*Rules* become active on definition. Facts are derived locally from active rules. If you update a meeting fact, the calculated departure time is recomputed locally.
+New *rules* are published through annealing. Facts are derived locally from active rules. If you update a meeting fact, the calculated departure time is recomputed locally.
 
 =(rules)=                   inspect latest and active versions
 =(retire-rule "departure")= stop a rule deriving facts
