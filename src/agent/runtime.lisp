@@ -546,6 +546,30 @@ request that carries its expansion."
        (null (provider-result-tool-search-calls result))
        (not (eq (provider-result-turn-completion result) ':continue))))
 
+(defgeneric agent-restricted-final-tool-choice (agent)
+  (:documentation "Return the forced tool choice for the final request of a restricted turn, or NIL."))
+
+(defmethod agent-restricted-final-tool-choice ((agent agent))
+  "Allow a text answer after the ordinary tool rounds end."
+  (declare (ignore agent))
+  nil)
+
+(defgeneric agent-restricted-final-request-p (agent)
+  (:documentation "Return true when only a final answer request fits AGENT's current allowance."))
+
+(defmethod agent-restricted-final-request-p ((agent agent))
+  "Ordinary agents use the restricted turn's tool-round limit."
+  (declare (ignore agent))
+  nil)
+
+(defgeneric agent-restricted-submission-items (agent result)
+  (:documentation "Return the items to replay from a restricted submission response."))
+
+(defmethod agent-restricted-submission-items ((agent agent) (result provider-result))
+  "Keep the original items by default."
+  (declare (ignore agent))
+  (provider-result-output-items result))
+
 (defgeneric agent-turn-completion-details (agent)
   (:documentation "Return AGENT-specific portable turn-completion details."))
 
@@ -723,18 +747,17 @@ retries stay auditable next to the request they belong to."
 
 (-> agent--persist-provider-result
     (agent provider-result
-     &key (:request-number integer)
-          (:call-plans list))
+     &key (:request-number integer) (:call-plans list) (:items list))
     null)
 (defun agent--persist-provider-result
-    (agent result &key request-number call-plans)
-  "Append RESULT items in wire order and record the billed usage.
+    (agent result &key request-number call-plans (items (provider-result-output-items result)))
+  "Append ITEMS in wire order and record the billed usage of RESULT.
 
 The provider billed the response before it reached this image, so the usage
 record is written even when an item is refused and the turn then fails."
   (let ((conversation (agent-conversation agent)))
     (unwind-protect
-         (dolist (item (provider-result-output-items result))
+         (dolist (item items)
            (unless (json-object-p item)
              (error 'agent-loop-error
                     :message         "The provider returned a completed item that is not a JSON object."
@@ -2168,12 +2191,13 @@ compaction before the user message."
             (incf request-number compaction-requests)
             (setf next-request-details details)))
         (let* ((conversation    (agent-conversation agent))
-               (tool-calls-p
-                 (and tools-p
-                      (eq (agent--request-tool-choice tools-p tool-restriction-p tool-rounds)
-                          ':auto)))
-               ;; A restricted turn past its tool rounds keeps its schemas and
-               ;; disables calls instead, so its answer reuses the cached prefix.
+               (tool-choice     (agent--request-tool-choice tools-p tool-restriction-p tool-rounds))
+               (final-tool      (when (and tools-p tool-restriction-p
+                                           (or (eq tool-choice ':none)
+                                               (agent-restricted-final-request-p agent)))
+                                  (agent-restricted-final-tool-choice agent)))
+               (tool-calls-p    (and tools-p (or (not (null final-tool)) (eq tool-choice ':auto))))
+              ;; Keep the same schemas on the final request so it can reuse the cached prefix.
                (tool-namespaces
                  (agent--tool-namespaces agent
                                          :tools-p            tools-p
@@ -2184,7 +2208,7 @@ compaction before the user message."
                (verified-model  nil)
                (result
                  (loop
-                    (agent--prepare-provider-request agent observer)
+                   (agent--prepare-provider-request agent observer)
                    (incf request-number)
                    (let ((output-limit
                            (if (and next-request-details (getf next-request-details :announced-p))
@@ -2212,8 +2236,7 @@ compaction before the user message."
                                    (participant-state-identity (agent-participant-state agent)))
                                  (*provider-hosted-tools-enabled-p*
                                    (not tool-restriction-p))
-                                 (*provider-tool-choice*
-                                   (agent--request-tool-choice tools-p tool-restriction-p tool-rounds))
+                                 (*provider-tool-choice*           (or final-tool tool-choice))
                                  (*provider-maximum-output-tokens* maximum-output-tokens)
                                  (*provider-cache-request-prefix*  nil)
                                  (*provider-cache-prefix-function*
@@ -2272,101 +2295,112 @@ compaction before the user message."
                        :cache-prefix      cache-prefix
                        :output-item-count (length (provider-result-output-items result))
                        :tool-call-count   (length calls)
-                       :turn-completion   (provider-result-turn-completion result))))
-           (conversation-note-provider-response conversation)
-           (let ((call-plans            nil)
-                 (persistence-started-p nil))
-             (handler-case
-                 (unwind-protect
-                      (progn
-                       (when (and calls (not tools-p))
-                         (error 'agent-loop-error
-                                :message         "A tool-free model turn returned function calls."
-                                :conversation-id (conversation-identifier conversation)
-                                :request-number  request-number))
-                       (when (and calls tool-restriction-p (not tool-calls-p))
-                         (error 'agent-loop-error
-                                :message
-                                (format nil "A restricted turn exceeded its ~D tool-round limit."
-                                        *agent-restricted-maximum-tool-rounds*)
-                                :conversation-id (conversation-identifier conversation)
-                                :request-number  request-number))
-                       (when (and calls tool-restriction-p)
-                         (agent--validate-tool-call-allowlist
-                          agent calls tool-allowlist :request-number request-number))
-                       (conversation-clear-ephemeral-input-items conversation)
-                       (agent--validate-tool-call-identifiers
-                        agent calls
-                                    :request-number        request-number)
-                       (setf call-plans
-                             (agent--tool-call-plans agent calls :storm-state storm-state))
-                       (setf persistence-started-p t)
-                       (agent--persist-provider-result
-                        agent
-                        result
-                        :request-number request-number
-                         :call-plans    call-plans))
-                   (unless persistence-started-p
-                     (agent--record-provider-result-usage
-                      agent result :request-number request-number)))
-               (agent-loop-error (condition)
-                 ;; Rejected calls still carry billable provider usage.
-                 (agent-observer-status observer :provider-request-completed completion-details)
-                 (error condition)))
-             (provider-context-note-response context-request result)
-             (agent--answer-tool-searches
-              agent result tool-namespaces :request-number request-number)
-             (agent--note-persisted-assistant-response
-              observer result request-number)
-             (agent-observer-status observer :provider-request-completed
-                                    (list* :verified-model verified-model completion-details))
-             (knowledge-usage-capture conversation
-                                      :calls          calls
-                                      :request-number request-number
-                                      :usage          (provider-result-usage result))
-             (when (or (agent-turn-complete-p agent result)
-                       (and (null calls) (mission-agent-terminal-p agent)))
+                       :turn-completion   (provider-result-turn-completion result)))
+               (submission-p
+                 (and tool-restriction-p
+                      (or final-tool
+                          (and (agent-restricted-final-tool-choice agent)
+                               (agent-turn-complete-p agent result))))))
+          (conversation-note-provider-response conversation)
+          (let ((call-plans            nil)
+                (persistence-started-p nil))
+            (handler-case
+                (unwind-protect
+                     (progn
+                      (when (and calls (not tools-p))
+                        (error 'agent-loop-error
+                               :message         "A tool-free model turn returned function calls."
+                               :conversation-id (conversation-identifier conversation)
+                               :request-number  request-number))
+                      (when (and calls tool-restriction-p (not tool-calls-p))
+                        (error 'agent-loop-error
+                               :message
+                               (format nil "A restricted turn exceeded its ~D tool-round limit."
+                                       *agent-restricted-maximum-tool-rounds*)
+                               :conversation-id (conversation-identifier conversation)
+                               :request-number  request-number))
+                      (when (and calls tool-restriction-p (not submission-p))
+                        (agent--validate-tool-call-allowlist
+                         agent calls tool-allowlist :request-number request-number))
+                      (conversation-clear-ephemeral-input-items conversation)
+                      (let* ((items        (if submission-p
+                                               (agent-restricted-submission-items agent result)
+                                               (provider-result-output-items result)))
+                             (replay-calls (if submission-p
+                                               (remove-if-not #'function-call-item-p items)
+                                               calls)))
+                        (agent--validate-tool-call-identifiers agent replay-calls
+                                                              :request-number request-number)
+                        ;; Preserve the original submission arguments for envelope validation.
+                        (unless submission-p
+                          (setf call-plans (agent--tool-call-plans agent calls :storm-state storm-state)))
+                        (setf persistence-started-p t)
+                        (agent--persist-provider-result agent result
+                                                        :request-number request-number
+                                                        :call-plans     call-plans
+                                                        :items          items)))
+                  (unless persistence-started-p
+                    (agent--record-provider-result-usage
+                     agent result :request-number request-number)))
+              (agent-loop-error (condition)
+                ;; Rejected calls still carry billable provider usage.
+                (agent-observer-status observer :provider-request-completed completion-details)
+                (error condition)))
+            (provider-context-note-response context-request result)
+            (unless submission-p
+              (agent--answer-tool-searches agent result tool-namespaces :request-number request-number))
+            (agent--note-persisted-assistant-response
+             observer result request-number)
+            (agent-observer-status observer :provider-request-completed
+                                   (list* :verified-model verified-model completion-details))
+            (knowledge-usage-capture conversation
+                                     :calls          calls
+                                     :request-number request-number
+                                     :usage          (provider-result-usage result))
+            (when (or submission-p
+                      (agent-turn-complete-p agent result)
+                      (and (null calls) (mission-agent-terminal-p agent)))
+              (agent-observer-status
+               observer
+               :turn-completed
+               (append
+                (list :provider-requests request-number
+                      :tool-rounds       tool-rounds
+                      :tool-calls        tool-calls
+                      :response-id       (provider-result-response-id result))
+                (agent-turn-completion-details agent)))
+              (return result))
+            (cond
+              ((null calls)
                (agent-observer-status
                 observer
-                :turn-completed
-                (append
-                 (list :provider-requests request-number
-                       :tool-rounds       tool-rounds
-                       :tool-calls        tool-calls
-                       :response-id       (provider-result-response-id result))
-                 (agent-turn-completion-details agent)))
-               (return result))
-             (cond
-               ((null calls)
-                (agent-observer-status
-                 observer
-                 :provider-follow-up
-                 (list :request-number request-number))
-                (agent--apply-steering-input
-                 agent observer request-number))
-               (t
-                (incf tool-rounds)
-                (incf tool-calls (length calls))
-                (agent--execute-tool-calls agent call-plans result
-                                           :observer           observer
-                                           :tool-round         tool-rounds
-                                           :tool-allowlist     tool-allowlist
-                                           :tool-restriction-p tool-restriction-p)
-                (if (or (agent-turn-complete-p agent result)
-                        (mission-agent-terminal-p agent))
-                    (progn
-                      (agent-observer-status
-                       observer
-                       :turn-completed
-                       (append
-                        (list :provider-requests request-number
-                              :tool-rounds       tool-rounds
-                              :tool-calls        tool-calls
-                              :response-id       (provider-result-response-id result))
-                        (agent-turn-completion-details agent)))
-                      (return result))
-                    (agent--apply-steering-input
-                     agent observer request-number)))))))))
+                :provider-follow-up
+                (list :request-number request-number))
+               (agent--apply-steering-input
+                agent observer request-number))
+              (t
+               (incf tool-rounds)
+               (incf tool-calls (length calls))
+               (agent--execute-tool-calls agent call-plans result
+                                          :observer           observer
+                                          :tool-round         tool-rounds
+                                          :tool-allowlist     tool-allowlist
+                                          :tool-restriction-p tool-restriction-p)
+               (if (or (agent-turn-complete-p agent result)
+                       (mission-agent-terminal-p agent))
+                   (progn
+                     (agent-observer-status
+                      observer
+                      :turn-completed
+                      (append
+                       (list :provider-requests request-number
+                             :tool-rounds       tool-rounds
+                             :tool-calls        tool-calls
+                             :response-id       (provider-result-response-id result))
+                       (agent-turn-completion-details agent)))
+                     (return result))
+                   (agent--apply-steering-input
+                    agent observer request-number)))))))))
 
 (defmethod initialize-instance :after ((agent agent) &key conversation)
   "Attach a new execution to its participant's context backing."

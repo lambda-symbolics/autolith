@@ -28,6 +28,9 @@ Reply exactly in the requested shape with no preamble and no meta commentary."
   (format nil "~A~%~A"
           *rlm-frame-system-prompt*
           (cond
+            ((and submission-tool (eq capabilities ':read))
+             (format nil "~A Finish with one ~A.~A call by itself."
+                     *rlm-frame-read-guidance* (first submission-tool) (second submission-tool)))
             (submission-tool
              (format nil "Your only tool is ~A.~A. Call it once to submit the answer."
                      (first submission-tool) (second submission-tool)))
@@ -433,10 +436,10 @@ With no activity CALLBACK, return a no-op provider callback."
         (conversation-append-user-message conversation correction)))
   nil)
 
-(-> rlm--direct-response-value
+(-> rlm--response-value
     (conversation provider-result t &key (:submission-tool list) (:items list))
     (values t boolean))
-(defun rlm--direct-response-value (conversation result contract &key submission-tool items)
+(defun rlm--response-value (conversation result contract &key submission-tool items)
   "Return the validated value of RESULT or record a correction on CONVERSATION."
   (multiple-value-bind (value valid-p problem)
       (if submission-tool
@@ -505,9 +508,9 @@ With no activity CALLBACK, return a no-op provider callback."
                             (incf tokens-spent (or billable 0))
                             (rlm-budget-settle-output budget tranche billable)
                             (setf settled-p t)))
-                        (rlm--direct-response-value conversation result contract
-                                                    :submission-tool submission-tool
-                                                    :items           items))
+                       (rlm--response-value conversation result contract
+                                            :submission-tool submission-tool
+                                            :items           items))
                    (unless settled-p
                      (rlm--settle-unreported budget tranche)))
                (when done-p
@@ -516,8 +519,64 @@ With no activity CALLBACK, return a no-op provider callback."
                                  tokens-spent)))))))
 
 (defclass rlm-frame-agent (agent)
-  ()
+  ((submission-tool
+    :initarg       :submission-tool
+    :initform      nil
+    :reader        agent-restricted-final-tool-choice
+    :type          list
+    :documentation "The namespace and name of the tool that submits the answer.")
+   (budget
+    :initarg       :budget
+    :reader        rlm-frame-agent--budget
+    :type          rlm-budget
+    :documentation "The shared budget for this frame and its descendants."))
   (:documentation "An ephemeral inference frame agent."))
+
+(defmethod agent-turn-complete-p ((agent rlm-frame-agent) (result provider-result))
+  "Return true when RESULT attempts submission, before executing any calls in it."
+  (let ((tool (agent-restricted-final-tool-choice agent)))
+    (or (when tool
+          (let ((name (format nil "~A.~A" (first tool) (second tool))))
+            (some (lambda (item)
+                    (and (function-call-item-p item)
+                         (equal name (function-call-canonical-name item))))
+                  (provider-result-output-items result))))
+        (call-next-method))))
+
+(defmethod agent-restricted-final-request-p ((agent rlm-frame-agent))
+  "Use the last locally available request for submission in a native answer frame."
+  (and (not (null (agent-restricted-final-tool-choice agent)))
+       (<= (rlm-budget-remaining-calls (rlm-frame-agent--budget agent)) 1)))
+
+(defmethod agent-restricted-submission-items
+    ((agent rlm-frame-agent) (result provider-result))
+  "Keep only items that can be replayed and correlated with a correction."
+  (declare (ignore agent))
+  (rlm--submission-replay-items (provider-result-output-items result)))
+
+(defclass rlm-submission-tool (tool) ()
+  (:documentation "A frame-local native answer schema, intercepted before tool dispatch."))
+
+(defmethod tool-provider-schema ((tool rlm-submission-tool))
+  "Ask the provider to enforce the native answer schema."
+  (let ((schema (call-next-method)))
+    (setf (gethash "strict" schema) t)
+    schema))
+
+(-> rlm--register-submission-tool (tool-registry list list) string)
+(defun rlm--register-submission-tool (registry tool schema)
+  "Declare TOOL under SCHEMA and return its canonical name."
+  (destructuring-bind (namespace name) tool
+    (let ((submission (make-instance 'rlm-submission-tool
+                                     :namespace   namespace
+                                     :name        name
+                                     :description "Submit the answer to the task."
+                                     :parameters  (task-output-schema->json schema))))
+      (when (find (tool-canonical-name submission) (tool-registry-tools registry)
+                  :key #'tool-canonical-name :test #'equal)
+        (error 'rlm-inference-error :message "The submission tool conflicts with a read-frame tool."))
+      (tool-registry-register registry submission)
+      (tool-canonical-name submission))))
 
 (defmethod agent-should-compact-p ((agent rlm-frame-agent) &key &allow-other-keys)
   "Never compact a frame: its conversation is a bounded private trace.
@@ -587,28 +646,28 @@ returns the billable tokens settled so far."
     (string &key (:request string) (:contract t) (:budget rlm-budget)
      (:provider model-provider) (:configuration configuration)
      (:conversation conversation) (:source-registry tool-registry)
-     (:activity-callback (option function)))
+     (:submission-tool list) (:activity-callback (option function)))
     (values t string (integer 0)))
 (defun rlm--run-framed-inference
     (task &key request contract budget provider configuration conversation
-            source-registry activity-callback)
+              source-registry submission-tool activity-callback)
   "Run a read-capability frame as restricted agent turns over CONVERSATION."
   (multiple-value-bind (status-callback flush-tranche tokens-spent)
       (rlm--frame-budget-callback budget task
                                   :activity-callback activity-callback)
-    (let ((agent
-            (make-instance 'rlm-frame-agent
-                           :configuration configuration
-                           :provider      provider
-                           :conversation  conversation
-                           :tool-registry (rlm--frame-registry source-registry
-                                                               provider
-                                                               budget)
-                           :worker        nil))
-          (observer
-            (make-instance 'callback-agent-observer
-                           :status-callback status-callback))
-          (allowlist (rlm--frame-tool-allowlist)))
+    (let* ((registry  (rlm--frame-registry source-registry provider budget))
+           (allowlist (rlm--frame-tool-allowlist))
+           (agent     (make-instance 'rlm-frame-agent
+                                     :configuration   configuration
+                                     :provider        provider
+                                     :conversation    conversation
+                                     :tool-registry   registry
+                                     :submission-tool submission-tool
+                                     :budget          budget
+                                     :worker          nil))
+           (observer  (make-instance 'callback-agent-observer :status-callback status-callback)))
+      (when submission-tool
+        (push (rlm--register-submission-tool registry submission-tool contract) allowlist))
       (unwind-protect
            (rlm--run-frame-turns agent request :observer      observer
                                                :allowlist     allowlist
@@ -619,33 +678,42 @@ returns the billable tokens settled so far."
         (context-forget-conversation (conversation-identifier conversation))))))
 
 (-> rlm--run-frame-turns
-    (agent t &key (:observer agent-observer) (:allowlist list) (:contract t)
-                  (:budget t) (:flush-tranche function) (:tokens-spent function))
+    (agent (option string) &key (:observer agent-observer) (:allowlist list) (:contract t)
+                                (:budget rlm-budget) (:flush-tranche function) (:tokens-spent function))
     (values t string (integer 0)))
 (defun rlm--run-frame-turns
     (agent request &key observer allowlist contract budget flush-tranche tokens-spent)
   "Repeat AGENT's restricted turns until the answer satisfies CONTRACT."
-  (let ((conversation (agent-conversation agent)))
+  (let ((conversation    (agent-conversation agent))
+        (submission-tool (agent-restricted-final-tool-choice agent)))
     (loop
       (let ((result
+              ;; Leave room for an answer in this turn's allowance. Descendants
+              ;; still share the pool and may exhaust it.
               (let ((*agent-restricted-maximum-tool-rounds*
                       (max 0
                            (min *rlm-frame-maximum-tool-rounds*
                                 (1- (rlm-budget-remaining-calls budget))))))
                 (unwind-protect
-                     (agent-run-user-turn agent request
-                                          :observer           observer
-                                          :tool-allowlist     allowlist
-                                          :tool-restriction-p t)
+                     (if request
+                         (agent-run-user-turn agent request
+                                              :observer           observer
+                                              :tool-allowlist     allowlist
+                                              :tool-restriction-p t)
+                         (agent--run-provider-loop agent observer
+                                                   :tool-allowlist     allowlist
+                                                   :tool-restriction-p t))
                   (funcall flush-tranche)))))
-       (multiple-value-bind (value valid-p problem)
-           (rlm--contract-value contract
-                                (provider-result-assistant-text result))
-         (when valid-p
-           (return (values value
-                           (conversation-identifier conversation)
-                           (funcall tokens-spent))))
-         (setf request (rlm--repair-request problem)))))))
+        (multiple-value-bind (value valid-p)
+            (rlm--response-value conversation result contract
+                                 :submission-tool submission-tool
+                                 :items           (when submission-tool
+                                                    (agent-restricted-submission-items agent result)))
+          (when valid-p
+            (return (values value
+                            (conversation-identifier conversation)
+                            (funcall tokens-spent))))
+          (setf request nil))))))
 
 (-> infer
     (string &key (:context t)
@@ -670,9 +738,9 @@ CONTRACT is ':TEXT or a task output schema; schema answers return
 portable tagged native data. CAPABILITIES is NIL for a pure call over
 the views, or ':READ to let the frame use workspace resource reads,
 content search, and nested rlm.infer from SOURCE-REGISTRY's tools.
-SUBMISSION-TOOL is a list of the namespace and name of a single tool.
-It requires an object contract and NIL capabilities. Only the arguments
-of a completed call to that tool are accepted as the answer.
+SUBMISSION-TOOL is the namespace and name of a native answer tool. It requires
+an object contract. Only the arguments of a completed call to that tool are
+accepted as the answer. In a read frame, submit in a response of its own.
 ACTIVITY-CALLBACK receives compact live request descriptions. The frame
 runs on a private conversation persisted under the inference trace root
 and never touches the caller's conversation; the second value is the
@@ -688,14 +756,13 @@ with bounded public outputs and a durable trace, never an unvalidated answer."
            :task    task
            :message "Frame capabilities are NIL or :READ."))
   (when (and submission-tool
-             (not (and (null capabilities)
-                       (consp submission-tool)
+             (not (and (consp submission-tool)
                        (consp (rest submission-tool))
                        (null (rest (rest submission-tool)))
                        (every #'non-empty-string-p submission-tool))))
     (error 'rlm-inference-error
            :task    task
-           :message "A submission tool requires NIL capabilities and a namespace and tool name."))
+           :message "A submission tool requires a namespace and a tool name."))
   (multiple-value-bind (provider configuration)
       (rlm--resolve-environment :model model :effort effort
                                 :provider      provider
@@ -735,6 +802,7 @@ with bounded public outputs and a durable trace, never an unvalidated answer."
                    :configuration     configuration
                    :conversation      conversation
                    :source-registry   (or source-registry (rlm--environment-registry))
+                   :submission-tool   submission-tool
                    :activity-callback activity-callback)
                   (rlm--run-direct-inference
                    task

@@ -256,9 +256,11 @@
           "Tools supplied by one configured external MCP server."
           "Autolith operations.")))
 
-(-> tool-provider-schema (tool) json-object)
-(defun tool-provider-schema (tool)
-  "Return TOOL's namespaced function schema for the Responses API."
+(defgeneric tool-provider-schema (tool)
+  (:documentation "Return TOOL's namespaced function schema for the Responses API."))
+
+(defmethod tool-provider-schema ((tool tool))
+  "Declare a function that validates its arguments during dispatch."
   (json-object
    "type" "function"
    "name" (tool-name tool)

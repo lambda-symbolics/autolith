@@ -845,6 +845,49 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
      "the final reserved request keeps its tool schemas but disables calls")
     (test-assert (zerop (rlm-budget-remaining-calls budget))
                  "the reserved final answer may consume the last call"))
+  (let* ((configuration (test-configuration))
+         (registry      (make-instance 'tool-registry))
+         (search-tool   (rlm-frame-test-tool "search" "content"))
+         (contract      '(:type :object :required ("answer") :additional-properties nil
+                          :properties (("answer" (:type :string)))))
+         (provider
+           (make-instance
+            'rlm-inference-test-provider
+            :results (list (agent-test-result
+                            "mixed"
+                            (list (agent-test-call :call-id "mixed-submit" :namespace "frame"
+                                                   :name "submit" :arguments "{\"answer\":\"mixed\"}")
+                                  (agent-test-call :call-id "mixed-search" :namespace "search"
+                                                   :name "content")
+                                  (agent-test-call :call-id "mixed-unknown" :namespace "unknown"
+                                                   :name "tool")))
+                           (agent-test-result
+                            "final"
+                            (list (agent-test-call :call-id "final-submit" :namespace "frame"
+                                                   :name "submit" :arguments "{\"answer\":\"final\"}"))))))
+         (budget        (rlm-budget-create :calls 2 :tokens 1000 :depth 0)))
+    (tool-registry-register registry search-tool)
+    (test-assert
+     (equal (infer "Investigate and submit."
+                   :capabilities    ':read
+                   :contract        contract
+                   :submission-tool '("frame" "submit")
+                   :budget          budget
+                   :provider        provider
+                   :configuration   configuration
+                   :source-registry registry)
+            '(:object ("answer" "final")))
+     "only a sole native submission is accepted on the last locally available call")
+    (let ((history (first (rlm-inference-test-provider-input-snapshots provider))))
+      (test-assert
+       (and (not (rlm-frame-test-search-tool-executed-p search-tool))
+            (equal (reverse (rlm-inference-test-provider-tool-choices provider))
+                   '(:auto ("frame" "submit")))
+            (equal (mapcar (lambda (item) (json-get item "call_id"))
+                           (remove-if-not #'function-call-output-item-p history))
+                   '("mixed-submit" "mixed-search" "mixed-unknown"))
+            (function-call-output-item-p (first (last history))))
+       "a mixed submission runs no sibling tool and the retry consumes correlated corrections")))
   nil)
 
 (defclass rlm-routing-test-provider (rlm-inference-test-provider)
