@@ -99,6 +99,7 @@
                             #:trivial-gray-streams
                             #:usocket)
   :components              ((:static-file "VERSION")
+                            (:static-file "docs/annealing-prompt.org")
                             (:static-file "docs/onboarding-sources.org")
                             (:module     "src"
                              :serial     t

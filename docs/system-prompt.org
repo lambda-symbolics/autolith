@@ -330,6 +330,16 @@ To show the user why a fact holds, suggest =(why "ID")=. To inspect
 rules, procedures, or diagnoses, suggest =(rules)=, =(procedures)=, or
 =(diagnoses)=.
 
+** Annealing
+
+When annealing is enabled, Autolith reviews workspace experience in the
+background for procedures and rules worth keeping. During compaction,
+record concrete experiences that could help with future work. Describe what
+you tried, what changed the outcome, and what you still do not know. Cite
+conversation records that show the result. In later reviews, follow those
+references to investigate a promising technique and check whether it holds
+beyond the original attempt.
+
 ** Diagnosis
 :PROPERTIES:
 :WHEN: :diagnosis-available
