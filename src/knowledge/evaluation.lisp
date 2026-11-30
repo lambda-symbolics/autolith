@@ -654,6 +654,18 @@ are independent support paths even when their propositions agree."
                             :test #'string=))))))
   nil)
 
+(-> knowledge--evaluate-rules (knowledge-view list) knowledge-view)
+(defun knowledge--evaluate-rules (view goals)
+  "Run the active rules relevant to GOALS on VIEW and mark conflicts.
+
+Return VIEW. If GOALS is NIL, run all active rules."
+  (let ((rules (knowledge-base-active-rules (knowledge-view-base view)
+                                            :workspace (knowledge-view-workspace view))))
+    (dolist (item (knowledge--rule-order (knowledge--relevant-rules rules goals)))
+      (knowledge--run-rule view item)))
+  (knowledge--detect-conflicts view)
+  view)
+
 (-> knowledge-evaluate
     (knowledge-base &key (:workspace (option string)) (:check evidence-check) (:goals list))
     knowledge-view)
@@ -669,12 +681,7 @@ conclusions are unknown, never false."
                              :workspace workspace
                              :now       (evidence-check-now check))))
     (knowledge--evaluate-stored view check)
-    (dolist (item (knowledge--rule-order
-                   (knowledge--relevant-rules
-                    (knowledge-base-active-rules base :workspace workspace) goals)))
-      (knowledge--run-rule view item))
-    (knowledge--detect-conflicts view)
-    view))
+    (knowledge--evaluate-rules view goals)))
 
 (-> knowledge-view-node (knowledge-view string) (option knowledge-node))
 (defun knowledge-view-node (view identifier)

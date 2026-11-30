@@ -450,11 +450,7 @@ FORCE-P bypasses the trace threshold without making immature objects due."
           do (push (list :id id :state ':current :basis ':observation) (knowledge-node-supports node))
              (knowledge--add-basis-set node '(:observation))
              (knowledge--index-supported view node))
-    (dolist (item (knowledge--rule-order
-                   (knowledge--relevant-rules (knowledge-base-active-rules base :workspace workspace) goals)))
-      (knowledge--run-rule view item))
-    (knowledge--detect-conflicts view)
-    view))
+    (knowledge--evaluate-rules view goals)))
 
 (-> annealing--proof-matches-p (list list integer &key (:premises list)) boolean)
 (defun annealing--proof-matches-p (proof owner version &key premises)
