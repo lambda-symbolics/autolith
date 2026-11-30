@@ -135,32 +135,6 @@ Carried checkpoint notes and traces are context, not independent evidence."
                          (copy-tree episode) t)))
            (values nil nil nil))))))
 
-(-> experience-record-compaction
-    (configuration conversation list &key (:cutoff (option (integer 0))))
-    (option list))
-(defun experience-record-compaction (configuration conversation continuation &key cutoff)
-  "Index a successful durable compaction of CONVERSATION, returning its episode.
-
-Only published envelopes are eligible. CONTINUATION and CUTOFF identify the
-checkpoint to retry, so retrying after a failed write preserves its exact evidence."
-  (unless (annealing-enabled-p configuration)
-    (return-from experience-record-compaction nil))
-  (experience-recover-compactions configuration conversation)
-  (let ((base      (knowledge-base-read configuration))
-        (workspace (knowledge--workspace configuration))
-        (found     nil))
-    (maphash
-     (lambda (key episode)
-       (when (and (equal (first key) workspace)
-                  (equal (getf episode :conversation) (conversation-identifier conversation))
-                  (or (null cutoff) (= cutoff (getf episode :cutoff)))
-                  (equal (getf (getf episode :continuation) :intent)
-                         (getf continuation :intent))
-                  (or (null found) (> (getf episode :cutoff) (getf found :cutoff))))
-         (setf found episode)))
-     (knowledge-base-experiences-table base))
-    (copy-tree found)))
-
 (-> experience-recover-compactions (configuration conversation) (integer 0))
 (defun experience-recover-compactions (configuration conversation)
   "Index durable compaction envelopes and return how many were encountered.
