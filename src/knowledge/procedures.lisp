@@ -121,6 +121,25 @@ adds no procedure entry."
              (knowledge-base-procedures-table base))
     (sort entries #'string< :key (lambda (entry) (getf entry :id)))))
 
+(-> procedure--definition-record
+    (string string string &key (:now timestamp) (:version (option integer))
+                           (:source-conversation (option string)))
+    list)
+(defun procedure--definition-record
+    (workspace identifier source &key now version (source-conversation nil source-conversation-p))
+  "Return the record that defines IDENTIFIER in WORKSPACE from SOURCE at NOW.
+
+Include VERSION if non-NIL. Include SOURCE-CONVERSATION if supplied."
+  `(:lisp-procedure-defined
+    ,@(if version (list :version version))
+    :scope :workspace :workspace ,workspace :id ,identifier :source ,source :time ,now
+    ,@(if source-conversation-p (list :source-conversation source-conversation))))
+
+(-> procedure--retirement-record (string string timestamp) list)
+(defun procedure--retirement-record (workspace identifier now)
+  "Return the record that retires IDENTIFIER in WORKSPACE at NOW."
+  (list :lisp-procedure-retired :scope ':workspace :workspace workspace :id identifier :time now))
+
 (-> procedure-define
     (configuration string string &key (:source-conversation (option string)))
     null)
@@ -137,14 +156,10 @@ valid procedure."
    configuration
    (lambda (base)
      (declare (ignore base))
-     (values (list (list :lisp-procedure-defined
-                         :version             *knowledge-format-version*
-                         :scope               ':workspace
-                         :workspace           (knowledge--workspace configuration)
-                         :id                  identifier
-                         :source              source
-                         :time                (get-universal-time)
-                         :source-conversation source-conversation))
+     (values (list (procedure--definition-record (knowledge--workspace configuration) identifier source
+                                                :now                 (get-universal-time)
+                                                :version             *knowledge-format-version*
+                                                :source-conversation source-conversation))
              nil
              t)))
   nil)
@@ -163,10 +178,6 @@ Return true if it was not already retired."
            (knowledge--fail ':unknown-procedure identifier "No procedure is named ~A." identifier))
          (if (getf entry :retired-p)
              (values nil nil nil)
-             (values (list (list :lisp-procedure-retired
-                                :scope     ':workspace
-                                :workspace workspace
-                                :id        identifier
-                                :time      (get-universal-time)))
-                    t
-                    t)))))))
+             (values (list (procedure--retirement-record workspace identifier (get-universal-time)))
+                     t
+                     t)))))))

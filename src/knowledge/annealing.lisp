@@ -552,11 +552,9 @@ output may differ from the value in TARGET."
         (identifier (getf decision :id)))
     (cond
       ((equal action "define")
-       (list (list :lisp-procedure-defined :scope ':workspace :workspace workspace
-                   :id identifier :source (getf decision :source) :time now)))
+       (list (procedure--definition-record workspace identifier (getf decision :source) :now now)))
       ((equal action "retire")
-       (list (list :lisp-procedure-retired :scope ':workspace :workspace workspace
-                   :id identifier :time now))))))
+       (list (procedure--retirement-record workspace identifier now))))))
 
 (defmethod annealing--plan-change ((kind (eql :rule)) base decision &key workspace now)
   "Return records from the rule lifecycle for a workspace rule."
