@@ -1004,7 +1004,19 @@
                (test-assert (null (conversation-model loaded))
                             "legacy conversations load without a model")
                (test-assert (null (conversation-reasoning-effort loaded))
-                            "legacy conversations load without an effort"))))
+                            "legacy conversations load without an effort")))
+           (let* ((unselected-configuration
+                    (configuration-copy configuration :model nil :model-provider ""))
+                  (conversation
+                    (conversation-create unselected-configuration
+                                         :identifier "unselected-model")))
+             (test-assert (null (conversation-model conversation))
+                          "a conversation records no model before one is selected")
+             (conversation-append-user-message conversation "hello")
+             (test-assert (null (conversation-model
+                                 (conversation-load-by-id configuration
+                                                          "unselected-model")))
+                          "an unselected conversation header reloads")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 

@@ -226,20 +226,19 @@
 (-> test-core-defaults () null)
 (defun test-core-defaults ()
   "Test configuration defaults and basic JSON and presentation behavior."
-  (let ((configuration (configuration-create
-                        :source-root       (asdf:system-source-directory :autolith)
-                        :working-directory (asdf:system-source-directory :autolith)
-                        :durable-p         nil)))
-    (let ((*default-model* "gpt-5.6-luna"))
-      (test-assert
-       (string= (config :model
-                 (configuration-create
-                  :source-root (asdf:system-source-directory :autolith)
-                  :working-directory
-                  (asdf:system-source-directory :autolith)
-                  :durable-p   nil))
-                "gpt-5.6-luna")
-       "live default parameters affect newly created configurations"))
+  (let* ((*default-model* nil)
+         (configuration   (configuration-create
+                           :source-root       (asdf:system-source-directory :autolith)
+                           :working-directory (asdf:system-source-directory :autolith)
+                           :durable-p         nil)))
+    (test-assert (null (config :model configuration))
+                 "a fresh configuration selects no model")
+    (test-assert (null (configuration-model-registration configuration))
+                 "an unselected model resolves no provider")
+    (test-assert (string= "no model"
+                          (terminal--spans-text
+                           (configuration-status-details configuration)))
+                 "the modeline shows only no model without a selection")
     (test-assert (string= (config :model
                            (configuration-copy configuration :model
                                                      "gpt-5.6-luna"))

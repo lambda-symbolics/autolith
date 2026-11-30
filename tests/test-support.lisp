@@ -5,6 +5,8 @@
 (defparameter *tests-running-p* nil
   "Whether TEST-ASSERT should record its result in the current FiveAM test.")
 
+(setf *default-model* "gpt-6.1-sol")
+
 (defparameter *test-conversation-tiny-png*
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
   "A one-pixel PNG used to exercise durable image input.")

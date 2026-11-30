@@ -77,8 +77,12 @@ Return the navigation request with its first input, or NIL when the user leaves.
     (setf (welcome-pane-terminal-ui pane) ui)
     (terminal-ui-connect-transcript-actions ui)
     (terminal-ui-set-idle-status-details ui (configuration-status-details configuration))
-    (terminal-ui-set-context-usage ui :used 0 :window (config :context-window configuration)
-                                     :compaction-limit (configuration-compaction-token-limit configuration))
+    (let ((selected-p (configuration-model-selected-p configuration)))
+      (setf (terminal-ui-status-position-suppressed-p ui) (not selected-p))
+      (terminal-ui-set-context-usage
+       ui :used             (and selected-p 0)
+          :window           (and selected-p (config :context-window configuration))
+          :compaction-limit (and selected-p (configuration-compaction-token-limit configuration))))
     (when input
       (terminal-ui-set-input ui input))
     (flet ((pending-size (target)
