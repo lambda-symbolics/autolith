@@ -1,21 +1,18 @@
 (in-package #:autolith)
 
+(defparameter *annealing-base-turns* 342
+  "The compacted model turns before review at age one, three times the measured mean.")
+
 ;;;; -- Review State --
 
 (defparameter *annealing-trace-threshold* 15
   "The number of pending experience traces needed to trigger a review.")
-
-(defparameter *annealing-maturity-threshold* 7
-  "The review pressure at which an object is due.")
 
 (defparameter *annealing-trace-limit* 21
   "The most independent traces selected for one review.")
 
 (defparameter *annealing-object-limit* 8
   "The most due objects included in one review.")
-
-(defparameter *annealing-rule-signal-limit* 64
-  "The number of recent proof IDs or failure fingerprints kept per rule revision and outcome.")
 
 (-> annealing--kind (list) keyword)
 (defun annealing--kind (object)
@@ -107,44 +104,44 @@
 
 (-> annealing-record-valid-p (list) boolean)
 (defun annealing-record-valid-p (record)
-  "Return true if RECORD describes a review, a use or an annealing setting."
+  "Return true for a review, compacted turn count or setting record."
   (let ((properties (rest record)))
     (and (non-empty-string-p (getf properties :workspace))
          (typep (getf properties :time) 'timestamp)
          (case (first record)
-          (:annealing-toggled
-           (and (member :enabled-p properties)
-                (typep (getf properties :enabled-p) 'boolean)))
-          ((:annealing-reviewed :annealing-rules-reviewed)
-           (and (if (eq (first record) ':annealing-reviewed)
-                    (let ((ids (getf properties :traces ':missing)))
-                      (and (proper-list-p ids)
-                           (every #'non-empty-string-p ids)
-                           (= (length ids) (length (remove-duplicates ids :test #'equal)))))
-                    (null (getf properties :traces)))
-                (proper-list-p (getf properties :objects))
-                (every (lambda (object)
-                         (and (knowledge--properties-p object)
-                              (knowledge-rule-name-p (getf object :id))
-                              (eq (annealing--kind object)
-                                  (if (eq (first record) ':annealing-reviewed) ':procedure ':rule))
-                              (typep (getf object :age) '(integer 0))
-                              (typep (getf object :maturity) '(real 0))
-                              (typep (getf object :reviewed-at) 'timestamp)))
-                       (getf properties :objects))))
-          ((:annealing-signal :annealing-rule-signal)
-           (and (knowledge-rule-name-p (getf properties :id))
-                (stringp (getf properties :revision))
-                (or (eq (first record) ':annealing-signal)
-                    (stringp (getf properties :signal))
-                    (and (or (getf properties :success-ids) (getf properties :failure-ids))
-                         (every (lambda (key)
-                                  (let ((ids (getf properties key)))
-                                    (and (proper-list-p ids) (every #'stringp ids))))
-                                '(:success-ids :failure-ids))))
-                (member (getf properties :outcome) '(:success :failure))))
-          (otherwise
-           nil))
+           (:annealing-toggled
+            (and (member :enabled-p properties)
+                 (typep (getf properties :enabled-p) 'boolean)))
+           (:annealing-compacted
+            (and (non-empty-string-p (getf properties :conversation))
+                 (typep (getf properties :sequence) '(integer 1))
+                 (typep (getf properties :turns) '(integer 0))))
+           ((:annealing-reviewed :annealing-rules-reviewed)
+            (and (if (eq (first record) ':annealing-reviewed)
+                     (let ((ids (getf properties :traces ':missing)))
+                       (and (proper-list-p ids)
+                            (every #'non-empty-string-p ids)
+                            (= (length ids) (length (remove-duplicates ids :test #'equal)))))
+                     (null (getf properties :traces)))
+                 (proper-list-p (getf properties :objects))
+                 (every (lambda (object)
+                          (and (knowledge--properties-p object)
+                               (knowledge-rule-name-p (getf object :id))
+                               (eq (annealing--kind object)
+                                   (if (eq (first record) ':annealing-reviewed) ':procedure ':rule))
+                               (if (member :turns object)
+                                   (and (typep (getf object :age) '(integer 1))
+                                        (typep (getf object :turns) '(integer 0)))
+                                   (and (typep (getf object :age) '(integer 0))
+                                        (typep (getf object :maturity) '(real 0))))
+                               (typep (getf object :reviewed-at) 'timestamp)))
+                        (getf properties :objects))))
+           ;; Historical usage records are readable but have no effect on maturity.
+           ((:annealing-signal :annealing-rule-signal)
+            (and (knowledge-rule-name-p (getf properties :id))
+                 (stringp (getf properties :revision))
+                 (member (getf properties :outcome) '(:success :failure))))
+           (otherwise nil))
          t)))
 
 (-> annealing--state (knowledge-base string) list)
@@ -154,11 +151,11 @@
 
 (-> annealing-enabled-p (configuration &optional (option knowledge-base)) boolean)
 (defun annealing-enabled-p (configuration &optional base)
-  "Return the current workspace setting, using locked BASE when supplied."
+  "Return the workspace setting, using locked BASE when supplied."
   (let ((state (annealing--state (or base (knowledge-base-read configuration))
-                                (knowledge--workspace configuration))))
+                                 (knowledge--workspace configuration))))
     (if (getf state :toggle-count)
-        (not (getf state :paused-at))
+        (getf state :enabled-p)
         (config :annealing-p configuration))))
 
 (-> annealing--find-object (list list) (option list))
@@ -171,64 +168,65 @@
   "Return the metadata for IDENTIFIER of KIND in STATE."
   (annealing--find-object (list kind identifier) (getf state :objects)))
 
-(-> annealing--resume-objects
-    (knowledge-base &key (:workspace string) (:state list) (:now timestamp)) list)
-(defun annealing--resume-objects (base &key workspace state now)
-  "Return metadata that excludes the paused interval from baseline maturity."
-  (loop for (kind . entry) in (annealing--entries base workspace)
-        for identifier = (getf entry :id)
-        for prior = (annealing--object-state state identifier kind)
-        for revision = (annealing--revision kind entry)
-        for object = (if (equal revision (getf prior :revision))
-                         (copy-list prior)
-                         (list :kind kind :id identifier :revision revision :age 0 :maturity 0
-                               :dependencies (and (eq kind ':rule)
-                                                  (annealing--dependencies base workspace entry))
-                               :urgent-p     (and prior t)))
-        for baseline = (or (getf object :reviewed-at) (annealing--entry-time kind entry) now)
-        do (setf (getf object :reviewed-at)
-                 (+ baseline (max 0 (- now (max baseline (getf state :paused-at))))))
-        collect object))
-
 (-> annealing-sync (configuration &key (:now timestamp)) null)
 (defun annealing-sync (configuration &key (now (get-universal-time)))
-  "Persist a changed annealing setting and pause or resume time-based maturity at NOW."
+  "Persist a changed annealing setting at NOW."
   (let* ((workspace (knowledge--workspace configuration))
-         (enabled-p (config :annealing-p configuration))
-         (state     (annealing--state (knowledge-base-read configuration) workspace)))
-    (unless (eq enabled-p (not (getf state :paused-at)))
-      (knowledge-transact
-       configuration
-       (lambda (base)
-         (if (eq enabled-p (not (getf (annealing--state base workspace) :paused-at)))
-             (values nil nil nil)
-             (values (list (list :annealing-toggled :workspace workspace
-                                 :enabled-p enabled-p :time now))
-                     nil t))))))
+         (enabled-p (config :annealing-p configuration)))
+    (knowledge-transact
+     configuration
+     (lambda (base)
+       (if (eq enabled-p (getf (annealing--state base workspace) :enabled-p t))
+           (values nil nil nil)
+           (values (list (list :annealing-toggled :workspace workspace
+                               :enabled-p enabled-p :time now))
+                   nil t)))))
   nil)
 
 (-> annealing-record-apply (knowledge-base list) null)
 (defun annealing-record-apply (base record)
   "Fold RECORD into BASE without modifying shared review metadata."
   (let* ((properties (rest record))
-         (workspace  (getf properties :workspace))
-         (state      (copy-list (annealing--state base workspace))))
-    (flet ((save-object (object)
-             (setf (getf state :objects)
-                   (cons object (remove (annealing--key object) (getf state :objects)
-                                        :key #'annealing--key :test #'equal)))))
+         (workspace (getf properties :workspace))
+         (state (copy-list (annealing--state base workspace))))
+    (labels ((save-object (object)
+               (let ((object (copy-list object)))
+                 (unless (member :turns object)
+                   (setf (getf object :age) (1+ (getf object :age 0))
+                         (getf object :turns) 0)
+                   (dolist (key '(:maturity :uses :successes :failures :last-signal
+                                 :success-ids :failure-ids :urgent-p))
+                     (remf object key)))
+                 (setf (getf state :objects)
+                       (cons object (remove (annealing--key object) (getf state :objects)
+                                            :key #'annealing--key :test #'equal))))))
       (case (first record)
         (:annealing-toggled
          (incf (getf state :toggle-count 0))
-         (if (getf properties :enabled-p)
-             (progn
-               (when (getf state :paused-at)
-                 (setf (getf state :objects)
-                       (annealing--resume-objects base :workspace workspace :state state
-                                                      :now (getf properties :time))))
-               (remf state :paused-at))
-             (unless (getf state :paused-at)
-               (setf (getf state :paused-at) (getf properties :time)))))
+         (setf (getf state :enabled-p) (getf properties :enabled-p)))
+        (:annealing-compacted
+         (let* ((conversation (getf properties :conversation))
+                (sequence (getf properties :sequence))
+                (previous (cdr (assoc conversation (getf state :compactions) :test #'equal))))
+           (when (> sequence (or previous 0))
+             (setf (getf state :compactions)
+                   (acons conversation sequence
+                          (remove conversation (getf state :compactions) :key #'first :test #'equal)))
+             (dolist (pair (annealing--entries base workspace))
+               (let* ((kind (first pair))
+                      (entry (rest pair))
+                      (revision (annealing--revision kind entry))
+                      (prior (annealing--object-state state (getf entry :id) kind))
+                      (object (if (equal revision (getf prior :revision))
+                                  (copy-list prior)
+                                  (list :kind kind :id (getf entry :id) :revision revision
+                                        :age 1 :turns 0
+                                        :dependencies (and (eq kind ':rule)
+                                                           (annealing--dependencies base workspace entry))
+                                        :urgent-p (and prior t)))))
+                 (when (if (eq kind ':rule) (getf entry :active) (not (getf entry :retired-p)))
+                   (incf (getf object :turns 0) (getf properties :turns))
+                   (save-object object)))))))
         (:annealing-reviewed
          (incf (getf state :review-count 0))
          (dolist (id (getf properties :traces))
@@ -236,38 +234,8 @@
          (mapc #'save-object (getf properties :objects))
          (setf (getf state :last-review) properties))
         (:annealing-rules-reviewed
-         (mapc #'save-object (getf properties :objects)))
-        ((:annealing-signal :annealing-rule-signal)
-         (let* ((kind     (if (eq (first record) ':annealing-rule-signal) ':rule ':procedure))
-                (key      (list kind (getf properties :id)))
-                (previous (annealing--find-object key (getf state :objects)))
-                (entry    (annealing--entry base workspace key))
-                (revision (getf properties :revision))
-                (signal   (getf properties :signal))
-                (object   (if (equal (getf previous :revision) revision)
-                              (copy-list previous)
-                              (list :kind kind :id (second key) :revision revision :age 0 :maturity 0
-                                    :reviewed-at  (or (annealing--entry-time kind entry)
-                                                      (getf properties :time))
-                                    :dependencies (and (eq kind ':rule)
-                                                       (annealing--dependencies base workspace entry))
-                                    :urgent-p     (and previous t)))))
-           (unless (and signal (equal signal (getf object :last-signal)))
-             (setf (getf object :last-signal) signal)
-             (loop for key in '(:success-ids :failure-ids)
-                   for ids = (getf properties key)
-                   when ids do (setf (getf object key)
-                                     (let ((recent (append ids (getf object key))))
-                                       (subseq recent 0 (min (length recent) *annealing-rule-signal-limit*)))))
-             (incf (getf object :uses 0))
-             (incf (getf object :maturity 0) (/ 1 (1+ (getf object :age 0))))
-             (when (or (getf properties :failure-ids) (eq (getf properties :outcome) ':failure))
-               (incf (getf object :failures 0))
-               (setf (getf object :urgent-p) t))
-             (when (or (getf properties :success-ids) (eq (getf properties :outcome) ':success))
-               (incf (getf object :successes 0)))
-             (save-object object))))))
-    (setf (gethash workspace (knowledge-base-annealing-table base)) state))
+         (mapc #'save-object (getf properties :objects))))
+      (setf (gethash workspace (knowledge-base-annealing-table base)) state)))
   nil)
 
 (-> annealing-procedure-revision ((option list)) (option string))
@@ -276,89 +244,6 @@
   (when entry
     (knowledge-digest-identifier #\a (list (getf entry :source) (getf entry :retired-p)
                                           (getf entry :time)))))
-
-(-> annealing-note-use (configuration list boolean) null)
-(defun annealing-note-use (configuration entry success-p)
-  "Record an actual call to procedure ENTRY and whether it succeeded."
-  (when (and (annealing-enabled-p configuration) (knowledge-capture-p configuration))
-    (knowledge-transact
-     configuration
-     (lambda (base)
-       (if (not (annealing-enabled-p configuration base))
-           (values nil nil nil)
-           (values (list (list :annealing-signal :workspace (knowledge--workspace configuration)
-                               :id (getf entry :id) :revision (annealing-procedure-revision entry)
-                               :outcome          (if success-p ':success ':failure)
-                               :time             (get-universal-time)))
-                   nil t)))))
-  nil)
-
-(-> annealing--new-rule-signals (keyword list list) list)
-(defun annealing--new-rule-signals (outcome details seen)
-  "Return the bounded set of IDs in DETAILS for OUTCOME that are not in SEEN."
-  (let* ((ids (sort (loop for (kind id) in details if (eq kind outcome) collect id) #'string<))
-         (top (subseq ids 0 (min (length ids) *annealing-rule-signal-limit*))))
-    (remove-if (lambda (id) (member id seen :test #'equal)) top)))
-
-(-> annealing-note-rule-use (configuration knowledge-view list) null)
-(defun annealing-note-rule-use (configuration view nodes)
-  "Record the workspace rules used to derive NODES and any failures in VIEW."
-  (when (and (knowledge-capture-p configuration) (annealing-enabled-p configuration))
-    (let ((workspace (knowledge--workspace configuration))
-          (signals   (make-hash-table :test #'equal))
-          (visited   (make-hash-table :test #'eq)))
-      (labels ((note (proof outcome detail)
-                 (let ((owner (getf proof :owner)))
-                   (when (and (eq (first owner) ':workspace) (equal (second owner) workspace))
-                     (pushnew (list outcome detail)
-                              (gethash (list (third owner) (getf proof :version)) signals)
-                              :test #'equal))))
-
-               (visit (node)
-                 (unless (gethash node visited)
-                   (setf (gethash node visited) t)
-                   (dolist (proof (fact-justifications node))
-                     (note proof (if (fact-conflicts node) ':failure ':success) (getf proof :id))
-                     (dolist (premise (getf proof :premises))
-                       (when-let ((parent (knowledge-view-node view premise)))
-                         (visit parent)))))))
-        (mapc #'visit nodes)
-        (dolist (failure (knowledge-view-errors view))
-          (note failure ':failure (knowledge-digest-identifier #\a (getf failure :message)))))
-      (when (plusp (hash-table-count signals))
-        (knowledge-transact
-         configuration
-         (lambda (base)
-           (let* ((state   (annealing--state base workspace))
-                  (records
-                    (when (and (annealing-enabled-p configuration base)
-                               (eq (knowledge-base-graph-token base)
-                                   (knowledge-base-graph-token (knowledge-view-base view))))
-                      (loop for key being the hash-keys of signals using (hash-value outcomes)
-                            for (identifier version) = key
-                            for entry = (annealing--entry base workspace (list ':rule identifier))
-                            for revision = (annealing--revision ':rule entry)
-                            for prior = (annealing--object-state state identifier ':rule)
-                            for current-p = (equal revision (getf prior :revision))
-                            for successes = (annealing--new-rule-signals
-                                             ':success outcomes (and current-p (getf prior :success-ids)))
-                            for failures = (annealing--new-rule-signals
-                                            ':failure outcomes (and current-p (getf prior :failure-ids)))
-                            when (and entry (eql version (getf entry :active)) (or successes failures))
-                              collect (list :annealing-rule-signal :workspace workspace :id identifier
-                                            :revision revision :time (get-universal-time)
-                                            :success-ids successes :failure-ids failures
-                                            :outcome (if failures ':failure ':success))))))
-             (values records nil (and records t))))))))
-  nil)
-
-(-> annealing--pressure (list timestamp) (real 0))
-(defun annealing--pressure (object now)
-  "Return the use pressure and the pressure from elapsed time for OBJECT at NOW."
-  (let ((metadata (getf object :metadata)))
-    (+ (getf metadata :maturity 0)
-       (/ (max 0 (- now (or (getf metadata :reviewed-at) (getf object :time) now)))
-          (* 86400 (1+ (getf metadata :age 0)))))))
 
 (-> annealing--object (knowledge-base string keyword &key (:entry list) (:state list)) list)
 (defun annealing--object (base workspace kind &key entry state)
@@ -371,7 +256,7 @@
 
 (-> annealing--urgent-p (list) boolean)
 (defun annealing--urgent-p (object)
-  "Return true if OBJECT has a failure or a changed definition or dependency."
+  "Return true if OBJECT has a changed definition or dependency."
   (let ((metadata (getf object :metadata)))
     (and metadata
          (or (getf metadata :urgent-p)
@@ -384,45 +269,46 @@
   "Capture pending traces and due objects, or return NIL if no review is due.
 
 FORCE-P bypasses the trace threshold without making immature objects due."
-  (unless (knowledge-active-p configuration)
-    (return-from annealing-snapshot nil))
-  (let* ((base      (knowledge-base-read configuration))
+  (unless (knowledge-active-p configuration) (return-from annealing-snapshot nil))
+  (let* ((base (knowledge-base-read configuration))
          (workspace (knowledge--workspace configuration))
-         (state     (annealing--state base workspace)))
-    (unless (annealing-enabled-p configuration base)
-      (return-from annealing-snapshot nil))
-    (let* ((traces  (sort (loop for key being the hash-keys of (knowledge-base-experience-traces-table base)
-                                 using (hash-value trace)
-                               when (and (equal (first key) workspace)
-                                         (not (member (second key) (getf state :processed) :test #'equal)))
-                                 collect trace)
-                          #'annealing--trace-before-p))
+         (state (annealing--state base workspace)))
+    (unless (annealing-enabled-p configuration base) (return-from annealing-snapshot nil))
+    (let* ((traces
+            (sort
+             (loop for key being the hash-keys of (knowledge-base-experience-traces-table
+                                                   base) using (hash-value trace)
+                   when (and (equal (first key) workspace)
+                             (not (member (second key) (getf state :processed) :test #'equal)))
+                   collect trace)
+             #'annealing--trace-before-p))
            (entries (annealing--entries base workspace))
-           (objects (loop for (kind . entry) in entries
-                          when (if (eq kind ':rule) (getf entry :active) (not (getf entry :retired-p)))
-                            collect (annealing--object base workspace kind :entry entry :state state)))
-           (due     (sort (remove-if-not (lambda (object)
-                                          (or (annealing--urgent-p object)
-                                              (>= (annealing--pressure object now)
-                                                  *annealing-maturity-threshold*)))
-                                       objects)
-                          (lambda (left right)
-                            (if (eq (annealing--urgent-p left) (annealing--urgent-p right))
-                                (> (annealing--pressure left now) (annealing--pressure right now))
-                                (annealing--urgent-p left))))))
+           (objects
+            (loop for (kind . entry) in entries
+                  when (if (eq kind ':rule)
+                           (getf entry :active)
+                           (not (getf entry :retired-p)))
+                  collect (annealing--object base workspace kind :entry entry :state state)))
+           (due
+            (sort (remove-if-not (lambda (object) (annealing--due-p object)) objects)
+                  (lambda (left right)
+                    (if (eq (annealing--urgent-p left) (annealing--urgent-p right))
+                        (> (getf (getf left :metadata) :turns 0)
+                           (getf (getf right :metadata) :turns 0))
+                        (annealing--urgent-p left))))))
       (when (or (and force-p traces) (>= (length traces) *annealing-trace-threshold*) due)
         (list* :base base
                (copy-tree
                 (list :workspace workspace :time now :review-count (getf state :review-count 0)
-                      :toggle-count (getf state :toggle-count 0)
-                      :traces       (loop for trace in traces
-                                          repeat *annealing-trace-limit*
-                                          collect (rest (experience-trace->record trace)))
-                      :objects      (subseq due 0 (min (length due) *annealing-object-limit*))
-                      :observed     (loop for (kind . entry) in entries
-                                          collect (cons (list kind (getf entry :id))
-                                                        (annealing--revision kind entry)))
-                      :catalog      (subseq objects 0 (min (length objects) 32)))))))))
+                      :toggle-count (getf state :toggle-count 0) :traces
+                      (loop for trace in traces
+                            repeat *annealing-trace-limit*
+                            collect (rest (experience-trace->record trace)))
+                      :objects (subseq due 0 (min (length due) *annealing-object-limit*)) :observed
+                      (loop for (kind . entry) in entries
+                            collect (cons (list kind (getf entry :id))
+                                          (annealing--revision kind entry)))
+                      :catalog (subseq objects 0 (min (length objects) 32)))))))))
 
 
 ;;;; -- Rule Verification --
@@ -594,35 +480,24 @@ output may differ from the value in TARGET."
 (-> annealing--reviewed-object
     (knowledge-base list list &key (:workspace string) (:state list) (:now timestamp)) list)
 (defun annealing--reviewed-object (base decision snapshot &key workspace state now)
-  "Return the review metadata of DECISION after applying it to BASE."
-  (let* ((key        (annealing--key decision))
-         (kind       (first key))
-         (entry      (annealing--entry base workspace key))
-         (revision   (annealing--revision kind entry))
-         (prior      (annealing--find-object key (getf state :objects)))
-         (metadata   (getf (annealing--find-object key (getf snapshot :objects)) :metadata))
-         (captured   (and (equal revision (getf metadata :revision)) metadata))
+  "Return the review metadata of DECISION, preserving turns compacted during review."
+  (let* ((key (annealing--key decision))
+         (kind (first key))
+         (entry (annealing--entry base workspace key))
+         (revision (annealing--revision kind entry))
+         (prior (annealing--find-object key (getf state :objects)))
+         (captured (getf (annealing--find-object key (getf snapshot :objects)) :metadata))
          (retained-p (equal (getf decision :action) "retain"))
-         (same-p     (and retained-p (equal revision (getf prior :revision))))
-         (object     (if same-p (copy-list prior) (list :uses 0 :successes 0 :failures 0))))
-    (setf (getf object :kind) kind
-          (getf object :id) (second key)
-          (getf object :revision) revision
-          (getf object :age) (+ (if same-p (getf prior :age 0) 0)
-                                (if (and retained-p (getf decision :supported-p)) 1 0))
-          (getf object :maturity) (if same-p
-                                      (max 0 (- (getf prior :maturity 0) (getf captured :maturity 0)))
-                                      0)
-          (getf object :urgent-p) (and same-p (> (getf prior :failures 0) (getf captured :failures 0)))
-          (getf object :reviewed-at) now
-          (getf object :dependencies) (and (eq kind ':rule)
-                                          (annealing--dependencies base workspace entry))
-          (getf object :reason) (getf decision :reason)
-          (getf object :evidence) (getf decision :evidence)
-          (getf object :review-basis) (getf decision :review-basis)
-          (getf object :cases) (getf decision :cases)
-          (getf object :verified) (getf decision :verified-p))
-    object))
+         (same-p (and retained-p (equal revision (getf prior :revision)))))
+    (list :kind kind :id (second key) :revision revision
+          :age (+ (if same-p (getf prior :age 1) 1)
+                  (if (and retained-p (getf decision :supported-p)) 1 0))
+          :turns (if same-p (max 0 (- (getf prior :turns 0) (getf captured :turns 0))) 0)
+          :reviewed-at now
+          :dependencies (and (eq kind ':rule) (annealing--dependencies base workspace entry))
+          :reason (getf decision :reason) :evidence (getf decision :evidence)
+          :review-basis (getf decision :review-basis) :cases (getf decision :cases)
+          :verified (getf decision :verified-p))))
 
 (-> annealing--observed-revision (list list) (option string))
 (defun annealing--observed-revision (key snapshot)
@@ -697,3 +572,33 @@ Return :PUBLISHED, :CONFLICT or :DISABLED. No trace is consumed if publication f
                         (when rules
                           (list (list :annealing-rules-reviewed :workspace workspace :time now :objects rules))))
                 ':published t)))))))))
+
+(-> annealing-note-compaction
+    (configuration &key (:conversation string) (:sequence (integer 1))
+                        (:turns (integer 0)) (:now timestamp)) null)
+(defun annealing-note-compaction
+    (configuration &key conversation sequence turns (now (get-universal-time)))
+  "Add TURNS from one committed compaction, deduplicated by CONVERSATION and SEQUENCE."
+  (when (and (knowledge-capture-p configuration) (annealing-enabled-p configuration))
+    (knowledge-transact
+     configuration
+     (lambda (base)
+       (let* ((workspace (knowledge--workspace configuration))
+              (state (annealing--state base workspace))
+              (previous (cdr (assoc conversation (getf state :compactions) :test #'equal))))
+         (if (or (not (annealing-enabled-p configuration base))
+                 (<= sequence (or previous 0)))
+             (values nil nil nil)
+             (values (list (list :annealing-compacted :workspace workspace :time now
+                                 :conversation conversation :sequence sequence :turns turns))
+                     nil t))))))
+  nil)
+
+(-> annealing--due-p (list) boolean)
+(defun annealing--due-p (object)
+  "Return true when OBJECT changed or its compacted turns reached its age-scaled allowance."
+  (let ((metadata (getf object :metadata)))
+    (and (or (annealing--urgent-p object)
+             (>= (getf metadata :turns 0)
+                 (* *annealing-base-turns* (getf metadata :age 1))))
+         t)))

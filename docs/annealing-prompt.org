@@ -25,8 +25,8 @@ array.
 
 Cite selected trace IDs in =evidence= and explain how their outcomes support the
 decision. Include contradictory evidence that matters. For a definition or
-retirement, cite a supporting trace or explain a recorded rule failure or
-dependency change. If evidence supports keeping a definition, mark retention as
+retirement, cite a supporting trace or explain a recorded rule dependency
+change. If evidence supports keeping a definition, mark retention as
 supported. Passive retention is useful when evidence is inconclusive. Use empty
 =source= and =exercise= strings for retirement and passive retention. Finish
 with one =annealing.submit= call by itself.

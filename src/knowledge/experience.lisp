@@ -219,28 +219,51 @@ Resume each unchanged log at its last successful byte position. A failed write
 leaves that position unchanged, so the next safe request retries it. Replaced
 or shortened files restart from zero. Knowledge identities deduplicate replay."
   (with-recursive-lock-held (*knowledge-lock*)
-    (unless (annealing-enabled-p configuration)
-      (return-from experience-recover-compactions 0))
-    (let ((count     0)
-          (workspace (knowledge--workspace configuration)))
+    (unless (annealing-enabled-p configuration) (return-from experience-recover-compactions 0))
+    (let ((count 0) (workspace (knowledge--workspace configuration)))
       (dolist (pathname (conversation-storage-pathnames (conversation-pathname conversation)))
-        (let* ((status   (platform-path-status *platform* pathname :follow-links-p t))
-               (key      (list (namestring (configuration-fact-path configuration))
-                               workspace (namestring pathname)))
-               (cached   (gethash key *experience-recovery-positions*))
+        (let* ((status (platform-path-status *platform* pathname :follow-links-p t))
+               (key
+                (list (namestring (configuration-fact-path configuration)) workspace
+                      (namestring pathname)))
+               (cached (gethash key *experience-recovery-positions*))
                (identity (and status (platform-file-status-identity status)))
-               (size     (and status (platform-file-status-size status)))
-               (position (if (and status cached (equal identity (first cached))
-                                  (<= (second cached) size))
-                             (second cached)
-                             0)))
+               (size (and status (platform-file-status-size status)))
+               (position
+                (if (and status cached (equal identity (first cached)) (<= (second cached) size))
+                    (second cached)
+                    0)))
           (when (and status (/= position size))
             (let ((next
-                    (sexp-store:log-map
-                     (lambda (record)
-                        (when (and (consp record) (eq (first record) ':summary)
-                                   (getf (rest record) :experience-traces))
-                          (incf count (experience--record configuration (getf (rest record) :experience-traces)))))
-                     pathname :start-position position)))
+                   (log-map
+                    (lambda (record)
+                      (when (and (consp record) (eq (first record) ':summary))
+                        (when (member :annealing-turns (rest record))
+                          (annealing-note-compaction configuration :conversation
+                           (conversation-identifier conversation) :sequence
+                           (getf (rest record) :seq) :turns (getf (rest record) :annealing-turns)
+                           :now (getf (rest record) :time)))
+                        (when (getf (rest record) :experience-traces)
+                          (incf count
+                                (experience--record configuration
+                                                    (getf (rest record) :experience-traces))))))
+                    pathname :start-position position)))
               (setf (gethash key *experience-recovery-positions*) (list identity next))))))
       count)))
+
+(-> annealing-compaction-turns (conversation) (integer 0))
+
+(defun annealing-compaction-turns (conversation)
+  "Count completed ordinary model responses since the previous durable compaction."
+  (let ((turns 0))
+    (catch 'previous-compaction
+      (conversation-map-records-reverse
+       conversation
+       (lambda (record)
+         (when (conversation--compaction-record-p record)
+           (throw 'previous-compaction nil))
+         (when (eq (first record) ':provider)
+           (let ((metadata (getf (rest record) :metadata)))
+             (when (and (member :response-id metadata) (not (getf metadata :compaction)))
+               (incf turns)))))))
+    turns))

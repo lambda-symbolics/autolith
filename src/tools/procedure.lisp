@@ -23,23 +23,16 @@ The tool calls in the procedure are executed in CONTEXT. Return the rendered
 result and the evaluation sections. Signal KNOWLEDGE-ERROR if no active
 procedure is named IDENTIFIER."
   (let* ((configuration (tool-context-configuration context))
-         (entry         (knowledge-base-procedure (knowledge-base-read configuration)
-                                                  (knowledge--workspace configuration)
-                                                  identifier)))
+         (entry (knowledge-base-procedure (knowledge-base-read configuration)
+                                          (knowledge--workspace configuration) identifier)))
     (when (or (null entry) (getf entry :retired-p))
       (knowledge--fail ':unknown-procedure identifier "No active procedure is named ~A." identifier))
     (application-operation-install-tool-bindings (tool-context-registry context))
-    (let ((*tool-lisp-context* context)
-          (success-p           nil))
-      (unwind-protect
-           (multiple-value-bind (result-values output)
-               (self-capture-evaluation
-                (lambda ()
-                  (apply (eval (procedure-form (getf entry :source))) arguments)))
-             (setf success-p t)
-             (self-evaluation-result result-values output))
-        (handler-case (annealing-note-use configuration entry success-p)
-          (knowledge-error () nil))))))
+    (let ((*tool-lisp-context* context))
+      (multiple-value-bind (result-values output)
+          (self-capture-evaluation
+           (lambda () (apply (eval (procedure-form (getf entry :source))) arguments)))
+        (self-evaluation-result result-values output)))))
 
 (-> procedure--arguments ((option json-object)) list)
 (defun procedure--arguments (object)

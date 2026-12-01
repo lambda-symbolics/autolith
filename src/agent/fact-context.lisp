@@ -204,12 +204,10 @@ adds its status and the reason."
 (-> fact-context-note-given
     (configuration (option conversation) list &key (:view (option knowledge-view))) null)
 (defun fact-context-note-given (configuration conversation claims &key view)
-  "Record rule use and the delivery of CLAIMS from VIEW to CONVERSATION.
+  "Record the delivery of CLAIMS from VIEW to CONVERSATION.
 
 Keep the earlier snapshot if CONVERSATION was already given a claim."
   (when (and conversation view)
-    (annealing-note-rule-use configuration view
-                             (remove nil (mapcar (lambda (id) (knowledge-view-node view id)) claims)))
     (when claims
       (knowledge-viewer-update
        configuration (fact-context-recall-viewer conversation)

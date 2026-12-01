@@ -18,21 +18,20 @@ Annealing is a background review for improving *workspace procedures and rules*.
 4. *Decide.* Submit one =annealing.submit= call:
    - *Retain*, *define* or *retire* each due object.
    - Propose up to *four additional definitions*.
-   - Support changes with selected traces or an applicable rule failure or
-     dependency change. Retention can be supported or passive.
+   - Support changes with selected traces or an applicable rule dependency
+     change. Retention can be supported or passive.
 5. *Verify.* Compile and exercise proposed procedures in a disposable SBCL
    worker. Check proposed rules against grounded positive and negative cases.
 6. *Publish atomically.* Recheck the snapshot, then write definitions and
    review metadata in one knowledge-log transaction.
    - *Process every selected trace*, including uncited traces and no-change reviews.
    - *Consume no traces* if review fails, conflicts or is disabled.
-7. *Reuse and collect feedback.* During requests, the agent receives a ranked
-   procedure catalog. Calls, failures and rule proofs contribute review pressure.
+7. *Reuse.* During requests, the agent receives a ranked procedure catalog.
 
 * Scheduling
 
 - Select traces oldest first, with ID as the tie-breaker. Select urgent
-  objects first, then those with the greatest review pressure.
+  objects before those due by turn count.
 - Allow *one active review per workspace* in the process.
 - Retry failures and conflicts after at least *300 seconds*, at request
   boundaries. Successful publication has no retry delay.
@@ -41,17 +40,19 @@ Annealing is a background review for improving *workspace procedures and rules*.
 
 * When a procedure or rule becomes due
 
-- *Review pressure reaches seven*, or the object becomes *urgent*.
-- Each recorded use adds =1 / (1 + age)= to maturity.
-- Time adds =days / (1 + age)= since the last review or initial definition.
-- *Age* counts supported retentions of the current definition:
-  - Supported retention increases age by one. Passive retention does not.
-  - A new or revised definition starts at age zero.
-- Failures and definition or dependency revision mismatches make an object
-  urgent. Rule dependencies include predicate schemas and upstream rules.
-- Publication resets the review time and removes the pressure in the snapshot.
-  For unchanged retained definitions, preserve uses and failures recorded
-  during review.
+- An object is due after =342 × age= compacted model turns. This baseline is
+  three times the measured mean of about 113.69 model turns per compaction,
+  rounded up (1,096 complete intervals across 15 root conversations).
+- A model turn is one completed ordinary provider request and response. Count
+  only turns since the previous durable compaction, excluding compaction
+  requests. Turn credit is independent of experience traces and replay does
+  not count the same compaction twice.
+- A new or revised definition starts at age one. Supported retention adds
+  one to age. Passive retention does not.
+- Definition or dependency revision mismatches make a tracked object urgent.
+  Rule dependencies include predicate schemas and upstream rules.
+- Retention subtracts the turns captured in the review snapshot, preserving
+  any credited during review.
 
 * Verification and publication
 
@@ -85,20 +86,18 @@ Annealing is a background review for improving *workspace procedures and rules*.
   at later request boundaries. Deduplicate by ID and do not recapture traces
   carried from the previous checkpoint.
 
-* Reuse and feedback
+* Reuse
 
 - Read =fact:procedures= for full definitions. The request-local catalog has
   up to *32 entries* of *512 characters* each, ranked using the latest user
   text, goal and current plan step.
-- Record successful and failed procedure calls, rule proofs used during recall
-  and rule failures. Deduplicate proof IDs and failure fingerprints per rule revision.
 
 * Controls
 
 - *Run now:* =(anneal)=.
-- *Disable:* =(settings :annealing-p nil)=. Stop capture, review and maturity
-  accumulation, and request cancellation of an active review. Disabled time
-  does not count toward maturity.
+- *Disable:* =(settings :annealing-p nil)=. Stop capture and review and request
+  cancellation of an active review. Compactions while disabled do not credit
+  model turns.
 - *Enable:* =(settings :annealing-p t)=. Annealing is enabled by default.
 - *Disable at startup:* set =AUTOLITH_ANNEALING= to =off=.
 - *See progress:* read the modeline. The colored =◈ annealing= completion

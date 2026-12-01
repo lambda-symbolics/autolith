@@ -598,10 +598,10 @@ structured knowledge.
 *** Annealing
 
 Annealing is enabled by default. Use =(settings :annealing-p nil)= to disable
-experience capture, reviews, and maturity accumulation. An active review is
-cancelled. Disabled time does not count toward maturity after you re-enable
-annealing with =(settings :annealing-p t)=. Existing procedures and pending
-traces are preserved. You can also set =AUTOLITH_ANNEALING= to =off= at startup.
+experience capture and reviews and request cancellation of an active review.
+Compactions while disabled do not credit model turns. Use
+=(settings :annealing-p t)= to re-enable annealing, or set
+=AUTOLITH_ANNEALING= to =off= to disable it at startup.
 
 During compaction, the model can record up to seven experience traces. Each
 has its own ID, a conversation range, and any cited references. Pending traces
@@ -609,14 +609,15 @@ survive compaction and restart in the fact store.
 Invalid traces are omitted without rejecting a valid compaction checkpoint.
 Diagnostics for those omissions are recorded in the provider metadata.
 
-At 15 pending traces, Autolith starts a bounded background review of
-experience, Lisp procedures and derivation rules. A due procedure or rule also
-triggers review. Recorded uses and elapsed days add review pressure at a rate
-of =1 / (1 + age)=. The initial maturity threshold is seven. Supported retention
-increases age, while passive retention resets pressure without increasing age.
-Recorded failures and definition changes require immediate review. Rule
-dependency changes also make rules due if a prior dependency set was recorded.
-Dependencies include predicate schemas and upstream rule definitions.
+At 15 pending traces, Autolith starts a background review of experience,
+Lisp procedures and derivation rules. A due procedure or rule also triggers
+review. Each enabled compaction credits completed model request/response
+rounds since the previous durable compaction, excluding compaction requests.
+A procedure or rule becomes due after =342 × age= credited model turns, even
+if no experience traces were captured. Age starts at one at definition or
+revision and increases on supported retention. A definition or rule
+dependency change can make a tracked object due earlier. Rule dependencies
+include predicate schemas and upstream rule definitions.
 
 New and revised procedures are compiled and exercised in a disposable worker
 under the current full-access grant. Rule proposals are checked against predicate
