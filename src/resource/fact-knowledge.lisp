@@ -170,6 +170,30 @@
       (unless entries
         (format stream "~%No procedures are defined yet. Define one with procedure.define.")))))
 
+(-> fact-knowledge--render-diagnoses (knowledge-base (option string)) string)
+(defun fact-knowledge--render-diagnoses (base workspace)
+  "Return the saved diagnosis definitions available by name from WORKSPACE."
+  (let ((entries (remove-if-not (lambda (diagnosis)
+                                 (eq diagnosis (knowledge-base-diagnosis
+                                                base (getf (rest diagnosis) :id) :workspace workspace)))
+                               (knowledge-base-diagnoses base :workspace workspace))))
+    (with-output-to-string (stream)
+      (format stream "collection: diagnoses~%count: ~D~%" (length entries))
+      (dolist (entry entries)
+        (let ((properties (rest entry)))
+          (format stream "~%~A(~{~A~^, ~})~@[: ~A~]~%"
+                  (getf properties :id) (getf properties :parameters) (getf properties :description))
+          (dolist (hypothesis (getf properties :hypotheses))
+            (format stream "  hypothesis ~A~@[: ~A~]~%    predicts ~{~A~^ and ~}~%~@[    repair: ~A~%~]"
+                    (getf hypothesis :id) (getf hypothesis :description)
+                    (mapcar #'knowledge-pattern-text (getf hypothesis :predicts))
+                    (getf hypothesis :repair)))
+          (dolist (probe (getf properties :probes))
+            (format stream "  probe ~A(~{~{~A=~S~}~^, ~}) (cost ~A)~%"
+                    (getf probe :tool) (getf probe :arguments) (getf probe :cost)))))
+      (unless entries
+        (format stream "~%No diagnoses are saved.")))))
+
 (-> fact-knowledge--render-changes (configuration string knowledge-view) string)
 (defun fact-knowledge--render-changes (configuration viewer view)
   "Return what changed for VIEWER since it last read fact:changes, and record this read."
@@ -310,6 +334,8 @@
                (fact-knowledge--render-contracts base workspace))
               (:procedures
                (fact-knowledge--render-procedures base workspace))
+              (:diagnoses
+               (fact-knowledge--render-diagnoses base workspace))
               (:changes
                (fact-knowledge--render-changes configuration
                                                (format nil "conversation:~A"

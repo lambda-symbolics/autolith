@@ -143,7 +143,7 @@ are not substitutes for a registered identity."
 
 (defmethod resource-resolver-read-documentation ((resolver fact-resolver))
   "Document the fact resource scheme."
-  (format nil "Read facts with fact:relevant, fact:workspace, fact:global, fact:personal, or fact:all. Use query and max-results to narrow a collection. Read one fact and its evidence at fact:id/<percent-encoded-stable-id>.~:[~; Read fact:predicates, fact:rules, fact:contracts, fact:procedures, or fact:changes for the corresponding knowledge view.~]"
+  (format nil "Read facts with fact:relevant, fact:workspace, fact:global, fact:personal, or fact:all. Use query and max-results to narrow a collection. Read one fact and its evidence at fact:id/<percent-encoded-stable-id>.~:[~; Read fact:predicates, fact:rules, fact:contracts, fact:procedures, fact:diagnoses, or fact:changes for the corresponding knowledge view.~]"
           (fact-resolver-knowledge-p resolver)))
 
 (defmethod resource-resolver-edit-documentation ((resolver fact-resolver))
@@ -160,7 +160,7 @@ are not substitutes for a registered identity."
          (collection  (find identifier '(:all :relevant :workspace :global :personal)
                             :key (lambda (kind) (string-downcase (symbol-name kind))) :test #'string=))
          (view        (and knowledge-p
-                           (find identifier '(:predicates :rules :contracts :procedures :changes)
+                          (find identifier '(:predicates :rules :contracts :procedures :diagnoses :changes)
                                  :key (lambda (kind) (string-downcase (symbol-name kind))) :test #'string=))))
     (cond
       ((or collection view)

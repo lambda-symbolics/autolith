@@ -618,7 +618,8 @@
   test-procedure-definition
   test-procedure-syntax
   test-procedure-persistence
-  test-procedure-context-ranking)
+  test-procedure-context-ranking
+  test-symbolic-knowledge-catalog-context)
 
 (define-test-suite annealing
   test-experience-trace-record
@@ -1266,7 +1267,8 @@
   test-fact-resource-mutations
   test-fact-resource-filtered-read-write
   test-fact-resource-sources
-  test-fact-knowledge-resources)
+  test-fact-knowledge-resources
+  test-fact-diagnoses-resource)
 
 (define-test-suite papercut-resource
   test-papercut-resources)

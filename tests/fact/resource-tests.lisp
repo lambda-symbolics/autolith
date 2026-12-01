@@ -1440,3 +1440,41 @@
                                 :configuration configuration))
                          "corrupt retained content cannot certify a quotation"))))))
   nil)
+
+(-> test-fact-diagnoses-resource () null)
+(defun test-fact-diagnoses-resource ()
+  "Test that resource.read presents visible saved diagnoses and resource.edit denies writes."
+  (with-test-configuration (base root)
+    (let* ((other-root    (ensure-directories-exist (merge-pathnames "other/" root)))
+           (configuration (configuration-copy base :working-directory root))
+           (other         (configuration-copy base :working-directory other-root))
+           (registry      (make-default-tool-registry :configuration configuration))
+           (context       (make-instance 'tool-context :configuration configuration :worker nil
+                                                      :conversation (conversation-create configuration)))
+           (hypotheses    (vector (json-object "id" "late"
+                                              "predicts" #(#("report.ready" "?report"))
+                                              "repair" "Refresh the report.")))
+           (probes        (vector (json-object "tool" "report.status"
+                                              "arguments" (json-object "report" "?report") "cost" 2))))
+      (knowledge-define-schema configuration
+                               (knowledge-make-schema :predicate "report.ready"
+                                                      :arguments '((:name "report" :type :entity)))
+                               :scope ':global)
+      (dolist (entry (list (cons configuration "current-report") (cons other "other-report")))
+        (knowledge-define-diagnosis (first entry) :id (rest entry) :parameters '("?report")
+                                                 :hypotheses hypotheses :probes probes))
+      (let* ((read (test-resource-call registry context :namespace "resource" :name "read"
+                                                       :arguments '("uri" "fact:diagnoses")))
+             (text (tool-result-content read)))
+        (test-assert (and (tool-result-success-p read)
+                          (every (lambda (part) (search part text))
+                                 '("current-report" "?report" "report.ready" "Refresh the report." "report.status"))
+                          (not (search "other-report" text)))
+                     "the read includes the saved definition and excludes another workspace")
+        (let ((edit (fact-resource-tests--edit
+                     registry context :uri "fact:diagnoses"
+                                      :revision (test-resource-field text "Revision: ")
+                                      :operation (json-object "op" "fact-assert" "content" "unwritable"))))
+          (test-assert (eq (tool-result-error-code edit) ':access-denied)
+                       "the view does not grant fact write authority")))))
+  nil)

@@ -102,3 +102,76 @@ Run an existing procedure with procedure.run instead of reconstructing its workf
                     (knowledge-catalog--terms request)))))
 
 (register-context-contributor "procedure-catalog" 'procedure-catalog-context :source ':built-in)
+
+
+;;;; -- Symbolic Knowledge Catalogs --
+
+(-> knowledge-catalog--rule-rows (knowledge-base (option string)) list)
+(defun knowledge-catalog--rule-rows (base workspace)
+  "Return summaries of active rules visible from WORKSPACE."
+  (sort (loop for (entry version rule) in (knowledge-base-active-rules base :workspace workspace)
+              for properties = (rest rule)
+              collect (sanitize-text
+                       (format nil "~A v~D (~(~A~)): ~A from ~{~A~^ and ~}~:[~; (see guards and bindings in the definition)~]~@[. ~A~]"
+                               (getf entry :id) version (getf entry :scope)
+                               (knowledge-pattern-text (getf properties :conclusion))
+                               (mapcar #'knowledge-pattern-text (getf properties :premises))
+                               (or (getf properties :guards) (getf properties :bindings))
+                               (getf properties :description))
+                       :single-line-p t))
+        #'string<))
+
+(-> knowledge-catalog--predicate-rows (knowledge-base (option string)) list)
+(defun knowledge-catalog--predicate-rows (base workspace)
+  "Return summaries of stored schemas used to resolve predicates in WORKSPACE."
+  (sort (loop for (scope owner predicate) being the hash-keys of (knowledge-base-schemas base)
+                using (hash-value entry)
+              for schema = (first entry)
+              when (and (knowledge-visible-p scope owner workspace)
+                        (eq schema (knowledge-base-schema base predicate :workspace workspace)))
+                collect (sanitize-text
+                         (format nil "~A(~{~A~^, ~}) (~(~A~))~@[: ~A~]"
+                                 predicate
+                                 (loop for argument in (knowledge-schema-arguments schema)
+                                       collect (format nil "~A: ~(~A~)~@[ in ~A~]"
+                                                       (getf argument :name) (getf argument :type)
+                                                       (getf argument :unit)))
+                                 scope (getf (rest schema) :description))
+                         :single-line-p t))
+        #'string<))
+
+(-> knowledge-catalog--diagnosis-rows (knowledge-base (option string)) list)
+(defun knowledge-catalog--diagnosis-rows (base workspace)
+  "Return summaries of saved diagnoses available by name from WORKSPACE."
+  (loop for diagnosis in (knowledge-base-diagnoses base :workspace workspace)
+        for properties = (rest diagnosis)
+        for id = (getf properties :id)
+        when (eq diagnosis (knowledge-base-diagnosis base id :workspace workspace))
+          collect (sanitize-text
+                   (format nil "~A(~{~A~^, ~})~@[: ~A~]. Hypotheses: ~{~A~^, ~}."
+                           id (getf properties :parameters) (getf properties :description)
+                           (mapcar (lambda (hypothesis) (getf hypothesis :id))
+                                   (getf properties :hypotheses)))
+                   :single-line-p t)))
+
+(-> symbolic-knowledge-catalog-context (request-context) list)
+(defun symbolic-knowledge-catalog-context (request)
+  "Return nonempty catalogs of active rules, stored predicates and saved diagnoses."
+  (when-let ((base (knowledge-catalog--base request)))
+    (let* ((workspace (knowledge--workspace (request-context-configuration request)))
+           (catalogs  (list (list "rule-catalog" "## Active rules" "fact:rules"
+                                  (knowledge-catalog--rule-rows base workspace))
+                            (list "predicate-catalog" "## Predicate schemas" "fact:predicates"
+                                  (knowledge-catalog--predicate-rows base workspace))
+                            (list "diagnosis-catalog" "## Saved diagnoses" "fact:diagnoses"
+                                  (knowledge-catalog--diagnosis-rows base workspace))))
+           (terms     (when (some #'fourth catalogs) (knowledge-catalog--terms request))))
+      (loop for (identifier introduction resource rows) in catalogs
+            when rows
+              collect (knowledge-catalog--contribution
+                       :identifier   identifier
+                       :introduction introduction
+                       :resource     resource
+                       :rows         (knowledge-catalog--rank rows terms))))))
+
+(register-context-contributor "symbolic-knowledge-catalog" 'symbolic-knowledge-catalog-context :source ':built-in)
