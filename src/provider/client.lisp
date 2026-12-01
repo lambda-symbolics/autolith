@@ -398,16 +398,19 @@ ordinary requests send them, so the provider can read them from its cache.
 The request binds this to the instructions followed by its reference catalog.")
 
 (defparameter *compaction-experience-instructions*
-  "Record up to seven distinct experiences from the work being compacted. Include
+  (format nil "Record up to seven distinct experiences from the work being compacted. Include
  goal, circumstances, approaches, corrections, outcomes, uncertainty and refs.
- Use an empty string for narrative fields that do not apply. Limit each field
- to 512 characters and each trace to 2048 narrative characters. Describe what
- happened and cite relevant reference handles. Leave the experiences array
- empty if there is no new experience to record. Do not repeat earlier accounts.
+ Use an empty string for narrative fields that do not apply. Keep each field
+ within ~:D characters and cite up to ~D reference handles per trace. Excess
+ characters and references are truncated. Describe what happened and cite
+ relevant reference handles. Leave the experiences array empty if there is
+ no new experience to record. Do not repeat earlier accounts.
 
  For work on a derivation rule, include the rule ID and revision if known.
  Identify the relevant facts, expected and observed results, and any counterexample.
  Cite the sources that show those results, when available."
+          *continuation-experience-field-maximum-characters*
+          *continuation-experience-maximum-references*)
   "The compaction instructions for recording experience.")
 
 (defparameter *provider-hosted-tools-enabled-p* t

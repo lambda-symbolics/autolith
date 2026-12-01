@@ -53,6 +53,12 @@
 (defparameter *continuation-experience-limit* 7
   "The most distinct experience traces submitted with a checkpoint.")
 
+(defparameter *continuation-experience-field-maximum-characters* 1024
+  "Maximum characters retained in one experience narrative field.")
+
+(defparameter *continuation-experience-maximum-references* 16
+  "Maximum reference handles retained in one experience trace.")
+
 (defparameter *continuation-experience-fields*
   '(:goal :circumstances :approaches :corrections :outcomes :uncertainty)
   "The bounded narrative fields of an experience trace.")
@@ -233,7 +239,7 @@ experiences are omitted without rejecting an otherwise valid checkpoint."
                  :key (lambda (note) (length (note-text note))) :test #'<)
            (format nil "a note has more than ~:D characters"
                    *continuation-note-maximum-characters*))
-          ((find *continuation-row-maximum-references* (append (cons next notes) experiences)
+          ((find *continuation-row-maximum-references* (cons next notes)
                  :key #'reference-count :test #'<)
            (format nil "a note or the next step cites more than ~D references"
                    *continuation-row-maximum-references*))
@@ -375,15 +381,13 @@ An entry that is :RETAINED-P stays after the checkpoint and is left out."
                                      (append *continuation-experience-fields* '(:refs))))
        (every (lambda (field)
                 (let ((text (getf value field)))
-                  (and (stringp text) (<= (length text) 512))))
+                  (and (stringp text)
+                       (<= (length text) *continuation-experience-field-maximum-characters*))))
               *continuation-experience-fields*)
        (non-empty-string-p (getf value :goal))
-       (<= (loop for field in *continuation-experience-fields*
-                 sum (length (getf value field)))
-           2048)
        (proper-list-p (getf value :refs))
        (every #'stringp (getf value :refs))
-       (<= (length (getf value :refs)) *continuation-row-maximum-references*)
+       (<= (length (getf value :refs)) *continuation-experience-maximum-references*)
        t))
 
 (-> continuation--with-experiences (hash-table list list) (values list list))
@@ -420,12 +424,8 @@ An entry that is :RETAINED-P stays after the checkpoint and is left out."
                          (cond
                            ((null trace)
                             "the experience does not match the schema")
-                           ((loop for field in *continuation-experience-fields*
-                                  when (> (length (getf trace field)) 512)
-                                    return (format nil "~(~A~) has ~D characters, more than 512"
-                                                   field (length (getf trace field)))))
                            ((not (continuation-experience-p trace))
-                            "the experience has an empty goal or exceeds the narrative or reference bounds")
+                            "the experience has an empty goal or invalid narrative fields or references")
                            ((member trace accepted :test #'equal)
                             "the experience is a duplicate")
                            (t
@@ -438,7 +438,12 @@ An entry that is :RETAINED-P stays after the checkpoint and is left out."
 
 (-> continuation--experience (hash-table) list)
 (defun continuation--experience (object)
-  "Return a submitted experience OBJECT as a portable trace property list."
+  "Return OBJECT as a portable trace, truncating narrative fields and reference handles."
   (append (loop for field in *continuation-experience-fields*
-                append (list field (json-get object (string-downcase field))))
-          (list :refs (coerce (json-get object "refs") 'list))))
+                for text = (json-get object (string-downcase field))
+                append (list field (subseq text 0 (min (length text)
+                                                      *continuation-experience-field-maximum-characters*))))
+          (let ((references (json-get object "refs")))
+            (list :refs (coerce (subseq references 0 (min (length references)
+                                                        *continuation-experience-maximum-references*))
+                                'list)))))
