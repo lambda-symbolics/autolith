@@ -157,11 +157,21 @@
            (*annealing-trace-limit*     14)
            (now                         (get-universal-time)))
       (experience--record configuration
-                          (loop for index from 1 to 14
+                          (loop for index from 1 to 4
                                 collect (experience-tests--record configuration (format nil "trace-~2,'0D" index)
                                                                    "Finish the task." :time now)))
       (test-assert (null (annealing-snapshot configuration :now now))
-                   "fourteen pending traces do not trigger review")
+                   "four pending traces do not trigger a cold-start review")
+      (experience--record configuration (list (experience-tests--record configuration "trace-05" "Reuse an approach." :time now)))
+      (test-assert (= 5 (length (getf (annealing-snapshot configuration :now now) :traces)))
+                   "five pending traces trigger review without active workspace definitions")
+      (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 1)")
+      (experience--record configuration
+                          (loop for index from 6 to 14
+                                collect (experience-tests--record configuration (format nil "trace-~2,'0D" index)
+                                                                   "Finish the task." :time now)))
+      (test-assert (null (annealing-snapshot configuration :now now))
+                   "fourteen pending traces do not trigger review with an active workspace definition")
       (experience--record configuration (list (experience-tests--record configuration "trace-15" "Another attempt." :time now)))
       (let ((snapshot (annealing-snapshot configuration :now now)))
         (test-assert (= 14 (length (getf snapshot :traces)))
@@ -179,7 +189,6 @@
                             (eq ':conflict (annealing-publish configuration snapshot nil :now now))
                             (= revision (knowledge-base-revision (knowledge-base-read configuration))))
                        "a no-change review consumes its whole selection and stale review cannot append")))
-      (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 1)")
       (let ((snapshot (annealing-snapshot configuration :force-p t :now now)))
         (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 2)")
         (test-assert
@@ -237,9 +246,27 @@
   (with-test-configuration (base root)
     (let* ((configuration               (configuration-copy base :working-directory root))
            (*annealing-trace-threshold* 1)
-           (source                      "(lambda (&key (amount 0)) \"Increase AMOUNT.\" (1+ amount))")
-           (good-exercise               "(lambda (procedure) (= 4 (funcall procedure :amount 3)))")
-           (exercise                    "(lambda (procedure) (= 5 (funcall procedure :amount 3)))"))
+           (source                      "(lambda (&key (amount 0)) \"Increase AMOUNT through a tool.\" (shell.run :command (write-to-string amount)))")
+           (good-exercise
+             "(lambda (procedure)
+                (let ((original (function-binding-snapshot 'shell.run))
+                      (stub (lambda (&key command) (1+ (parse-integer command)))))
+                  (and (catch 'stopped
+                         (call-with-tool-stubs
+                          (list (list 'shell.run stub))
+                          (lambda ()
+                            (assert (= 4 (funcall procedure :amount 3)))
+                            (throw 'stopped t))))
+                       (equal original (function-binding-snapshot 'shell.run))
+                       (call-with-tool-stubs
+                        (list (list 'shell.run stub))
+                        (lambda () (= 4 (funcall procedure :amount 3))))
+                       (equal original (function-binding-snapshot 'shell.run)))))")
+           (exercise
+             "(lambda (procedure)
+                (call-with-tool-stubs
+                 (list (list 'shell.run (lambda (&key command) (declare (ignore command)) 0)))
+                 (lambda () (= 5 (funcall procedure :amount 3)))))"))
       (test-assert
        (handler-case
            (progn

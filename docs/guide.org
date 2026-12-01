@@ -617,7 +617,8 @@ Invalid traces are omitted without rejecting a valid compaction checkpoint.
 Diagnostics for those omissions are recorded in the provider metadata.
 
 At 15 pending traces, Autolith starts a background review of experience,
-Lisp procedures and derivation rules. A due procedure or rule also triggers
+Lisp procedures and derivation rules. The threshold is five if the workspace
+has no active procedures or rules. A due procedure or rule also triggers
 review. Each enabled compaction credits completed model request/response
 rounds since the previous durable compaction, excluding compaction requests.
 A procedure or rule becomes due after =342 × age= credited model turns, even

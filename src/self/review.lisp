@@ -15,8 +15,8 @@
   "The accumulated working seconds required between review reminders.")
 
 (defparameter *self-review-instruction*
-   "Session review checkpoint. Scan the recent conversation for Autolith-side friction: a repeated workaround, a recurring failure, missing observability into your own state, or a stable user preference needing executable behavior. If a small self-modification within your existing authority would materially help, make or propose it, using the least durable mechanism that fits. If nothing qualifies, continue silently; this reminder is never a mutation quota."
-  "The periodic advice asking the model to consider self-modification.")
+  "Session review checkpoint. Scan the recent conversation for repeated work, successful corrections, Autolith-side friction, or stable user preferences. Use the least durable mechanism that fits: consider durable facts, workspace procedure.define for reusable workflows, and rules for derivable relationships before self.*. If a small improvement within your existing authority would materially help, make or propose it. Otherwise continue silently."
+  "The periodic advice about workspace knowledge and self-modification.")
 
 (defvar *self-review-receipts* (make-hash-table :test #'equal)
   "Process-lifetime reminder receipts keyed by conversation identifier.

@@ -181,6 +181,30 @@
       (knowledge--fail ':invalid-review value "Give a decision for each due procedure and rule."))
     (nreverse decisions)))
 
+(-> call-with-tool-stubs (list function) t)
+(defun call-with-tool-stubs (stubs function)
+  "Call FUNCTION with temporary global tool STUBS and return all values.
+
+STUBS contains (SYMBOL FUNCTION) pairs for dotted names in package AUTOLITH.
+Restore all bindings on normal and nonlocal exits, including unbound names."
+  (dolist (stub stubs)
+    (unless (and (proper-list-p stub) (= 2 (length stub))
+                 (symbolp (first stub))
+                 (eq (symbol-package (first stub)) (find-package '#:autolith))
+                 (find #\. (symbol-name (first stub)))
+                 (functionp (second stub)))
+      (knowledge--fail ':invalid-exercise stub "Tool stubs need (AUTOLITH::TOOL.NAME FUNCTION) pairs.")))
+  (let ((originals (loop for stub in stubs
+                         for name = (first stub)
+                         collect (cons name (function-binding-snapshot name)))))
+    (unwind-protect
+         (progn
+           (dolist (stub stubs)
+             (setf (symbol-function (first stub)) (second stub)))
+           (funcall function))
+      (dolist (original originals)
+        (function-binding-restore (first original) (rest original))))))
+
 (-> annealing-verify-procedure
     (configuration list &key (:authority-function (option function))) boolean)
 (defun annealing-verify-procedure (configuration decision &key authority-function)

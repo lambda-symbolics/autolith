@@ -11,7 +11,8 @@ Annealing is a background review for improving *workspace procedures and rules*.
 1. *Capture experience.* During compaction, the model records attempts,
    corrections and outcomes, with references to the conversation.
 2. *Select a batch.* At a request boundary, start a review if there are
-   *15 pending traces* or *a due procedure or rule*. Select up to *21 traces*
+   *15 pending traces* or *a due procedure or rule*. Use *five traces* if the
+   workspace has no active procedures or rules. Select up to *21 traces*
    and *eight due objects*.
 3. *Investigate.* A background reviewer retrieves supporting passages using
    read-only tools. Ordinary channel work continues.

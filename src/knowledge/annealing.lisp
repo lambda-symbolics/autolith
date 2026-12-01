@@ -8,6 +8,9 @@
 (defparameter *annealing-trace-threshold* 15
   "The number of pending experience traces needed to trigger a review.")
 
+(defparameter *annealing-cold-start-trace-threshold* 5
+  "The pending traces needed for review without active workspace procedures or rules.")
+
 (defparameter *annealing-trace-limit* 21
   "The most independent traces selected for one review.")
 
@@ -296,7 +299,12 @@ FORCE-P bypasses the trace threshold without making immature objects due."
                         (> (getf (getf left :metadata) :turns 0)
                            (getf (getf right :metadata) :turns 0))
                         (annealing--urgent-p left))))))
-      (when (or (and force-p traces) (>= (length traces) *annealing-trace-threshold*) due)
+      (when (or (and force-p traces)
+                (>= (length traces) (if objects
+                                        *annealing-trace-threshold*
+                                        (min *annealing-cold-start-trace-threshold*
+                                             *annealing-trace-threshold*)))
+                due)
         (list* :base base
                (copy-tree
                 (list :workspace workspace :time now :review-count (getf state :review-count 0)
