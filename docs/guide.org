@@ -148,7 +148,7 @@ limit per worker in seconds. Selected runs skip the recovery checks.
    checkout, delete the checkout separately.
 
 The installation, managed runtimes, built images, and caches are removed.
-Your conversations, memories, image commits, configuration, and credentials
+Your conversations, facts, image commits, configuration, and credentials
 are kept.
 
 * First session
@@ -319,10 +319,10 @@ viewport keeps about four million characters of recent output in memory. At the
 oldest retained row, the modeline shows =(history) loads earlier=. Run
 =(history)= to load a page of older output.
 
-When saved memories match your input, a dim =@ N relevant memories exist= line
-appears below your message. It shows how many memories were offered to the model
-for that request, followed by how many of them are stale or unverified (see the
-Memories section). Each input gets one notice across tool calls and provider retries.
+When relevant facts are offered to the model, a notice appears below your
+message. It shows the count and flags stale or unverified evidence. Select a
+fact reference in the notice to insert a lookup. Each input gets one notice
+across tool calls and provider retries.
 
 Input recall includes every user message, command, and Lisp submission in the
 conversation. Automatic messages and assistant output are excluded. On first use,
@@ -447,53 +447,61 @@ close it. Agents can report a harness defect with =papercut.report= or assess
 and close a report through its resource where authorized. Put project bugs
 and test failures in the plan or agenda rather than the harness reports.
 
-** Memories
+** Facts
 
-Use a *note* for a preference or convention and a *fact* for a value you want to
-reuse with its evidence. An agent can edit its own notes through
-=memory:personal=. That scope follows the agent across channels and restarts.
-When the turn allows =memory:=, agents can read shared workspace and global
-memories with =resource.read=. Registered agents can write them with
-=resource.edit=.
+Use a fact to record a preference, convention, or value you want to reuse. A
+fact can contain prose, a typed proposition, or both. Workspace facts apply to
+the current workspace, global facts apply across workspaces, and an agent's
+personal facts follow that agent across channels and restarts.
 
 #+BEGIN_SRC lisp
-(memories)
-(memories "deploy")
-(memory "3afbfa1a")
-(forget "3afbfa1a")
+(facts)
+(facts "deploy")
+(fact "fact:id/3afbfa1a")
+(forget "fact:id/3afbfa1a")
 #+END_SRC
 
-Open the memory manager with =(memories)=. Press =/= to search, Tab to
-choose between All, Notes, and Facts, and Shift-Tab to choose a scope. Press
-Enter to read the selected item on a narrow terminal. Use =n= to create a note,
-=e= to edit it, =d= to forget it or retract an asserted fact, and =r= to reload.
-In the note form, use Tab to move between fields, Space to choose a scope,
-Shift-Enter for a newline, and Enter to save. Use a full ID or a unique ID
-prefix when you pass an ID to a command.
+Open the fact manager with =(facts)= in an interactive terminal. Press =/= to
+search, Tab to change scope, and Enter to read the selected fact on a narrow
+terminal. Use =n= to create a prose fact, =e= to edit a stored fact, =d= to
+retract it, and =r= to reload. In the form, use Tab to move between fields,
+Space to choose a scope, Shift-Enter for a newline, and Enter to save. The
+terminal commands also accept an exact ID or an unambiguous prefix.
 
-A note can cite a file, a web page, your words, or another memory as a
-/premise/. A note is /stale/ if a cited passage disappears from a file or a
-premise changes. Any notes derived from it become stale too. A note whose only
-cited files cannot be read is /unverified/. Inspect the evidence with
-=(memory "ID")=. Update the source or premise when you update what the note
-claims. Retagging a note does not refresh its evidence.
+A fact can cite a file, a web page, your words, or another fact as a /premise/.
+When support no longer applies because a cited file or premise changed, the
+fact can become /stale/. Evidence that cannot be checked can leave it
+/unverified/. Inspect its evidence with =(fact "ID")= or =(why "ID")=.
+Refresh the source or premise when you update what it supports. Retagging a
+fact does not refresh its evidence. File sources within a fact's workspace
+are recorded relatively and can move with an export.
 
-For agent-written notes, the =memory-remember= and =memory-replace= operations
-accept =sources= and =premises=. Use =memory:id/ID= to inspect one note. Workspace
-file references inside that workspace are relative and can move with an export.
+Use =resource.read= on =fact:relevant= for global, current-workspace, and your
+own personal facts. Use =fact:workspace=, =fact:global=, or =fact:personal= to
+read one scope, and =fact:all= to read across workspaces. Collections accept
+=query= and =max-results=. Read one fact and its evidence at
+=fact:id/<percent-encoded-stable-id>=. Exact IDs are case-sensitive.
+
+Use =fact-assert= on =fact:relevant=, =fact:workspace=, =fact:global=, or your
+own =fact:personal=. Assertions and replacements can include =sources= and
+=premises=. Use =fact-replace= or =fact-retract= on an exact fact URI for a
+stored fact. Submit one operation per =resource.edit= with the revision from
+=resource.read= on that URI. Reread an exact item before editing it. Shared
+writes by agents require a registered agent identity.
 
 *** Facts and rules
 
-A fact records a typed value and what supports it. For instance, the assertion
-=event.start review 2026-10-22T13:00:00Z= can come from your message or a calendar
-file. The two sources are kept separately. A derived fact keeps the basis of
-its premises: a calculation based on an assumption is still an assumption.
+A typed proposition uses a defined predicate and arguments. For instance,
+=event.start review 2026-10-22T13:00:00Z= can come from your message or a
+calendar file. The two sources are kept separately. A derived fact keeps
+the basis of its premises: a calculation based on an assumption is still an
+assumption.
 
 New rules are published through [[*Annealing][annealing]] after they are checked against
 observed facts. For example, if an active departure rule subtracts 30 minutes
 of travel and a 10-minute buffer from a meeting start time, changing the start
 from 13:00 to 13:15 changes the derived departure from 12:20 to 12:35. Run
-=(memories)= to see the updated departure time.
+=(facts)= to see the updated departure time.
 
 #+BEGIN_SRC lisp
 (rules)
@@ -501,17 +509,17 @@ from 13:00 to 13:15 changes the derived departure from 12:20 to 12:35. Run
 (retire-rule "departure")
 #+END_SRC
 
-Use =(why "ID")= to inspect the sources, rule and premises of a fact, or the
-evidence for a note. Use =(forget "ID")= to retract an asserted fact. If two
-facts disagree, both are shown as /conflicted/. A negated premise requires an
-explicit negative fact; missing information is unknown. Recheck evidence when
-a cited file changes. Web evidence expires after a week and tool output after
-a day; observe it again to renew it.
+Use =(why "ID")= to inspect a fact's sources and premises, including the rule
+used for a derivation. Use =(forget "ID")= to retract a stored assertion. To
+change a derived fact, inspect the rule and its premises. If two facts
+disagree, both are shown as /conflicted/. A negated premise requires an
+explicit negative fact. Missing information is unknown. Recheck evidence
+when a cited file changes. Web evidence expires after a week and tool output
+after a day. Observe it again to renew it.
 
-Agents can inspect =memory:facts=, =memory:claim/ID=, =memory:predicates=,
-=memory:rules= and =memory:changes=. They can use =predicate-define= to define
-vocabulary, =fact-assert= to record a fact and =fact-retract= to retract a fact
-in =memory:facts=.
+With active knowledge, read =fact:predicates=, =fact:rules=, =fact:contracts=,
+=fact:procedures=, and =fact:changes=. Define vocabulary with
+=predicate-define= on =fact:relevant=.
 
 Set =knowledge-mode= in =(settings)= or through =AUTOLITH_KNOWLEDGE=. Use
 =active= to record and recall knowledge, =passive= to record without giving
@@ -543,15 +551,15 @@ step is flagged if its recorded facts later stop holding.
   report. If the prerequisite fails, the tool is not called. A predicted
   effect only counts if the contract explicitly accepts it.
 
-Agents propose contracts with =contract-define= on =memory:facts=. Inspect
-contracts in =memory:contracts=.
+Agents propose contracts with =contract-define= on =fact:relevant=. Inspect
+contracts in =fact:contracts=.
 Review the complete =contract.admit= request before enabling a new version.
 Imported contracts also need local approval. A tool result marked
 =externalSuccess: true= and =contractRecording: "failed"= means the action
 succeeded and only the evidence recording failed. Check the result before
 retrying. If damaged contracts block ordinary calls, ask the agent to call
 =contracts.reset=. This archives the original log and clears all contracts and
-saved diagnoses without clearing facts or notes.
+saved diagnoses without clearing facts.
 
 *** Procedures
 
@@ -572,7 +580,7 @@ request context and runs procedures with =procedure.run=. Procedures are ranked
 by terms from the latest user request, the active goal, and the current plan step.
 
 The ranking is computed before the catalog limits are applied. The catalog
-contains up to 32 entries of up to 512 characters each. Read =memory:procedures=
+contains up to 32 entries of up to 512 characters each. Read =fact:procedures=
 for complete definitions. Tool calls use the approvals of the conversation in
 which the agent runs the procedure.
 
@@ -584,7 +592,7 @@ which the agent runs the procedure.
 
 =(procedures)= lists the procedures with their parameters.
 =(retire-procedure "NAME")= stops a procedure until it is defined again. The
-sources of all procedures are in =memory:procedures=. Procedures require active
+sources of all procedures are in =fact:procedures=. Procedures require active
 structured knowledge.
 
 *** Annealing
@@ -597,7 +605,7 @@ traces are preserved. You can also set =AUTOLITH_ANNEALING= to =off= at startup.
 
 During compaction, the model can record up to seven experience traces. Each
 has its own ID, a conversation range, and any cited references. Pending traces
-survive compaction and restart in the knowledge log.
+survive compaction and restart in the fact store.
 Invalid traces are omitted without rejecting a valid compaction checkpoint.
 Diagnostics for those omissions are recorded in the provider metadata.
 
@@ -1250,9 +1258,10 @@ mission policy and the current plan are read separately from their stores.
 *Evidence.* Checkpoint notes can cite messages, tool results, plan steps,
 mission gates, symbolic facts and unfinished jobs. A completed note without
 a citation is marked =(unsubstantiated)=. Use the =channel:id/<id>= address and
-record sequence to find a message or result. Use =memory:claim/<id>= to inspect
-a fact. After compaction, the next turn reports changes to cited steps, gates
-and facts. For example, a gate can become stale after an input changes.
+record sequence to find a message or result. To inspect a fact, use
+=fact:id/<percent-encoded-stable-id>=. After compaction, the next turn reports
+changes to cited steps, gates, and facts. For example, a gate can become stale
+after an input changes.
 
 If the model submits an invalid checkpoint, Autolith asks for a correction.
 After four unsuccessful attempts, it keeps the earlier checkpoint notes and

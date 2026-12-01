@@ -5,7 +5,7 @@
   - Proposed: one server hosts a cross-project world; multiple clients view and
     interact with its channels and independently identifiable participants.
 - Humans and agents use the same participant type, including private context,
-  memories, plans, and goals. Their client programs differ.
+  plans, and goals. Their client programs differ.
 - A channel is an addressable conversation and execution location. Each participant
   resides in one channel; a channel can have multiple residents.
 - Use ordinary channel messages for human/agent, agent/agent, and parent/child work.
@@ -39,14 +39,13 @@ World
   participants    : Map ParticipantId Participant
   channels        : Map ChannelId Channel
   workspaces      : Map WorkspaceId Workspace
-  globalMemories  : MemoryStore
+  facts           : FactStore
 
 Participant
   id              : ParticipantId
   parent          : Optional ParticipantId
   configuration   : Configuration
   context         : CompactableContext
-  memories        : MemoryStore
   plans           : Plans
   goals           : Goals
   presence        : Presence
@@ -91,6 +90,10 @@ Client
   shared world schema. Human and agent clients may use different interfaces.
 - Store each relationship authoritatively once; derive reverse lookups or maintain
   indexes where needed. The logical records do not require duplicated storage.
+- Use one fact store for participant-owned personal facts, workspace facts and
+  global facts. A fact can contain prose and an optional typed proposition with
+  provenance. Read through the scoped =fact:= collections, or inspect a stable,
+  case-sensitive ID at =fact:id/<percent-encoded-stable-id>=.
 
 * Channels and participants
 
@@ -142,8 +145,9 @@ Client
 
 * What belongs where
 
-- Participant: identity, configuration, private context, memories, plans, goals.
-  - These belong to humans and agents alike and follow the participant when moved.
+- Participant: identity, configuration, private context, plans, goals, and
+  ownership of personal facts in the world fact store. These follow the
+  participant when moved.
   - Context is private working material, subject to compaction, rather than simply
     the history of the currently displayed channel.
   - A moved agent keeps its context window: its requests in the destination
@@ -240,7 +244,7 @@ Client
 * Deletion
 
 - Deleting a participant deletes its owned state: context, plans, goals, and private
-  memories, subject to the memory-transfer choice below.
+  facts, subject to the fact-transfer choice below.
 - Residence is not ownership. Before deleting a channel, move its residents or
   explicitly include them in deletion; do not implicitly delete other participants.
   Deleting a participant takes its descendants with it, so every descendant of a
@@ -248,8 +252,8 @@ Client
   deletion is refused before anything is written otherwise.
 - Delete only unreferenced history. Retain referenced history and keep existing
   references resolvable after channel deletion.
-- Working choice: move a deleted participant's memories into the global store,
-  keeping their unique IDs. They do not become another participant's private memories.
+- Working choice: change a deleted participant's personal facts to global scope
+  in the same store, keeping their stable IDs.
 - Recursive deletion must respect ownership and running-job removal checks.
 
 * Server and clients
@@ -298,12 +302,12 @@ Client
 - The exact mention syntax beyond the word boundary rule: escaping, quoted text
   and code blocks.
 - Ownership, descendant controls, and reference cleanup on deletion; whether the
-  working memory-transfer choice above stands.
+  working fact-transfer choice above stands.
 - Whether startup offers to create a channel when no channel matches the launch
   directory, or creates one.
 - Independent terminal views: how a smaller observer sees a shared frame, and
   whether unread and mention counts are per terminal only, as today, or kept.
-- Memory transfer, history-reference tracking, and retention of referenced history.
+- Fact transfer, history-reference tracking, and retention of referenced history.
 - N:1 startup, reconnection, persistence, concurrent updates, and shared-image mutation.
 - CWD matching.
 - Channel URI addressing, bounded-history schema, and supported resource edits.

@@ -27,9 +27,10 @@ developers, but I consider correct for self-modifiability.
               +-----------+   +----+----+  +---------------------+
                                   |
                     +-------------v--------------+
-                    | XDG data and state roots    |
-                    | conversations, memories,    |
-                    | agendas, images, credentials|
+                    | XDG data and state roots   |
+                    | conversations, facts,      |
+                    | agendas, images,           |
+                    | credentials                |
                     +----------------------------+
 #+END_SRC
 
@@ -40,7 +41,7 @@ developers, but I consider correct for self-modifiability.
 - *Workers* handle search (the special fff worker) and =lisp.*= REPLs.
   They live in separate Lisp images and cannot directly modify the agent.
 - *Durable records* live under reasonable XDG folders. This roughly includes
-  conversations, memories, agendas, images, and credentials
+  conversations, facts, agendas, images, and credentials
 - The *recovery image* is a separate core for explicit =--recovery= and
   retained-generation rollback.
 
@@ -207,7 +208,7 @@ detach or a switch to another channel, says =(:detach)= first. World-owned
 channels outlive their terminal clients.
 
 Two pages still take the whole pane and are laid out where their data is,
-in the channel: the memory manager and the onboarding tour. They paint
+in the channel: the =(facts)= manager and the onboarding tour. They paint
 through =terminal-screen-paint=, which for a hosted channel sends the rows as
 a =:page= operation that the client shows in place of the transcript until
 the page closes. A provider's login prints into the transcript and reads
@@ -293,26 +294,28 @@ for removal by 0.68.0.
 | State         | Components                                               |
 |---------------+----------------------------------------------------------|
 | Conversations | headers, messages, provider items, model choices         |
-| Memories      | workspace and global facts, sources and premises, tombs  |
-| Knowledge     | predicates, evidence, supports, rules, retractions,      |
-|               | procedures, diagnoses and cases                          |
-| Viewers       | the last knowledge snapshot each viewer saw (derived)    |
-| Agendas       | versioned workspace plans and memory identifiers         |
+| Fact store    | personal, workspace, and global facts, evidence, supports, |
+|               | predicates, rules, retractions, contracts, procedures,    |
+|               | diagnoses, and cases                                      |
+| Viewers       | the last knowledge snapshot each viewer saw (derived)      |
+| Agendas       | versioned workspace plans and fact identifiers             |
 | Papercuts     | user-visible defect reports and closure tombstones       |
 | Input vault   | queued follow-ups and steering after a crash             |
 
-- The knowledge log is append-only. Batches of records are written as single
-  =:transaction= forms. Readers ignore incomplete transaction forms.
-  Readers only fold what was appended since the cached read.
-  The knowledge log is stored beside the memory log.
-  Older generations can read memories after a rollback.
-  Derivations, statuses and conflicts are evaluated from the log, cited files and time.
-  The results are not stored.
-  New rule definitions contain =:activation :automatic=.
-  Untagged legacy definitions are inactive.
-  Rule versions are selected from historical admission records.
-  Remove these compatibility readers at the next knowledge-log format migration.
-- Procedures are =lambda= forms stored as source in the knowledge log.
+- The append-only =facts.sexp= journal under the data root has a =:facts=
+  header. Multi-record writes use a single =:transaction= form. Readers ignore
+  incomplete final forms and fold new records into the cached state. Derivations,
+  statuses, and conflicts are evaluated from the journal, cited files, and time.
+  The results are not stored. New rule definitions contain =:activation :automatic=.
+  Untagged legacy definitions are inactive. Rule versions are selected from
+  historical admission records. Remove those rule compatibility readers at the
+  next applicable journal format migration.
+- The former =memories.sexp= prose journal and =knowledge.sexp= symbolic journal
+  now share one =fact= entity and store. Before ordinary access, the upgrade
+  automatically migrates the journals and structured agenda and plan links,
+  keeping byte-exact =.pre-facts.<digest>.bak= backups of changed files. The
+  temporary upgrade reader and its hooks are scheduled for removal in 0.74.0.
+- Procedures are =lambda= forms stored as source in the fact store.
   =procedure.run= evaluates one in the active image. Tool functions in the
   procedure call tools with the tool context of the caller.
 - Conversation records are authoritative provider history
@@ -578,7 +581,7 @@ merges outcome fields into invocation metadata before rendering.
   gathered entries and handles the focused panel's keys, clicks and filter.
   Channel commands from the panel reach the session as
   =(:channel-command NAME [ID])= events
-- Full-screen workspaces such as the memory manager paint through the UI's own
+- Full-screen workspaces such as the fact manager paint through the UI's own
   frame painter; a hosted channel sends their rows to its clients as a page
 - cl-colorist is used for ANSI capability detection
 - Text is sanitized before styles are added
@@ -667,8 +670,8 @@ Here's a rough, probably outdated map of the repository
 | Terminal                      | =src/terminal/=, Clinedi, cl-colorist                                                          |
 | Providers and credentials     | =src/provider/=                                                                                |
 | Tools and workspace resources | =src/tools/=, =src/resource/=, cl-exec-sandbox, clifff                                           |
-| Readable durable state        | =src/conversation/=, =src/state/=, =src/resource/{memory,agenda}.lisp=, sexp-store                 |
-| Structured knowledge          | =src/knowledge/=, =src/resource/memory-knowledge.lisp=, =src/agent/memory-context.lisp=        |
+| Readable durable state        | =src/conversation/=, =src/state/=, =src/resource/agenda.lisp=, sexp-store                       |
+| Facts and knowledge           | =src/state/facts.lisp=, =src/knowledge/=, =src/resource/fact.lisp=, =src/resource/fact-knowledge.lisp=, =src/agent/fact-context.lisp= |
 | Procedures                    | =src/knowledge/procedures.lisp=, =src/agent/procedure-context.lisp=, =src/tools/procedure.lisp= |
 | Workers and tasks             | =src/workers/=, =src/task/=, cl-jobpond, sbcl-workers                                            |
 | Live mutation                 | =src/self/=, =src/state/{durable-mutations,image-commits}.lisp=, surgeon                         |

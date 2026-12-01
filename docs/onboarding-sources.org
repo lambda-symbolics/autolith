@@ -481,19 +481,18 @@ Use =(mission :cancel "Reason")= to stop instead.
 
 Use missions to specify limits on LLM execution.
 
-* Keep evidence with what you remember
+* Keep evidence with facts
 :PROPERTIES:
 :ID: symbolic-evidence
-:VERSION: 1
+:VERSION: 2
 :END:
-Autolith keeps *prose memories* and *structured facts* with their sources.
-Facts can have several independent supports.
+A *fact* can contain prose, a typed proposition, or both. Cite the sources or premises that support it. A fact can have several independent supports.
 
-=(memories)=           browse memories and facts
-=(memories "deploy")=  filter by topic
-=(why "ID")=           inspect sources and dependencies
+=(facts)=           browse facts
+=(facts "deploy")=  filter by topic
+=(why "ID")=        inspect sources and dependencies
 
-Inspect the sources before relying on recalled information.
+Inspect the sources before relying on a recalled fact.
 
 @@brand:read the evidence -> record it -> recheck when it changes@@
 

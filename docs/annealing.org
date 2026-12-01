@@ -87,7 +87,7 @@ Annealing is a background review for improving *workspace procedures and rules*.
 
 * Reuse and feedback
 
-- Read =memory:procedures= for full definitions. The request-local catalog has
+- Read =fact:procedures= for full definitions. The request-local catalog has
   up to *32 entries* of *512 characters* each, ranked using the latest user
   text, goal and current plan step.
 - Record successful and failed procedure calls, rule proofs used during recall

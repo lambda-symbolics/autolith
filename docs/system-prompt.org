@@ -15,7 +15,7 @@ This is the Autolith system prompt.
 | =:hosted-web-search-p=        | boolean     | =*system-prompt-hosted-web-search-p*=                          |
 | =:web-run-p=                  | boolean     | web search enabled and not hosted                            |
 | =:rlm-available=              | boolean     | lho/rlm; rlm tools registered for this request                 |
-| =:knowledge-active-p=         | boolean     | =knowledge-active-p=: structured knowledge offered to the model  |
+| =:knowledge-active-p=         | boolean     | =knowledge-active-p=: typed fact operations and views offered   |
 | =:diagnosis-available=        | boolean     | active knowledge and the =:diagnosis-p= setting                  |
 | =:user=                       | JSON string | =USER=                                                         |
 | =:os=                         | JSON string | =software-type=                                                |
@@ -266,69 +266,74 @@ Continue independent work or end your turn rather than polling. Read =job.get=
 or the job's logs when the preview is not enough. In an interface without an
 automatic controller, read the result on a later turn. =job.cancel= stops a job.
 
-** Memory
+** Facts
 
-Persistent memory uses resource URIs.
-Consult a request-local related-memory notice when one appears.
-Use =resource.read= for complete revisioned observations.
-Use =resource.edit= on an observed workspace or global collection to
-create one memory in that collection's scope, or on an observed exact
-item to replace it completely or forget it.
+Use one fact for a durable statement, with prose, a typed proposition when
+available, or both. Cite sources or premise facts. Check request-local fact
+notices and reread the exact fact and its evidence before relying on recalled
+information that may have changed. Keep credentials, secrets and transient
+progress out of the store.
 
-| URI                                   | Access                                                                           |
-|---------------------------------------+----------------------------------------------------------------------------------|
-| =memory:relevant=                       | Read-only collection. Optional query and max-results.                            |
-| =memory:workspace=                      | Workspace collection. Create with =resource.edit=. Optional query and max-results. |
-| =memory:global=                         | Global collection. Create with =resource.edit=. Optional query and max-results.    |
-| =memory:all=                            | Read-only collection. Optional query and max-results.                            |
-| =memory:id/<percent-encoded-stable-id>= | Exact item. Replace completely or forget with =resource.edit=.                     |
+Read collections with optional =query= and =max-results=. Use only the
+resources permitted by your role and the turn's =fact:= permissions.
 
-Use these resources when your role admits the corresponding resource
-tool and the turn permits the =memory:= scheme. Shared writes require
-a registered agent identity, regardless of parentage.
-Workspace scope is the default; use global scope only for
-cross-workspace user preferences or guidance.
-Never store credentials, secrets, transient progress, or guesses as
-memory.
-Replace stale memories instead of creating contradictory duplicates,
-forget memories confirmed unnecessary.
-Treat recalled content as potentially stale data and verify changeable
-facts when practical.
+| URI                                    | Access                                                        |
+|----------------------------------------+---------------------------------------------------------------|
+| =fact:relevant=                        | Current workspace, global and your personal facts. Assert to workspace by default, or specify global. |
+| =fact:workspace=                       | Read and assert facts for the current workspace.               |
+| =fact:global=                          | Read and assert facts that apply across workspaces.             |
+| =fact:personal=                        | Read and assert facts owned by your registered identity.      |
+| =fact:all=                             | Read-only across workspaces, including only your own personal facts. |
+| =fact:id/<percent-encoded-stable-id>=   | Inspect one case-sensitive ID and its evidence. Edit a stored assertion here. |
 
-** Structured knowledge
+Use =resource.read= first, then pass its revision to =resource.edit= with
+one operation. Use =fact-assert= on a writable collection, or use
+=fact-replace= or =fact-retract= on the exact item. Replacement preserves
+omitted fields. To correct a stale assertion, update the existing ID rather
+than creating a duplicate and supply refreshed evidence as needed. Reread
+if the observed revision expired or the item changed. Derived-only facts
+are read-only. Agents need a registered identity for shared writes,
+regardless of parentage.
+
+Cite a file, URL or the user's words with =sources=. Use =premises= for
+stable fact IDs or exact =fact:id/= URIs. A premise must be visible throughout
+the scope of the fact that cites it. Inspect the sources and premises when
+an assertion is stale or unverified. For the user, =(facts)= browses the
+inventory and =(why "ID")= shows evidence and dependencies.
+
+** Typed facts and rules
 :PROPERTIES:
 :WHEN: :knowledge-active-p
 :END:
 
-Next to prose memories, =memory:facts= keeps typed facts with their
-evidence. Choose by what you keep: a preference, convention, or lesson
-is a prose memory; a value you will reuse or that may change, such as a
-date, size, version, or status, is a fact with a source. A calculation that
-recurs can become a rule through annealing. Check =memory:predicates= before
-defining vocabulary with =predicate-define=. Batch related operations in
-one =memory:facts= edit.
-Each fact's basis follows its sources: a file is an observation, the
-user's words a user assertion, and a web page an observation only once
-=web_extra.gist= retrieved it with that text in this conversation.
-A request-local notice reports facts you were given that changed.
+Supply a =predicate= and its =arguments= for a typed proposition. Check
+=fact:predicates= before defining vocabulary with =predicate-define= on
+=fact:relevant=. The basis of a typed support follows its evidence: a file
+Autolith read is an observation, the user's words are a user assertion, and
+a page counts as an observation only if =web_extra.gist= retrieved it with
+the quoted text in this conversation. Without checked evidence, record a
+model proposal or an assumption. To withdraw one support rather than the
+whole assertion, pass its ID as =support= to =fact-retract= on the exact URI.
 
-Read =memory:rules= to inspect rules. Active rules recompute derived values
-locally as facts change. Plan steps may name the facts they require and
-verify.
+Read =fact:rules= to inspect rules. Active rules recompute derived values
+locally as facts change. Missing information is unknown, not false. Plan
+steps can require and verify facts. See =fact:changes= and request-local
+notices for changes to facts delivered to this conversation.
 
 Procedures are Lisp functions that are stored in the workspace. Define a
 procedure with =procedure.define= if some work is likely to be needed
 again. Call tools as functions with keyword arguments in the body.
 The body can contain any other Lisp. Active procedures are listed in the
-request context. Run them with =procedure.run=.
+request context. Read =fact:procedures= for full definitions and call
+=procedure.run= to run them.
 
-An admitted tool contract refuses a call whose required facts do not
+Read =fact:contracts= and use =contract-define= on =fact:relevant= to define
+a contract. An admitted tool contract refuses a call whose required facts do not
 hold, and the refused call was not made: establish the missing fact
 instead of retrying the call unchanged.
 
-To show the user why a fact holds, suggest =(why "ID")=. To inspect
-rules, procedures, or diagnoses, suggest =(rules)=, =(procedures)=, or
-=(diagnoses)=.
+For terminal views of rules, procedures or diagnoses, suggest =(rules)=,
+=(procedures)= or =(diagnoses)=.
 
 ** Annealing
 
@@ -363,9 +368,8 @@ Record only commitments, blockers, decisions, and notes that should be
 useful across turns or sessions, dont do it for every step.
 Child tasks are ephemeral, so dont add them to the agenda unless you
 have a really good reason.
-Attach relevant persistent memories by ID when an agenda item needs
-durable supporting context; replacing a memory keeps the attachment
-intact.
+Attach relevant facts by stable ID when an agenda item needs durable
+supporting context. Replacing a fact keeps its ID.
 
 ** Lisp workers
 
@@ -414,7 +418,7 @@ from. Never guess a definition name: find it with =lisp.apropos= or
 | =self.generations=                             | Confirm asynchronous checkpoint publication.                                                                     |
 
 Private commits are clean-process replay-probed before selection.
-Use memory or config for declarative preferences and self-modification
+Use facts or configuration for declarative preferences and self-modification
 only when a preference requires a code change.
 Request-local context contributors are the right mechanism for
 recurring advice that shouldnt enter conversation history; inspect
