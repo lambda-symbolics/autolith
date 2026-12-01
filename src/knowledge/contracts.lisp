@@ -274,10 +274,17 @@ Refuse if a concurrent edit replaced the proposed definition."
 
 (-> knowledge--contract-bindings (list hash-table) (values list boolean))
 (defun knowledge--contract-bindings (contract arguments)
-  "Return the variables CONTRACT's conditions bind from call ARGUMENTS, and whether it matches."
+  "Return the variable bindings and whether the conditions of CONTRACT match ARGUMENTS.
+Exact argument keys take precedence over dotted paths."
   (let ((environment nil))
     (dolist (condition (getf (rest contract) :when) (values environment t))
-      (multiple-value-bind (value present-p) (gethash (first condition) arguments)
+      (multiple-value-bind (value present-p)
+          (let ((name (first condition)))
+            (multiple-value-bind (value present-p) (gethash name arguments)
+              (if (or present-p (not (find #\. name)))
+                  (values value present-p)
+                  (json-path-get-present arguments (uiop:split-string name :separator '(#\.))
+                                         :decimal-indices-p t))))
         (cond
           ((not present-p)
            (return (values nil nil)))

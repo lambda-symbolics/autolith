@@ -4,7 +4,7 @@
 
 (-> test-contract-repeated-variables () null)
 (defun test-contract-repeated-variables ()
-  "Repeated condition variables unify JSON values before a call matches."
+  "Test that contract conditions match JSON values at argument keys and dotted paths."
   (with-test-configuration (configuration)
     (contract-tests--define-ready configuration)
     (knowledge-define-contract configuration :id "same-target" :tool "resource.read"
@@ -35,7 +35,29 @@
                        "only unified arguments produce observation claims"))))
     (test-assert (null (knowledge-contracts-for-call
                         configuration "resource.read" (json-object "source" "a")))
-                 "a missing repeated argument cannot match"))
+                 "a missing repeated argument cannot match")
+    (knowledge-define-contract configuration :id "same-report" :tool "procedure.run"
+                               :when (json-object "id" "check-report"
+                                                  "arguments.source" "?x"
+                                                  "arguments.target" "?x"
+                                                  "arguments.confirmation" nil))
+    (dolist (row '(("{\"source\":\"a\",\"target\":\"a\",\"confirmation\":null}" t)
+                   ("{\"source\":\"a\",\"target\":\"b\",\"confirmation\":null}" nil)
+                   ("{\"source\":\"a\",\"target\":\"a\"}" nil)
+                   ("{\"source\":\"a\",\"confirmation\":null}" nil)
+                   ("{\"source\":\"a\",\"target\":\"a\",\"confirmation\":false}" nil)
+                   ("{\"source\":null,\"target\":null,\"confirmation\":null}" t)))
+      (destructuring-bind (input expected) row
+        (let* ((arguments (json-object "id" "check-report" "arguments" (json-decode input)))
+               (matches   (knowledge-contracts-for-call configuration "procedure.run" arguments)))
+          (test-assert (eq expected (not (null matches)))
+                       (format nil "Expected match ~S for procedure arguments ~A." expected input)))))
+    (test-assert
+     (null (knowledge-contracts-for-call
+            configuration "procedure.run"
+            (json-object "id" "check-report" "arguments.target" "b"
+                         "arguments" (json-object "source" "a" "target" "a" "confirmation" nil))))
+     "An exact key takes precedence over a dotted path."))
   nil)
 
 (-> test-contract-json-value-semantics () null)

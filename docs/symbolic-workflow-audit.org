@@ -131,3 +131,12 @@ catalogs use the same terms from the latest input, goal and active plan step.
 
 Focused worker checks passed: 3 cases, 38 checks. These cover catalog selection,
 typed recall on short follow-ups, and fact persistence.
+
+** Nested contract conditions
+
+Contract conditions accept dotted paths into structured arguments. Exact argument
+keys take precedence. Path lookup distinguishes missing values from JSON null
+and uses the same array indices as =$arg.= references.
+
+Focused worker checks passed: 3 cases, 34 checks. They cover repeated variables,
+nested procedure arguments, JSON values and contract admission.
