@@ -1,0 +1,129 @@
+#+title: Annealing
+
+Annealing is the background review of workspace experience, reusable Lisp
+procedures and derivation rules. Review decisions apply to workspace-owned
+procedures and rules. Global rules are included as context.
+
+* Experience traces
+
+During conversation compaction, the model can submit up to seven fresh traces.
+Each trace has six narrative fields: goal, circumstances, approaches,
+corrections, outcomes and uncertainty. The goal must be nonempty. Each field
+is limited to 512 characters, with at most 2,048 characters across the six
+fields and eight cited references per trace.
+
+Each accepted trace is stored with an independent ID, workspace, capture time,
+conversation range and any cited references. The range has an exclusive
+=:after= bound and an inclusive =:through= bound. It identifies where to look
+for the work. The reviewer is instructed to retrieve supporting passages
+before relying on the account.
+
+Invalid or excess traces are omitted without rejecting an otherwise valid
+compaction checkpoint. Diagnostics for the omissions are recorded in the
+provider metadata.
+
+Trace records are written with the durable conversation summary before they
+are indexed in the knowledge log. Indexing is retried at later request
+boundaries after a failed write. Replaying a trace ID does not add another
+trace. Experience carried from the previous checkpoint is not recorded again.
+
+* Review selection
+
+At ordinary request boundaries, Autolith checks whether the workspace has at
+least 15 pending traces or a due procedure or rule. After compaction, it also
+recovers newly recorded traces and checks for a review.
+
+A review includes up to 21 pending traces, ordered by capture time and then ID,
+and up to eight due objects. Urgent objects come first, followed by those with
+the greatest review pressure. The snapshot also includes a bounded catalog of
+active workspace definitions and the facts and schemas needed for rule review.
+
+Use =(anneal)= to request a review below the trace threshold and bypass retry
+backoff. This does not make immature objects due. A workspace has at most one
+active review job in the process. Ordinary channel work continues during review.
+
+* Maturity and age
+
+Maturity is accumulated pressure for review. Age counts supported retentions
+of the current definition. Each recorded use adds =1 / (1 + age)= to maturity.
+Elapsed time adds =days / (1 + age)=, measured from the last review or the
+initial definition. An object is due when its combined pressure reaches seven.
+
+Recorded failures make an object urgent. Definition and rule-dependency
+revisions are compared with the recorded metadata. A mismatch also makes the
+object urgent. Rule dependencies include predicate schemas and upstream rules.
+
+For an unchanged definition, supported retention increases age by one and
+passive retention leaves age unchanged. A new or revised definition starts at
+age zero. Publication resets the review time and removes the pressure included
+in the snapshot. For an unchanged retained definition, use pressure and
+failures recorded during the review are preserved.
+
+* Review and verification
+
+The reviewer has read-only investigation tools, a budget of ten provider calls
+and 160,000 tokens. The instructions are in [[file:annealing-prompt.org][the review prompt]]. The reviewer
+submits one =annealing.submit= call containing decisions to retain, define or
+retire objects. Each due object requires a decision. Up to four additional
+definitions can be proposed.
+
+Decisions can cite only selected trace IDs. Definitions and retirements
+require trace evidence or an applicable recorded rule failure or dependency
+change. Retention can be supported by evidence or left passive.
+
+New and revised procedures are compiled and exercised in a disposable SBCL
+worker. The exercise must return a non-NIL value. Verification requires current
+full-access Lisp authority from the observer.
+
+New or revised rules and supported rule retentions require grounded positive
+and negative cases from the fact snapshot. Verification checks the exact rule
+version and premises, excludes the candidate derivation in the negative case,
+and rejects evaluation errors, incompleteness and candidate-rule conflicts.
+The staged active-rule graph must be acyclic.
+
+* Publication and retry
+
+Definition changes and review metadata are published in one knowledge-log
+transaction. Publication checks enablement, workspace identity, review and
+setting counters, selected traces and observed object revisions. Rule review
+also requires the observed rule graph and supporting facts to be current.
+
+On successful publication, every selected trace is marked processed, including
+uncited traces and reviews with no definition changes. Failed, disabled or
+conflicting reviews consume no traces. Automatic retries after failures or
+conflicts wait at least 300 seconds and are checked at request boundaries.
+Successful publication has no retry delay.
+
+An executing procedure uses the source captured for that call. Later calls
+read the published definition. Published rules are evaluated through the
+ordinary derivation engine.
+
+* Reuse and feedback
+
+During ordinary requests, the agent receives a ranked catalog of active
+workspace procedures. Retrieval terms come from the latest user text, the goal
+and the current plan step. The catalog contains up to 32 entries of at most
+512 characters each. Full definitions are available through =memory:procedures=.
+The agent invokes a workflow with =procedure.run=.
+
+Successful and failed procedure calls are recorded as use signals. Rule proofs
+used during recall and recorded rule failures also contribute review signals.
+Repeated proof IDs and failure fingerprints are deduplicated per rule revision.
+
+* Controls
+
+Annealing is enabled by default. Use =(settings :annealing-p nil)= to stop
+experience capture, review and maturity accumulation and request cancellation
+of an active review. Use =(settings :annealing-p t)= to enable it again.
+Disabled time is excluded from time-based maturity. Set =AUTOLITH_ANNEALING=
+to =off= to disable annealing at startup.
+
+The modeline shows review progress. On completion, a colored =◈ annealing=
+entry contains the definition changes or the no-change result.
+
+* Implementation
+
+- [[file:../src/conversation/continuation.lisp][Checkpoint validation]] and [[file:../src/knowledge/experience.lisp][trace capture and recovery]].
+- [[file:../src/knowledge/annealing.lisp][Selection, maturity, rule verification and publication]].
+- [[file:../src/agent/annealing.lisp][Background scheduling, review and procedure verification]].
+- [[file:../src/agent/procedure-context.lisp][Request-local procedure retrieval]].
