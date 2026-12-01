@@ -161,46 +161,31 @@
 
 (-> test-procedure-context-ranking () null)
 (defun test-procedure-context-ranking ()
-  "Test retrieval before catalog truncation from user input, goals and active plan steps."
+  "Test that anchored procedure truncation follows name order, independent of request text."
   (with-test-configuration (base root)
-    (let* ((configuration                   (configuration-copy base :working-directory root))
-           (*knowledge-catalog-entry-limit* 1))
-      (dotimes (index 40)
-        (procedure-define configuration (format nil "a-filler-~2,'0D" index)
-                          "(lambda nil \"Return a value.\" nil)"))
+    (let ((configuration                   (configuration-copy base :working-directory root))
+          (*knowledge-catalog-entry-limit* 1))
       (procedure-define configuration "z-deploy" "(lambda nil \"Deploy the release.\" nil)")
-      (procedure-define configuration "z-recover" "(lambda nil \"Recover the backup.\" nil)")
-      (dolist (case '(("DEPLOY the release" nil nil "z-deploy")
-                      ("yes" "Recover the backup" nil "z-recover")
-                      ("yes" nil ((:text "Recover the backup" :status :done)
-                                  (:text "Deploy the release" :status :doing)) "z-deploy")
-                      ("yes" nil ((:text "Recover the backup" :status :pending)) "z-recover")))
-        (destructuring-bind (input goal steps expected) case
-          (if steps (plan-update configuration steps) (plan-clear configuration))
+      (procedure-define configuration "a-recover" "(lambda nil \"Recover the backup.\" nil)")
+      (dolist (case '(("Deploy the release" nil nil)
+                      ("yes" "Deploy the release" nil)
+                      ("yes" nil ((:text "Deploy the release" :status :doing)))))
+        (destructuring-bind (input goal steps) case
+          (when steps (plan-update configuration steps))
           (let ((conversation (conversation-create configuration)))
             (conversation-append-user-message conversation input)
             (let* ((request (make-instance 'request-context :configuration configuration
-                                                          :conversation    conversation
-                                                          :goal-context goal :tool-namespaces #()))
+                                                           :conversation  conversation
+                                                           :goal-context  goal :tool-namespaces #()))
                    (text    (context-contribution-instruction (procedure-catalog-context request))))
-              (test-assert (search (format nil "~%- ~A" expected) text)
-                           "relevant procedures reach context ahead of unrelated definitions")))))
-      (procedure-retire configuration "z-recover")
-      (let ((conversation (conversation-create configuration)))
-        (conversation-append-user-message conversation "Recover the backup")
-        (test-assert
-         (not (search "z-recover"
-                      (context-contribution-instruction
-                       (procedure-catalog-context
-                        (make-instance 'request-context :configuration   configuration
-                                                        :conversation    conversation
-                                                        :tool-namespaces #())))))
-         "retired procedures are excluded before relevance ranking"))))
+              (test-assert (and (search (format nil "~%- a-recover ") text)
+                                (not (search "z-deploy" text)))
+                           "the alphabetically first procedure is shown regardless of input, goal or plan")))))))
   nil)
 
 (-> test-symbolic-knowledge-catalog-context () null)
 (defun test-symbolic-knowledge-catalog-context ()
-  "Test that ordinary requests include the highest-ranked usable symbolic definitions."
+  "Test that ordinary requests include the first visible symbolic definitions in name order."
   (with-test-configuration (base root)
     (let* ((other-root    (ensure-directories-exist (merge-pathnames "other/" root)))
            (configuration (configuration-copy base :working-directory root))
@@ -224,31 +209,34 @@
                                    :scope ':global))
         (loop for (owner id predicate) in (list (list configuration "a-pending" "report.pending")
                                                 (list configuration "z-sendable" "report.sendable")
-                                                (list other "a-sendable-foreign" "report.sendable"))
+                                                (list other "a-foreign-sendable" "report.sendable"))
               do (test-define-rule owner :id id :premises '(("report.draft" "?report"))
                                          :conclusion (list predicate "?report"))
                  (knowledge-define-diagnosis
                   owner :id id :parameters '("?report")
                   :hypotheses (vector (json-object "id" "not-ready" "predicts" (vector (vector predicate "?report"))))))
-        (knowledge-define-contract configuration :id "z-sendable" :tool "procedure.run"
+        (knowledge-define-contract configuration :id "a-pending" :tool "procedure.run"
                                    :when (json-object "id" "send")
-                                   :requires '(("report.sendable" "monthly")))
+                                   :requires '(("report.pending" "monthly")))
+        (knowledge-define-contract configuration :id "a-pending" :tool "procedure.run"
+                                   :requires '(("report.draft" "monthly")) :admit nil)
         (knowledge-define-contract configuration :id "z-sendable" :tool "procedure.run"
-                                   :requires '(("report.pending" "monthly")) :admit nil)
-        (knowledge-define-contract other :id "a-sendable-foreign" :tool "procedure.run"
                                    :requires '(("report.sendable" "monthly")))
-        (knowledge-define-contract configuration :id "observe" :tool "shell.run")
+        (knowledge-define-contract other :id "a-foreign-sendable" :tool "procedure.run"
+                                   :requires '(("report.sendable" "monthly")))
+        (knowledge-define-contract configuration :id "a-observe" :tool "shell.run")
         (let ((selected (catalogs)))
-          (dolist (case '(("rule-catalog" "z-sendable" "fact:rules")
-                          ("predicate-catalog" "report.sendable" "fact:predicates")
-                          ("diagnosis-catalog" "z-sendable" "fact:diagnoses")
-                          ("contract-catalog" "report.sendable" "fact:contracts")))
-            (destructuring-bind (identifier expected resource) case
+          (dolist (case '(("rule-catalog" "a-pending " "fact:rules")
+                          ("predicate-catalog" "report.draft(" "fact:predicates")
+                          ("diagnosis-catalog" "a-pending(" "fact:diagnoses")
+                          ("contract-catalog" "a-pending " "fact:contracts" "report.pending")))
+            (destructuring-bind (identifier expected resource &optional requirement) case
               (let* ((catalog (find identifier selected :test #'string= :key #'context-contribution-identifier))
                      (text    (and catalog (context-contribution-instruction catalog))))
-                (test-assert (and text (search expected text) (search resource text)
-                                  (not (search "a-sendable-foreign" text)))
-                             (format nil "the relevant visible entry is selected in ~A" identifier))))))
+                (test-assert (and text (search (format nil "~%- ~A" expected) text) (search resource text)
+                                  (or (null requirement) (search requirement text))
+                                  (not (search "a-foreign-sendable" text)))
+                             (format nil "the alphabetically first usable entry is selected in ~A" identifier))))))
         (knowledge-retire-rule configuration "a-pending")
         (knowledge-retire-rule configuration "z-sendable")
         (test-assert (not (find "rule-catalog" (catalogs) :test #'string= :key #'context-contribution-identifier))

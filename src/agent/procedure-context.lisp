@@ -3,19 +3,10 @@
 ;;;; -- Reusable Knowledge Catalogs --
 
 (defparameter *knowledge-catalog-entry-limit* 32
-  "The most reusable definitions listed in each request-local catalog.")
+  "The maximum number of definitions shown in each catalog, in alphabetical order.")
 
 (defparameter *knowledge-catalog-entry-character-limit* 512
   "The most characters of one reusable definition shown in a catalog.")
-
-(-> knowledge-catalog--rank (list list) list)
-(defun knowledge-catalog--rank (rows terms)
-  "Return ROWS in descending order by the number of TERMS that occur in each row."
-  (let ((scored
-          (loop for row in rows
-                collect (cons (count-if (lambda (term) (search term row :test #'char-equal)) terms)
-                              row))))
-    (mapcar #'rest (stable-sort scored #'> :key #'first))))
 
 (-> knowledge-catalog--base (request-context) (option knowledge-base))
 (defun knowledge-catalog--base (request)
@@ -56,26 +47,24 @@
 
 (-> procedure-catalog-context (request-context) (option context-contribution))
 (defun procedure-catalog-context (request)
-  "Return the active workspace procedure signatures and documentation."
+  "Return the active workspace procedure signatures and documentation in name order."
   (when-let ((base (knowledge-catalog--base request)))
     (knowledge-catalog--contribution
      :identifier   "procedure-catalog"
      :introduction "## Procedures
 
 Run an existing procedure with procedure.run instead of reconstructing its workflow."
-      :resource    "fact:procedures"
-      :rows        (knowledge-catalog--rank
-                    (loop for entry in (knowledge-base-procedures
-                                        base (knowledge--workspace
-                                              (request-context-configuration request)))
-                          unless (getf entry :retired-p)
-                            collect (handler-case
-                                        (format nil "~A: ~A" (procedure-signature entry)
-                                                (procedure-documentation entry))
-                                      (knowledge-error (condition)
-                                        (format nil "~A: ~A" (getf entry :id)
-                                                (autolith-error-message condition)))))
-                    (knowledge-catalog--terms request)))))
+     :resource     "fact:procedures"
+     :rows         (loop for entry in (knowledge-base-procedures
+                                       base (knowledge--workspace
+                                             (request-context-configuration request)))
+                         unless (getf entry :retired-p)
+                           collect (handler-case
+                                       (format nil "~A: ~A" (procedure-signature entry)
+                                               (procedure-documentation entry))
+                                     (knowledge-error (condition)
+                                       (format nil "~A: ~A" (getf entry :id)
+                                               (autolith-error-message condition))))))))
 
 (register-context-contributor "procedure-catalog" 'procedure-catalog-context :source ':built-in)
 
@@ -154,22 +143,21 @@ Run an existing procedure with procedure.run instead of reconstructing its workf
 (defun symbolic-knowledge-catalog-context (request)
   "Return nonempty catalogs of rules, predicates, diagnoses and admitted preconditions."
   (when-let ((base (knowledge-catalog--base request)))
-    (let* ((workspace (knowledge--workspace (request-context-configuration request)))
-           (catalogs  (list (list "rule-catalog" "## Active rules" "fact:rules"
-                                  (knowledge-catalog--rule-rows base workspace))
-                            (list "predicate-catalog" "## Predicate schemas" "fact:predicates"
-                                  (knowledge-catalog--predicate-rows base workspace))
-                            (list "diagnosis-catalog" "## Saved diagnoses" "fact:diagnoses"
-                                  (knowledge-catalog--diagnosis-rows base workspace))
-                            (list "contract-catalog" "## Admitted tool preconditions" "fact:contracts"
-                                  (knowledge-catalog--contract-rows base workspace))))
-           (terms     (when (some #'fourth catalogs) (knowledge-catalog--terms request))))
-      (loop for (identifier introduction resource rows) in catalogs
+    (let ((workspace (knowledge--workspace (request-context-configuration request))))
+      (loop for (identifier introduction resource rows) in
+            (list (list "rule-catalog" "## Active rules" "fact:rules"
+                        (knowledge-catalog--rule-rows base workspace))
+                  (list "predicate-catalog" "## Predicate schemas" "fact:predicates"
+                        (knowledge-catalog--predicate-rows base workspace))
+                  (list "diagnosis-catalog" "## Saved diagnoses" "fact:diagnoses"
+                        (knowledge-catalog--diagnosis-rows base workspace))
+                  (list "contract-catalog" "## Admitted tool preconditions" "fact:contracts"
+                        (knowledge-catalog--contract-rows base workspace)))
             when rows
               collect (knowledge-catalog--contribution
                        :identifier   identifier
                        :introduction introduction
                        :resource     resource
-                       :rows         (knowledge-catalog--rank rows terms))))))
+                       :rows         rows)))))
 
 (register-context-contributor "symbolic-knowledge-catalog" 'symbolic-knowledge-catalog-context :source ':built-in)
