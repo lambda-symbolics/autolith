@@ -242,8 +242,8 @@ Restore all bindings on normal and nonlocal exits, including unbound names."
            t)
       (lisp-worker-stop worker))))
 
-(-> annealing--review-context (list list) list)
-(defun annealing--review-context (snapshot facts)
+(-> annealing--review-context (list list &key (:procedure-verification-p boolean)) list)
+(defun annealing--review-context (snapshot facts &key procedure-verification-p)
   "Return evidence, definitions, visible schemas and recent established facts for review."
   (let* ((base (getf snapshot :base))
          (workspace (getf snapshot :workspace))
@@ -270,6 +270,7 @@ Restore all bindings on normal and nonlocal exits, including unbound names."
                                   (eq (first entry) (knowledge-base-schema base predicate :workspace workspace)))
                           collect (first entry)))
          (view (list :workspace workspace :traces (getf snapshot :traces)
+                     :procedure-verification-p procedure-verification-p
                      :due (getf snapshot :objects)
                      :workspace-definitions
                      (loop for object in (getf snapshot :catalog)
@@ -289,17 +290,30 @@ Restore all bindings on normal and nonlocal exits, including unbound names."
                      :omitted-facts (- (length roots) (length listed)))))
     (list (list :label "review snapshot" :content (write-to-string view :readably t)))))
 
+(-> annealing--defer-procedure-definition (list list) (option list))
+(defun annealing--defer-procedure-definition (decision snapshot)
+  "Passively retain a due procedure when verification is unauthorized; omit a new proposal."
+  (when (annealing--find-object (annealing--key decision) (getf snapshot :objects))
+    (list :id (getf decision :id) :kind ':procedure :action "retain"
+          :source "" :exercise "" :supported-p nil :verified-p nil
+          :evidence (getf decision :evidence)
+          :reason "Procedure revision deferred because verification requires full-access authority.")))
+
 (-> annealing-review
     (configuration list &key (:check-function function) (:authority-function (option function)))
     (values keyword list))
 (defun annealing-review
     (configuration snapshot &key (check-function (constantly nil)) authority-function)
-  "Review SNAPSHOT and return publication status and decisions."
+  "Review SNAPSHOT and return publication status and decisions.
+
+Defer unauthorized procedure definitions without discarding independent rule decisions."
   (annealing-progress-update configuration :phase "review" :completed 0 :total 0)
   (funcall check-function)
   (let* ((facts     (annealing--fact-snapshot snapshot :facts (fact-list configuration :visibility ':all)))
          (value     (infer (annealing--review-task)
-                           :context         (annealing--review-context snapshot facts)
+                           :context         (annealing--review-context
+                                             snapshot facts :procedure-verification-p
+                                             (and authority-function (funcall authority-function) t))
                            :contract        *annealing-review-contract*
                            :submission-tool *annealing-review-submission-tool*
                            :configuration   configuration
@@ -307,19 +321,32 @@ Restore all bindings on normal and nonlocal exits, including unbound names."
                            :budget          nil))
          (decisions (annealing--decisions value snapshot))
          (staged    (annealing--stage snapshot decisions :now (getf snapshot :time))))
-    (loop for decision in decisions
-          for index from 0
-          do (funcall check-function)
-             (annealing-progress-update
-              configuration :phase "verify"
-                            :completed (+ 40 (floor (* 45 index) (max 1 (length decisions)))) :total 100)
-             (cond
-               ((getf decision :cases)
-                (annealing--verify-rule staged decision :facts facts :workspace (getf snapshot :workspace))
-                (setf (getf decision :verified-p) t))
-               ((equal (getf decision :action) "define")
-                (annealing-verify-procedure configuration decision :authority-function authority-function)
-                (setf (getf decision :verified-p) t))))
+    (setf decisions
+          (remove nil
+                  (loop for decision in decisions
+                        for index from 0
+                        do (funcall check-function)
+                           (annealing-progress-update
+                            configuration :phase "verify"
+                                          :completed (+ 40 (floor (* 45 index) (max 1 (length decisions)))) :total 100)
+                        collect
+                        (cond
+                          ((getf decision :cases)
+                           (annealing--verify-rule staged decision :facts facts :workspace (getf snapshot :workspace))
+                           (setf (getf decision :verified-p) t)
+                           decision)
+                          ((equal (getf decision :action) "define")
+                           (handler-case
+                               (progn
+                                 (annealing-verify-procedure configuration decision :authority-function authority-function)
+                                 (setf (getf decision :verified-p) t)
+                                 decision)
+                             (knowledge-error (condition)
+                               (if (eq (knowledge-error-code condition) ':verification-authority-required)
+                                   (annealing--defer-procedure-definition decision snapshot)
+                                   (error condition)))))
+                          (t
+                           decision)))))
     (funcall check-function)
     (annealing-progress-update configuration :phase "publish" :completed 90 :total 100)
     (let ((result (annealing-publish configuration snapshot decisions :rule-facts facts)))
@@ -382,7 +409,7 @@ Restore all bindings on normal and nonlocal exits, including unbound names."
 (defun annealing-start (configuration &key force-p conversation observer)
   "Start one due workspace review or return the job that is already running.
 
-Delay automatic retries after failures and conflicts. A forced review can consider CONVERSATION."
+Delay automatic retries after failures and conflicts. CONVERSATION supplies uncompacted evidence."
   (when (and (annealing-enabled-p configuration) (knowledge-active-p configuration))
     (let ((workspace (knowledge--workspace configuration))
           (now       (get-universal-time)))
@@ -423,7 +450,7 @@ Delay automatic retries after failures and conflicts. A forced review can consid
     (handler-case
         (when (annealing-enabled-p configuration)
           (experience-recover-compactions configuration conversation)
-          (annealing-start configuration :observer observer))
+          (annealing-start configuration :conversation conversation :observer observer))
       (error (condition)
         ;; Review failures are independent of ordinary channel requests.
         (annealing-progress-update configuration

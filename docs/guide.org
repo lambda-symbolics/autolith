@@ -586,13 +586,13 @@ prompt:
 #+END_SRC
 
 The agent receives active procedure signatures and documentation in ordinary
-request context and runs procedures with =procedure.run=. Procedures are ranked
-by terms from the latest user request, the active goal, and the current plan step.
+request context and runs procedures with =procedure.run=. The catalog contains
+the alphabetically first 32 entries of up to 512 characters each. Selection is
+independent of the latest request, active goal and plan step. The same ordering
+applies to the anchored symbolic catalogs.
 
-The ranking is computed before the catalog limits are applied. The catalog
-contains up to 32 entries of up to 512 characters each. Read =fact:procedures=
-for complete definitions. Tool calls use the approvals of the conversation in
-which the agent runs the procedure.
+Read =fact:procedures= for complete definitions. Tool calls use the approvals
+of the conversation in which the agent runs the procedure.
 
 #+BEGIN_SRC lisp
 (procedures)
@@ -621,9 +621,13 @@ Diagnostics for those omissions are recorded in the provider metadata.
 At 15 pending traces, Autolith starts a background review of experience,
 Lisp procedures and derivation rules. The threshold is five if the workspace
 has no active procedures or rules. A due procedure or rule also triggers
-review. Each completed ordinary model request/response round receives maturity
-credit once its output has been persisted, independently of compaction. Credit
-is recovered after a restart and deduplicated by conversation and sequence.
+review. Without pending traces, automatic discovery starts after 21 completed
+model rounds in the unreviewed, uncompacted conversation range. Due objects
+can use that range as evidence before this threshold.
+
+Each completed ordinary model request/response round receives maturity credit
+once its output has been persisted, independently of compaction. Credit is
+recovered after a restart and deduplicated by conversation and sequence.
 A procedure or rule becomes due after =342 × age= credited model turns, even
 if no experience traces were captured. Age starts at one at definition or
 revision and increases on supported retention. A definition or rule
@@ -631,9 +635,12 @@ dependency change can make a tracked object due earlier. Rule dependencies
 include predicate schemas and upstream rule definitions.
 
 New and revised procedures are compiled and exercised in a disposable worker
-under the current full-access grant. Rule proposals are checked against predicate
-schemas and isolated historical or self-contained cases, including expected
-conclusions and counterexamples. Conflict checks use current facts.
+under the current full-access grant. If authority is unavailable when verification
+starts, due procedure revisions are deferred through passive retention. New
+procedure proposals are omitted. Independent rule decisions can still publish.
+
+Rule proposals are checked against predicate schemas and isolated historical
+or self-contained cases, including expected conclusions and counterexamples.
 Publication is conditional on the observed definitions. Rule publication also
 checks the affected rule graph, schemas and cited cases, then rechecks live
 conflicts against current facts.
@@ -641,14 +648,15 @@ A running procedure call uses its captured source, and a later call uses the
 newly published source. Published rules use the ordinary derivation engine.
 Reviews select the oldest pending traces first. Decisions can cite only traces
 selected for that review. Successful publication consumes every selected trace,
-even when no definition changes are warranted. Failed or conflicting reviews
-consume no traces.
+even if no definition changes are warranted. For conversation ranges, the
+reviewed cursor is saved in the same transaction and recovered after restart.
+Failed or conflicting reviews consume no evidence.
 
 The cobalt-blue modeline bar shows review, verification and publication.
 On completion, a colored =◈ annealing= entry contains the short definition diff
 or the no-change result. Run =(anneal)= to start a review before the threshold.
 If no traces are pending, the review covers the current conversation since its
-last compaction or successful manual review. Failed reviews can be retried.
+last compaction or successful range review. Failed reviews can be retried.
 
 *** Diagnosis
 

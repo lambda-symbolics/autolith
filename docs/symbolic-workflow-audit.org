@@ -186,3 +186,28 @@ The focused CLI run passed all 15 selected cases and 147 checks, with no failed
 cases. It covered the four implementation sections above using isolated workers.
 The run reported ASDF/UIOP version warnings. No full check or live-image project
 load was run.
+
+** Follow-up review
+
+I fixed the first four reports from the later review:
+
+1. Anchored catalogs use alphabetical order before truncation. Their selection
+   is independent of request text, goals and plans.
+2. Automatic reviews can use the current uncompacted conversation as evidence.
+   Discovery starts after 21 completed model rounds without pending traces.
+   Due objects can use the range sooner. Successful publication saves the
+   reviewed cursor, so restart does not cause the range to be reused.
+3. Negative rule cases accept different literal premise values, including
+   boolean and string values. Predicate identity, shared variables and grounded
+   conclusion inputs are checked. The rule must still pass both isolated cases.
+4. Review context includes procedure-verification authority. If authority is
+   unavailable when verification starts, due revisions receive passive retention
+   with a reason. New procedure proposals are omitted. Independent rules can
+   publish and reviewed evidence is consumed. Procedure execution requires full access.
+
+Targeted retirement of predicates and contracts and derivation feedback from
+=fact-assert= are separate feature proposals.
+
+Six cases passed in the focused CLI run. After I corrected the inference stub
+to return its three declared values, the worker-verification case passed on
+rerun. The passing results cover seven cases and 56 checks.

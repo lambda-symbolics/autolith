@@ -33,6 +33,11 @@ with one =annealing.submit= call by itself.
 
 * Exercise a procedure
 
+Check =:procedure-verification-p= in the snapshot. If it is false, passively
+retain due procedures and omit new procedure definitions. You can still review
+rules. If authority is revoked before verification starts, due revisions receive
+passive retention and new definitions are omitted.
+
 For a new or revised procedure, give =source= as =(lambda (&key ...) "documentation" ...)=
 in package =AUTOLITH=. Give =exercise= as a lambda that takes the compiled
 procedure and returns true after checking its behavior. Use
@@ -84,10 +89,11 @@ value. Use one of these formats for each case:
   The case is evaluated in isolation. The positive case must derive =expected=
   from those exact premises. The negative case must not derive =expected=.
 
-For a negative case, match the premise atoms and grounded conclusion inputs.
-Choose an opposed premise, a guard boundary or an excluded computed result.
-Self-contained cases check behavior, not evidence. Support the relationship
-with the selected traces or recorded dependency change.
+For a negative case, match the premise predicates, shared variables and grounded
+conclusion inputs. Choose an opposed premise, a different literal premise value,
+a guard boundary or an excluded computed result. Self-contained cases check
+behavior, not evidence. Support the relationship with the selected traces or
+recorded dependency change.
 
 Propose a rule when you can verify both cases. For supported rule retention,
 leave =source= empty and supply the exercise. For other decisions, leave

@@ -11,6 +11,9 @@
 (defparameter *annealing-cold-start-trace-threshold* 5
   "The pending traces needed for review without active workspace procedures or rules.")
 
+(defparameter *annealing-conversation-turn-threshold* 21
+  "The unreviewed model turns needed to review an uncompacted conversation.")
+
 (defparameter *annealing-trace-limit* 21
   "The most independent traces selected for one review.")
 
@@ -298,12 +301,31 @@
       (when (< after through)
         (list :kind ':conversation-range :conversation identifier :after after :through through)))))
 
+(-> annealing--conversation-due-p (conversation list) boolean)
+(defun annealing--conversation-due-p (conversation range)
+  "Return true when RANGE contains enough completed model turns for review."
+  (block due
+    (let ((turns 0))
+      (conversation-map-records-reverse
+       conversation
+       (lambda (record)
+         (let ((properties (rest record)))
+           (when (<= (getf properties :seq 0) (getf range :after))
+             (return-from due nil))
+           (when (and (<= (getf properties :seq 0) (getf range :through))
+                      (eq (first record) ':provider)
+                      (getf (getf properties :metadata) :annealing-turn-p)
+                      (>= (incf turns) *annealing-conversation-turn-threshold*))
+             (return-from due t)))))
+      nil)))
+
 (-> annealing-snapshot
     (configuration &key (:force-p boolean) (:conversation (option conversation)) (:now timestamp)) (option list))
 (defun annealing-snapshot (configuration &key force-p conversation (now (get-universal-time)))
   "Capture pending traces and due objects, or return NIL if no review is due.
 
-FORCE-P bypasses the trace threshold and allows review of CONVERSATION if no traces are pending."
+Without pending traces, use unreviewed CONVERSATION evidence for due objects or
+when enough ordinary model turns have completed. FORCE-P bypasses thresholds."
   (unless (knowledge-active-p configuration) (return-from annealing-snapshot nil))
   (let* ((base      (knowledge-base-read configuration))
          (workspace (knowledge--workspace configuration))
@@ -317,7 +339,6 @@ FORCE-P bypasses the trace threshold and allows review of CONVERSATION if no tra
                               (not (member (second key) (getf state :processed) :test #'equal)))
                     collect trace)
               #'annealing--trace-before-p))
-           (range   (and force-p conversation (null traces) (annealing--manual-range conversation state)))
            (entries (annealing--entries base workspace))
            (objects
             (loop for (kind . entry) in entries
@@ -331,7 +352,10 @@ FORCE-P bypasses the trace threshold and allows review of CONVERSATION if no tra
                     (if (eq (annealing--urgent-p left) (annealing--urgent-p right))
                         (> (getf (getf left :metadata) :turns 0)
                            (getf (getf right :metadata) :turns 0))
-                        (annealing--urgent-p left))))))
+                        (annealing--urgent-p left)))))
+           (range (and conversation (null traces) (annealing--manual-range conversation state))))
+      (unless (or force-p due (and range (annealing--conversation-due-p conversation range)))
+        (setf range nil))
       (when (or range (and force-p traces)
                 (>= (length traces) (if objects
                                         *annealing-trace-threshold*
@@ -425,8 +449,8 @@ FORCE-P bypasses the trace threshold and allows review of CONVERSATION if no tra
 (defun annealing--associated-case-p (rule propositions target &key allow-opposed-p)
   "Check that PROPOSITIONS match the atoms of RULE and bind the inputs of TARGET.
 
-If ALLOW-OPPOSED-P is true, accept either polarity for each premise. A computed
-output may differ from the value in TARGET."
+If ALLOW-OPPOSED-P is true, accept opposed polarity and literal premise values
+while preserving shared variable bindings. A computed output may differ from TARGET."
   (let* ((patterns    (getf (rest rule) :premises))
          (positive    (remove-if #'knowledge-negation-p patterns))
          (negative    (remove-if-not #'knowledge-negation-p patterns))
@@ -435,13 +459,19 @@ output may differ from the value in TARGET."
     (when (and (= (length patterns) (length propositions))
                (loop for pattern in (append positive negative)
                      for proposition in propositions
-                      always (and (or allow-opposed-p
-                                      (eq (knowledge-negation-p pattern) (knowledge-negation-p proposition)))
-                                  (string= (knowledge-proposition-predicate pattern)
-                                           (knowledge-proposition-predicate proposition))
+                     for atom = (knowledge-proposition-atom pattern)
+                     for match = (if allow-opposed-p
+                                     (cons (first atom)
+                                           (loop for item in (rest atom)
+                                                 for term in (knowledge-proposition-arguments proposition)
+                                                 collect (if (knowledge-variable-p item) item term)))
+                                     atom)
+                     always (and (or allow-opposed-p
+                                     (eq (knowledge-negation-p pattern) (knowledge-negation-p proposition)))
+                                 (string= (knowledge-proposition-predicate pattern)
+                                          (knowledge-proposition-predicate proposition))
                                  (multiple-value-bind (extended matched-p)
-                                     (knowledge--unify (knowledge-proposition-atom pattern)
-                                                       proposition environment)
+                                     (knowledge--unify match proposition environment)
                                    (setf environment extended)
                                    matched-p))))
       (and (eq (knowledge-negation-p conclusion) (knowledge-negation-p target))

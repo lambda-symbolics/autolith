@@ -4,7 +4,7 @@
 
 (-> test-annealing-empty-review () null)
 (defun test-annealing-empty-review ()
-  "Test that manual review prefers pending traces and consumes a conversation range only on publication."
+  "Test automatic range discovery, manual review precedence and publication cursors."
   (with-test-configuration (configuration)
     (let ((*annealing-jobs*     (make-hash-table :test #'equal))
           (*annealing-progress* (make-hash-table :test #'equal))
@@ -14,7 +14,7 @@
       (procedure-define configuration "unused" "(lambda nil \"Return a value.\" 1)")
       (conversation-append-user-message conversation "Finish the task.")
       (test-assert (null (annealing-snapshot configuration :conversation conversation))
-                   "An automatic review does not select the uncompacted conversation.")
+                     "A lone user message does not trigger an automatic range review.")
       (let ((stale (annealing-snapshot configuration :force-p t :conversation conversation)))
         (experience--record configuration
                             (list (experience-tests--record configuration "manual/1" "Finish the task.")))
@@ -39,6 +39,51 @@
             (test-assert (and next (= (getf range :through) (getf next :after))
                               (= (1+ (getf range :through)) (getf next :through)))
                          "The next range starts after the last reviewed sequence."))))))
+  (with-test-configuration (configuration)
+    (let ((conversation (conversation-create configuration))
+          (*annealing-conversation-turn-threshold* 2)
+          (*annealing-base-turns* 1)
+          (scheduled nil))
+      (conversation-append-user-message conversation "Complete the repeated work.")
+      (conversation-append-provider-metadata conversation '(:response-id "first" :annealing-turn-p t))
+      (test-assert (null (annealing-snapshot configuration :conversation conversation))
+                   "One completed model turn is below the discovery threshold.")
+      (conversation-append-provider-metadata conversation '(:response-id "second" :annealing-turn-p t))
+      (test-call-with-function-replacements
+       (list (list 'annealing-start
+                   (lambda (configuration &key conversation observer)
+                     (declare (ignore observer))
+                     (setf scheduled (annealing-snapshot configuration :conversation conversation))
+                     nil)))
+       (lambda () (annealing-prepare configuration conversation)))
+      (test-assert (and (getf scheduled :manual-range) (null (getf scheduled :objects))
+                        (= 1 (length (annealing--selected-trace-ids scheduled)))
+                        (eq ':published (annealing-publish configuration scheduled nil)))
+                   "Ordinary requests schedule discovery with a reviewable conversation range.")
+      (knowledge-tests--reread configuration)
+      (test-assert (null (annealing-snapshot configuration :conversation conversation))
+                   "Published discovery does not reuse completed turns after replay.")
+      (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 1)")
+      (conversation-append-provider-metadata conversation '(:response-id "third" :annealing-turn-p t))
+      (experience-recover-compactions configuration conversation)
+      (let* ((snapshot (annealing-snapshot configuration :conversation conversation))
+             (evidence (annealing--selected-trace-ids snapshot))
+             (decisions
+               (annealing--decisions
+                `(:object ("decisions" (:array
+                                       (:object ("id" "amount") ("kind" "procedure") ("action" "retain")
+                                        ("source" "") ("exercise" "") ("supported" t)
+                                        ("reason" "The reviewed turn supports retention.")
+                                        ("evidence" (:array ,@evidence))))))
+                snapshot)))
+        (test-assert (and (getf snapshot :manual-range) (= 1 (length evidence))
+                          (= 1 (length (getf snapshot :objects)))
+                          (eq ':published (annealing-publish configuration snapshot decisions)))
+                     "An ordinarily due procedure can cite range evidence for supported retention.")
+        (test-assert (= 2 (getf (annealing--object-state
+                                (annealing--state (knowledge-tests--reread configuration)
+                                                  (knowledge--workspace configuration)) "amount") :age))
+                     "Supported range evidence increases procedure age."))))
   nil)
 
 (-> test-annealing-forced-submission () null)
@@ -324,6 +369,51 @@
                (test-assert (and (equal source (getf entry :source)) (getf metadata :verified)
                                  (null (annealing-snapshot configuration)))
                             "verified source and review completion replay from durable knowledge"))))))))
+  (dolist (initial-grant-p '(nil t))
+    (with-test-configuration (configuration)
+      (let* ((conversation (conversation-identifier (conversation-create configuration)))
+             (source "(lambda nil \"Return an amount.\" 1)")
+             (granted-p initial-grant-p)
+             (advertised-p nil))
+        (procedure-define configuration "amount" source)
+        (annealing-note-compaction configuration :conversation conversation :sequence 1 :turns *annealing-base-turns*)
+        (annealing-tests--trace configuration 1 "Keep the observed amount operation.")
+        (test-call-with-function-replacements
+         (list (list 'infer
+                     (lambda (task &rest arguments)
+                       (declare (ignore task))
+                       (let ((*read-eval* nil))
+                         (setf advertised-p
+                               (getf (read-from-string
+                                      (getf (first (getf arguments :context)) :content))
+                                     :procedure-verification-p)))
+                       (setf granted-p nil)
+                       (values
+                        '(:object ("decisions" (:array
+                                               (:object ("id" "amount") ("kind" "procedure") ("action" "define")
+                                                ("source" "(lambda nil \"Return an amount.\" 2)")
+                                                ("exercise" "(lambda (procedure) (= 2 (funcall procedure)))")
+                                                ("supported" nil) ("reason" "Reuse the revised amount operation.")
+                                                ("evidence" (:array "rule-review/1"))))))
+                        "test-trace" 0)))
+               (list 'lisp-worker-create
+                     (lambda (&rest arguments)
+                       (declare (ignore arguments))
+                       (error "Unauthorized verification started a worker."))))
+         (lambda ()
+           (multiple-value-bind (status decisions)
+               (annealing-review configuration (annealing-snapshot configuration :force-p t)
+                                 :authority-function (lambda () granted-p))
+             (let* ((base (knowledge-tests--reread configuration))
+                    (entry (knowledge-base-procedure base (knowledge--workspace configuration) "amount"))
+                    (metadata (annealing--object-state
+                               (annealing--state base (knowledge--workspace configuration)) "amount")))
+               (test-assert (and (eq initial-grant-p advertised-p) (eq status ':published)
+                                 (equal source (getf entry :source)) (= 1 (getf metadata :age))
+                                 (not (getf (first decisions) :supported-p))
+                                 (non-empty-string-p (getf (first decisions) :reason))
+                                 (null (annealing-snapshot configuration :force-p t)))
+                            "Unavailable or revoked authority defers a due revision without execution or repeated review."))))))))
   nil)
 
 (-> test-annealing-background-scheduler () null)
@@ -695,4 +785,42 @@
           (test-assert (and (eq ':published (review cases "rule-review/2"))
                             (null (knowledge-view-holds (knowledge-tests--view configuration) '("item.input" "B" 4))))
                        "expired observations verify isolated positive and keyed negative cases")))))
+  (dolist (case (list (list ':boolean t (json-false)) (list ':string "ready" "stopped")))
+    (destructuring-bind (type literal opposed) case
+      (with-test-configuration (configuration)
+        (knowledge-define-schema configuration
+                                 (knowledge-make-schema :predicate "signal.state"
+                                                        :arguments (list (list :name "item" :type ':entity)
+                                                                         (list :name "value" :type type))))
+        (knowledge-define-schema configuration
+                                 (knowledge-make-schema :predicate "signal.ready"
+                                                        :arguments '((:name "item" :type :entity))))
+        (annealing-tests--trace configuration 1 "Ready signals permit the next step.")
+        (let* ((source (json-encode
+                        (json-object "premises" (vector (vector "signal.state" "?item" literal))
+                                     "guards" #() "bindings" #() "conclusion" #("signal.ready" "?item"))))
+               (exercise (json-encode
+                          (json-object
+                           "positive" (json-object "premises" (vector (vector "signal.state" "A" literal))
+                                                   "expected" #("signal.ready" "A"))
+                           "negative" (json-object "premises" (vector (vector "signal.state" "B" opposed))
+                                                   "expected" #("signal.ready" "B")))))
+               (unverified
+                 '(:object ("id" "unverified") ("kind" "procedure") ("action" "define")
+                   ("source" "(lambda nil \"Return a value.\" 1)")
+                   ("exercise" "(lambda (procedure) (= 1 (funcall procedure)))")
+                   ("supported" nil) ("reason" "Reuse the observed operation.")
+                   ("evidence" (:array "rule-review/1")))))
+          (test-assert
+           (eq ':published
+               (annealing-tests--review
+                configuration
+                (list unverified (annealing-tests--rule-decision
+                                  "ready" :source source :exercise exercise :evidence '("rule-review/1")))))
+           "A literal-opposed negative case verifies a rule despite an unauthorized procedure proposal.")
+          (test-assert
+           (and (null (knowledge-base-procedure (knowledge-tests--reread configuration)
+                                                (knowledge--workspace configuration) "unverified"))
+                (null (annealing-snapshot configuration :force-p t)))
+           "Unauthorized proposals neither execute nor prevent trace consumption and rule publication.")))))
   nil)
