@@ -645,11 +645,12 @@ or the no-change result. Run =(anneal)= to start a review before the threshold.
 
 *** Diagnosis
 
-Ask Autolith to diagnose a failure when more than one cause fits. With
-structured knowledge active, the agent can use =diagnosis.run= to compare up to
-four hypotheses with existing facts and up to three tool probes. Each probe
-needs a contract that records what the result establishes. An observation can
-rule out a cause; missing evidence leaves the case open.
+For recurring failures, ask Autolith to reuse a saved diagnosis with structured
+probes. With structured knowledge active, the agent can use =diagnosis.run= to
+compare up to four hypotheses with existing facts and up to three tool probes.
+Each probe needs a contract that records what the result establishes.
+An observation can rule out a cause. Missing evidence leaves the case open.
+For one-off failures, ask Autolith to inspect the evidence and run probes directly.
 
 For example, if a report fails to reach a service, check whether the service is
 reachable and whether the configured endpoint is current. A successful reachability
