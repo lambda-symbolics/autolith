@@ -51,11 +51,11 @@
           (let* ((view      (knowledge-view-current configuration))
                  (observed  (first (knowledge-view-holds view '("report.observed" "q3" "alice"))))
                  (predicted (first (knowledge-view-holds view '("report.predicted" "q3" "alice"))))
-                 (support   (and observed (first (knowledge-node-supports observed))))
+                 (support   (and observed (first (fact-supports observed))))
                  (evidence  (and support
                                  (knowledge-base-evidence-record
                                   (knowledge-view-base view) (getf support :evidence)))))
-            (test-assert (and observed predicted (knowledge-node-observed-p observed))
+            (test-assert (and observed predicted (fact-observed-p observed))
                          "requirement bindings survive in observations and effects after replay")
             (test-assert (= 2 (length (getf (rest (getf evidence :source)) :requirements)))
                          "equal binding environments admit both proof alternatives and retain both claim identities")))

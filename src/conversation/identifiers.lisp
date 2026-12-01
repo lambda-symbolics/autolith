@@ -271,7 +271,7 @@ only changes replaceable output; its source lock and anchors never move."
            (or (with-lock-held (*conversation-cache-roots-lock*)
                  (gethash key *conversation-cache-roots*))
                (platform-application-root *platform* ':cache)))
-         (namespace (memory-source-text-digest key)))
+         (namespace (fact-source-text-digest key)))
     (merge-pathnames (format nil "conversation-picker/~A/" namespace) cache-root)))
 
 (-> conversation-sidecar-data-pathname (pathname) pathname)

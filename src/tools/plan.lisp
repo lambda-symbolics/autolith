@@ -104,9 +104,9 @@ Later changes to those facts can be reported without rerunning the step."
             (append step
                     (list :receipt (list :time     (knowledge-now)
                                          :bindings (first solution)
-                                         :facts    (mapcar #'knowledge-node-identifier
+                                         :facts    (mapcar #'fact-identifier
                                                            (rest solution))
-                                         :texts    (mapcar #'knowledge-node-text
+                                         :texts    (mapcar #'fact-text
                                                            (rest solution))))))))))
    steps))
 

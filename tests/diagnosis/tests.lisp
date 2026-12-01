@@ -558,7 +558,7 @@ With WIRE-NAMES-P, probe tools have separate canonical and display names."
                                                     :conversation  (conversation-create configuration)))
            (world       (diagnosis-tests--world-create configuration "stale-endpoint")))
        (flet ((text (entry)
-                (memory-source-tests--text entry)))
+                (fact-source-tests--text entry)))
          (test-assert (search "no diagnoses yet" (text (application-diagnoses-entry application)))
                       "(diagnoses) says when there are none")
          (diagnosis-tests--diagnose configuration world (diagnosis-tests--definition))

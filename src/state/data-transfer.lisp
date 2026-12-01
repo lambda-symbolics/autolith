@@ -2,11 +2,11 @@
 
 ;;;; -- Portable User Data --
 
-(defparameter *data-transfer-version* 1
+(defparameter *data-transfer-version* 2
   "The portable user-data archive version.")
 
 (defparameter *data-transfer-families*
-  '(:sessions :children :memories :papercuts :knowledge :agendas :plans)
+  '(:sessions :children :facts :papercuts :agendas :plans)
   "Durable record families in merge-planning order.")
 
 (defgeneric data-transfer-family-collect (family configuration archive &key workspace)
@@ -248,11 +248,10 @@ incomplete rollbacks become typed transfer failures."
                               :key (lambda (entry) (getf entry :kind)))
         :inferences    (count ':inference (getf archive :sessions)
                               :key (lambda (entry) (getf entry :kind)))
-        :memories      (length (data-transfer--histories (getf archive :memories)))
+        :facts         (hash-table-count (data-transfer--fact-places (getf archive :facts)))
         :papercuts     (length (data-transfer--histories (getf archive :papercuts)))
         :agendas       (length (getf archive :agendas))
         :plans         (length (getf archive :plans))
-        :facts         (count :claim-asserted (getf archive :knowledge) :key #'first)
         :files         (length (getf archive :files))))
 
 (-> data-transfer--native-pathname ((or pathname string)) pathname)

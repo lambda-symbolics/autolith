@@ -5,23 +5,17 @@
 (-> data-transfer--call-with-locks (configuration function) t)
 (defun data-transfer--call-with-locks (configuration function)
   "Run FUNCTION under the existing durable collection locks in a fixed order."
+  (fact-store-upgrade configuration)
   (with-recursive-lock-held (*data-transfer-lock*)
     (with-recursive-lock-held (*agenda-lock*)
-      (with-recursive-lock-held (*memory-lock*)
-        (with-recursive-lock-held (*knowledge-lock*)
-          (with-lock-held (*papercut-lock*)
-            (ls-flock:call-with-file-locks
-             (list (merge-pathnames "data-transfer.lock"
-                                    (config :state-root configuration))
-                   (readable-state-lock-pathname (configuration-agenda-path configuration)
-                                                 "agendas.lock")
-                   (readable-state-lock-pathname (configuration-memory-path configuration)
-                                                 "memories.lock")
-                   (readable-state-lock-pathname (configuration-papercut-path configuration)
-                                                 "papercuts.lock")
-                   (readable-state-lock-pathname (configuration-knowledge-path configuration)
-                                                 "knowledge.lock"))
-             (lambda () (plan--call-with-lock configuration function)))))))))
+      (with-recursive-lock-held (*knowledge-lock*)
+        (with-lock-held (*papercut-lock*)
+          (ls-flock:call-with-file-locks
+           (list (merge-pathnames "data-transfer.lock" (config :state-root configuration))
+                 (readable-state-lock-pathname (configuration-agenda-path configuration) "agendas.lock")
+                 (readable-state-lock-pathname (configuration-papercut-path configuration) "papercuts.lock")
+                 (knowledge--lock-pathname configuration))
+           (lambda () (plan--call-with-lock configuration function))))))))
 
 (-> data-transfer--histories (list) list)
 (defun data-transfer--histories (records)
@@ -62,30 +56,6 @@
                                        (not (equal owner (getf (rest record) :workspace)))))
                                 (rest history))
                      (rest history))))
-
-(-> data-transfer--memory-links (list &key (:workspace t) (:linked list)) list)
-(defun data-transfer--memory-links (records &key workspace linked)
-  "Return LINKED with every memory that WORKSPACE's memories rely on.
-
-A workspace memory may be derived from global memories, which may in turn rely
-on other global memories, so premises are followed until none are new."
-  (let ((histories (data-transfer--histories records))
-        (links     (copy-list linked))
-        (changed   t))
-    (loop while changed
-          do (setf changed nil)
-             (dolist (history histories)
-               (let ((owner (data-transfer--history-workspace history ':memory)))
-                 (when (if owner
-                           (equal owner workspace)
-                           (member (first history) links :test #'equal))
-                   (dolist (record (rest history))
-                     (dolist (premise (and (eq (first record) :memory)
-                                           (getf (rest record) :premises)))
-                       (unless (member (getf premise :id) links :test #'equal)
-                         (push (getf premise :id) links)
-                         (setf changed t))))))))
-    links))
 
 (-> data-transfer--session-root (configuration keyword) pathname)
 (defun data-transfer--session-root (configuration kind)
@@ -317,17 +287,10 @@ on other global memories, so premises are followed until none are new."
            (agenda-state-records (agenda--read configuration :lock-held-p t)))))
 
 (defmethod data-transfer-family-collect
-    ((family (eql :memories)) configuration archive &key workspace)
-  "Collect complete memory histories selected by workspace and agenda links."
+    ((family (eql :facts)) configuration archive &key workspace)
+  "Collect the one fact ledger, following scoped provenance and agenda links."
   (declare (ignore family))
-  (let* ((linked
-           (loop for agenda in (getf archive :agendas)
-                 append (loop for item in (getf (rest agenda) :items)
-                              append (getf (rest item) :memory-ids))))
-         (records (data-transfer--log-records (configuration-memory-path configuration) ':memories)))
-    (data-transfer--filter-histories
-     records ':memory :workspace workspace
-     :linked                     (data-transfer--memory-links records :workspace workspace :linked linked))))
+  (data-transfer--collect-facts configuration archive :workspace workspace))
 
 (defmethod data-transfer-family-collect
     ((family (eql :papercuts)) configuration archive &key workspace)
@@ -355,12 +318,6 @@ on other global memories, so premises are followed until none are new."
   (data-transfer--children configuration (getf archive :sessions)))
 
 (defmethod data-transfer-family-collect
-    ((family (eql :knowledge)) configuration archive &key workspace)
-  "Collect structured knowledge selected by workspace."
-  (declare (ignore family archive))
-  (data-transfer--collect-knowledge configuration workspace))
-
-(defmethod data-transfer-family-collect
     ((family (eql :plans)) configuration archive &key workspace)
   "Collect workspace plans from current and legacy storage."
   (declare (ignore family archive))
@@ -369,7 +326,7 @@ on other global memories, so premises are followed until none are new."
 (-> data-transfer--collect (configuration t) list)
 (defun data-transfer--collect (configuration workspace)
   "Collect durable families and their owned session, context and input assets."
-  ;; Agenda links select additional memory histories.
+  ;; Agenda links select additional global fact dependencies.
   (let ((archive  (list :agendas (data-transfer-family-collect
                                   ':agendas configuration nil :workspace workspace)))
         (excluded nil))
@@ -380,7 +337,7 @@ on other global memories, so premises are followed until none are new."
           (setf (getf archive family) records)
           (when (eq family :children) (setf excluded exclusions)))))
     (let* ((agenda-forms (getf archive :agendas))
-           (memories     (getf archive :memories))
+           (facts     (getf archive :facts))
            (papercuts    (getf archive :papercuts))
            (sessions     (getf archive :sessions))
            (children     (getf archive :children))
@@ -403,7 +360,7 @@ on other global memories, so premises are followed until none are new."
                                    configuration ':scratchpad (getf (getf child :session) :id)))))
       (let ((strings (append
                       (data-transfer--strings
-                       (list sessions children memories papercuts agenda-forms plans states))
+                       (list sessions children facts papercuts agenda-forms plans states))
                       (loop for file in files
                             for text = (handler-case (utf8-octets-to-string (getf file :bytes))
                                          (utf8-conversion-failed ()
@@ -424,21 +381,14 @@ on other global memories, so premises are followed until none are new."
                         (append (when workspace (list workspace))
                                 (mapcar (lambda (session) (getf session :directory)) sessions)
                                 (mapcar (lambda (child) (getf (getf child :session) :directory)) children)
-                                (mapcar (lambda (record) (getf (rest record) :workspace)) memories)
+                                (mapcar (lambda (record) (getf (rest record) :workspace)) facts)
                                 (mapcar (lambda (record) (getf (rest record) :workspace)) papercuts)
                                 (mapcar (lambda (record) (getf (rest record) :directory))
                                         (append plans agenda-forms)))) :test #'equal)))
         (multiple-value-bind (states input-files)
             (data-transfer--collect-inputs states)
-          (let ((knowledge (getf archive :knowledge)))
-            (list :format ':autolith-data :version *data-transfer-version*
-                  :workspace  workspace
-                  :workspaces (sort (remove-duplicates
-                                     (append workspaces
-                                             (data-transfer--knowledge-workspaces
-                                              (list :knowledge knowledge)))
-                                     :test #'equal)
-                                    #'string<)
-                  :sessions sessions :children children :memories memories :papercuts papercuts
-                  :agendas agenda-forms :plans plans :files (append files input-files)
-                  :states states :knowledge knowledge)))))))
+          (list :format ':autolith-data :version *data-transfer-version*
+                :workspace workspace :workspaces (sort workspaces #'string<)
+                :sessions sessions :children children :facts facts :papercuts papercuts
+                :agendas agenda-forms :plans plans :files (append files input-files)
+                :states states))))))

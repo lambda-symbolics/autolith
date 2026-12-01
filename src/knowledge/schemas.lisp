@@ -53,7 +53,7 @@ starting with a letter, with at least two segments."
   "Return PREFIX followed by digest digits identifying portable VALUE."
   (format nil "~C~A"
           prefix
-          (subseq (memory-source-text-digest
+          (subseq (fact-source-text-digest
                    (with-standard-io-syntax
                      (let ((*print-readably* nil))
                        (prin1-to-string value))))
@@ -291,13 +291,14 @@ Two supported claims with equal keys and different values conflict."
               (knowledge-proposition-arguments right))
        t))
 
-(-> knowledge-claim-identifier (list &key (:scope memory-scope) (:workspace (option string)))
-    string)
-(defun knowledge-claim-identifier (proposition &key scope workspace)
-  "Return the stable identifier of the claim PROPOSITION makes in SCOPE.
-
-Claims of the same canonical proposition in the same scope share it."
-  (knowledge-digest-identifier #\c (list scope workspace proposition)))
+(-> knowledge-claim-identifier
+    (list &key (:scope fact-scope) (:workspace (option string)) (:owner (option string))) string)
+(defun knowledge-claim-identifier (proposition &key scope workspace owner)
+  "Return the stable identity for PROPOSITION within one exact ownership boundary."
+  (knowledge-digest-identifier #\c
+                               (if (eq scope ':personal)
+                                   (list scope workspace owner proposition)
+                                   (list scope workspace proposition))))
 
 
 ;;;; -- Presentation --

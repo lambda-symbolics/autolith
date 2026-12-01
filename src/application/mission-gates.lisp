@@ -79,7 +79,7 @@ on facts that later stop holding is checked again."
                 for path = (workspace-tool-path context input)
                 collect (list input (mission--file-digest path)))
           (and (eq (getf gate :kind) ':fact)
-               (mapcar #'knowledge-node-identifier
+               (mapcar #'fact-identifier
                        (mission--fact-gate-support gate context))))))
 
 (-> mission--fact-gate-support (list tool-context) list)
@@ -101,7 +101,7 @@ satisfied by an accepted explicit negation."
       (rest (first (knowledge-view-solve view (list pattern)
                                          :limit 1
                                          :test  (lambda (node)
-                                                  (knowledge-node-admissible-p
+                                                  (fact-admissible-p
                                                    view node :accepted (getf gate :accepted)))))))))
 
 (-> mission-gate-fingerprint (list tool-context) list)
@@ -153,7 +153,7 @@ satisfied by an accepted explicit negation."
          (values (and facts t)
                  (if facts
                      (format nil "~{~A~^; ~} hold~:[s~;~] on accepted evidence"
-                             (mapcar #'knowledge-node-text facts) (rest facts))
+                             (mapcar #'fact-text facts) (rest facts))
                      (format nil "No fact resting on ~{~(~A~)~^ or ~} evidence satisfies ~A."
                              (getf gate :accepted) (knowledge-pattern-text (getf gate :pattern))))
                  nil)))

@@ -109,7 +109,7 @@ existing regular capture in the exact manifest, never another artifact's URI."
          (properties (rest source))
          (path       (and (eq (first source) :file)
                           (or (not (getf properties :relative)) (getf evidence :workspace))
-                          (memory-source-file-pathname source (getf evidence :workspace))))
+                          (fact-source-file-pathname source (getf evidence :workspace))))
          (root       (merge-pathnames "tasks/" (config :data-root configuration)))
          (relative   (and path (uiop:subpathp path root)))
          (components (and relative (rest (pathname-directory relative)))))

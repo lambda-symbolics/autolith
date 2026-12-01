@@ -867,7 +867,7 @@
             (view         (channel-view-create configuration identifier screen))
             (markers      '("chronology-empty-channel" "chronology-earlier-input" "(permissions :full)"
                             "chronology-command-result" "chronology-later-input"
-                            "chronology-relevant-memories" "chronology-shell-result" "chronology-assistant")))
+                            "chronology-relevant-facts" "chronology-shell-result" "chronology-assistant")))
        (labels ((ordered ()
                   "Check visible chronological positions without pinning presentation wording."
                   (let ((text (client-history-tests--text view)))
@@ -900,7 +900,7 @@
                      (application-present application "chronology-command-result")
                      (conversation-append-user-message conversation "chronology-later-input")
                      (application-render-records application)
-                     (application-present application "chronology-relevant-memories")
+                     (application-present application "chronology-relevant-facts")
                      (conversation-append-tool-result conversation "chronology-call" :tool-name "shell.run"
                                                      :output                                    "chronology-shell-result")
                      (conversation-append-provider-item conversation (agent-test-message "chronology-assistant"))

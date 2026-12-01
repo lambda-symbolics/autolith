@@ -10,7 +10,7 @@
     (values string string))
 (defun shell-log-legacy-tests--persist
     (configuration source output
-     &key (digest (memory-source-text-digest output)) valid-from valid-until
+     &key (digest (fact-source-text-digest output)) valid-from valid-until
        evidence-until retracted-p (support-p t))
   "Append real old-format rows, bypassing new-source constructor normalization."
   (let* ((workspace (knowledge--workspace configuration))
@@ -19,7 +19,7 @@
          (claim     (knowledge-claim-identifier '("legacy.fixture" "capture")
                                                :scope ':workspace :workspace workspace))
          (now       (get-universal-time))
-         (path      (configuration-knowledge-path configuration)))
+         (path      (configuration-fact-path configuration)))
     (ensure-directories-exist path)
     (sexp-store:log-append path
                            (list :evidence :version 1 :id id :source source :workspace workspace
@@ -82,7 +82,7 @@
       (multiple-value-bind (id support)
           (shell-log-legacy-tests--persist configuration source output)
         (let* ((base       (knowledge-tests--reread configuration))
-               (before     (shell-log-legacy-evidence--file-stamp (configuration-knowledge-path configuration)))
+               (before     (shell-log-legacy-evidence--file-stamp (configuration-fact-path configuration)))
                (references (shell-log-legacy-evidence-references configuration base))
                (evidence   (gethash id (knowledge-base-evidence base))))
           (test-assert (equal expected (gethash id references))
@@ -92,7 +92,7 @@
           (test-assert (and (equal source (getf evidence :source))
                             (gethash support (knowledge-base-supports base))
                             (equal before (shell-log-legacy-evidence--file-stamp
-                                           (configuration-knowledge-path configuration))))
+                                           (configuration-fact-path configuration))))
                        "Backfill preserves old evidence identity, support and append-only audit")
           (test-call-with-function-replacements
            (list (list 'platform-path-status (lambda (&rest arguments)
@@ -156,9 +156,9 @@
                    (:missing-digest
                     nil)
                    (:different-digest
-                    (memory-source-text-digest "different output"))
+                    (fact-source-text-digest "different output"))
                    (otherwise
-                    (memory-source-text-digest output))))
+                    (fact-source-text-digest output))))
         (test-assert
          (eq ':unresolved-legacy-shell-evidence
              (knowledge-tests--error-code
@@ -217,7 +217,7 @@
                (test-assert (not (shell-log-legacy-evidence-cache-valid-p configuration base second))
                             "A same-size transcript replacement invalidates by file identity")
                (let ((third (shell-log-legacy-evidence-references configuration base)))
-                 (sexp-store:log-append (configuration-knowledge-path configuration)
+                 (sexp-store:log-append (configuration-fact-path configuration)
                                         (list :evidence-renewed :id id
                                               :observed-at (1+ (get-universal-time)) :valid-until nil))
                  (test-assert (not (shell-log-legacy-evidence-cache-valid-p configuration base third))
@@ -256,7 +256,7 @@
                                  (when (eq case ':new-format) (list :shell-logs nil))))
                (id       (shell-log-legacy-tests--persist
                           configuration source "preview"
-                          :digest         (when needed-p (memory-source-text-digest "preview"))
+                          :digest         (when needed-p (fact-source-text-digest "preview"))
                           :valid-from     (when (eq case ':future) (+ now 1000))
                           :valid-until    (case case (:boundary
                                                       now)

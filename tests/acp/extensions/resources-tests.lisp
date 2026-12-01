@@ -134,6 +134,6 @@
          (acp-extension-resource-test--reject
           (lambda () (acp-extension-value
                       (apply #'application-client-resource (acp-session-test--application session)
-                             (acp-extension--arguments :resource (agentcomms:json-object "uri" "memory:all")))))
+                             (acp-extension--arguments :resource (agentcomms:json-object "uri" "fact:all")))))
           'application-client-unavailable)))))
   nil)

@@ -95,14 +95,14 @@
 
 (-> knowledge-fixture--edit (knowledge-fixture &rest t) string)
 (defun knowledge-fixture--edit (fixture &rest operations)
-  "Apply OPERATIONS to memory:facts through FIXTURE's tools, asserting they succeed."
+  "Apply OPERATIONS to fact:relevant through FIXTURE's tools, asserting they succeed."
   (let ((result (test-resource-call
                  (knowledge-fixture-registry fixture) (knowledge-fixture-context fixture)
                  :namespace "resource"
                  :name      "edit"
-                 :arguments (list "uri" "memory:facts"
+                 :arguments (list "uri" "fact:relevant"
                                   "base-revision" (test-resource-field
-                                                   (knowledge-fixture--read fixture "memory:facts" "max-results" 1)
+                                                   (knowledge-fixture--read fixture "fact:relevant" "max-results" 1)
                                                    "Revision: ")
                                   "operations" (coerce operations 'vector)))))
     (unless (tool-result-success-p result)
@@ -135,12 +135,12 @@
 (-> knowledge-fixture--view (knowledge-fixture) knowledge-view)
 (defun knowledge-fixture--view (fixture)
   "Return FIXTURE's knowledge as its tools see it now."
-  (memory-knowledge-view (knowledge-fixture-context fixture)))
+  (fact-knowledge-view (knowledge-fixture-context fixture)))
 
 (-> knowledge-fixture--holds (knowledge-fixture list) list)
 (defun knowledge-fixture--holds (fixture pattern)
   "Return the sorted sentences of FIXTURE's facts matching PATTERN."
-  (sort (mapcar #'knowledge-node-text
+  (sort (mapcar #'fact-text
                 (knowledge-view-holds (knowledge-fixture--view fixture) pattern))
         #'string<))
 
@@ -151,7 +151,7 @@
     (unless (= (length nodes) 1)
       (error "Fixture ~A expected one fact matching ~S, found ~D."
              (knowledge-fixture-label fixture) pattern (length nodes)))
-    (knowledge-node-identifier (first nodes))))
+    (fact-identifier (first nodes))))
 
 (-> knowledge-fixture--check (knowledge-fixture t string) null)
 (defun knowledge-fixture--check (fixture value description)
@@ -242,7 +242,7 @@
          (knowledge-fixture--check fixture
                                    (equal (departures) (list (departure (- start travel buffer))))
                                    "the departure is start minus travel and buffer")
-         (knowledge-fixture--read fixture "memory:changes")
+         (knowledge-fixture--read fixture "fact:changes")
          (ecase kind
            (0
             (schedule (+ start 60) 4)
@@ -255,8 +255,8 @@
                                       (search (format nil "changed: ~A, was ~A"
                                                       (departure (- (+ start 60) travel buffer))
                                                       (departure (- start travel buffer)))
-                                              (knowledge-fixture--read fixture "memory:changes"))
-                                      "memory:changes reports the moved departure"))
+                                              (knowledge-fixture--read fixture "fact:changes"))
+                                      "fact:changes reports the moved departure"))
            (1
             (knowledge-fixture--edit
              fixture
@@ -266,7 +266,7 @@
                                       "a retracted travel time withdraws the departure")
             (knowledge-fixture--check fixture
                                       (search "was retracted"
-                                              (knowledge-fixture--read fixture "memory:changes"))
+                                              (knowledge-fixture--read fixture "fact:changes"))
                                       "the withdrawal names the retraction"))
            (2
             (let ((*knowledge-clock*
@@ -276,7 +276,7 @@
                                         "an expired route estimate withdraws the departure")
               (knowledge-fixture--check fixture
                                         (search "expired"
-                                                (knowledge-fixture--read fixture "memory:changes"))
+                                                (knowledge-fixture--read fixture "fact:changes"))
                                         "the withdrawal names the expiry")))
            (3
             (knowledge-fixture--say fixture (format nil "Make it ~D minutes of buffer." (* 2 buffer)))
@@ -290,7 +290,7 @@
                 (knowledge-fixture--check
                  fixture
                  (and (= 2 (length (departures)))
-                      (every (lambda (node) (eq (knowledge-node-status view node) ':conflicted))
+                      (every (lambda (node) (eq (fact-status view node) ':conflicted))
                              (knowledge-view-holds view '("event.departure" "?e" "?t"))))
                  "two buffers yield two conflicting departures, no winner chosen"))
               (knowledge-fixture--edit fixture (json-object "op" "fact-retract" "id" old))
@@ -306,7 +306,7 @@
                                       "reobserving the schedule yields the same departure")
             (knowledge-fixture--check fixture
                                       (search "Nothing changed"
-                                              (knowledge-fixture--read fixture "memory:changes"))
+                                              (knowledge-fixture--read fixture "fact:changes"))
                                       "reobserving the room edit reports no fact change")))))))
   nil)
 
@@ -344,7 +344,7 @@
      (lambda (fixture)
        (labels ((write-readme (value)
                   (knowledge-fixture--file fixture "README.md"
-                                           (format nil "# ~A~%~A memory limit: ~D MB.~%" service service value)))
+                                           (format nil "# ~A~%~A fact limit: ~D MB.~%" service service value)))
 
                 (write-spec (value)
                   (knowledge-fixture--file fixture "SPEC.md"
@@ -360,7 +360,7 @@
                          (mapcar (lambda (file)
                                    (json-object "file" file
                                                 "quote" (if (string= file "README.md")
-                                                            (format nil "~A memory limit: ~D MB"
+                                                            (format nil "~A fact limit: ~D MB"
                                                                     service value)
                                                             (format nil "~A limit is ~D MB"
                                                                     service value))))
@@ -396,7 +396,7 @@
          (knowledge-fixture--check fixture
                                    (equal (overs) (and (> usage limit) (list (over (- usage limit)))))
                                    "the excess is derived only for usage over the limit")
-         (knowledge-fixture--read fixture "memory:changes")
+         (knowledge-fixture--read fixture "fact:changes")
          (ecase kind
            (0
             (write-readme (+ limit 50))
@@ -405,7 +405,7 @@
                                       "one revised document leaves the limit supported by the other")
             (knowledge-fixture--check fixture
                                       (search "Nothing changed"
-                                              (knowledge-fixture--read fixture "memory:changes"))
+                                              (knowledge-fixture--read fixture "fact:changes"))
                                       "an alternative source keeps the facts unchanged"))
            (1
             (write-readme (+ limit 40))
@@ -417,7 +417,7 @@
               (knowledge-fixture--check
                fixture
                (search (format nil "no longer holds: ~A" (over (- usage limit)))
-                       (knowledge-fixture--read fixture "memory:changes"))
+                       (knowledge-fixture--read fixture "fact:changes"))
                "the cleared excess is reported")))
            (2
             (write-spec (+ limit 30))
@@ -427,7 +427,7 @@
               (knowledge-fixture--check
                fixture
                (and (= 2 (length limits))
-                    (every (lambda (node) (eq (knowledge-node-status view node) ':conflicted))
+                    (every (lambda (node) (eq (fact-status view node) ':conflicted))
                            limits))
                "documents stating different limits conflict, both kept")))
            (3
@@ -442,7 +442,7 @@
                                       "deleted metrics leave no excess")
             (knowledge-fixture--check
              fixture
-             (eq (knowledge-node-applicability
+             (eq (fact-applicability
                   (knowledge-view-node
                    (knowledge-fixture--view fixture)
                    (knowledge-claim-identifier
@@ -543,7 +543,7 @@
                                                (list (format nil "~A loses money"
                                                              (first (third rows))))))
                                    "only a negative margin is a loss")
-         (knowledge-fixture--read fixture "memory:changes")
+         (knowledge-fixture--read fixture "fact:changes")
          (ecase kind
            (0
             (let ((changed (list (list (first (second rows)) (second (second rows))
@@ -553,7 +553,7 @@
               (apply #'knowledge-fixture--edit fixture (mapcan #'row-facts rows))
               (knowledge-fixture--check fixture (equal (margins) (expected rows))
                                         "an edited row recomputes only its margin")
-              (let ((changes (knowledge-fixture--read fixture "memory:changes")))
+              (let ((changes (knowledge-fixture--read fixture "fact:changes")))
                 (knowledge-fixture--check
                  fixture
                  (and (search (first (first changed)) changes)
@@ -578,7 +578,7 @@
                                       "reobserving the rows yields the same margins")
             (knowledge-fixture--check fixture
                                       (search "Nothing changed"
-                                              (knowledge-fixture--read fixture "memory:changes"))
+                                              (knowledge-fixture--read fixture "fact:changes"))
                                       "reobserving the header edit reports no fact change"))
            (4
             (let ((loss (list (first (first rows)) (second (first rows))
@@ -632,7 +632,7 @@ Records are appended in transactions of twenty, as interactive writes would."
                             :valid-from nil :valid-until nil :time time
                             :source-conversation nil)
                       records)))))))
-    (let* ((pathname (configuration-knowledge-path configuration))
+    (let* ((pathname (configuration-fact-path configuration))
            (ordered  (nreverse records)))
       (sexp-store:log-write
        pathname
@@ -653,7 +653,7 @@ bytes, heap bytes, and the machine measured on."
   (let ((result nil))
     (with-test-configuration (base root)
       (multiple-value-bind (configuration workspace)
-          (memory-source-tests--workspace base root)
+          (fact-source-tests--workspace base root)
         (declare (ignore workspace))
         (knowledge-tests--define-appointments configuration)
         (knowledge-tests--admit-departure configuration)
@@ -671,7 +671,7 @@ bytes, heap bytes, and the machine measured on."
                  (evaluate   (seconds (lambda () (setf view (knowledge-view-current configuration)))))
                  (reuse      (seconds (lambda () (knowledge-view-current configuration))))
                  (recall     (seconds (lambda ()
-                                        (memory-context--relevant-facts view "leave for event-17"))))
+                                        (fact-context--relevant-facts view "leave for event-17"))))
                  (assert     (seconds (lambda ()
                                         (knowledge-tests--said configuration "event.buffer"
                                                                '("event-1" "PT20M")
@@ -687,7 +687,7 @@ bytes, heap bytes, and the machine measured on."
                         :incomplete (knowledge-view-incomplete view)
                         :cold-read cold :evaluate evaluate :reuse reuse :recall recall
                         :assert assert :reevaluate reevaluate
-                        :log-bytes  (with-open-file (stream (configuration-knowledge-path configuration)
+                        :log-bytes  (with-open-file (stream (configuration-fact-path configuration)
                                                             :element-type '(unsigned-byte 8))
                                       (file-length stream))
                         :heap-bytes (sb-kernel:dynamic-usage)
@@ -707,12 +707,12 @@ bytes, heap bytes, and the machine measured on."
                  "every derivation completes within the default limits"))
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (memory-source-tests--workspace base root)
+        (fact-source-tests--workspace base root)
       (declare (ignore workspace))
       (knowledge-tests--define-appointments configuration)
       (knowledge-tests--admit-departure configuration)
       (knowledge-benchmark--populate configuration 334 1)
-      (let* ((pathname (configuration-knowledge-path configuration))
+      (let* ((pathname (configuration-fact-path configuration))
              (before   (platform-path-status *platform* pathname :follow-links-p t))
              (revision (knowledge-base-revision (knowledge-base-read configuration))))
         (knowledge-tests--said configuration "event.buffer" '("event-1" "PT20M")

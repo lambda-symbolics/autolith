@@ -412,7 +412,7 @@
   test-terminal-compact-call-groups
   test-terminal-fullscreen-viewport
   test-terminal-client-compaction-recovery
-  test-terminal-fullscreen-memory-lookups
+  test-terminal-fullscreen-fact-lookups
   test-terminal-fullscreen-markdown-reflow
   test-terminal-fullscreen-markdown-stream-reflow
   test-terminal-fullscreen-markdown-rollback-residency
@@ -538,32 +538,33 @@
 (define-test-suite version
   test-version-comparison)
 
-(define-test-suite memory
-  test-memory-persistence
-  test-memory-context-notices)
+(define-test-suite fact
+  test-fact-persistence
+  test-fact-upgrade
+  test-fact-context-notices)
 
-(define-test-suite memory-source
-  test-memory-source-records
-  test-memory-premise-records
-  test-memory-source-status
-  test-memory-premise-status
-  test-memory-recall-status
-  test-memory-commands
-  test-memory-premise-export)
+(define-test-suite fact-source
+  test-fact-source-records
+  test-fact-premise-records
+  test-fact-source-status
+  test-fact-premise-status
+  test-fact-recall-status
+  test-fact-commands
+  test-fact-premise-export)
 
-(define-test-suite memory-manager-model
-  test-memory-manager-model-listing
-  test-memory-manager-model-note-mutations
-  test-memory-manager-model-conflicts
-  test-memory-manager-model-fact-mutations)
+(define-test-suite fact-manager-model
+  test-fact-manager-model-listing
+  test-fact-manager-model-note-mutations
+  test-fact-manager-model-conflicts
+  test-fact-manager-model-fact-mutations)
 
-(define-test-suite memory-manager
-  test-memory-manager-navigation
-  test-memory-manager-layout
-  test-memory-manager-note-form
-  test-memory-manager-unsaved-form
-  test-memory-manager-lifecycle
-  test-memory-manager-command)
+(define-test-suite fact-manager
+  test-fact-manager-navigation
+  test-fact-manager-layout
+  test-fact-manager-note-form
+  test-fact-manager-unsaved-form
+  test-fact-manager-lifecycle
+  test-fact-manager-command)
 
 (define-test-suite knowledge
   test-knowledge-terms
@@ -581,9 +582,8 @@
   test-knowledge-evaluation-bounds
   test-knowledge-explanations
   test-knowledge-changes
-  test-knowledge-memory-premises
+  test-knowledge-fact-premises
   test-knowledge-recall
-  test-knowledge-recall-shared-allowance
   test-knowledge-commands
   test-knowledge-activation
   test-knowledge-mission-observations
@@ -1262,12 +1262,12 @@
   test-agenda-resource-long-text
   test-agenda-resources)
 
-(define-test-suite memory-resource
-  test-memory-resources
-  test-memory-resource-mutations
-  test-memory-resource-filtered-read-write
-  test-memory-resource-sources
-  test-memory-knowledge-resources)
+(define-test-suite fact-resource
+  test-fact-resources
+  test-fact-resource-mutations
+  test-fact-resource-filtered-read-write
+  test-fact-resource-sources
+  test-fact-knowledge-resources)
 
 (define-test-suite papercut-resource
   test-papercut-resources)

@@ -21,7 +21,7 @@
 (-> test-define-rule
     (configuration &key (:id string) (:premises sequence) (:guards sequence)
                          (:bindings sequence) (:conclusion t) (:description (option string))
-                         (:scope memory-scope) (:source-conversation (option string)))
+                         (:scope fact-scope) (:source-conversation (option string)))
     (values string integer boolean))
 (defun test-define-rule (configuration &key id premises guards bindings conclusion description
                                             (scope ':workspace) source-conversation)

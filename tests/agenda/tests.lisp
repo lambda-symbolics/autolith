@@ -8,9 +8,9 @@
   "Test /agenda presents current entries, statuses, identifiers, and links."
   (with-test-configuration (configuration)
     (let* ((state       (agenda-load configuration))
-           (memory
-             (memory-remember configuration
-                              :title   "Command-linked memory"
+           (fact
+             (fact-remember configuration
+                              :title   "Command-linked fact"
                               :content "Visible through its stable identifier."
                               :tags    '("agenda")))
            (item
@@ -18,7 +18,7 @@
                          :state              state
                          :text               "inspect the current agenda"
                          :status             ':doing
-                         :memory-identifiers (list (memory-identifier memory))))
+                         :fact-identifiers (list (fact-identifier fact))))
            (terminal    (make-instance 'recording-terminal :columns 80))
            (ui          (terminal-ui-create :terminal terminal))
            (application (make-instance 'application
@@ -36,7 +36,7 @@
                      (search "[doing]" output)
                      (search "inspect the current agenda" output)
                      (search (agenda-item-identifier item) output)
-                     (search (memory-identifier memory) output))
+                     (search (fact-identifier fact) output))
                 "agenda shows complete current-workspace entry information"))
              (test-assert (search "(agenda)" (application-operation-help application "agenda"))
                           "interactive help documents agenda"))
@@ -56,8 +56,8 @@
       (let* ((source-configuration
                (configuration-copy configuration :working-directory source))
              (state (agenda-load source-configuration))
-             (memory
-               (memory-remember
+             (fact
+               (fact-remember
                 source-configuration
                 :title   "Release procedure"
                 :content "Publish the verified release artifacts."
@@ -67,8 +67,8 @@
                            :state         state
                            :text          "ship the release"
                            :status        ':todo
-                           :memory-identifiers
-                           (list (memory-identifier memory))
+                           :fact-identifiers
+                           (list (fact-identifier fact))
                            :now           10))
              (note
                (agenda-add :configuration source-configuration
@@ -96,23 +96,23 @@
                    (workspace-agenda-items
                     (agenda-current source-configuration loaded)))))
             (test-assert
-             (equal (agenda-item-memory-identifiers loaded-item)
-                    (list (memory-identifier memory)))
-             "agenda items retain stable memory links across reload")
-            (memory-remember
+             (equal (agenda-item-fact-identifiers loaded-item)
+                    (list (fact-identifier fact)))
+             "agenda items retain stable fact links across reload")
+            (fact-remember
              source-configuration
-             :identifier (memory-identifier memory)
+             :identifier (fact-identifier fact)
              :title      "Release procedure"
              :content    "Publish only signed verified release artifacts."
              :tags       '("release"))
             (test-assert
-             (string= (memory-content
-                       (memory-find
+             (string= (fact-content
+                       (fact-find
                         source-configuration
                         (first
-                         (agenda-item-memory-identifiers loaded-item))))
+                         (agenda-item-fact-identifiers loaded-item))))
                       "Publish only signed verified release artifacts.")
-             "replacing a memory preserves agenda links through its stable id"))
+             "replacing a fact preserves agenda links through its stable id"))
           (agenda-transport :configuration    source-configuration
                             :state            loaded
                             :source-directory source-name
@@ -126,10 +126,10 @@
             (test-assert
              (and (agenda-find loaded source-name)
                   (= (length (workspace-agenda-items copied)) 2)
-                  (equal (agenda-item-memory-identifiers
+                  (equal (agenda-item-fact-identifiers
                           (first (workspace-agenda-items copied)))
-                         (list (memory-identifier memory))))
-             "copying an agenda preserves its source, items, and memory links"))
+                         (list (fact-identifier fact))))
+             "copying an agenda preserves its source, items, and fact links"))
           (platform-delete-directory-tree *platform* source
                                           :validate          t
                                           :if-does-not-exist ':ignore)
@@ -186,8 +186,8 @@
                (first
                 (workspace-agenda-items
                  (agenda-current configuration state)))))
-        (test-assert (null (agenda-item-memory-identifiers item))
-                     "version-one items load with no memory links")
+        (test-assert (null (agenda-item-fact-identifiers item))
+                     "version-one items load with no fact links")
         (agenda-update configuration state identifier
                        :status ':doing
                        :now    20))
@@ -198,7 +198,7 @@
               (= (third form) *agenda-version*)
               (record-property-present-p
                (first (getf (rest (first (fifth form))) :items))
-               :memory-ids))
+               :fact-ids))
          "the next agenda write upgrades legacy state to version two"))))
   nil)
 
@@ -231,8 +231,8 @@
   (with-test-configuration (configuration root)
     (let* ((target   (merge-pathnames "transport-target/" root))
            (registry (make-default-tool-registry))
-           (memory
-             (memory-remember configuration
+           (fact
+             (fact-remember configuration
                               :title   "Agenda integration"
                               :content "Keep the agenda integration durable."
                               :tags    '("agenda"))))
@@ -252,7 +252,7 @@
            :state              state
            :text               "finish agenda integration"
            :status             ':doing
-           :memory-identifiers (list (memory-identifier memory)))))
+           :fact-identifiers (list (fact-identifier fact)))))
       (let ((conversation
               (conversation-create configuration :identifier "agenda-tools")))
         (labels ((run (&rest arguments)

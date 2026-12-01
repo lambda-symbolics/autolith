@@ -20,7 +20,7 @@
                  (knowledge-replace-observation
                   configuration proposition
                   (knowledge-observe :source  '(:url :url "https://example.com/lamp")
-                                     :digest  (memory-source-text-digest "Lamp: 40")
+                                     :digest  (fact-source-text-digest "Lamp: 40")
                                      :adapter "test/1")))
 
                (node (claim)
@@ -30,10 +30,10 @@
                (supports    (copy-list (getf (knowledge-base-claim before claim) :supports)))
                (evidence-id (getf (knowledge-base-support before (first supports)) :evidence)))
           (incf now (1+ *knowledge-url-lifetime*))
-          (test-assert (eq (knowledge-node-applicability (node claim)) ':expired)
+          (test-assert (eq (fact-applicability (node claim)) ':expired)
                        "the original observation expires")
           (test-assert (equal claim (observe)) "renewal preserves the claim identity")
-          (test-assert (eq (knowledge-node-applicability (node claim)) ':current)
+          (test-assert (eq (fact-applicability (node claim)) ':current)
                        "fresh identical content becomes current")
           (let* ((replayed (knowledge-tests--reread configuration))
                  (evidence (knowledge-base-evidence-record replayed evidence-id)))
@@ -43,14 +43,14 @@
                          "replay retains the renewed expiry")
             (test-assert (equal supports (getf (knowledge-base-claim replayed claim) :supports))
                          "renewal reuses the existing support")
-            (test-assert (eq (knowledge-node-applicability (node claim)) ':current)
+            (test-assert (eq (fact-applicability (node claim)) ':current)
                          "the replayed observation is current"))
           (let ((revision (knowledge-base-revision (knowledge-base-read configuration))))
             (observe)
             (test-assert (= revision (knowledge-base-revision (knowledge-base-read configuration)))
                          "an identical observation at the same time is idempotent"))
           (incf now (1+ *knowledge-url-lifetime*))
-          (test-assert (eq (knowledge-node-applicability (node claim)) ':expired)
+          (test-assert (eq (fact-applicability (node claim)) ':expired)
                        "renewed evidence expires at its new deadline")))))
   nil)
 
@@ -76,9 +76,9 @@
              ((:skill :id "a" :detail "old")
               (:skill :id "b")
               (:skill :detail "new" :id "a"))
-             ((:memory :id "a" :digest "0000000000000000000000000000000000000000000000000000000000000000")
-              (:memory :id "b" :digest "0000000000000000000000000000000000000000000000000000000000000000")
-              (:memory :id "a" :digest "1111111111111111111111111111111111111111111111111111111111111111"))
+             ((:fact :id "a" :digest "0000000000000000000000000000000000000000000000000000000000000000")
+              (:fact :id "b" :digest "0000000000000000000000000000000000000000000000000000000000000000")
+              (:fact :id "a" :digest "1111111111111111111111111111111111111111111111111111111111111111"))
              ((:user :conversation "one" :quote "The lamp was listed for ten yesterday.")
               (:user :conversation "two" :quote "The lamp is listed elsewhere for twenty.")
               (:user :quote "The lamp is now listed for thirty today." :conversation "one"))
@@ -98,7 +98,7 @@
                     configuration (list "price.listed" "lamp" value)
                     (knowledge-make-evidence :source      source
                                              :observed-at 100000
-                                             :digest      (memory-source-text-digest
+                                             :digest      (fact-source-text-digest
                                                            (format nil "Lamp: ~D" value))
                                              :adapter     "test/1")))
 

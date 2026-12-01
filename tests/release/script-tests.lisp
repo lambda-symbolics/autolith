@@ -1114,7 +1114,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 1\\n)\\n' > \"$active/manifes
              (kept
                (list (merge-pathnames "autolith/conversations/c1/00000000000000000001.sexp"
                                       data-home)
-                     (merge-pathnames "autolith/memories.sexp" data-home)
+                     (merge-pathnames "autolith/facts.sexp" data-home)
                      (merge-pathnames "autolith/image-commits/i1/reconstruct.lisp" data-home)
                      (merge-pathnames "autolith/auth.sexp" state-home)
                      (merge-pathnames "autolith/mutation-history/HEAD" state-home)

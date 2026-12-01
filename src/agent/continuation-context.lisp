@@ -85,8 +85,8 @@ at capture."
                      status applicability bases
                      (let ((node (knowledge-view-node view (getf reference :claim))))
                        (and node
-                            (knowledge-node-supported-p node)
-                            (not (knowledge-node-admissible-p view node)))))))
+                            (fact-supported-p node)
+                            (not (fact-admissible-p view node)))))))
       (getf reference :observed)))
 
 
@@ -127,7 +127,7 @@ reported again until the state changes once more."
                                :key (lambda (reference) (getf reference :observed)))))
     (when observed
       (let ((identifier (conversation-identifier conversation))
-            (turn       (memory-context--turn-key conversation)))
+            (turn       (fact-context--turn-key conversation)))
         (destructuring-bind (&optional cached-turn advice checkpoint told)
             (gethash identifier *continuation-context-turn-changes*)
           (if (and (eql cached-turn turn) (eq checkpoint continuation))
@@ -230,7 +230,7 @@ advice is delivered once in turn number TURN."
 
 The facts are those CONVERSATION was given, at most
 *CONTINUATION-MAXIMUM-CLAIMS*, and only while AUTHORITIES holds a knowledge
-view. A fact's label gives the address the memory resource reads it at."
+view. A fact's label gives the address the fact resource reads it at."
   (destructuring-bind (&key workspace plan view mission &allow-other-keys) authorities
     (flet ((observe (kind label identity)
              "Return a reference that also holds the state of its thing now."
@@ -254,11 +254,11 @@ view. A fact's label gives the address the memory resource reads it at."
                                (take *continuation-maximum-claims*
                                      (knowledge-viewer-snapshot
                                       configuration
-                                      (memory-context-recall-viewer conversation)
+                                      (fact-context-recall-viewer conversation)
                                       (knowledge-view-workspace view))))
              collect (observe ':claim
-                              (format nil "fact memory:claim/~A: ~A"
-                                      (getf entry :claim)
+                              (format nil "fact ~A: ~A"
+                                      (resource-item-uri "fact" (getf entry :claim))
                                       (continuation--excerpt (getf entry :text)))
                               (list :claim (getf entry :claim))))))))
 

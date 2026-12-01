@@ -11,13 +11,15 @@
 
 ;;;; -- Text --
 
-(-> knowledge-node-text (knowledge-node) string)
-(defun knowledge-node-text (node)
-  "Return NODE's claim as a sentence."
-  (or (knowledge-node--text node)
-      (setf (knowledge-node--text node)
-            (knowledge-proposition-display (knowledge-node-proposition node)
-                                           (knowledge-node-schema node)))))
+(-> fact-text (fact) string)
+(defun fact-text (node)
+  "Return the prose or rendered formal assertion of NODE."
+  (or (fact--text node)
+      (setf (fact--text node)
+            (or (fact-content node)
+                (and (fact-proposition node)
+                     (knowledge-proposition-display (fact-proposition node) (fact-schema node)))
+                (fact-title node) (fact-identifier node)))))
 
 (-> knowledge-evidence-text (list) string)
 (defun knowledge-evidence-text (evidence)
@@ -35,8 +37,8 @@
                "you said")
               (:tool
                (format nil "tool ~A" (getf properties :name)))
-              (:memory
-               (format nil "memory ~A" (getf properties :id)))
+              (:fact
+               (format nil "fact ~A" (getf properties :id)))
               (:mission
                (format nil "mission ~A" (getf properties :id)))
               (:skill
@@ -68,46 +70,39 @@
   (format nil "~@[~(~A~) ~]~A v~D" (first (getf proof :owner))
           (getf proof :rule) (getf proof :version)))
 
-(-> knowledge-node-json (knowledge-view knowledge-node) json-object)
-(defun knowledge-node-json (view node)
-  "Return NODE as a complete JSON fact for a model: identity, sentence, values, basis.
-
-Include the status unless NODE has plain support. Include the rule scope and
-version if NODE is derived."
+(-> fact-json (knowledge-view fact) json-object)
+(defun fact-json (view fact)
+  "Return FACT's identity, prose, optional proposition, basis and evaluated status as JSON."
   (let ((object (json-object
-                 "id" (knowledge-node-identifier node)
-                 "fact" (knowledge-node-text node)
-                 "predicate" (knowledge-proposition-predicate (knowledge-node-proposition node))
-                 "arguments" (map 'vector #'knowledge-term->json
-                                  (knowledge-proposition-arguments
-                                   (knowledge-node-proposition node)))
+                 "id" (fact-identifier fact)
+                 "fact" (fact-text fact)
                  "basis" (map 'vector
-                              (lambda (set)
-                                (format nil "~{~(~A~)~^+~}" set))
-                              (knowledge-node-bases node)))))
-    (when (knowledge-node-negated-p node)
+                              (lambda (set) (format nil "~{~(~A~)~^+~}" set))
+                              (fact-bases fact))))
+        (proposition (fact-proposition fact)))
+    (when proposition
+      (setf (gethash "predicate" object) (knowledge-proposition-predicate proposition)
+            (gethash "arguments" object) (map 'vector #'knowledge-term->json
+                                               (knowledge-proposition-arguments proposition))))
+    (when (fact-negated-p fact)
       (setf (gethash "negated" object) t))
-    (when (knowledge-node-derived-p node)
-      (let ((justification (first (knowledge-node-justifications node))))
-        (setf (gethash "derived" object) (knowledge-justification-label justification))))
-    (unless (eq (knowledge-node-status view node) ':supported)
+    (when (fact-derived-p fact)
+      (setf (gethash "derived" object)
+            (knowledge-justification-label (first (fact-justifications fact)))))
+    (unless (eq (fact-status view fact) ':supported)
       (setf (gethash "status" object)
-            (string-downcase (symbol-name (knowledge-node-status view node)))))
+            (string-downcase (symbol-name (fact-status view fact)))))
     object))
 
-(-> knowledge-node-relevance (knowledge-node list) (integer 0))
-(defun knowledge-node-relevance (node terms)
-  "Return how many lowercase TERMS appear in NODE's sentence or values."
-  (let ((haystack (or (knowledge-node--haystack node)
-                      (setf (knowledge-node--haystack node)
+(-> fact-relevance (fact list) (integer 0))
+(defun fact-relevance (fact terms)
+  "Return how many lowercase TERMS appear in FACT's prose or proposition."
+  (let ((haystack (or (fact--haystack fact)
+                      (setf (fact--haystack fact)
                             (string-downcase
-                             (format nil "~A ~{~A~^ ~}"
-                                     (knowledge-node-text node)
-                                     (cons (knowledge-proposition-predicate
-                                            (knowledge-node-proposition node))
-                                           (mapcar #'knowledge-term-display
-                                                   (knowledge-proposition-arguments
-                                                    (knowledge-node-proposition node))))))))))
+                             (format nil "~A ~@[~A~] ~{~A~^ ~} ~S"
+                                     (fact-text fact) (fact-title fact) (fact-tags fact)
+                                     (fact-proposition fact)))))))
     (count-if (lambda (term) (search term haystack)) terms)))
 
 
@@ -115,56 +110,52 @@ version if NODE is derived."
 
 (-> knowledge--explain-support (knowledge-view list) list)
 (defun knowledge--explain-support (view support)
-  "Return the explanation of one evaluated SUPPORT plist.
+  "Return the root observation and conjunctive prerequisites of evaluated SUPPORT."
+  (let* ((evidence (loop for id in (knowledge-support-evidence-identifiers support)
+                         for record = (or (find id (getf support :evidence-records)
+                                                :key (lambda (item) (getf item :id)) :test #'string=)
+                                          (knowledge-base-evidence-record (knowledge-view-base view) id))
+                         when record collect record))
+         (root (first evidence)))
+    (list :support (getf support :id) :basis (getf support :basis)
+          :state (getf support :state) :reason (getf support :reason)
+          :evidence (getf support :evidence) :requirements (copy-list (getf support :requirements))
+          :premises (loop for record in evidence
+                          for source = (getf record :source)
+                          when (eq (first source) ':fact) collect (getf (rest source) :id))
+          :text (if evidence (format nil "~{~A~^ + ~}" (mapcar #'knowledge-evidence-text evidence)) "assumed")
+          :observed-at (and root (getf root :observed-at)))))
 
-An archived support carries its evidence as :EVIDENCE-RECORD, read from the log."
-  (let ((evidence (or (getf support :evidence-record)
-                      (and (getf support :evidence)
-                           (knowledge-base-evidence-record (knowledge-view-base view)
-                                                           (getf support :evidence))))))
-    (list :support     (getf support :id)
-          :basis       (getf support :basis)
-          :state       (getf support :state)
-          :reason      (getf support :reason)
-          :evidence    (and evidence (getf evidence :id))
-          :text        (if evidence (knowledge-evidence-text evidence) "assumed")
-          :observed-at (and evidence (getf evidence :observed-at)))))
-
-(-> knowledge--archived-node (knowledge-view string) (option knowledge-node))
+(-> knowledge--archived-node (knowledge-view string) (option fact))
 (defun knowledge--archived-node (view identifier)
-  "Return a transient node for archived claim IDENTIFIER, rebuilt from the log, or NIL.
-
-The node is not added to VIEW. Its supports are the archived ones, each
-retracted and carrying its logged evidence, so an explanation says why the
-claim stopped holding instead of calling it unknown."
-  (let* ((base    (knowledge-view-base view))
-         (history (and (null (knowledge-base-claim base identifier))
-                       (knowledge-base-claim-history base identifier))))
+  "Return the accessible historical fact IDENTIFIER, without modifying VIEW."
+  (let* ((base (knowledge-view-base view))
+         (history (knowledge-base-claim-history base identifier)))
     (when (and history
                (knowledge-visible-p (getf history :scope) (getf history :workspace)
-                                    (knowledge-view-workspace view)))
-      (let* ((proposition (getf history :proposition))
-             (node        (make-instance 'knowledge-node
-                                         :identifier  identifier
-                                         :proposition proposition
-                                         :scope       (getf history :scope)
-                                         :workspace   (getf history :workspace)
-                                         :schema      (knowledge-base-schema
-                                                       base
-                                                       (knowledge-proposition-predicate proposition)
-                                                       :workspace (knowledge-view-workspace view)))))
-        (setf (knowledge-node-supports node)
-              (loop for support in (getf history :supports)
-                    when (getf support :retracted-at)
-                      collect (list :id              (getf support :support)
-                                    :state           ':retracted
-                                    :reason          nil
-                                    :basis           (getf support :basis)
-                                    :evidence        (getf support :evidence)
-                                    :evidence-record (and (getf support :evidence)
-                                                          (gethash (getf support :evidence)
-                                                                   (getf history :evidence))))))
+                                    (knowledge-view-workspace view) :owner (getf history :owner)))
+      (let ((node (fact--snapshot base history)))
+        (setf (fact-supports node)
+              (mapcar (lambda (support)
+                        (multiple-value-bind (state reason)
+                            (evidence-check-support (knowledge-view-check view) base support)
+                          (list* :id (getf support :support) :state state :reason reason
+                                 :evidence-records
+                                 (loop for id in (knowledge-support-evidence-identifiers support)
+                                       for record = (gethash id (getf history :evidence))
+                                       when record collect record)
+                                 support)))
+                      (fact-supports node)))
         node))))
+
+(-> knowledge--node-premises (knowledge-view fact) list)
+(defun knowledge--node-premises (view node)
+  "Return the fact prerequisites of stored supports and rule proofs of NODE."
+  (remove-duplicates
+   (append (loop for support in (fact-supports node)
+                 append (getf (knowledge--explain-support view support) :premises))
+           (loop for proof in (fact-justifications node) append (getf proof :premises)))
+   :test #'string=))
 
 (-> knowledge-explain
     (knowledge-view (or string list) &key (:limit integer))
@@ -194,19 +185,19 @@ explained from the log."
                  ((>= expanded limit)
                   (push identifier cursor)
                   (setf (gethash identifier trees)
-                        (list :claim identifier :text (knowledge-node-text node) :more t)))
+                        (list :claim identifier :text (fact-text node) :more t)))
                  (t
                   (incf expanded)
                   (setf (gethash identifier trees)
                         (list :claim         identifier
-                              :text          (knowledge-node-text node)
-                              :status        (knowledge-node-status view node)
-                              :applicability (knowledge-node-applicability node)
-                              :bases         (knowledge-node-bases node)
-                              :conflicts     (knowledge-node-conflicts node)
+                              :text          (fact-text node)
+                              :status        (fact-status view node)
+                              :applicability (fact-applicability node)
+                              :bases         (fact-bases node)
+                              :conflicts     (fact-conflicts node)
                               :supports      (mapcar (lambda (support)
                                                        (knowledge--explain-support view support))
-                                                     (knowledge-node-supports node))
+                                                     (fact-supports node))
                               :justifications
                               (mapcar (lambda (justification)
                                         (list :rule     (getf justification :rule)
@@ -214,27 +205,26 @@ explained from the log."
                                               :version  (getf justification :version)
                                               :bindings (getf justification :bindings)
                                               :premises (getf justification :premises)))
-                                      (knowledge-node-justifications node))))
+                                      (fact-justifications node))))
                   (let ((archived (getf (knowledge-base-claim (knowledge-view-base view) identifier)
                                         :archived-supports 0)))
                     (when (plusp archived)
                       (setf (getf (gethash identifier trees) :archived-supports) archived)))
-                  (dolist (justification (knowledge-node-justifications node))
-                    (setf queue (append queue (getf justification :premises))))))))
+                  (setf queue (append queue (knowledge--node-premises view node)))))))
     (labels ((tree (identifier seen)
                (let ((entry (copy-list (gethash identifier trees))))
-                 (when (getf entry :justifications)
-                   (setf (getf entry :justifications)
-                         (mapcar (lambda (justification)
-                                   (let ((copy (copy-list justification)))
+                 (dolist (kind '(:supports :justifications))
+                   (setf (getf entry kind)
+                         (mapcar (lambda (proof)
+                                   (let ((copy (copy-list proof)))
                                      (setf (getf copy :premises)
                                            (mapcar (lambda (premise)
                                                      (if (member premise seen :test #'string=)
                                                          (list :claim premise :repeated t)
                                                          (tree premise (cons premise seen))))
-                                                   (getf justification :premises)))
+                                                   (getf proof :premises)))
                                      copy))
-                                 (getf entry :justifications))))
+                                 (getf entry kind))))
                  entry)))
       (values (mapcar (lambda (root) (tree root (list root))) roots)
               (nreverse cursor)))))
@@ -246,18 +236,18 @@ explained from the log."
 (defun knowledge-view-snapshot (view)
   "Return the portable record of which claims VIEW supports.
 
-Each entry is (:CLAIM :TEXT :KEY :PREMISES :CONFLICTED); PREMISES are those of
-a derived claim's first derivation, so a later withdrawal can name its cause."
+Each entry includes stored and derived prerequisites, so a later withdrawal
+can be traced through the same fact graph."
   (sort
    (loop for node being the hash-values of (knowledge-view-nodes view)
-         when (knowledge-node-supported-p node)
-           collect (list :claim      (knowledge-node-identifier node)
-                         :text       (knowledge-node-text node)
-                         :key        (and (knowledge-node-schema node)
-                                          (knowledge-proposition-key (knowledge-node-proposition node)
-                                                                     (knowledge-node-schema node)))
-                         :premises   (getf (first (knowledge-node-justifications node)) :premises)
-                         :conflicted (and (knowledge-node-conflicts node) t)))
+         when (fact-supported-p node)
+           collect (list :claim      (fact-identifier node)
+                         :text       (fact-text node)
+                         :key        (and (fact-schema node)
+                                          (knowledge-proposition-key (fact-proposition node)
+                                                                     (fact-schema node)))
+                         :premises   (knowledge--node-premises view node)
+                         :conflicted (and (fact-conflicts node) t)))
    #'string< :key (lambda (entry) (getf entry :claim))))
 
 (-> knowledge--withdrawal-causes (knowledge-view list) list)
@@ -266,8 +256,8 @@ a derived claim's first derivation, so a later withdrawal can name its cause."
   (let ((node (or (knowledge-view-node view (getf entry :claim))
                   (knowledge--archived-node view (getf entry :claim)))))
     (cond
-      ((and node (knowledge-node-supports node) (null (getf entry :premises)))
-       (loop for support in (knowledge-node-supports node)
+      ((and node (fact-supports node) (null (getf entry :premises)))
+       (loop for support in (fact-supports node)
              unless (eq (getf support :state) ':current)
                collect (let ((explained (knowledge--explain-support view support)))
                          (format nil "~A ~A" (getf explained :text)
@@ -277,13 +267,13 @@ a derived claim's first derivation, so a later withdrawal can name its cause."
        (loop for premise in (getf entry :premises)
              for premise-node = (or (knowledge-view-node view premise)
                                     (knowledge--archived-node view premise))
-             unless (and premise-node (knowledge-node-supported-p premise-node))
+             unless (and premise-node (fact-supported-p premise-node))
                append (if premise-node
                           (let ((reasons (knowledge--withdrawal-causes
                                           view (list :claim premise))))
                             (list (format nil "~A ~(~A~)~@[: ~{~A~^; ~}~]"
-                                          (knowledge-node-text premise-node)
-                                          (knowledge-node-applicability premise-node)
+                                          (fact-text premise-node)
+                                          (fact-applicability premise-node)
                                           reasons)))
                           (list (format nil "premise ~A is unknown" premise)))))
       (t

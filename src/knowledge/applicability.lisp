@@ -28,12 +28,21 @@ Replays and fixtures bind it to evaluate expiry deterministically.")
     :reader        evidence-check-now
     :type          timestamp
     :documentation "The time the check evaluates validity and expiry against.")
-   (memories
-    :initarg       :memories
+   (base
+    :initform      nil
+    :accessor      evidence-check-base
+    :type          (option knowledge-base)
+    :documentation "The common folded store used by prerequisite checks.")
+   (view
+    :initform      nil
+    :accessor      evidence-check-view
+    :documentation "The evaluation in progress, including rule-derived facts.")
+   (facts
+    :initarg       :facts
     :initform      (make-hash-table :test #'equal)
-    :reader        evidence-check-memories
+    :reader        evidence-check-facts
     :type          hash-table
-    :documentation "Active prose memories by identifier, for memory evidence.")
+    :documentation "Accessible stored facts by exact identifier.")
    (sources
     :initarg       :sources
     :initform      (source-observation-context-create)
@@ -80,14 +89,14 @@ Replays and fixtures bind it to evaluate expiry deterministically.")
 ;;;; -- Checking --
 
 (-> evidence-check-create
-    (&key (:now timestamp) (:memories list) (:sources source-observation-context)) evidence-check)
-(defun evidence-check-create (&key (now (knowledge-now)) memories
+    (&key (:now timestamp) (:facts list) (:sources source-observation-context)) evidence-check)
+(defun evidence-check-create (&key (now (knowledge-now)) facts
                                    (sources (source-observation-context-create)))
-  "Return a check at NOW resolving MEMORIES and sharing file observations in SOURCES."
+  "Return a check at NOW resolving FACTS and sharing file observations in SOURCES."
   (let ((table (make-hash-table :test #'equal)))
-    (dolist (memory memories)
-      (setf (gethash (memory-identifier memory) table) memory))
-    (make-instance 'evidence-check :now now :memories table :sources sources)))
+    (dolist (fact facts)
+      (setf (gethash (fact-identifier fact) table) fact))
+    (make-instance 'evidence-check :now now :facts table :sources sources)))
 
 (-> knowledge-file-status-key (pathname) t)
 (defun knowledge-file-status-key (pathname)
@@ -99,7 +108,7 @@ Replays and fixtures bind it to evaluate expiry deterministically.")
     (values keyword (option keyword)))
 (defun evidence-check--file-source (check source &key workspace digest)
   "Return whether file SOURCE still has the observed DIGEST and quoted passage."
-  (let* ((pathname (memory-source-file-pathname source workspace))
+  (let* ((pathname (fact-source-file-pathname source workspace))
          (entry    (source-observation-context-file (evidence-check-sources check) pathname))
          (text     (source-observation-text entry))
          (failure  (source-observation-failure entry)))
@@ -108,7 +117,7 @@ Replays and fixtures bind it to evaluate expiry deterministically.")
         ((and text (null digest))
          (values ':unverified ':missing-digest))
         ((and text (equal (source-observation-digest entry) digest)
-              (or (null quote) (memory-source-quote-found-p quote text)))
+              (or (null quote) (fact-source-quote-found-p quote text)))
          (values ':current nil))
         (text
          (values ':changed ':changed))
@@ -117,50 +126,70 @@ Replays and fixtures bind it to evaluate expiry deterministically.")
         (t
          (values ':unverified failure))))))
 
+(-> evidence-check--fact (evidence-check list) (values keyword (option keyword)))
+(defun evidence-check--fact (check source)
+  "Check the cited revision and all prerequisites of the fact in SOURCE."
+  (let* ((identifier (getf (rest source) :id))
+         (view (evidence-check-view check))
+         (fact (or (gethash identifier (evidence-check-facts check))
+                   (and view (knowledge-view-node view identifier))))
+         (base (evidence-check-base check)))
+    (cond
+      ((null fact)
+       (values ':missing ':forgotten))
+      ((not (equal (getf (rest source) :digest)
+                   (case (getf (rest source) :digest-kind)
+                     (:identity (fact-source-text-digest identifier))
+                     (:prose (fact-content-digest (fact-title fact) (fact-content fact)))
+                     (otherwise (fact-revision-digest fact)))))
+       (values ':changed ':changed))
+      ((and view (when-let ((node (knowledge-view-node view identifier)))
+                   (fact-derived-p node)))
+       (values ':current nil))
+      ((null base)
+       (values ':unverified ':unchecked-premise))
+      (t
+       (let ((outcomes (loop for support in (fact-supports fact)
+                             collect (multiple-value-list
+                                      (evidence-check-support check base support)))))
+         (if (find ':current outcomes :key #'first)
+             (values ':current nil)
+             (let ((outcome (or (find ':unverified outcomes :key #'first)
+                                (first outcomes) '(:missing :unsupported))))
+               (values (first outcome) (second outcome)))))))))
+
 (-> evidence-check-evidence (evidence-check list) (values keyword (option keyword)))
 (defun evidence-check-evidence (check evidence)
-  "Return whether EVIDENCE, an evidence plist, applies at CHECK's time, and why not.
-
-The first value is a KNOWLEDGE-APPLICABILITY; the second refines it, such as
-the read failure of an unverified file."
+  "Return whether EVIDENCE applies in CHECK, and a reason when it does not."
   (let* ((identifier (getf evidence :id))
-         (cached     (gethash identifier (evidence-check-results check))))
+         (results (evidence-check-results check))
+         (cached (gethash identifier results)))
     (if cached
         (values (first cached) (second cached))
-        (multiple-value-bind (state reason)
-            (let ((source      (getf evidence :source))
-                  (valid-until (getf evidence :valid-until)))
-              (cond
-                ((and valid-until (> (evidence-check-now check) valid-until))
-                 (values ':expired nil))
-                ((eq (first source) :file)
-                 (evidence-check--file-source check source
-                                              :workspace (getf evidence :workspace)
-                                              :digest    (getf evidence :digest)))
-                ((eq (first source) :memory)
-                 (let ((memory (gethash (getf (rest source) :id)
-                                        (evidence-check-memories check))))
-                   (cond
-                     ((null memory)
-                      (values ':missing ':forgotten))
-                     ((string= (memory-content-digest (memory-title memory)
-                                                      (memory-content memory))
-                               (getf (rest source) :digest))
-                      (values ':current nil))
-                     (t
-                      (values ':changed ':changed)))))
-                (t
-                 (values ':current nil))))
-          (setf (gethash identifier (evidence-check-results check)) (list state reason))
-          (values state reason)))))
+        (progn
+          (setf (gethash identifier results) '(:unverified :premise-cycle))
+          (multiple-value-bind (state reason)
+              (let ((source (getf evidence :source))
+                    (valid-until (getf evidence :valid-until)))
+                (cond
+                  ((and valid-until (> (evidence-check-now check) valid-until))
+                   (values ':expired nil))
+                  ((eq (first source) ':file)
+                   (evidence-check--file-source check source
+                                                :workspace (getf evidence :workspace)
+                                                :digest (getf evidence :digest)))
+                  ((eq (first source) ':fact)
+                   (evidence-check--fact check source))
+                  (t
+                   (values ':current nil))))
+            (setf (gethash identifier results) (list state reason))
+            (values state reason))))))
 
 (-> evidence-check-support (evidence-check knowledge-base list)
     (values keyword (option keyword)))
 (defun evidence-check-support (check base support)
   "Return whether SUPPORT, a support plist, applies at CHECK's time, and why not."
-  (let ((now      (evidence-check-now check))
-        (evidence (and (getf support :evidence)
-                       (knowledge-base-evidence-record base (getf support :evidence)))))
+  (let ((now (evidence-check-now check)))
     (cond
       ((getf support :retracted-at)
        (values ':retracted nil))
@@ -168,10 +197,12 @@ the read failure of an unverified file."
        (values ':pending nil))
       ((and (getf support :valid-until) (> now (getf support :valid-until)))
        (values ':expired nil))
-      ((null evidence)
-       (values ':current nil))
       (t
-       (evidence-check-evidence check evidence)))))
+       (dolist (identifier (knowledge-support-evidence-identifiers support) (values ':current nil))
+         (let ((evidence (knowledge-base-evidence-record base identifier)))
+           (unless evidence (return (values ':missing ':missing-evidence)))
+           (multiple-value-bind (state reason) (evidence-check-evidence check evidence)
+             (unless (eq state ':current) (return (values state reason))))))))))
 
 (-> knowledge-observe-file
     (pathname &key (:quote (option string)) (:workspace (option string)) (:time timestamp))
@@ -179,9 +210,9 @@ the read failure of an unverified file."
 (defun knowledge-observe-file (pathname &key quote workspace (time (knowledge-now)))
   "Return evidence for file PATHNAME, requiring QUOTE when supplied.
 
-Record files inside WORKSPACE using relative paths. Signal MEMORY-ERROR with
+Record files inside WORKSPACE using relative paths. Signal FACT-ERROR with
 a corrective message if no evidence can be obtained."
-  (let* ((observed (memory-source-observe-file pathname :quote quote :time time))
+  (let* ((observed (fact-source-observe-file pathname :quote quote :time time))
          (relative (and workspace
                         (uiop:subpathp pathname (uiop:ensure-directory-pathname workspace)))))
     (knowledge-observe :source    (list :file

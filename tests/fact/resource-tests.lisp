@@ -1,12 +1,12 @@
 (in-package #:autolith)
 
-;;;; -- Memory Resource Test Support --
+;;;; -- Fact Resource Test Support --
 
-(-> memory-resource-tests--edit
+(-> fact-resource-tests--edit
     (tool-registry tool-context &key (:uri string) (:revision string) (:operation json-object))
     tool-result)
-(defun memory-resource-tests--edit (registry context &key uri revision operation)
-  "Apply one revision-gated memory resource OPERATION."
+(defun fact-resource-tests--edit (registry context &key uri revision operation)
+  "Apply one revision-gated fact resource OPERATION."
   (test-resource-call
    registry context
    :namespace "resource"
@@ -15,61 +15,57 @@
                     "base-revision" revision
                     "operations" (vector operation))))
 
-(-> memory-resource-tests--observation
+(-> fact-resource-tests--observation
     (conversation non-empty-string)
-    memory-observation)
-(defun memory-resource-tests--observation (conversation alias)
-  "Return CONVERSATION's typed memory observation for ALIAS."
-  (let ((state
-          (resource-observation-state-find
-           (conversation-resource-observations conversation)
-           alias
-           'memory-observation-state)))
+    fact-observation)
+(defun fact-resource-tests--observation (conversation alias)
+  "Return CONVERSATION's typed fact observation for ALIAS."
+  (let ((state (resource-observation-state-find
+                (conversation-resource-observations conversation) alias 'fact-observation-state)))
     (unless state
-      (error "Missing memory observation state ~A." alias))
+      (error "Missing fact observation state ~A." alias))
     (resource-observation-state-observation state)))
 
-(-> memory-resource-tests--uri-identifier (non-empty-string) non-empty-string)
-(defun memory-resource-tests--uri-identifier (uri)
-  "Return the stable memory identifier represented by canonical item URI."
-  (let ((prefix "memory:id/"))
+(-> fact-resource-tests--uri-identifier (non-empty-string) non-empty-string)
+(defun fact-resource-tests--uri-identifier (uri)
+  "Return the stable fact identifier represented by canonical item URI."
+  (let ((prefix "fact:id/"))
     (unless (uiop:string-prefix-p prefix uri)
-      (error "Memory item URI ~S is not canonical." uri))
-    (resource-item-decode-identifier "memory" "memory" (subseq uri (length prefix)))))
+      (error "Fact item URI ~S is not canonical." uri))
+    (resource-item-decode-identifier "fact" "fact" (subseq uri (length prefix)))))
 
-(-> memory-resource-tests--persist-identifier
+(-> fact-resource-tests--receipt-uri (tool-result string) non-empty-string)
+(defun fact-resource-tests--receipt-uri (result verb)
+  "Return the exact item URI named by an assertion or replacement receipt."
+  (let ((text   (tool-result-content result))
+        (prefix (concatenate 'string verb " fact:id/")))
+    (unless (and (tool-result-success-p result) (uiop:string-prefix-p prefix text))
+      (error "Expected a ~A receipt, got ~A." verb text))
+    (let ((end (or (search ". " text) (1- (length text)))))
+      (subseq text (1+ (length verb)) end))))
+
+(-> fact-resource-tests--persist-identifier
     (configuration non-empty-string &key (:title non-empty-string) (:content non-empty-string))
-    memory)
-(defun memory-resource-tests--persist-identifier
+    fact)
+(defun fact-resource-tests--persist-identifier
     (configuration identifier &key title content)
   "Persist and return one fixture with exact stable IDENTIFIER."
-  (let* ((now (get-universal-time))
-         (memory
-           (make-instance 'memory
-                          :identifier          identifier
-                          :created-at          now
-                          :updated-at          now
-                          :scope               ':workspace
-                          :workspace
-                          (namestring
-                           (config :working-directory configuration))
-                          :title               title
-                          :content             content
-                          :tags                '("resource-uri-fixture")
-                          :source-conversation "memory-resource-first")))
-    (with-recursive-lock-held (*memory-lock*)
-      (memory--transact
-       configuration
-       (lambda (active)
-         (declare (ignore active))
-         (values (list (memory--record memory)) nil t))))
-    memory))
+  (let ((now (knowledge-now)))
+    (knowledge-transact
+     configuration
+     (lambda (base)
+       (declare (ignore base))
+       (values (list (list :fact-updated :id identifier :created-at now :updated-at now
+                           :scope ':workspace :workspace (knowledge--workspace configuration)
+                           :title title :content content))
+               nil t))))
+  (fact-find configuration identifier))
 
 
-;;;; -- Memory Resource Tests --
+;;;; -- Fact Resource Tests --
 
-(-> test-memory-personal-resources () null)
-(defun test-memory-personal-resources ()
+(-> test-fact-personal-resources () null)
+(defun test-fact-personal-resources ()
   "Exercise durable personal ownership and shared authority through resource tools."
   (with-test-configuration (configuration root)
     (let* ((registry (make-default-tool-registry))
@@ -93,49 +89,45 @@
                                                              (make-instance 'participant-state :identity participant))))
 
                (read-resource (context uri)
-                 "Read one memory through ordinary lookup and invocation."
-                 (test-resource-call registry context :namespace "resource" :name "read"
-                                              :arguments (list "uri" uri)))
+                 "Read one fact through ordinary lookup and invocation."
+                 (test-resource-call registry context :namespace "resource" :name "read" :arguments (list "uri" uri)))
 
                (edit-resource (context uri operation)
                  "Read then mutate one resource using its exact observed revision."
                  (let ((read (read-resource context uri)))
                    (test-assert (tool-result-success-p read) (tool-result-content read))
-                   (memory-resource-tests--edit
+                   (fact-resource-tests--edit
                     registry context :uri uri :operation operation
                     :revision (test-resource-field (tool-result-content read) "Revision: "))))
 
                (remember (context uri title)
-                 "Create one test memory through the public resource boundary."
-                 (edit-resource context uri (json-object "op" "memory-remember"
-                                                        "title" title "content" title))))
+                 "Create one test fact through the public resource boundary."
+                 (edit-resource context uri (json-object "op" "fact-assert" "title" title "content" title))))
         (let* ((top-context     (context top))
                (child-context   (context child))
                (sibling-context (context sibling)))
-          (dolist (uri '("memory:global" "memory:workspace"))
+          (dolist (uri '("fact:global" "fact:workspace"))
             (test-assert (tool-result-success-p (remember top-context uri "direct shared guidance"))
-                         "a human-parented agent may create shared memories")
+                         "a human-parented agent may create shared facts")
             (test-assert (tool-result-success-p (remember child-context uri "nested shared guidance"))
-                         "an agent-parented agent may also create shared memories"))
-          (test-assert (tool-result-success-p (remember child-context "memory:personal" "private quartz"))
-                       "child agents may create their own personal memories")
-          (test-assert (tool-result-success-p (remember top-context "memory:personal" "primary personal"))
-                       "top-level agents also have personal memories")
-          (let* ((*memory-owner*  (participant-identifier child))
-                 (personal        (first (memory-list configuration :visibility ':personal)))
-                 (identifier      (memory-identifier personal))
-                 (uri             (resource-item-uri "memory" identifier))
-                 (short-uri       (resource-item-uri "memory" (memory-short-identifier personal)))
+                         "an agent-parented agent may also create shared facts"))
+          (test-assert (tool-result-success-p (remember child-context "fact:personal" "private quartz"))
+                       "child agents may create their own personal facts")
+          (test-assert (tool-result-success-p (remember top-context "fact:personal" "primary personal"))
+                       "top-level agents also have personal facts")
+          (let* ((*fact-owner*  (participant-identifier child))
+                 (personal        (first (fact-list configuration :visibility ':personal)))
+                 (identifier      (fact-identifier personal))
+                 (uri             (resource-item-uri "fact" identifier))
                  (moved-directory (merge-pathnames "moved/" root)))
-            (test-assert (equal (memory-owner personal) (participant-identifier child))
+            (test-assert (equal (fact-owner personal) (participant-identifier child))
                          "personal records store the durable participant identifier")
             (dolist (other (list top-context sibling-context))
-              (dolist (reference (list uri short-uri))
-                (test-assert (not (tool-result-success-p (read-resource other reference)))
-                           "foreign personal records are unavailable through exact and short IDs")))
+              (test-assert (not (tool-result-success-p (read-resource other uri)))
+                           "foreign personal records are unavailable through their exact URI"))
             (test-assert (not (search "private quartz"
-                                     (tool-result-content (read-resource sibling-context "memory:all"))))
-                         "shared collections do not disclose another participant's personal memory")
+                                     (tool-result-content (read-resource sibling-context "fact:all"))))
+                         "shared collections do not disclose another participant's personal fact")
             (ensure-directories-exist (merge-pathnames "marker" moved-directory))
             (let* ((moved-configuration (configuration-copy configuration :working-directory moved-directory))
                    (reloaded            (world-participant-find (world-load configuration) (participant-identifier child)))
@@ -144,64 +136,63 @@
                            "personal ownership survives runtime reconstruction, a new conversation and workspace move")
               (test-assert (tool-result-success-p
                             (edit-resource new-context uri
-                                           (json-object "op" "memory-replace" "title" "quartz revised"
+                                            (json-object "op" "fact-replace" "title" "quartz revised"
                                                         "content" "private quartz revised")))
-                           "the reconstructed owner may replace its memory")
+                           "the reconstructed owner may replace its fact")
               (let ((promotion (edit-resource new-context uri
-                                               (json-object "op" "memory-replace" "title" "promoted"
+                                                (json-object "op" "fact-replace" "title" "promoted"
                                                             "content" "promoted" "scope" "global"))))
                 (test-assert (not (tool-result-success-p promotion))
-                             "replacement cannot publish personal memories into a shared scope")))
-            (let* ((global     (first (memory-list configuration :visibility ':global)))
-                   (shared-uri (resource-item-uri "memory" (memory-identifier global))))
+                             "replacement cannot publish personal facts into a shared scope")))
+            (let* ((global     (first (fact-list configuration :visibility ':global)))
+                   (shared-uri (resource-item-uri "fact" (fact-identifier global))))
               (test-assert
                (handler-case
-                   (progn (memory-remember configuration :title "shared derivation" :content "shared"
+                   (progn (fact-remember configuration :title "shared derivation" :content "shared"
                                                          :scope ':global :premises (list identifier))
                           nil)
-                 (memory-error () t))
+                 (knowledge-error () t))
                "shared records cannot depend on personal premises")
-              (let ((dependent (memory-remember configuration :title "personal derivation" :content "derived"
+              (let ((dependent (fact-remember configuration :title "personal derivation" :content "derived"
                                                               :scope    ':personal
-                                                              :premises (list (memory-identifier global)))))
-                (test-assert (eq (memory-assessment-status
-                                  (memory-assess (memory-assessor-create configuration) dependent)) ':current)
+                                                              :premises (list (fact-identifier global)))))
+                (test-assert (eq (fact-assessment-status
+                                  (fact-assess (fact-assessor-create configuration) dependent)) ':current)
                              "personal records may cite shared global premises"))
               (test-assert (tool-result-success-p
-                            (edit-resource child-context shared-uri (json-object "op" "memory-forget")))
+                           (edit-resource child-context shared-uri (json-object "op" "fact-retract")))
                            "the nested agent may forget an exact shared item"))
-            (let ((facts (edit-resource child-context "memory:facts"
-                                        (json-object "op" "predicate-define" "predicate" "example.shared"
-                                                     "arguments" (vector (json-object "name" "subject"
-                                                                                      "type" "entity"))))))
-              (test-assert (tool-result-success-p facts) (tool-result-content facts)))
+            (let ((defined (edit-resource child-context "fact:relevant"
+                                          (json-object "op" "predicate-define" "predicate" "example.shared"
+                                                       "arguments" (vector (json-object "name" "subject" "type" "entity"))))))
+              (test-assert (tool-result-success-p defined) (tool-result-content defined)))
             (let* ((conversation (tool-context-conversation child-context))
                    (request      (make-instance 'request-context :configuration  configuration
                                                                 :conversation conversation :participant child
                                                                 :tool-namespaces #())))
               (conversation-append-user-message conversation "private quartz")
-              (test-assert (memory-related-context request)
+              (test-assert (fact-related-context request)
                            "automatic recall includes the requesting participant's personal records")
               (test-assert
-               (null (memory-related-context
+               (null (fact-related-context
                       (make-instance 'request-context :configuration configuration :conversation conversation
                                                       :participant sibling :tool-namespaces #())))
                "automatic recall does not expose another participant's personal records"))
             (test-assert (tool-result-success-p
-                          (edit-resource child-context uri (json-object "op" "memory-forget")))
-                         "owners may forget their personal memory")
-            (test-assert (null (memory-find configuration identifier))
+                          (edit-resource child-context uri (json-object "op" "fact-retract")))
+                         "owners may forget their personal fact")
+            (test-assert (null (fact-find configuration identifier))
                          "forget appends a durable tombstone")))))
     nil))
 
-(-> test-memory-resources () null)
-(defun test-memory-resources ()
-  "Test scoped and exact memory resource reads and compatibility."
-  (test-memory-personal-resources)
+(-> test-fact-resources () null)
+(defun test-fact-resources ()
+  "Test scoped collections and canonical exact fact reads."
+  (test-fact-personal-resources)
   (let* ((base-configuration   (test-configuration))
          (root                 (test-configuration-root base-configuration))
-         (first-workspace      (merge-pathnames "memory-first/" root))
-         (second-workspace     (merge-pathnames "memory-second/" root))
+         (first-workspace      (merge-pathnames "fact-first/"root))
+         (second-workspace     (merge-pathnames "fact-second/"root))
          (configuration        nil)
          (second-configuration nil)
          (empty-configuration  (test-configuration))
@@ -218,13 +209,13 @@
     (unwind-protect
          (let* ((first-conversation
                   (conversation-create configuration
-                                       :identifier "memory-resource-first"))
+                                       :identifier "fact-resource-first"))
                 (second-conversation
                   (conversation-create configuration
-                                       :identifier "memory-resource-second"))
+                                       :identifier "fact-resource-second"))
                 (empty-conversation
                   (conversation-create empty-configuration
-                                       :identifier "memory-resource-empty"))
+                                       :identifier "fact-resource-empty"))
                 (first-context
                   (make-instance 'tool-context
                                  :configuration configuration
@@ -245,44 +236,44 @@
                                  :configuration empty-configuration
                                  :worker        nil
                                  :conversation  empty-conversation))
-                (workspace-memory
-                  (memory-remember
+                (workspace-fact
+                  (fact-remember
                    configuration
                    :title               "First workspace guidance"
                    :content             "Use the first workspace release procedure in full."
                    :tags                '("first" "release")
-                   :source-conversation "memory-resource-first"))
-                (global-memory
-                  (memory-remember
+                   :source-conversation "fact-resource-first"))
+                (global-fact
+                  (fact-remember
                    configuration
                    :title               "Global response preference"
                    :content             "Keep persistent answers direct and evidence based."
                    :scope               ':global
                    :tags                '("global" "style")
-                   :source-conversation "memory-resource-first"))
-                (other-memory
-                  (memory-remember
+                   :source-conversation "fact-resource-first"))
+                (other-fact
+                  (fact-remember
                    second-configuration
                    :title               "Second workspace secret"
                    :content             "Only the second workspace collection may list this."
                    :tags                '("second")
-                   :source-conversation "memory-resource-second"))
-                (reserved-memories
+                   :source-conversation "fact-resource-second"))
+                (reserved-facts
                   (loop for identifier in '("relevant" "workspace" "global")
                         collect
-                        (memory-resource-tests--persist-identifier
+                        (fact-resource-tests--persist-identifier
                          configuration
                          identifier
                          :title   (format nil "Reserved identifier ~A" identifier)
-                         :content "This exact memory must not be shadowed by a collection URI.")))
-                (encoded-memory
-                  (memory-resource-tests--persist-identifier
+                         :content "This exact fact must not be shadowed by a collection URI.")))
+                (encoded-fact
+                  (fact-resource-tests--persist-identifier
                    configuration
                    "stable/id % žluť"
                    :title   "Percent-encoded identifier"
                    :content "Canonical exact URIs support every persisted string identifier.")))
            (labels ((call (context namespace name &rest arguments)
-                      "Execute one memory resource fixture call."
+                      "Execute one fact resource fixture call."
                       (test-resource-call registry context
                                                    :namespace namespace
                                                    :name      name
@@ -294,7 +285,7 @@
                              "uri" uri arguments))
 
                     (edit-resource (context uri alias operation)
-                      "Apply one revision-gated memory resource OPERATION."
+                      "Apply one revision-gated fact resource OPERATION."
                       (call context "resource" "edit"
                             "uri" uri
                             "base-revision" alias
@@ -304,78 +295,69 @@
                       "Return RESULT's model-visible resource revision alias."
                       (test-resource-field
                        (tool-result-content result) "Revision: ")))
-             (let* ((relevant          (read-resource first-context "memory:relevant"))
-                    (workspace         (read-resource first-context "memory:workspace"))
-                    (global            (read-resource first-context "memory:global"))
+             (let* ((relevant          (read-resource first-context "fact:relevant"))
+                    (workspace         (read-resource first-context "fact:workspace"))
+                    (global            (read-resource first-context "fact:global"))
                     (relevant-content  (tool-result-content relevant))
                     (workspace-content (tool-result-content workspace))
                     (global-content    (tool-result-content global)))
                (test-assert (and (tool-result-success-p relevant)
                                  (tool-result-success-p workspace)
                                  (tool-result-success-p global))
-                            "every reserved memory collection is readable")
+                            "every reserved fact collection is readable")
                (test-assert
-                (and (search (memory-identifier workspace-memory) relevant-content)
-                     (search (memory-identifier global-memory) relevant-content)
-                     (not (search (memory-identifier other-memory) relevant-content)))
-                "memory:relevant contains global and current-workspace memories only")
+                (and (search (fact-identifier workspace-fact) relevant-content)
+                     (search (fact-identifier global-fact) relevant-content)
+                     (not (search (fact-identifier other-fact) relevant-content)))
+                "fact:relevant contains global and current-workspace facts only")
                (test-assert
-                (and (search (memory-identifier workspace-memory) workspace-content)
-                     (not (search (memory-identifier global-memory) workspace-content))
-                     (not (search (memory-identifier other-memory) workspace-content)))
-                "memory:workspace is confined to the current workspace")
+                (and (search (fact-identifier workspace-fact) workspace-content)
+                     (not (search (fact-identifier global-fact) workspace-content))
+                     (not (search (fact-identifier other-fact) workspace-content)))
+                "fact:workspace is confined to the current workspace")
                (test-assert
-                (and (search (memory-identifier global-memory) global-content)
-                     (not (search (memory-identifier workspace-memory) global-content))
-                     (not (search (memory-identifier other-memory) global-content)))
-                "memory:global contains global memories only")
+                (and (search (fact-identifier global-fact) global-content)
+                     (not (search (fact-identifier workspace-fact) global-content))
+                     (not (search (fact-identifier other-fact) global-content)))
+                "fact:global contains global facts only")
                (test-assert
-                (and (search (format nil "uri: ~A"
-                                     (resource-item-uri
-                                      "memory"
-                                      (memory-identifier workspace-memory)))
-                             relevant-content)
-                     (search "created:" relevant-content)
-                     (search "updated:" relevant-content)
-                     (search "tags:" relevant-content)
-                     (search "excerpt:" relevant-content))
-                "collection entries include canonical item URIs, metadata, and excerpts"))
+                 (and (search (resource-item-uri "fact" (fact-identifier workspace-fact)) relevant-content)
+                      (search "\"tags\"" relevant-content)
+                      (search "\"excerpt\"" relevant-content))
+                 "collection entries include exact item URIs, tags, and excerpts"))
              (let* ((other-workspace
-                      (read-resource other-workspace-context "memory:workspace"))
+                      (read-resource other-workspace-context "fact:workspace"))
                     (content (tool-result-content other-workspace)))
                (test-assert
-                (and (search (memory-identifier other-memory) content)
-                     (not (search (memory-identifier workspace-memory) content)))
-                "memory:workspace follows the calling configuration"))
-             (let* ((uri     (format nil "memory:~A"
-                                     (memory-identifier other-memory)))
+                (and (search (fact-identifier other-fact) content)
+                     (not (search (fact-identifier workspace-fact) content)))
+                "fact:workspace follows the calling configuration"))
+             (let* ((uri     (resource-item-uri "fact" (fact-identifier other-fact)))
                     (exact   (read-resource first-context uri))
                     (content (tool-result-content exact))
                     (alias   (revision exact))
                     (observation
-                      (memory-resource-tests--observation first-conversation alias)))
+                      (fact-resource-tests--observation first-conversation alias)))
                (test-assert (tool-result-success-p exact)
-                            "exact memory reads remain scope-independent")
+                            "exact fact reads remain scope-independent")
                (test-assert
-                (and (search (memory-title other-memory) content)
-                     (search (memory-content other-memory) content)
-                     (search (memory-workspace other-memory) content)
+                (and (search (fact-title other-fact) content)
+                     (search (fact-content other-fact) content)
+                     (search (fact-workspace other-fact) content)
                      (search "source conversation:" content))
-                "exact memory reads return full content and metadata")
-               (test-assert (and (typep observation 'memory-observation)
-                                 (eq (memory-observation-kind observation) ':item)
+                "exact fact reads return full content and metadata")
+               (test-assert (and (typep observation 'fact-observation)
+                                  (eq (getf (resource-observation-metadata observation) :kind) ':item)
                                  (string=
                                   (resource-observation-uri observation)
                                   (resource-item-uri
-                                   "memory"
-                                   (memory-identifier other-memory)))
+                                   "fact"                                   (fact-identifier other-fact)))
                                  (search
                                   (format nil "URI: ~A"
                                           (resource-item-uri
-                                           "memory"
-                                           (memory-identifier other-memory)))
+                                           "fact"                                           (fact-identifier other-fact)))
                                   content))
-                            "compatible direct item reads render the canonical exact URI")
+                             "exact item reads retain the canonical URI in the observation")
                (let ((edit
                        (edit-resource
                         first-context uri alias
@@ -385,104 +367,94 @@
                                      "content" "mutated"))))
                  (test-assert
                   (and (not (tool-result-success-p edit))
-                       (string= (memory-content
-                                 (memory-find configuration
-                                              (memory-identifier other-memory)))
-                                (memory-content other-memory)))
-                  "exact memory resources reject non-memory operations")))
-             (dolist (memory reserved-memories)
-               (let* ((identifier (memory-identifier memory))
-                      (uri        (resource-item-uri "memory" identifier))
+                       (string= (fact-content
+                                 (fact-find configuration
+                                              (fact-identifier other-fact)))
+                                (fact-content other-fact)))
+                  "exact fact resources reject non-fact operations")))
+             (dolist (fact reserved-facts)
+               (let* ((identifier (fact-identifier fact))
+                      (uri        (resource-item-uri "fact"identifier))
                       (exact      (read-resource first-context uri))
                       (collection (read-resource
                                    first-context
-                                   (format nil "memory:~A" identifier))))
+                                   (format nil "fact:~A"identifier))))
                  (test-assert
                   (and (tool-result-success-p exact)
-                       (search (memory-title memory)
+                       (search (fact-title fact)
                                (tool-result-content exact))
                        (search (format nil "URI: ~A" uri)
                                (tool-result-content exact))
                        (tool-result-success-p collection)
                        (search (format nil "collection: ~A" identifier)
                                (tool-result-content collection)))
-                  "canonical item URIs prevent reserved collection names from shadowing exact memories")))
-             (let* ((identifier (memory-identifier encoded-memory))
-                    (uri        (resource-item-uri "memory" identifier))
+                  "canonical item URIs prevent reserved collection names from shadowing exact facts")))
+             (let* ((identifier (fact-identifier encoded-fact))
+                    (uri        (resource-item-uri "fact"identifier))
                     (exact      (read-resource first-context uri)))
                (test-assert
                 (and (tool-result-success-p exact)
-                     (search (memory-title encoded-memory)
+                     (search (fact-title encoded-fact)
                              (tool-result-content exact)))
                 "canonical exact URIs round-trip percent-encoded persisted identifiers"))
-             (dolist (uri '("memory:id/" "memory:id/raw/slash"))
+             (dolist (uri '("fact:id/""fact:id/raw/slash"))
               (test-assert
                (not (tool-result-success-p
                      (read-resource first-context uri)))
-               "malformed canonical exact memory URIs fail closed"))
-             (let* ((revision-memory
-                      (memory-remember
+               "malformed canonical exact fact URIs fail closed"))
+             (let* ((revision-fact
+                      (fact-remember
                        configuration
                        :title   "Revision fixture"
                        :content "First exact snapshot."
                        :tags    '("revision")))
-                    (uri          (format nil "memory:~A"
-                                          (memory-identifier revision-memory)))
+                    (uri          (resource-item-uri "fact" (fact-identifier revision-fact)))
                     (before-read  (read-resource first-context uri))
                     (before-alias (revision before-read))
                     (before-observation
-                      (memory-resource-tests--observation
+                      (fact-resource-tests--observation
                        first-conversation before-alias)))
-               (memory-remember
+               (fact-remember
                 configuration
-                :identifier (memory-identifier revision-memory)
+                :identifier (fact-identifier revision-fact)
                 :title      "Revision fixture"
                 :content    "Second exact snapshot."
                 :tags       '("revision"))
                (let* ((after-read  (read-resource first-context uri))
                       (after-alias (revision after-read))
                       (after-observation
-                        (memory-resource-tests--observation
+                        (fact-resource-tests--observation
                          first-conversation after-alias)))
                  (test-assert
                   (and (not (string= before-alias after-alias))
                        (not (string=
                              (resource-observation-revision before-observation)
                              (resource-observation-revision after-observation))))
-                  "exact memory content changes produce a new snapshot identity")))
-             (let* ((empty       (read-resource empty-context "memory:relevant"))
-                    (empty-again (read-resource empty-context "memory:relevant"))
+                  "exact fact content changes produce a new snapshot identity")))
+             (let* ((empty       (read-resource empty-context "fact:relevant"))
+                    (empty-again (read-resource empty-context "fact:relevant"))
                     (alias       (revision empty))
                     (again-alias (revision empty-again))
                     (observation
-                      (memory-resource-tests--observation empty-conversation alias)))
+                      (fact-resource-tests--observation empty-conversation alias)))
                (test-assert (and (tool-result-success-p empty)
-                                 (search "count: 0" (tool-result-content empty))
-                                 (search "No matching memories."
-                                         (tool-result-content empty)))
-                            "empty memory collections return a complete readable snapshot")
+                                  (search "count: 0" (tool-result-content empty)))
+                            "empty fact collections return a complete readable snapshot")
                (test-assert (string= alias again-alias)
                             "an unchanged empty collection reuses its exact snapshot alias")
                (test-assert
-                (equal (memory-observation-snapshot observation)
-                       (list :kind       ':collection
-                             :identifier "relevant"
-                             :workspace
-                             (namestring
-                              (platform-truename *platform*
-                               (config :working-directory
-                                empty-configuration)))
-                             :records    nil))
-                "empty relevant revision identity includes workspace and exact empty state"))
-             (let* ((first-read   (read-resource first-context "memory:global"))
-                    (second-read  (read-resource second-context "memory:global"))
+                 (equal (getf (fact-observation-snapshot observation) :workspace)
+                        (knowledge--workspace empty-configuration))
+                 "an empty relevant observation is tied to its workspace"))
+             (let* ((first-read   (read-resource first-context "fact:global"))
+                    (second-read  (read-resource second-context "fact:global"))
                     (first-alias  (revision first-read))
                     (second-alias (revision second-read))
                     (first-observation
-                      (memory-resource-tests--observation
+                      (fact-resource-tests--observation
                        first-conversation first-alias))
                     (second-observation
-                      (memory-resource-tests--observation
+                      (fact-resource-tests--observation
                        second-conversation second-alias)))
                (test-assert (not (string= first-alias second-alias))
                             "resource revision aliases are isolated by conversation")
@@ -496,47 +468,31 @@
                        first-alias))
                 "one conversation cannot resolve another conversation's alias"))
              (let ((line-window
-                     (read-resource first-context "memory:relevant"
-                                    "start-line" 1)))
+                     (read-resource first-context "fact:relevant"                                    "start-line" 1)))
                (test-assert
                 (and (not (tool-result-success-p line-window))
-                     (eq (tool-result-error-code line-window)
-                         ':line-windows-unsupported))
-                "memory resources reject workspace line-window arguments"))
-             (let* ((fresh (read-resource first-context "memory:relevant"))
-                    (read-only-edit
-                      (edit-resource first-context "memory:relevant"
-                                     (revision fresh)
-                                     (json-object
-                                      "op" "memory-remember"
-                                      "title" "Denied"
-                                      "content" "memory:relevant refuses edits."))))
-               (test-assert
-                (and (not (tool-result-success-p read-only-edit))
-                     (eq (tool-result-error-code read-only-edit)
-                         ':operation-unsupported))
-                "memory:relevant refuses mutation operations"))
+                      (search "line windows" (tool-result-content line-window)))
+                "fact resources reject workspace line-window arguments"))
              (let* ((forgotten
-                      (memory-remember
+                      (fact-remember
                        configuration
-                       :title   "Temporary memory"
-                       :content "Forget this exact test fixture."
+                       :title   "Temporary fact"                       :content "Forget this exact test fixture."
                        :tags    nil))
                     (forgotten-uri
-                      (format nil "memory:~A" (memory-identifier forgotten))))
-               (memory-forget configuration (memory-identifier forgotten))
+                       (resource-item-uri "fact" (fact-identifier forgotten))))
+               (fact-forget configuration (fact-identifier forgotten))
                (let ((forgotten-read
                        (read-resource first-context forgotten-uri))
                      (missing-read
-                       (read-resource first-context "memory:missing-stable-id")))
+                        (read-resource first-context "fact:id/missing-stable-id")))
                  (test-assert
                   (and (not (tool-result-success-p forgotten-read))
-                       (search "does not exist" (tool-result-content forgotten-read)))
-                  "forgotten exact memories no longer resolve")
+                        (search "No accessible fact" (tool-result-content forgotten-read)))
+                  "forgotten exact facts no longer resolve")
                  (test-assert
                   (and (not (tool-result-success-p missing-read))
-                       (search "does not exist" (tool-result-content missing-read)))
-                  "missing exact memory identifiers fail clearly")))
+                        (search "No accessible fact" (tool-result-content missing-read)))
+                  "missing exact fact identifiers fail clearly")))
              (let ((sample (merge-pathnames "sample.lisp" first-workspace)))
                (with-open-file (stream sample
                                        :direction         ':output
@@ -547,7 +503,7 @@
                (read-resource first-context "agenda:current"))
              (let* ((expiry-conversation
                       (conversation-create configuration
-                                           :identifier "memory-resource-expiry"))
+                                           :identifier "fact-resource-expiry"))
                     (expiry-context
                       (make-instance 'tool-context
                                      :configuration configuration
@@ -557,68 +513,66 @@
                       (read-resource expiry-context "workspace:sample.lisp"))
                     (agenda-read
                       (read-resource expiry-context "agenda:current"))
-                    (old-read        (read-resource expiry-context "memory:global"))
+                    (old-read        (read-resource expiry-context "fact:global"))
                     (workspace-alias (revision workspace-read))
                     (agenda-alias    (revision agenda-read))
                     (old-alias       (revision old-read))
                     (states
                       (conversation-resource-observations expiry-conversation)))
-               (let ((*memory-resource-maximum-observations* 1))
-                 (memory-remember
+               (let ((*fact-resource-maximum-observations* 1))
+                 (fact-remember
                   configuration
                   :title   "New global snapshot"
                   :content "Change collection identity for retention testing."
                   :scope   ':global
                   :tags    '("retention"))
-                 (read-resource expiry-context "memory:global")
+                 (read-resource expiry-context "fact:global")
                  (test-assert
                   (null (resource-observation-state-find
-                         states old-alias 'memory-observation-state))
-                  "memory observation retention expires the oldest memory alias")
+                         states old-alias 'fact-observation-state))
+                  "fact observation retention expires the oldest fact alias")
                  (test-assert
                   (and (typep (fifo-cache-get states workspace-alias)
                               'workspace-file-observation-state)
                        (typep (fifo-cache-get states agenda-alias)
                               'agenda-observation-state))
-                  "memory observation expiry preserves workspace and agenda states")))
-             (let* ((all-read (read-resource first-context "memory:all"))
+                  "fact observation expiry preserves workspace and agenda states")))
+             (let* ((all-read (read-resource first-context "fact:all"))
                     (search-read
-                      (read-resource first-context "memory:all"
-                                     "query" "response preference"))
+                      (read-resource first-context "fact:all"                                     "query" "response preference"))
                     (limited-read
-                      (read-resource first-context "memory:all"
-                                     "max-results" 1)))
+                      (read-resource first-context "fact:all"                                     "max-results" 1)))
                (test-assert
                 (and (tool-result-success-p all-read)
-                     (search (memory-identifier workspace-memory)
+                     (search (fact-identifier workspace-fact)
                              (tool-result-content all-read))
-                     (search (memory-identifier other-memory)
+                     (search (fact-identifier other-fact)
                              (tool-result-content all-read)))
-                "memory:all crosses workspace scopes")
+                "fact:all crosses workspace scopes")
                (test-assert
                 (and (tool-result-success-p search-read)
-                     (search (memory-identifier global-memory)
+                     (search (fact-identifier global-fact)
                              (tool-result-content search-read))
-                     (not (search (memory-identifier workspace-memory)
+                     (not (search (fact-identifier workspace-fact)
                                   (tool-result-content search-read))))
-                "memory collection query preserves weighted lexical search")
+                "fact collection query preserves weighted lexical search")
                (test-assert
                 (and (tool-result-success-p limited-read)
-                     (search "count: 1" (tool-result-content limited-read)))
-                "memory collection max-results bounds returned entries"))))
+                      (search "showing 1;" (tool-result-content limited-read)))
+                "fact collection max-results bounds returned entries"))))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)
       (platform-delete-directory-tree *platform* empty-root
                                       :validate          t
                                       :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-memory-resource-mutations () null)
-(defun test-memory-resource-mutations ()
-  "Test guarded memory resource mutation, validation, staleness, and locking."
+(-> test-fact-resource-mutations () null)
+(defun test-fact-resource-mutations ()
+  "Test guarded fact resource edits and validation."
   (let* ((base-configuration     (test-configuration))
          (root                   (test-configuration-root base-configuration))
-         (workspace              (merge-pathnames "memory-mutations/" root))
-         (switched-workspace     (merge-pathnames "memory-mutations-switched/" root))
+         (workspace              (merge-pathnames "fact-mutations/"root))
+         (switched-workspace     (merge-pathnames "fact-mutations-switched/"root))
          (configuration          nil)
          (switched-configuration nil)
          (registry               (make-default-tool-registry)))
@@ -633,10 +587,10 @@
     (unwind-protect
          (let* ((conversation
                   (conversation-create configuration
-                                       :identifier "memory-resource-mutations"))
+                                       :identifier "fact-resource-mutations"))
                 (other-conversation
                   (conversation-create configuration
-                                       :identifier "memory-resource-other"))
+                                       :identifier "fact-resource-other"))
                 (context
                   (make-instance 'tool-context
                                  :configuration configuration
@@ -660,7 +614,7 @@
                                   :agent         (allocate-instance
                                                   (find-class 'agent)))))
            (labels ((read-resource (selected-context uri)
-                      "Read one complete memory resource."
+                      "Read one complete fact resource."
                       (test-resource-call
                        registry selected-context
                        :namespace "resource"
@@ -673,345 +627,246 @@
                        (tool-result-content result) "Revision: "))
 
                     (exact-uri (result)
-                      "Return RESULT's exact created or replaced memory URI."
-                      (test-resource-field
-                       (tool-result-content result) "Exact URI: "))
+                       "Return the URI named by RESULT's assertion receipt."
+                       (fact-resource-tests--receipt-uri result "Asserted"))
 
                     (edit-resource (selected-context uri alias operation)
-                      "Apply one guarded memory resource OPERATION."
-                      (memory-resource-tests--edit registry selected-context
+                      "Apply one guarded fact resource OPERATION."
+                      (fact-resource-tests--edit registry selected-context
                                                    :uri       uri
                                                    :revision  alias
                                                    :operation operation))
 
-                    (form-count ()
-                      "Return the number of complete forms in the memory log."
-                      (length
-                       (first
-                        (multiple-value-list
-                         (sexp-store:log-read
-                          (configuration-memory-path configuration)))))))
+                    (store-revision ()
+                      "Return the revision of the canonical fact store."
+                      (knowledge-base-revision (knowledge-base-read configuration))))
              (let* ((workspace-before
-                      (read-resource context "memory:workspace"))
+                      (read-resource context "fact:workspace"))
                     (relevant-before
-                      (read-resource context "memory:relevant"))
+                      (read-resource context "fact:relevant"))
                     (global-before
-                      (read-resource context "memory:global"))
+                      (read-resource context "fact:global"))
                     (workspace-after
-                      (read-resource switched-context "memory:workspace"))
+                      (read-resource switched-context "fact:workspace"))
                     (relevant-after
-                      (read-resource switched-context "memory:relevant"))
+                      (read-resource switched-context "fact:relevant"))
                     (global-after
-                      (read-resource switched-context "memory:global"))
-                    (before (form-count))
+                      (read-resource switched-context "fact:global"))
+                    (before (store-revision))
                     (stale-creation
                       (edit-resource
                        switched-context
-                       "memory:workspace"
-                       (revision workspace-before)
+                       "fact:workspace"                       (revision workspace-before)
                        (json-object
-                        "op" "memory-remember"
-                        "title" "Rejected cross-workspace creation"
+                         "op" "fact-assert" "title" "Rejected cross-workspace creation"
                         "content" "An alias from another workspace must be stale."))))
                (test-assert
-                (and (not (string= (revision workspace-before)
-                                   (revision workspace-after)))
-                     (not (string= (revision relevant-before)
-                                   (revision relevant-after)))
-                     (string= (revision global-before)
-                              (revision global-after)))
-                "same-conversation collection aliases bind workspace and relevant but not global identity")
-               (test-assert
-                (and (not (tool-result-success-p stale-creation))
-                     (search "stale" (tool-result-content stale-creation))
-                     (= before (form-count)))
-                "a workspace collection alias cannot create after a configuration switch"))
+                (and (not (string= (revision workspace-before) (revision workspace-after)))
+                     (not (string= (revision relevant-before) (revision relevant-after)))
+                     (not (string= (revision global-before) (revision global-after)))
+                     (not (tool-result-success-p stale-creation))
+                     (= before (store-revision)))
+                "collection observations cannot authorize writes after a workspace switch"))
              (let* ((fixture
-                      (memory-resource-tests--persist-identifier
+                      (fact-resource-tests--persist-identifier
                        configuration
                        "relevant"
                        :title   "Reserved mutation fixture"
-                       :content "Canonical exact item operations must reach this memory."))
+                       :content "Canonical exact item operations must reach this fact."))
                     (uri      (resource-item-uri
-                               "memory"
-                               (memory-identifier fixture)))
+                               "fact"                               (fact-identifier fixture)))
                     (observed (read-resource context uri))
                     (replaced
                       (edit-resource
                        context uri (revision observed)
                        (json-object
-                        "op" "memory-replace"
-                        "title" "Reserved mutation replacement"
+                        "op" "fact-replace"                        "title" "Reserved mutation replacement"
                         "content" "The reserved identifier remained exact.")))
                     (forgotten
                       (and (tool-result-success-p replaced)
                            (edit-resource
-                            context uri (revision replaced)
-                            (json-object "op" "memory-forget")))))
+                            context uri (revision (read-resource context uri))
+                            (json-object "op" "fact-retract")))))
                (test-assert
                 (and (tool-result-success-p replaced)
                      forgotten
                      (tool-result-success-p forgotten)
-                     (null (memory-find configuration "relevant")))
+                     (null (fact-find configuration "relevant")))
                 "canonical exact item URIs replace and forget reserved identifiers"))
              (let* ((workspace-read
-                      (read-resource context "memory:workspace"))
+                      (read-resource context "fact:workspace"))
                     (created
                       (edit-resource
-                       context "memory:workspace" (revision workspace-read)
+                       context "fact:workspace"(revision workspace-read)
                        (json-object
-                        "op" "memory-remember"
-                        "title" "Resource workspace memory"
-                        "content" "Created through the guarded resource protocol."
+                         "op" "fact-assert" "title" "Resource workspace fact"
+                         "content" "Created through the guarded resource protocol."
                         "tags" (json-array "resource" "workspace"))))
                     (uri    (and (tool-result-success-p created)
                                  (exact-uri created)))
                     (identifier
-                      (and uri (memory-resource-tests--uri-identifier uri)))
-                    (memory (and identifier
-                                 (memory-find configuration identifier))))
+                      (and uri (fact-resource-tests--uri-identifier uri)))
+                    (fact (and identifier
+                                 (fact-find configuration identifier))))
                (test-assert
                 (and (tool-result-success-p created)
                      uri
-                     memory
-                     (uiop:string-prefix-p "memory:id/" uri)
-                     (string= (memory-resource-tests--uri-identifier uri)
-                              (memory-identifier memory))
-                     (eq (memory-scope memory) ':workspace)
-                     (string= (memory-workspace memory)
+                     fact
+                     (uiop:string-prefix-p "fact:id/"uri)
+                     (string= (fact-resource-tests--uri-identifier uri)
+                              (fact-identifier fact))
+                      (eq (fact-scope fact) ':workspace)
+                     (string= (fact-workspace fact)
                               (namestring workspace))
-                     (equal (memory-tags memory) '("resource" "workspace"))
-                     (string= (memory-source-conversation memory)
-                              "memory-resource-mutations"))
-                "memory:workspace creates an attributed workspace memory")
+                     (equal (fact-tags fact) '("resource" "workspace"))
+                     (string= (fact-source-conversation fact)
+                              "fact-resource-mutations"))
+                "fact:workspace creates an attributed workspace fact")
                (let* ((replaced
                         (edit-resource
-                         context uri (revision created)
-                         (json-object
-                          "op" "memory-replace"
-                          "title" "Resource replacement"
-                          "content" "The stable memory moved to global scope."
-                          "tags" (json-array "replacement")
+                          context uri (revision (read-resource context uri))
+                          (json-object "op" "fact-replace" "title" "Resource replacement"
+                                       "content" "The stable fact moved to global scope."
+                                       "tags" (json-array "replacement")
                           "scope" "global")))
-                      (replacement (memory-find configuration identifier)))
+                      (replacement (fact-find configuration identifier)))
                  (test-assert
                   (and (tool-result-success-p replaced)
                        replacement
-                       (string= (memory-identifier replacement) identifier)
-                       (eq (memory-scope replacement) ':global)
-                       (null (memory-workspace replacement))
-                       (string= (memory-source-conversation replacement)
-                                "memory-resource-mutations"))
-                  "memory-replace preserves stable identity and scope behavior")
+                       (string= (fact-identifier replacement) identifier)
+                        (eq (fact-scope replacement) ':global)
+                       (null (fact-workspace replacement))
+                       (string= (fact-source-conversation replacement)
+                                "fact-resource-mutations"))
+                  "fact-replace preserves stable identity and scope behavior")
                  (let* ((forgotten
                           (edit-resource
-                           context uri (revision replaced)
-                           (json-object "op" "memory-forget")))
-                        (forms
-                          (nth-value
-                           0
-                           (sexp-store:log-read
-                            (configuration-memory-path configuration))))
-                        (last-record (first (last forms))))
-                   (test-assert
-                    (and (tool-result-success-p forgotten)
-                         (search "was forgotten" (tool-result-content forgotten))
-                         (null (memory-find configuration identifier))
-                         (eq (first last-record) ':memory-forgotten)
-                         (string= (getf (rest last-record) :source-conversation)
-                                  "memory-resource-mutations"))
-                    "memory-forget appends a tombstone and renders forgotten state"))))
-             (let* ((global-read (read-resource context "memory:global"))
+                            context uri (revision (read-resource context uri))
+                            (json-object "op" "fact-retract")))
+                         (history (knowledge-base-claim-history (knowledge-base-read configuration) identifier)))
+                    (test-assert
+                     (and (tool-result-success-p forgotten)
+                          (null (fact-find configuration identifier))
+                          (getf history :forgotten-at))
+                     "retracting a fact removes it from the inventory and retains its tombstone"))))
+             (let* ((global-read (read-resource context "fact:global"))
                     (created
                       (edit-resource
-                       context "memory:global" (revision global-read)
+                        context "fact:global" (revision global-read)
                        (json-object
-                        "op" "memory-remember"
-                        "title" "Resource global memory"
-                        "content" "This guidance applies across workspaces.")))
+                         "op" "fact-assert" "title" "Resource global fact"
+                         "content" "This guidance applies across workspaces.")))
                     (uri         (and (tool-result-success-p created)
                                       (exact-uri created)))
-                    (memory
+                    (fact
                       (and uri
-                           (memory-find
+                           (fact-find
                             configuration
-                            (memory-resource-tests--uri-identifier uri)))))
+                            (fact-resource-tests--uri-identifier uri)))))
                (test-assert
                 (and (tool-result-success-p created)
-                     memory
-                     (eq (memory-scope memory) ':global)
-                     (null (memory-workspace memory)))
-                "memory:global creates a global memory from collection scope"))
-             (let* ((fixture
-                      (memory-remember
-                       configuration
-                       :title               "Stale memory fixture"
-                       :content             "Snapshot A."
-                       :tags                '("stale")
-                       :source-conversation "legacy-a"))
-                    (identifier (memory-identifier fixture))
-                    (uri        (format nil "memory:~A" identifier))
-                    (observed   (read-resource context uri))
-                    (alias      (revision observed)))
-               (memory-remember
-                configuration
-                :identifier          identifier
-                :title               "Stale memory fixture"
-                :content             "Snapshot B."
-                :tags                '("stale")
-                :source-conversation "legacy-b")
-               (let ((before (form-count))
-                     (stale
-                       (edit-resource
-                        context uri alias
-                        (json-object
-                         "op" "memory-replace"
-                         "title" "Rejected stale replacement"
-                         "content" "This must not append."))))
-                 (test-assert
-                  (and (not (tool-result-success-p stale))
-                       (search "stale" (tool-result-content stale))
-                       (= before (form-count)))
-                  "stale memory resource edits append nothing"))
-               (with-recursive-lock-held (*memory-lock*)
-                 (memory--transact
-                  configuration
-                  (lambda (active)
-                    (declare (ignore active))
-                    (values (list (memory--record fixture)) nil t))))
+                     fact
+                      (eq (fact-scope fact) ':global)
+                     (null (fact-workspace fact)))
+                "fact:global creates a global fact from collection scope"))
+             (let* ((now 1000)
+                    (*knowledge-clock* (lambda () now))
+                    (fixture (fact-remember configuration :title "Stale fact fixture"
+                                            :content "Snapshot A." :source-conversation "writer-a"))
+                    (identifier (fact-identifier fixture))
+                    (uri (resource-item-uri "fact" identifier))
+                    (alias (revision (read-resource context uri))))
+               (incf now)
+               (fact-remember configuration :identifier identifier :content "Snapshot B."
+                              :source-conversation "writer-b")
+               (let* ((before (store-revision))
+                      (stale (edit-resource context uri alias
+                                            (json-object "op" "fact-replace" "content" "Rejected."))))
+                 (test-assert (and (not (tool-result-success-p stale))
+                                   (search "changed since" (tool-result-content stale))
+                                   (= before (store-revision)))
+                              "stale exact edits append nothing"))
+               (decf now)
+               (fact-remember configuration :identifier identifier :content "Snapshot A."
+                              :source-conversation "writer-a")
                (test-assert
                 (tool-result-success-p
-                 (edit-resource
-                  context uri alias
-                  (json-object
-                   "op" "memory-replace"
-                   "title" "Accepted ABA replacement"
-                   "content" "The exact complete snapshot returned.")))
+                 (edit-resource context uri alias (json-object "op" "fact-replace" "content" "Accepted.")))
                 "an exact ABA snapshot revives its content-addressed observation"))
              (let* ((workspace-read
-                      (read-resource context "memory:workspace"))
-                    (global-read (read-resource context "memory:global"))
-                    (item        (first (memory-list configuration :visibility ':all)))
-                    (item-uri    (format nil "memory:~A"
-                                         (memory-identifier item)))
+                      (read-resource context "fact:workspace"))
+                    (global-read (read-resource context "fact:global"))
+                    (item        (first (fact-list configuration :visibility ':all)))
+                    (item-uri    (resource-item-uri "fact" (fact-identifier item)))
                     (item-read   (read-resource context item-uri))
-                    (before      (form-count))
+                    (before      (store-revision))
                     (results
                       (list
                        (edit-resource
-                        context "memory:workspace" (revision global-read)
+                         context "fact:workspace" (revision global-read)
                         (json-object
-                         "op" "memory-remember"
-                         "title" "Mismatched alias"
+                          "op" "fact-assert" "title" "Mismatched alias"
                          "content" "This must not append."))
                        (edit-resource
-                        context "memory:relevant"
-                        (revision (read-resource context "memory:relevant"))
-                        (json-object
-                         "op" "memory-remember"
-                         "title" "Invalid relevant creation"
-                         "content" "This must not append."))
+                         context "fact:relevant" (revision (read-resource context "fact:relevant"))
+                         (json-object "op" "fact-assert" "scope" "personal"
+                                      "content" "This must not append."))
                        (edit-resource
-                        context "memory:workspace" (revision workspace-read)
-                        (json-object "op" "memory-forget"))
+                         context "fact:workspace" (revision workspace-read)
+                         (json-object "op" "fact-retract"))
                        (edit-resource
                         context item-uri (revision item-read)
                         (json-object
-                         "op" "memory-remember"
-                         "title" "Invalid item creation"
+                          "op" "fact-assert" "title" "Invalid item creation"
                          "content" "This must not append."))
                        (edit-resource
-                        context "memory:workspace" (revision workspace-read)
+                         context "fact:workspace" (revision workspace-read)
                         (json-object
-                         "op" "memory-remember"
-                         "title" "Missing complete content")))))
+                          "op" "fact-assert" "title" "Missing complete content")))))
                (test-assert
                 (and (every (lambda (result)
                               (not (tool-result-success-p result)))
                             results)
-                     (= before (form-count)))
-                "invalid memory URI-operation combinations and content append nothing"))
+                      (= before (store-revision)))
+                "invalid fact URI-operation combinations and content append nothing"))
              (let* ((expiring
-                      (memory-remember
+                      (fact-remember
                        configuration
                        :title   "Expiring item"
                        :content "Its resource alias will expire."
                        :tags    nil))
-                    (uri      (format nil "memory:~A"
-                                      (memory-identifier expiring)))
+                    (uri      (resource-item-uri "fact" (fact-identifier expiring)))
                     (observed (read-resource other-context uri))
                     (alias    (revision observed)))
-               (let ((*memory-resource-maximum-observations* 1))
+               (let ((*fact-resource-maximum-observations* 1))
                  (let ((other
-                         (memory-remember
+                         (fact-remember
                           configuration
                           :title   "Replacement observation"
-                          :content "Force another memory observation."
-                          :tags    nil)))
+                           :content "Force another fact observation." :tags nil)))
                    (read-resource
                     other-context
-                    (format nil "memory:~A" (memory-identifier other))))
+                    (resource-item-uri "fact" (fact-identifier other))))
                  (test-assert
                   (not
                    (tool-result-success-p
                     (edit-resource
                      other-context uri alias
                      (json-object
-                      "op" "memory-replace"
-                      "title" "Expired edit"
+                       "op" "fact-replace" "title" "Expired edit"
                       "content" "This must not append."))))
-                  "expired memory resource aliases cannot mutate")))
-             (let* ((collection      (read-resource context "memory:workspace"))
-                    (alias           (revision collection))
-                    (gate            (make-lock "Memory resource compatibility gate"))
-                    (condition       (make-condition-variable))
-                    (started-p       nil)
-                    (legacy-memory   nil)
-                    (resource-result nil)
-                    (thread          nil))
-               (with-recursive-lock-held (*memory-lock*)
-                 (setf thread
-                       (make-thread
-                        (lambda ()
-                          (with-lock-held (gate)
-                            (setf started-p t)
-                            (condition-notify condition))
-                          (setf legacy-memory
-                                (memory-remember
-                                 configuration
-                                 :title   "Concurrent legacy memory"
-                                 :content "Legacy mutation waits for the guarded edit."
-                                 :tags    nil)))
-                        :name "memory legacy compatibility"))
-                 (with-lock-held (gate)
-                   (loop until started-p
-                         do (condition-wait condition gate)))
-                 (setf resource-result
-                       (edit-resource
-                        context "memory:workspace" alias
-                        (json-object
-                         "op" "memory-remember"
-                         "title" "Guarded concurrent memory"
-                         "content" "The stale check and append are one local critical section."))))
-               (join-thread thread)
-               (test-assert
-                (and (tool-result-success-p resource-result)
-                     legacy-memory
-                     (memory-find configuration
-                                  (memory-identifier legacy-memory)))
-                "legacy memory mutation waits behind the recursive resource transaction"))
-             (let* ((collection (read-resource context "memory:workspace"))
+                  "expired fact resource aliases cannot mutate")))
+             (let* ((collection (read-resource context "fact:workspace"))
                     (denied
                       (edit-resource
-                       unregistered-context "memory:workspace" (revision collection)
+                        unregistered-context "fact:workspace" (revision collection)
                        (json-object
-                        "op" "memory-remember"
-                         "title" "Denied unregistered memory"
-                         "content" "An unregistered agent cannot modify shared memories."))))
+                         "op" "fact-assert" "title" "Denied unregistered fact"
+                         "content" "An unregistered agent cannot modify shared facts."))))
                (test-assert
                 (and (not (tool-result-success-p denied))
                      (eq (tool-result-error-code denied) ':access-denied))
-                "an unregistered agent cannot modify shared memories"))
+                "an unregistered agent cannot modify shared facts"))
              (let* ((edit-tool (tool-registry-find registry "resource" "edit"))
                     (operations
                       (json-get
@@ -1020,36 +875,36 @@
                         "operations")
                        "items"))
                     (variants  (json-get operations "oneOf"))
-                    (memory-variants
+                    (fact-variants
                       (remove-if-not
                        (lambda (variant)
                          (let* ((properties (json-get variant "properties"))
                                 (op         (json-get properties "op"))
                                 (values     (and op (json-get op "enum"))))
                            (and values
-                                (search "memory-" (aref values 0)))))
+                                (search "fact-"(aref values 0)))))
                        (coerce variants 'list))))
                (test-assert
-                (and (= (length memory-variants) 3)
+                (and (= (length fact-variants) 3)
                      (every (lambda (variant)
                               (json-false-p (gethash "additionalProperties" variant)))
-                            memory-variants))
-                "resource.edit advertises three closed memory operation variants")))
+                            fact-variants))
+                "resource.edit advertises three closed fact operation variants")))
           (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
    nil))
 
-(-> test-memory-resource-filtered-read-write () null)
-(defun test-memory-resource-filtered-read-write ()
+(-> test-fact-resource-filtered-read-write () null)
+(defun test-fact-resource-filtered-read-write ()
   "Test that a filtered collection read provides a usable write revision."
   (let* ((base-configuration (test-configuration))
          (root               (test-configuration-root base-configuration))
-         (workspace          (merge-pathnames "memory-filtered-read-write/" root))
+         (workspace          (merge-pathnames "fact-filtered-read-write/"root))
          (configuration
            (progn
              (ensure-directories-exist (merge-pathnames "marker" workspace))
              (configuration-copy base-configuration :working-directory workspace)))
          (conversation
-           (conversation-create configuration :identifier "memory-filtered-read-write"))
+           (conversation-create configuration :identifier "fact-filtered-read-write"))
          (context
            (make-instance 'tool-context
                           :configuration configuration
@@ -1057,23 +912,22 @@
                           :conversation  conversation))
          (registry           (make-default-tool-registry)))
     (unwind-protect
-         (let* ((matching-memory
-                  (memory-remember
+         (let* ((matching-fact
+                  (fact-remember
                    configuration
                    :title   "Matching filtered revision probe"
                    :content "needle"))
-                (unmatched-memory
-                  (memory-remember
+                (unmatched-fact
+                  (fact-remember
                    configuration
                    :title   "Unmatched filtered revision probe"
-                   :content "This memory must still affect the collection revision."))
+                   :content "This fact must still affect the collection revision."))
                 (read-result
                   (test-resource-call
                    registry context
                    :namespace "resource"
                    :name      "read"
-                   :arguments (list "uri" "memory:workspace"
-                                    "query" "needle"
+                   :arguments (list "uri" "fact:workspace"                                    "query" "needle"
                                     "max-results" 10)))
                 (revision
                   (test-resource-field
@@ -1083,53 +937,50 @@
                    registry context
                    :namespace "resource"
                    :name      "read"
-                   :arguments (list "uri" "memory:workspace")))
+                   :arguments (list "uri" "fact:workspace")))
                 (filtered-again-result
                   (test-resource-call
                    registry context
                    :namespace "resource"
                    :name      "read"
-                   :arguments (list "uri" "memory:workspace"
-                                    "query" "needle"
+                   :arguments (list "uri" "fact:workspace"                                    "query" "needle"
                                     "max-results" 10)))
                 (write-result
-                  (memory-resource-tests--edit
+                  (fact-resource-tests--edit
                    registry context
-                   :uri       "memory:workspace"
-                   :revision  revision
+                   :uri       "fact:workspace"                   :revision  revision
                    :operation (json-object
-                               "op" "memory-remember"
-                               "title" "Filtered revision probe"
+                                "op" "fact-assert" "title" "Filtered revision probe"
                                "content" "A filtered collection observation permits a guarded write."))))
            (test-assert
             (and (tool-result-success-p read-result)
-                 (search (memory-identifier matching-memory)
+                 (search (fact-identifier matching-fact)
                          (tool-result-content read-result))
-                 (not (search (memory-identifier unmatched-memory)
+                 (not (search (fact-identifier unmatched-fact)
                               (tool-result-content read-result))))
-            "filtered memory collection reads expose only matching memories")
+            "filtered fact collection reads expose only matching facts")
            (test-assert
             (and (tool-result-success-p unfiltered-result)
-                 (search (memory-identifier unmatched-memory)
+                 (search (fact-identifier unmatched-fact)
                          (tool-result-content unfiltered-result)))
-            "unfiltered memory collection reads expose hidden memories")
+            "unfiltered fact collection reads expose hidden facts")
            (test-assert
             (and (tool-result-success-p filtered-again-result)
-                 (search (memory-identifier matching-memory)
+                 (search (fact-identifier matching-fact)
                          (tool-result-content filtered-again-result))
-                 (not (search (memory-identifier unmatched-memory)
+                 (not (search (fact-identifier unmatched-fact)
                               (tool-result-content filtered-again-result))))
             "repeated filtered reads retain their requested presentation")
            (test-assert (tool-result-success-p write-result)
-                        "a filtered memory collection revision permits memory-remember"))
+                         "a filtered fact collection revision permits an assertion"))
       (platform-delete-directory-tree *platform* root
                                       :validate          t
                                       :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-memory-resource-sources () null)
-(defun test-memory-resource-sources ()
-  "Test cited evidence and premises through memory: resource edits and reads."
+(-> test-fact-resource-sources () null)
+(defun test-fact-resource-sources ()
+  "Test cited evidence and premises through fact resource edits and reads."
   (with-test-configuration (base root)
     (let* ((workspace     (merge-pathnames "sourced/" root))
            (configuration (progn
@@ -1137,7 +988,7 @@
                             (configuration-copy base :working-directory workspace)))
            (registry      (make-default-tool-registry))
            (conversation  (conversation-create configuration
-                                               :identifier "memory-sources"))
+                                               :identifier "fact-sources"))
            (context       (make-instance 'tool-context
                                          :configuration configuration
                                          :worker        nil
@@ -1148,7 +999,7 @@
       (conversation-append-user-message
        conversation "Please always use tabs for indentation here.")
       (labels ((read-resource (uri)
-                 "Read one complete memory resource."
+                 "Read one complete fact resource."
                  (test-resource-call
                   registry context
                   :namespace "resource"
@@ -1162,24 +1013,19 @@
 
                (edit (uri operation)
                  "Apply OPERATION to a fresh observation of URI."
-                 (memory-resource-tests--edit registry context
+                 (fact-resource-tests--edit registry context
                                               :uri       uri
                                               :revision  (revision (read-resource uri))
                                               :operation operation))
 
                (remember (title content &rest fields)
-                 "Create a workspace memory with optional evidence FIELDS."
-                 (edit "memory:workspace"
-                       (apply #'json-object
-                              "op" "memory-remember"
-                              "title" title
-                              "content" content
-                              fields)))
+                 "Create a workspace fact with optional evidence FIELDS."
+                 (edit "fact:workspace"
+                       (apply #'json-object "op" "fact-assert" "title" title "content" content fields)))
 
                (created-uri (result)
-                 "Return the exact URI of a created memory."
-                 (test-resource-field
-                  (tool-result-content result) "Exact URI: "))
+                 "Return the exact URI of a created fact."
+                 (fact-resource-tests--receipt-uri result "Asserted"))
 
                (failure-p (result text)
                  "Return true when RESULT failed and mentions TEXT."
@@ -1193,24 +1039,24 @@
                                                                  "quote" "with make release-prod")
                                                     (json-object "user" "always use tabs"))))
                (deploy-uri        (created-uri deploy))
-               (deploy-identifier (memory-resource-tests--uri-identifier deploy-uri))
+               (deploy-identifier (fact-resource-tests--uri-identifier deploy-uri))
                (derived           (remember "Release day"
                                             "Releases need a tag and make release-prod."
                                             "premises" (vector deploy-uri)))
                (derived-uri       (created-uri derived)))
           (test-assert (and (tool-result-success-p deploy)
-                            (= 2 (length (memory-sources
-                                          (memory-find configuration deploy-identifier)))))
-                       "memory-remember records a verified file quote and user statement")
+                            (= 2 (length (fact-sources
+                                          (fact-find configuration deploy-identifier)))))
+                        "fact-assert records a verified file quote and user statement")
           (test-assert (search "sources:" (tool-result-content (read-resource deploy-uri)))
-                       "an exact memory read lists its sources")
+                       "an exact fact read lists its sources")
           (test-assert (and (tool-result-success-p derived)
                             (search "premises:" (tool-result-content
                                                  (read-resource derived-uri))))
-                       "a premise named by its memory URI is recorded and shown")
+                       "a premise named by its fact URI is recorded and shown")
           (test-assert (search "relied on by:" (tool-result-content
                                                 (read-resource deploy-uri)))
-                       "an exact memory read names the memories derived from it")
+                       "an exact fact read names the facts derived from it")
           (dolist (case
                    (list
                     (list "a quote absent from the cited file"
@@ -1223,7 +1069,7 @@
                           (remember "Invented" "Invented."
                                     "sources" (vector (json-object
                                                        "user" "always use spaces")))
-                          "user's messages")
+                          "user's words")
                     (list "a source naming two kinds"
                           (remember "Ambiguous" "Ambiguous."
                                     "sources" (vector (json-object
@@ -1232,58 +1078,47 @@
                           "exactly one of")
                     (list "an unknown premise"
                           (remember "Orphan" "Orphan."
-                                    "premises" (vector "no-such-memory"))
+                                    "premises" (vector "no-such-fact"))
                           "does not exist")))
             (destructuring-bind (label result text) case
               (test-assert (failure-p result text)
                            (format nil "~A is rejected correctively" label))))
           (test-write-text notes (format nil "Deploy with make ship.~%"))
-          (test-assert (search "status: stale (NOTES.md changed)"
-                               (tool-result-content (read-resource deploy-uri)))
-                       "rereading a memory whose cited text changed reports it stale")
-          (test-assert (search "status: stale"
-                               (tool-result-content (read-resource "memory:workspace")))
-                       "collection entries report stale memories")
-          (test-assert (search "(stale)" (tool-result-content (read-resource derived-uri)))
-                       "a derived memory shows which premise is stale")
-          (let ((restated (edit deploy-uri
-                                (json-object "op" "memory-replace"
-                                             "title" "Deploy command"
-                                             "content" "Deploy with make release-prod."
-                                             "tags" (vector "deploy")))))
+          (test-assert (search deploy-uri (tool-result-content (read-resource derived-uri)))
+                       "a derived fact links to the cited premise")
+          (let* ((sources (fact-sources (fact-find configuration deploy-identifier)))
+                 (restated (edit deploy-uri (json-object "op" "fact-replace" "tags" (vector "deploy")))))
             (test-assert (and (tool-result-success-p restated)
-                              (search "status: stale (NOTES.md changed)"
-                                      (tool-result-content restated)))
-                         "replacing without sources keeps a stale memory stale"))
+                              (equal sources (fact-sources (fact-find configuration deploy-identifier))))
+                         "replacing without sources keeps the original evidence snapshots"))
           (let ((replaced (edit deploy-uri
-                                (json-object "op" "memory-replace"
-                                             "title" "Deploy command"
+                                (json-object "op" "fact-replace" "title" "Deploy command"
                                              "content" "Deploy with make ship."
                                              "sources" (vector (json-object
                                                                 "file" "NOTES.md"
                                                                 "quote" "with make ship"))))))
             (test-assert (and (tool-result-success-p replaced)
-                              (not (search "status:" (tool-result-content replaced))))
-                         "replacing with current evidence makes the memory current"))
-          (test-assert (search "changed since this memory was written"
-                               (tool-result-content (read-resource derived-uri)))
-                       "a derived memory notices that its premise was restated")
-          (let ((forgotten (edit deploy-uri (json-object "op" "memory-forget"))))
+                              (equal "with make ship"
+                                     (getf (rest (first (fact-sources
+                                                        (fact-find configuration deploy-identifier)))) :quote)))
+                         "replacement selects the current evidence snapshot"))
+          (let ((forgotten (edit deploy-uri (json-object "op" "fact-retract"))))
             (test-assert (and (tool-result-success-p forgotten)
-                              (search derived-uri (tool-result-content forgotten)))
-                         "forgetting a premise names the memories that relied on it"))))))
+                              (not (tool-result-success-p (read-resource deploy-uri)))
+                              (search deploy-uri (tool-result-content (read-resource derived-uri))))
+                         "retracting a premise does not erase the dependent's recorded link"))))))
   nil)
 
-(-> test-memory-knowledge-resources () null)
-(defun test-memory-knowledge-resources ()
-  "Test defining, asserting, deriving, explaining, and retracting through memory:facts."
+(-> test-fact-knowledge-resources () null)
+(defun test-fact-knowledge-resources ()
+  "Test typed assertion, derivation and provenance through the canonical fact resources."
   (with-test-configuration (base root)
     (let* ((workspace     (merge-pathnames "facts/" root))
            (configuration (progn
                             (ensure-directories-exist workspace)
                             (configuration-copy base :working-directory workspace)))
            (registry      (make-default-tool-registry))
-           (conversation  (conversation-create configuration :identifier "memory-facts"))
+           (conversation  (conversation-create configuration :identifier "fact-facts"))
            (context       (make-instance 'tool-context
                                          :configuration configuration
                                          :worker        nil
@@ -1303,16 +1138,11 @@
                  "Return RESULT's text."
                  (tool-result-content result))
 
-               (edit (&rest operations)
-                 "Apply OPERATIONS to memory:facts against a fresh revision."
-                 (test-resource-call
-                  registry context
-                  :namespace "resource"
-                  :name      "edit"
-                  :arguments (list "uri" "memory:facts"
-                                   "base-revision" (test-resource-field
-                                                    (content (read-resource "memory:facts")) "Revision: ")
-                                   "operations" (coerce operations 'vector))))
+              (edit (operation)
+                "Apply one operation to fact:relevant against a fresh revision."
+                (fact-resource-tests--edit
+                 registry context :uri "fact:relevant" :operation operation
+                 :revision (test-resource-field (content (read-resource "fact:relevant")) "Revision: ")))
 
                (define (predicate arguments &optional key template)
                  "Return a predicate-define operation."
@@ -1324,31 +1154,25 @@
                              arguments)
                         (append (and key (list "key" (coerce key 'vector)))
                                 (and template (list "template" template))))))
-        (test-assert (search "No facts hold" (content (read-resource "memory:facts")))
+        (test-assert (search "count: 0" (content (read-resource "fact:relevant")))
                      "an empty knowledge base lists no facts")
-        (let ((defined
-                (edit (define "event.start" '(("event" "entity") ("time" "instant"))
-                              '("event") "{event} starts at {time}")
-                      (define "event.travel" '(("event" "entity") ("duration" "duration"))
-                              '("event"))
-                      (define "event.buffer" '(("event" "entity") ("duration" "duration"))
-                              '("event"))
-                      (define "event.departure" '(("event" "entity") ("time" "instant"))
-                              '("event") "leave for {event} at {time}")
-                      (json-object "op" "fact-assert" "predicate" "event.start"
-                                   "arguments" (vector "review" "2026-10-22T13:00:00Z")
-                                   "sources" (vector (json-object "file" "schedule.txt"
-                                                                  "quote" "review at 13:00")))
-                      (json-object "op" "fact-assert" "predicate" "event.travel"
-                                   "arguments" (vector "review" "PT30M")
-                                   "sources" (vector (json-object "user" "half an hour")))
-                      (json-object "op" "fact-assert" "predicate" "event.buffer"
-                                   "arguments" (vector "review" "PT10M")))))
-          (test-assert (and (tool-result-success-p defined)
-                            (search "Defined event.start version 1" (content defined))
-                            (search "now holds: review starts at 2026-10-22 13:00 UTC"
-                                    (content defined)))
-                       "one edit defines predicates and asserts facts"))
+        (dolist (operation
+                 (list (define "event.start" '(("event" "entity") ("time" "instant"))
+                               '("event") "{event} starts at {time}")
+                       (define "event.travel" '(("event" "entity") ("duration" "duration")) '("event"))
+                       (define "event.buffer" '(("event" "entity") ("duration" "duration")) '("event"))
+                       (define "event.departure" '(("event" "entity") ("time" "instant"))
+                               '("event") "leave for {event} at {time}")
+                       (json-object "op" "fact-assert" "predicate" "event.start"
+                                    "arguments" (vector "review" "2026-10-22T13:00:00Z")
+                                    "sources" (vector (json-object "file" "schedule.txt" "quote" "review at 13:00")))
+                       (json-object "op" "fact-assert" "predicate" "event.travel"
+                                    "arguments" (vector "review" "PT30M")
+                                    "sources" (vector (json-object "user" "half an hour")))
+                       (json-object "op" "fact-assert" "predicate" "event.buffer"
+                                    "arguments" (vector "review" "PT10M"))))
+          (let ((result (edit operation)))
+            (test-assert (tool-result-success-p result) (content result))))
         (test-define-rule
          configuration
          :id                  "departure"
@@ -1358,7 +1182,7 @@
          :bindings            '(("?leave" ("-" "?start" ("+" "?travel" "?buffer"))))
          :conclusion          '("event.departure" "?event" "?leave")
          :source-conversation (conversation-identifier conversation))
-        (let* ((facts     (content (read-resource "memory:facts")))
+        (let* ((facts     (content (read-resource "fact:relevant")))
                (line      (find-if (lambda (line) (search "leave for review" line))
                                    (uiop:split-string facts :separator '(#\Newline))))
                (departure (and line (json-get (json-decode line) "id"))))
@@ -1366,25 +1190,23 @@
                             (search "\"basis\":[\"observation+user-assertion+model-proposal\"]"
                                     line))
                        "the derived departure is listed with its rule and bases")
-          (let ((why (content (read-resource (format nil "memory:claim/~A" departure)))))
-            (test-assert (and (search "derived by workspace departure v1 with ?leave = 2026-10-22 12:20 UTC"
-                                      why)
-                              (search "schedule.txt \"review at 13:00\" (holds)" why)
-                              (search "you said \"half an hour\" (holds)" why))
-                         "memory:claim explains the derivation down to its evidence")))
+          (let ((why (content (read-resource (resource-item-uri "fact" departure)))))
+            (test-assert (and (search "departure v1" why)
+                              (search "schedule.txt" why)
+                              (search "half an hour" why))
+                         "an exact fact read explains the derivation down to its evidence")))
         (test-assert (search "event.start(event entity, time instant) v1 workspace key event"
-                             (content (read-resource "memory:predicates")))
-                     "memory:predicates lists the vocabulary")
-        (test-assert (search "query and max-results were ignored"
-                             (content (read-resource "memory:predicates" "query" "release")))
+                             (content (read-resource "fact:predicates")))
+                     "fact:predicates lists the vocabulary")
+        (test-assert (search "Only fact collections search"
+                             (content (read-resource "fact:predicates" "query" "release")))
                      "a query on a view that cannot search is ignored with a note")
         (test-assert (search "count: 4 (showing 1;"
-                             (content (read-resource "memory:facts" "query" "review"
-                                                     "max-results" 1)))
+                             (content (read-resource "fact:relevant" "query" "review" "max-results" 1)))
                      "a query and max-results narrow the listing")
         (test-assert (search "First look: 4 facts hold now"
-                             (content (read-resource "memory:changes")))
-                     "the first memory:changes read records what this conversation saw")
+                             (content (read-resource "fact:changes")))
+                     "the first fact:changes read records what this conversation saw")
         (test-write-text schedule
                                     (format nil "Design review at 14:00 UTC on 22 October.~%"))
         (let ((moved (edit (json-object "op" "fact-assert" "predicate" "event.start"
@@ -1392,39 +1214,30 @@
                                         "sources" (vector (json-object
                                                            "file" "schedule.txt"
                                                            "quote" "review at 14:00"))))))
-          (test-assert (search "now holds: leave for review at 2026-10-22 13:20 UTC"
-                               (content moved))
-                       "asserting the new start reports the recomputed departure"))
-        (let ((changes (content (read-resource "memory:changes"))))
+          (test-assert (tool-result-success-p moved) (content moved)))
+        (let ((changes (content (read-resource "fact:changes"))))
           (test-assert (search "changed: leave for review at 2026-10-22 13:20 UTC, was leave for review at 2026-10-22 12:20 UTC"
                                changes)
-                       "memory:changes reports the moved departure since the last read"))
-        (test-assert (search "Nothing changed since" (content (read-resource "memory:changes")))
+                       "fact:changes reports the moved departure since the last read"))
+        (test-assert (search "Nothing changed since" (content (read-resource "fact:changes")))
                      "each change is reported once")
         (dolist (case (list (list "an undefined predicate"
                                   (edit (json-object "op" "fact-assert" "predicate" "room.size"
                                                      "arguments" (vector "a" 1)))
-                                  "Define predicate room.size")
+                                   "Define predicate \"room.size\"")
                             (list "an unknown basis"
                                   (edit (json-object "op" "fact-assert" "predicate" "event.buffer"
                                                      "arguments" (vector "review" "PT5M")
                                                      "basis" "rumor"))
-                                  "basis must be")
-                            (list "a later failing operation"
-                                  (edit (json-object "op" "fact-assert" "predicate" "event.buffer"
-                                                     "arguments" (vector "standup" "PT5M"))
-                                        (json-object "op" "fact-assert" "predicate" "event.buffer"
-                                                     "arguments" (vector "standup" "soon")))
-                                  "Operation 2 failed: Argument duration of event.buffer")))
+                                   "basis must be")))
           (destructuring-bind (label result text) case
             (test-assert (and (not (tool-result-success-p result))
                               (search text (content result)))
                          (format nil "~A fails correctively" label))))
         (flet ((asserted-bases (result)
                  "Return the bases of the supports of the claim RESULT asserted."
-                 (let* ((text  (content result))
-                        (start (+ (search "Asserted " text) (length "Asserted ")))
-                        (claim (subseq text start (position #\: text :start start)))
+                 (let* ((uri   (fact-resource-tests--receipt-uri result "Asserted"))
+                        (claim (fact-resource-tests--uri-identifier uri))
                         (base  (knowledge-base-read configuration)))
                    (sort (remove-duplicates
                           (mapcar (lambda (support)
@@ -1474,33 +1287,24 @@
                                       (content raised))
                               (equal (asserted-bases raised) '(:user-assertion)))
                          "a requested basis never exceeds what its source establishes")))
-        (test-assert (search "Operations 1 to 1 were applied"
-                             (content (edit (json-object "op" "fact-assert"
-                                                         "predicate" "event.buffer"
-                                                         "arguments" (vector "lunch" "PT5M"))
-                                            (json-object "op" "nonsense"))))
-                     "a failure names the operations already applied")
-        (let ((unobserved (test-resource-call
-                           registry context
-                           :namespace "resource"
-                           :name      "edit"
-                           :arguments (list "uri" "memory:facts"
-                                            "base-revision" (test-resource-field
-                                                             (content (read-resource "memory:workspace"))
-                                                             "Revision: ")
-                                            "operations" (vector (json-object "op" "fact-retract"
-                                                                              "id" "c0"))))))
-          (test-assert (and (not (tool-result-success-p unobserved))
-                            (search "Read memory:facts" (content unobserved)))
-                       "an edit needs a memory:facts revision from this conversation")))))
-  (memory-resource-tests--check-url-receipts)
-  (memory-resource-tests--check-url-receipts :long-p t)
-  (memory-resource-tests--check-url-receipts :long-p t :spill-p nil)
+        (let* ((before (knowledge-base-revision (knowledge-base-read configuration)))
+               (revision (test-resource-field (content (read-resource "fact:relevant")) "Revision: "))
+               (result (test-resource-call
+                        registry context :namespace "resource" :name "edit"
+                        :arguments (list "uri" "fact:relevant" "base-revision" revision
+                                         "operations" (vector (json-object "op" "fact-assert" "content" "One")
+                                                              (json-object "op" "fact-assert" "content" "Two"))))))
+          (test-assert (and (not (tool-result-success-p result))
+                            (= before (knowledge-base-revision (knowledge-base-read configuration))))
+                       "a multi-operation edit writes nothing")))))
+  (fact-resource-tests--check-url-receipts)
+  (fact-resource-tests--check-url-receipts :long-p t)
+  (fact-resource-tests--check-url-receipts :long-p t :spill-p nil)
   nil)
 
-(-> memory-resource-tests--check-url-receipts
+(-> fact-resource-tests--check-url-receipts
     (&key (:long-p boolean) (:spill-p boolean)) null)
-(defun memory-resource-tests--check-url-receipts (&key long-p (spill-p t))
+(defun fact-resource-tests--check-url-receipts (&key long-p (spill-p t))
   "Test completed retrievals, retained quotations, authenticity, and original observation times."
   (with-test-configuration (base root)
     (let* ((configuration     (configuration-copy base :working-directory root :knowledge-mode ':active))
@@ -1527,15 +1331,15 @@
                  (let* ((read   (test-resource-call registry context
                                                              :namespace "resource"
                                                              :name      "read"
-                                                             :arguments (list "uri" "memory:facts")))
+                                                              :arguments (list "uri" "fact:relevant")))
                         (source (if quote (json-object "url" url "quote" quote)
                                     (json-object "url" url)))
                         (result (test-resource-call
                                  registry context
                                  :namespace "resource"
                                  :name      "edit"
-                                 :arguments (list "uri" "memory:facts"
-                                                  "base-revision" (test-resource-field
+                                  :arguments (list "uri" "fact:relevant"
+                                                   "base-revision" (test-resource-field
                                                                    (tool-result-content read) "Revision: ")
                                                   "operations" (vector (json-object
                                                                         "op" "fact-assert" "predicate" "site.ready"
@@ -1588,41 +1392,41 @@
         (conversation-append-tool-result conversation "write-1" :tool-name "resource.edit"
                                          :output text :success-p t)
         (dolist (quote (list nil "ready for publication"))
-          (test-assert (not (knowledge-node-observed-p (assert-fact quote)))
-                       "a memory write cannot certify its own source"))
+          (test-assert (not (fact-observed-p (assert-fact quote)))
+                       "a fact write cannot certify its own source"))
         (retrieve "failed" :fail-p t)
-        (test-assert (not (knowledge-node-observed-p (assert-fact)))
+        (test-assert (not (fact-observed-p (assert-fact)))
                      "a failed retrieval supplies no observation")
         (retrieve "corrupt" :corrupt-p t)
-        (test-assert (not (knowledge-node-observed-p (assert-fact)))
+        (test-assert (not (fact-observed-p (assert-fact)))
                      "a result with a different digest does not satisfy the receipt")
         (retrieve "fetched")
-        (test-assert (knowledge-node-observed-p (assert-fact "ready for publication"))
+        (test-assert (fact-observed-p (assert-fact "ready for publication"))
                      "a completed matching retrieval supports an observation")
-        (test-assert (null (memory-knowledge--url-receipt conversation url "not in the retrieved page"))
+        (test-assert (null (fact-knowledge--url-receipt conversation url "not in the retrieved page"))
                      "the quote must occur in the identified result")
         (when long-p
           (test-assert (eql spill-p
-                            (knowledge-node-observed-p
+                            (fact-observed-p
                              (assert-fact "The appendix is verified." "appendix")))
                        "a tail quotation requires verified retained overflow content")
-          (test-assert (not (knowledge-node-observed-p
+          (test-assert (not (fact-observed-p
                              (assert-fact "characters omitted" "notice")))
                        "the presentation notice is not retrieved evidence"))
         (incf now 10)
         (test-assert (= 100000
-                        (getf (memory-knowledge--url-receipt
+                        (getf (fact-knowledge--url-receipt
                                conversation url "ready for publication" :configuration configuration)
                               :observed-at))
                      "receipt resolution preserves the original retrieval time")
         (setf now (+ 100001 *knowledge-url-lifetime*))
-        (test-assert (eq (knowledge-node-applicability (assert-fact "ready for publication")) ':expired)
+        (test-assert (eq (fact-applicability (assert-fact "ready for publication")) ':expired)
                      "citing an old retrieval does not renew its expiry")
         (retrieve "refetched")
-        (test-assert (eq (knowledge-node-applicability (assert-fact "ready for publication")) ':current)
+        (test-assert (eq (fact-applicability (assert-fact "ready for publication")) ':current)
                      "fetching the page again renews its evidence")
         (when (and long-p spill-p)
-          (let* ((receipt (memory-knowledge--url-receipt
+          (let* ((receipt (fact-knowledge--url-receipt
                            conversation url "The appendix is verified." :configuration configuration))
                  (object  (rlm-context-object-find configuration
                                                    (subseq (getf receipt :content-object) 8))))
@@ -1631,7 +1435,7 @@
             (with-open-file (stream (rlm-context-object-pathname object)
                                     :direction ':output :if-exists ':supersede)
               (write-string "Corrupted retained content." stream))
-            (test-assert (null (memory-knowledge--url-receipt
+            (test-assert (null (fact-knowledge--url-receipt
                                 conversation url "The appendix is verified."
                                 :configuration configuration))
                          "corrupt retained content cannot certify a quotation"))))))

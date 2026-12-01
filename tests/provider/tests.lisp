@@ -956,7 +956,7 @@ a Responses function-call output has."
                            :state              state
                            :text               "cache-prefix mutation"
                            :status             ':doing
-                           :memory-identifiers nil)))
+                           :fact-identifiers nil)))
            (let* ((mutated-request
                     (provider-request-object provider conversation schemas))
                   (mutated-input (json-get mutated-request "input")))
@@ -1277,12 +1277,12 @@ a Responses function-call output has."
            (*context-last-delivery-order* nil)
            (conversation                  (conversation-create configuration))
            (credentials                   (provider-tests--credentials configuration)))
-      (memory-remember configuration
+      (fact-remember configuration
                        :title   "Granite reference"
                        :content "Inspect this reference before use."
                        :scope   ':workspace
                        :tags    '("granite"))
-      (register-context-contributor "related-memories" 'memory-related-context
+      (register-context-contributor "related-facts" 'fact-related-context
                                     :source ':built-in)
       (conversation-append-user-message conversation "granite")
       (dolist (compaction-p '(nil t))
@@ -1290,7 +1290,7 @@ a Responses function-call output has."
                (stream         (make-instance 'test-character-input-stream
                                               :source (provider-tests--completed-sse-source response-id)))
                (provider       (provider-tests--transport-provider configuration (list stream)))
-               (memory-notices 0))
+               (fact-notices 0))
           (credential-source-save
            (credential-manager-primary-source (provider-credential-manager provider))
            credentials)
@@ -1298,15 +1298,15 @@ a Responses function-call output has."
                          provider conversation
                          :tool-namespaces #()
                          :event-callback  (lambda (event)
-                                            (when (typep event 'memory-context-event)
-                                              (incf memory-notices)))
+                                            (when (typep event 'fact-context-event)
+                                              (incf fact-notices)))
                          :force-refresh   nil
                          :compaction-p    compaction-p)))
             (test-assert (and (string= (provider-result-response-id result) response-id)
                               (= (test-transport-provider-attempt-count provider) 1))
                          "both request modes reach transport and complete with a callback")
-            (test-assert (= memory-notices (if compaction-p 0 1))
-                         "only ordinary requests announce their selected memories"))))))
+            (test-assert (= fact-notices (if compaction-p 0 1))
+                         "only ordinary requests announce their selected facts"))))))
   nil)
 
 (-> test-provider-tls-eof-recovery () null)

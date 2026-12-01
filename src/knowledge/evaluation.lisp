@@ -15,70 +15,18 @@
   '(:observation :user-assertion :model-proposal :assumption)
   "The canonical order of bases within a basis set.")
 
-(defclass knowledge-node ()
-  ((identifier
-    :initarg       :identifier
-    :reader        knowledge-node-identifier
-    :type          string
-    :documentation "The claim identifier.")
-   (proposition
-    :initarg       :proposition
-    :reader        knowledge-node-proposition
-    :type          list
-    :documentation "The canonical proposition the claim makes.")
-   (scope
-    :initarg       :scope
-    :reader        knowledge-node-scope
-    :type          memory-scope
-    :documentation "Whether the claim is global or belongs to a workspace.")
-   (workspace
-    :initarg       :workspace
-    :reader        knowledge-node-workspace
-    :type          (option string)
-    :documentation "The workspace owning a workspace claim.")
-   (schema
-    :initarg       :schema
-    :reader        knowledge-node-schema
-    :type          (option list)
-    :documentation "The schema of the claim's predicate visible in the view.")
-   (supports
-    :initform      nil
-    :accessor      knowledge-node-supports
-    :type          list
-    :documentation "(:ID :STATE :REASON :BASIS :EVIDENCE) for each stored support.")
-   (justifications
-    :initform      nil
-    :accessor      knowledge-node-justifications
-    :type          list
-    :documentation "The plists that describe the rule, owner, premises and bindings of each derivation.")
-   (bases
-    :initform      nil
-    :accessor      knowledge-node-bases
-    :type          list
-    :documentation "The minimal basis sets of the paths supporting the claim.")
-   (conflicts
-    :initform      nil
-    :accessor      knowledge-node-conflicts
-    :type          list
-    :documentation "Identifiers of supported claims this one contradicts.")
-   (text
-    :initform      nil
-    :accessor      knowledge-node--text
-    :type          (option string)
-    :documentation "The claim's sentence, computed once.")
-   (haystack
-    :initform      nil
-    :accessor      knowledge-node--haystack
-    :type          (option string)
-    :documentation "The claim's lowercase sentence and values for lexical matching."))
-  (:documentation "One claim as evaluated in a view."))
-
 (defclass knowledge-view ()
   ((base
     :initarg       :base
     :reader        knowledge-view-base
     :type          knowledge-base
     :documentation "The folded log the view was evaluated from.")
+   (check
+    :initarg       :check
+    :initform      (evidence-check-create)
+    :reader        knowledge-view-check
+    :type          evidence-check
+    :documentation "The shared provenance checks used for every stored fact.")
    (workspace
     :initarg       :workspace
     :reader        knowledge-view-workspace
@@ -139,51 +87,51 @@
 
 ;;;; -- Node Status --
 
-(-> knowledge-node-supported-p (knowledge-node) boolean)
-(defun knowledge-node-supported-p (node)
+(-> fact-supported-p (fact) boolean)
+(defun fact-supported-p (node)
   "Return true when an applicable support or a derivation supports NODE."
-  (and (or (knowledge-node-justifications node)
-           (find ':current (knowledge-node-supports node)
+  (and (or (fact-justifications node)
+           (find ':current (fact-supports node)
                  :key (lambda (support) (getf support :state))))
        t))
 
-(-> knowledge-node-derived-p (knowledge-node) boolean)
-(defun knowledge-node-derived-p (node)
+(-> fact-derived-p (fact) boolean)
+(defun fact-derived-p (node)
   "Return true when a rule derives NODE."
-  (and (knowledge-node-justifications node) t))
+  (and (fact-justifications node) t))
 
-(-> knowledge-node-negated-p (knowledge-node) boolean)
-(defun knowledge-node-negated-p (node)
+(-> fact-negated-p (fact) boolean)
+(defun fact-negated-p (node)
   "Return true when NODE claims an explicit negation."
-  (knowledge-negation-p (knowledge-node-proposition node)))
+  (knowledge-negation-p (fact-proposition node)))
 
-(-> knowledge-node-status (knowledge-view knowledge-node) keyword)
-(defun knowledge-node-status (view node)
+(-> fact-status (knowledge-view fact) keyword)
+(defun fact-status (view node)
   "Return NODE's logical status: :SUPPORTED, :CONFLICTED, :REFUTED, or :UNKNOWN.
 
 A supported claim contradicted by another supported claim is conflicted; an
 unsupported claim whose explicit negation is supported is refuted."
   (cond
-    ((and (knowledge-node-supported-p node) (knowledge-node-conflicts node))
+    ((and (fact-supported-p node) (fact-conflicts node))
      ':conflicted)
-    ((knowledge-node-supported-p node)
+    ((fact-supported-p node)
      ':supported)
-    ((knowledge--opposite-nodes view node)
+    ((and (fact-proposition node) (knowledge--opposite-nodes view node))
      ':refuted)
     (t
      ':unknown)))
 
-(-> knowledge-node-applicability (knowledge-node) keyword)
-(defun knowledge-node-applicability (node)
+(-> fact-applicability (fact) keyword)
+(defun fact-applicability (node)
   "Return whether NODE applies now, or the strongest reason it does not.
 
 A supported claim is :CURRENT. Otherwise the reason is taken from its supports:
 :STALE when evidence changed or disappeared, then :UNVERIFIED, :EXPIRED,
 :PENDING, :RETRACTED, and :UNKNOWN when it has no supports at all."
-  (if (knowledge-node-supported-p node)
+  (if (fact-supported-p node)
       ':current
       (let ((states (mapcar (lambda (support) (getf support :state))
-                            (knowledge-node-supports node))))
+                            (fact-supports node))))
         (cond
           ((intersection states '(:changed :missing))
            ':stale)
@@ -198,21 +146,21 @@ A supported claim is :CURRENT. Otherwise the reason is taken from its supports:
           (t
            ':unknown)))))
 
-(-> knowledge--opposite-nodes (knowledge-view knowledge-node) list)
+(-> knowledge--opposite-nodes (knowledge-view fact) list)
 (defun knowledge--opposite-nodes (view node)
   "Return all supported claims in VIEW that explicitly contradict NODE.
 
 Storage scope identifies ownership, not a separate truth domain within a view."
-  (let* ((proposition (knowledge-node-proposition node))
+  (let* ((proposition (fact-proposition node))
          (opposite    (if (knowledge-negation-p proposition)
                           (second proposition)
                           (list :not proposition)))
-         (index       (if (knowledge-node-negated-p node)
+         (index       (if (fact-negated-p node)
                           (knowledge-view-supported view)
                           (knowledge-view-negated view))))
     (remove-if-not
      (lambda (candidate)
-       (knowledge-propositions-equal-p opposite (knowledge-node-proposition candidate)))
+       (knowledge-propositions-equal-p opposite (fact-proposition candidate)))
      (gethash (knowledge-proposition-predicate proposition) index))))
 
 
@@ -223,14 +171,14 @@ Storage scope identifies ownership, not a separate truth domain within a view."
   "Return BASES as a canonical, duplicate-free basis set."
   (remove-if-not (lambda (basis) (member basis bases)) *knowledge-basis-order*))
 
-(-> knowledge--add-basis-set (knowledge-node list) null)
+(-> knowledge--add-basis-set (fact list) null)
 (defun knowledge--add-basis-set (node set)
   "Add basis SET to NODE, keeping every minimal set.
 
 Canonical sets draw from the four bases, so there are at most sixteen sets."
-  (let ((sets (knowledge-node-bases node)))
+  (let ((sets (fact-bases node)))
     (unless (some (lambda (existing) (subsetp existing set)) sets)
-      (setf (knowledge-node-bases node)
+      (setf (fact-bases node)
             (cons set (remove-if (lambda (existing) (subsetp set existing)) sets)))))
   nil)
 
@@ -245,15 +193,15 @@ sixteen subsets of the four bases, rather than the number of proof paths."
       (setf sets
             (remove-duplicates
              (loop for set in sets
-                   append (loop for alternative in (knowledge-node-bases premise)
+                   append (loop for alternative in (fact-bases premise)
                                 collect (knowledge--basis-set (append set alternative))))
              :test #'equal)))))
 
 (defparameter *knowledge-established-bases* '(:observation :user-assertion)
   "The bases a fact may rest on to satisfy a gate or an action's requirement by default.")
 
-(-> knowledge-node-admissible-p (knowledge-view knowledge-node &key (:accepted list)) boolean)
-(defun knowledge-node-admissible-p
+(-> fact-admissible-p (knowledge-view fact &key (:accepted list)) boolean)
+(defun fact-admissible-p
     (view node &key (accepted *knowledge-established-bases*))
   "Return true when NODE may justify an action, a gate, or a diagnosis.
 
@@ -261,7 +209,7 @@ The view must be complete and error-free, and some complete support path must
 rest only on ACCEPTED bases with no conflicted premise. Independent paths are
 alternatives; a disputed derivation does not disqualify a clean observation."
   (when (or (knowledge-view-incomplete view) (knowledge-view-errors view))
-    (return-from knowledge-node-admissible-p nil))
+    (return-from fact-admissible-p nil))
   (let ((states (make-hash-table :test #'eq)))
     (labels ((accepted-support-p (support)
                (and (eq (getf support :state) ':current)
@@ -280,51 +228,45 @@ alternatives; a disputed derivation does not disqualify a clean observation."
                      (progn
                        (setf (gethash candidate states) ':visiting)
                        (let ((admitted-p
-                               (and (knowledge-node-supported-p candidate)
-                                    (not (knowledge-node-conflicts candidate))
+                               (and (fact-supported-p candidate)
+                                    (not (fact-conflicts candidate))
                                     (or (some #'accepted-support-p
-                                              (knowledge-node-supports candidate))
+                                              (fact-supports candidate))
                                         (some #'accepted-justification-p
-                                              (knowledge-node-justifications candidate))))))
+                                              (fact-justifications candidate))))))
                          (setf (gethash candidate states)
                                (if admitted-p ':accepted ':rejected))
                          (and admitted-p t)))))))
       (admissible-p node))))
 
-(-> knowledge-node-observed-p (knowledge-node &key (:accepted list)) boolean)
-(defun knowledge-node-observed-p (node &key (accepted '(:observation :user-assertion)))
+(-> fact-observed-p (fact &key (:accepted list)) boolean)
+(defun fact-observed-p (node &key (accepted '(:observation :user-assertion)))
   "Return true when some path supporting NODE rests only on ACCEPTED bases.
 
 For decisions, KNOWLEDGE-NODE-ADMISSIBLE-P also validates the view and every
 premise of a support path."
-  (and (some (lambda (set) (subsetp set accepted)) (knowledge-node-bases node)) t))
+  (and (some (lambda (set) (subsetp set accepted)) (fact-bases node)) t))
 
 
 ;;;; -- Building the View --
 
 (-> knowledge--view-node
     (knowledge-view string
-     &key (:proposition list) (:scope memory-scope) (:workspace (option string)))
-    knowledge-node)
-(defun knowledge--view-node (view identifier &key proposition scope workspace)
-  "Return VIEW's node IDENTIFIER, creating it for PROPOSITION when absent."
+     &key (:proposition list) (:scope fact-scope) (:workspace (option string)) (:owner (option string)))
+    fact)
+(defun knowledge--view-node (view identifier &key proposition scope workspace owner)
+  "Return VIEW's fact IDENTIFIER, creating its canonical projection when absent."
   (values (ensure-gethash identifier (knowledge-view-nodes view)
-                          (make-instance 'knowledge-node
-                           :identifier  identifier
-                           :proposition proposition
-                           :scope       scope
-                           :workspace   workspace
-                           :schema      (knowledge-base-schema
-                                         (knowledge-view-base view)
-                                         (knowledge-proposition-predicate proposition)
-                                         :workspace (knowledge-view-workspace view))))))
+                          (fact--snapshot (knowledge-view-base view)
+                                          (list :id identifier :proposition proposition
+                                                :scope scope :workspace workspace :owner owner)))))
 
-(-> knowledge--index-supported (knowledge-view knowledge-node) null)
+(-> knowledge--index-supported (knowledge-view fact) null)
 (defun knowledge--index-supported (view node)
   "Index supported NODE for rule matching, once."
-  (let* ((proposition (knowledge-node-proposition node))
+  (let* ((proposition (fact-proposition node))
          (predicate   (knowledge-proposition-predicate proposition)))
-    (if (knowledge-node-negated-p node)
+    (if (fact-negated-p node)
         (pushnew node (gethash predicate (knowledge-view-negated view)))
         (unless (member node (gethash predicate (knowledge-view-supported view)))
           (push node (gethash predicate (knowledge-view-supported view)))
@@ -354,32 +296,33 @@ second after its valid-until time, so those are the instants that change it."
 
 (-> knowledge--evaluate-stored (knowledge-view evidence-check) null)
 (defun knowledge--evaluate-stored (view check)
-  "Add every visible stored claim to VIEW with the state of each support."
-  (let ((base      (knowledge-view-base view))
+  "Evaluate every visible stored fact and index formal propositions for rules."
+  (let ((base (knowledge-view-base view))
         (workspace (knowledge-view-workspace view)))
     (loop for entry being the hash-values of (knowledge-base-claims base)
-          when (knowledge-visible-p (getf entry :scope) (getf entry :workspace) workspace)
-            do (let ((node (knowledge--view-node view (getf entry :id)
-                                                 :proposition (getf entry :proposition)
-                                                 :scope       (getf entry :scope)
-                                                 :workspace   (getf entry :workspace))))
-                 (dolist (support-identifier (getf entry :supports))
-                   (let ((support (knowledge-base-support base support-identifier)))
-                     (knowledge--note-boundaries view support
-                                                 (and (getf support :evidence)
-                                                      (knowledge-base-evidence-record
-                                                       base (getf support :evidence))))
+          when (and (null (getf entry :forgotten-at))
+                    (knowledge-visible-p (getf entry :scope) (getf entry :workspace) workspace
+                                         :owner (getf entry :owner)))
+            do (let ((node (or (knowledge-view-node view (getf entry :id))
+                              (setf (gethash (getf entry :id) (knowledge-view-nodes view))
+                                    (fact--snapshot base entry)))))
+                 (setf (fact-supports node) nil)
+                 (dolist (identifier (getf entry :supports))
+                   (let ((support (knowledge-base-support base identifier)))
+                     (knowledge--note-boundaries view support nil)
+                     (dolist (evidence-id (knowledge-support-evidence-identifiers support))
+                       (knowledge--note-boundaries view support
+                                                   (knowledge-base-evidence-record base evidence-id)))
                      (multiple-value-bind (state reason)
                          (evidence-check-support check base support)
-                       (push (list :id       support-identifier
-                                   :state    state
-                                   :reason   reason
-                                   :basis    (getf support :basis)
-                                   :evidence (getf support :evidence))
-                             (knowledge-node-supports node))
+                       (let ((evaluated (copy-tree support)))
+                         (setf (getf evaluated :id) identifier
+                               (getf evaluated :state) state
+                               (getf evaluated :reason) reason)
+                         (push evaluated (fact-supports node)))
                        (when (eq state ':current)
                          (knowledge--add-basis-set node (list (getf support :basis)))))))
-                 (when (knowledge-node-supported-p node)
+                 (when (and (fact-proposition node) (fact-supported-p node))
                    (knowledge--index-supported view node)))))
   nil)
 
@@ -493,7 +436,7 @@ are independent support paths even when their propositions agree."
   (let ((atom (knowledge--instantiate pattern environment)))
     (remove-if-not (lambda (node)
                      (and (knowledge-propositions-equal-p
-                           (second (knowledge-node-proposition node)) atom)
+                           (second (fact-proposition node)) atom)
                           (or (null test) (funcall test node))))
                    (gethash (first atom) (knowledge-view-negated view)))))
 
@@ -539,22 +482,28 @@ are independent support paths even when their propositions agree."
                                  (knowledge-proposition-predicate proposition)))
               (let* ((workspace-p         (or (eq (getf entry :scope) ':workspace)
                                               (some (lambda (premise)
-                                                      (eq (knowledge-node-scope premise) ':workspace))
+                                                      (eq (fact-scope premise) ':workspace))
                                                     premises)))
-                     (scope               (if workspace-p ':workspace ':global))
-                     (workspace           (and workspace-p (knowledge-view-workspace view)))
+                     (personal-p          (some (lambda (premise) (eq (fact-scope premise) ':personal)) premises))
+                     (scope               (cond (personal-p ':personal) (workspace-p ':workspace) (t ':global)))
+                     (fact-owner          (and personal-p *fact-owner*))
+                     (workspace           (and workspace-p (not personal-p) (knowledge-view-workspace view)))
+                     (stored              (fact--matching-claim (knowledge-view-base view) proposition
+                                                                :scope scope :workspace workspace :owner fact-owner))
                      (node                (knowledge--view-node
                                            view
-                                           (knowledge-claim-identifier proposition
-                                                                       :scope scope :workspace workspace)
+                                           (or (getf stored :id)
+                                               (knowledge-claim-identifier proposition :scope scope :workspace workspace
+                                                                                      :owner fact-owner))
                                            :proposition proposition
                                            :scope       scope
-                                           :workspace   workspace))
-                     (premise-identifiers (mapcar #'knowledge-node-identifier premises))
+                                           :workspace   workspace
+                                           :owner       fact-owner))
+                     (premise-identifiers (mapcar #'fact-identifier premises))
                      (owner               (knowledge--rule-owner-key entry))
                      (justification       (knowledge-digest-identifier
                                            #\j (list owner version premise-identifiers))))
-                (unless (find justification (knowledge-node-justifications node)
+                (unless (find justification (fact-justifications node)
                               :key (lambda (item) (getf item :id)) :test #'string=)
                   (incf (knowledge-view-matches view))
                   (push (list :id       justification
@@ -565,7 +514,7 @@ are independent support paths even when their propositions agree."
                               :bindings (loop for binding in (getf (rest rule) :bindings)
                                               collect (cons (first binding)
                                                             (gethash (first binding) table))))
-                        (knowledge-node-justifications node))
+                        (fact-justifications node))
                   (dolist (set (knowledge--premise-basis-sets premises))
                     (knowledge--add-basis-set node set))
                   (knowledge--index-supported view node))))))
@@ -621,7 +570,7 @@ are independent support paths even when their propositions agree."
                         (return))
                       (incf (knowledge-view-steps view))
                       (multiple-value-bind (extended matched-p)
-                          (knowledge--unify (first patterns) (knowledge-node-proposition node)
+                          (knowledge--unify (first patterns) (fact-proposition node)
                                             environment)
                         (when matched-p
                           (match (rest patterns) extended (cons node premises)))))))))
@@ -633,24 +582,24 @@ are independent support paths even when their propositions agree."
   "Mark supported claims that disagree on a keyed value or contradict a negation."
   (let ((groups (make-hash-table :test #'equal)))
     (loop for node being the hash-values of (knowledge-view-nodes view)
-          when (knowledge-node-supported-p node)
-            do (if (knowledge-node-negated-p node)
+          when (and (fact-proposition node) (fact-supported-p node))
+            do (if (fact-negated-p node)
                    (dolist (positive (knowledge--opposite-nodes view node))
-                     (pushnew (knowledge-node-identifier positive)
-                              (knowledge-node-conflicts node) :test #'string=)
-                     (pushnew (knowledge-node-identifier node)
-                              (knowledge-node-conflicts positive) :test #'string=))
-                   (when-let ((key (and (knowledge-node-schema node)
-                                        (knowledge-proposition-key (knowledge-node-proposition node)
-                                                                   (knowledge-node-schema node)))))
+                     (pushnew (fact-identifier positive)
+                              (fact-conflicts node) :test #'string=)
+                     (pushnew (fact-identifier node)
+                              (fact-conflicts positive) :test #'string=))
+                   (when-let ((key (and (fact-schema node)
+                                        (knowledge-proposition-key (fact-proposition node)
+                                                                   (fact-schema node)))))
                      (push node (gethash (prin1-to-string key) groups)))))
     (loop for nodes being the hash-values of groups
           do (dolist (node nodes)
                (dolist (other nodes)
                  (unless (or (eq node other)
-                             (knowledge-propositions-equal-p (knowledge-node-proposition node)
-                                                             (knowledge-node-proposition other)))
-                   (pushnew (knowledge-node-identifier other) (knowledge-node-conflicts node)
+                             (knowledge-propositions-equal-p (fact-proposition node)
+                                                             (fact-proposition other)))
+                   (pushnew (fact-identifier other) (fact-conflicts node)
                             :test #'string=))))))
   nil)
 
@@ -676,14 +625,37 @@ GOALS, a list of predicates, limits rule evaluation to rules that can
 contribute to them; by default every active rule runs. A view whose work
 limits were reached lists the unfinished rules as incomplete; their absent
 conclusions are unknown, never false."
-  (let ((view (make-instance 'knowledge-view
-                             :base      base
-                             :workspace workspace
-                             :now       (evidence-check-now check))))
-    (knowledge--evaluate-stored view check)
-    (knowledge--evaluate-rules view goals)))
+  (let* ((check (or check (evidence-check-create)))
+         (view (make-instance 'knowledge-view :base base :check check
+                                             :workspace workspace :now (evidence-check-now check)))
+         (dependencies-p (loop for evidence being the hash-values of (knowledge-base-evidence base)
+                               thereis (eq (first (getf evidence :source)) ':fact))))
+    (setf (evidence-check-base check) base
+          (evidence-check-view check) view)
+    (loop for entry being the hash-values of (knowledge-base-claims base)
+          when (and (null (getf entry :forgotten-at))
+                    (knowledge-visible-p (getf entry :scope) (getf entry :workspace) workspace
+                                         :owner (getf entry :owner)))
+            do (setf (gethash (getf entry :id) (evidence-check-facts check))
+                     (fact--snapshot base entry)))
+    (loop with progress = nil
+          repeat (if dependencies-p (1+ (hash-table-count (knowledge-base-claims base))) 1)
+          for previous = nil then progress
+          do (when dependencies-p
+               (maphash (lambda (id outcome)
+                          (declare (ignore outcome))
+                          (when (eq (first (getf (knowledge-base-evidence-record base id) :source)) ':fact)
+                            (remhash id (evidence-check-results check))))
+                        (evidence-check-results check)))
+             (knowledge--evaluate-stored view check)
+             (knowledge--evaluate-rules view (unless dependencies-p goals))
+             (setf progress (list (knowledge-view-matches view)
+                                  (loop for node being the hash-values of (knowledge-view-nodes view)
+                                        count (fact-supported-p node))))
+          until (or (equal previous progress) (knowledge-view-incomplete view)))
+    view))
 
-(-> knowledge-view-node (knowledge-view string) (option knowledge-node))
+(-> knowledge-view-node (knowledge-view string) (option fact))
 (defun knowledge-view-node (view identifier)
   "Return VIEW's evaluated claim IDENTIFIER, or NIL."
   (values (gethash identifier (knowledge-view-nodes view))))
@@ -699,7 +671,7 @@ A negated PATTERN matches supported explicit negations."
      (lambda (node)
        (nth-value 1 (knowledge--unify atom
                                       (knowledge-proposition-atom
-                                       (knowledge-node-proposition node))
+                                       (fact-proposition node))
                                       nil)))
      (if negated-p
          (gethash (first atom) (knowledge-view-negated view))
@@ -755,7 +727,7 @@ solutions may then exist."
                                                                       environment)))
                     (incf steps)
                     (multiple-value-bind (extended matched-p)
-                        (knowledge--unify (first remaining) (knowledge-node-proposition node)
+                        (knowledge--unify (first remaining) (fact-proposition node)
                                           environment)
                       (when matched-p
                         (match (rest remaining) extended (cons node nodes)))))))))
@@ -819,18 +791,13 @@ assessment, including files modified within a filesystem timestamp tick."
     (and (equal (knowledge--file-fingerprint pathname sources) fingerprint) t)))
 
 (-> knowledge--view-cache-valid-p
-    (list knowledge-base &key (:memory-key t) (:now timestamp)
-                             (:sources source-observation-context)) boolean)
-(defun knowledge--view-cache-valid-p (entry base &key memory-key now sources)
-  "Return true when cached view ENTRY still describes BASE, the memories, and the files at NOW."
+    (list knowledge-base &key (:now timestamp) (:sources source-observation-context)) boolean)
+(defun knowledge--view-cache-valid-p (entry base &key now sources)
+  "Return true when cached ENTRY describes BASE and the observed files at NOW."
   (let ((view (getf entry :view)))
     (and view
          (eq (knowledge-base-graph-token (knowledge-view-base view))
              (knowledge-base-graph-token base))
-         (equal (getf entry :memory-key) memory-key)
-         (or (eq memory-key ':missing)
-             (< (unix-time->universal-time (third memory-key))
-                (getf entry :evaluated-at)))
          (>= now (knowledge-view-now view))
          (let ((boundary (knowledge-view-boundary view)))
            (or (null boundary) (< now boundary)))
@@ -845,34 +812,28 @@ assessment, including files modified within a filesystem timestamp tick."
                                                  (sources (source-observation-context-create)))
   "Return the current knowledge view of CONFIGURATION from WORKSPACE.
 
-Reuse the evaluation if the evaluated knowledge, the memory log and the files
-used as evidence have not changed, and no support or evidence has started or
-stopped applying. Views are shared and must not be modified."
+Reuse a view while its fact graph, observed files and validity boundaries agree.
+Views are shared and must not be modified."
   (with-lock-held (*knowledge-view-cache-lock*)
     (let* ((workspace  (or workspace (knowledge--workspace configuration)))
            (base       (knowledge-base-read configuration))
            (now        (knowledge-now))
-           (memory-key (knowledge-file-status-key (configuration-memory-path configuration)))
-           (key        (list (namestring (configuration-knowledge-path configuration)) workspace))
+           (key (list (namestring (configuration-fact-path configuration)) workspace *fact-owner*))
            (cache      (knowledge--view-cache-current))
            (cached     (structlisp:fifo-cache-get cache key)))
       (if (and cached (knowledge--view-cache-valid-p cached base
-                                                   :memory-key memory-key
                                                    :now        now
                                                    :sources    sources))
           (getf cached :view)
-          (let* ((evaluated-at (get-universal-time))
-                 (check        (evidence-check-create
+          (let* ((check (evidence-check-create
                                 :now      now
-                                :memories (memory-list configuration :visibility ':all)
+                                 :facts (fact-list configuration :visibility ':all :base base)
                                 :sources  sources))
                  (view         (knowledge-evaluate base :workspace workspace :check check)))
             (unless (source-observation-context-exhausted-p sources)
               (structlisp:fifo-cache-move-to-back cache key)
               (structlisp:fifo-cache-put
                cache key (list :view         view
-                               :memory-key   memory-key
-                               :evaluated-at evaluated-at
                                :files        (loop for pathname being the hash-keys
                                                    of (source-observation-context-files sources)
                                                    using (hash-value entry)

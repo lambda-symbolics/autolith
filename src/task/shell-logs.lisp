@@ -321,7 +321,7 @@ Disable measurement until resource resolution has checked ancestor ownership."
 (defun shell-log--sync-receipt-pathname (identity key)
   "Locate one exact capture/provider-call receipt within its owner's storage."
   (merge-pathnames
-   (make-pathname :name (memory-source-text-digest (task--write-readable-sexp key))
+   (make-pathname :name (fact-source-text-digest (task--write-readable-sexp key))
                   :type "sexp")
    (merge-pathnames "shell-delivery/" (conversation-storage-directory-pathname identity))))
 

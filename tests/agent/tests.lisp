@@ -836,14 +836,14 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                 :arguments
                 (json-encode (json-object "uri" "agenda:current")))))
              (agent-test-result
-              "restricted-memory-read"
+              "restricted-fact-read"
               (list
                (agent-test-call
-                :call-id   "restricted-memory-read"
+                :call-id   "restricted-fact-read"
                 :namespace "resource"
                 :name      "read"
                 :arguments
-                (json-encode (json-object "uri" "memory:relevant")))))
+                (json-encode (json-object "uri" "fact:relevant")))))
              (agent-test-result
               "restricted-resource-answer"
               (list (agent-test-message "diagnosed"))
@@ -895,9 +895,9 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                      (eq (gethash "restricted-agenda-read" codes) ':access-denied))
                 "a restricted turn rejects agenda resources")
                (test-assert
-                (and (search "memory:relevant" (third outputs))
-                     (eq (gethash "restricted-memory-read" codes) ':access-denied))
-                "a restricted turn rejects memory resources"))))
+                (and (search "fact:relevant" (third outputs))
+                     (eq (gethash "restricted-fact-read" codes) ':access-denied))
+                "a restricted turn rejects fact resources"))))
       (ignore-errors (tool-registry-close-runtime-state registry))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)

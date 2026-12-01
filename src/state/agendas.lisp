@@ -6,16 +6,16 @@
   "The readable workspace-agenda state format version.")
 
 (defparameter *agenda-legacy-version* 1
-  "The agenda format version without persistent-memory links.")
+  "The agenda format version without persistent-fact links.")
 
 (defparameter *agenda-item-text-limit* 500
   "The maximum character count of one agenda item.")
 
-(defparameter *agenda-item-memory-limit* 16
-  "The maximum memory identifiers linked to one agenda item.")
+(defparameter *agenda-item-fact-limit* 16
+  "The maximum fact identifiers linked to one agenda item.")
 
-(defparameter *agenda-memory-identifier-limit* 128
-  "The maximum characters in one linked memory identifier.")
+(defparameter *agenda-fact-identifier-limit* 128
+  "The maximum characters in one linked fact identifier.")
 
 (defvar *agenda-lock* (make-recursive-lock "Autolith workspace agendas")
   "Serialize same-process Autolith agenda reads and read-modify-write transactions.")
@@ -50,12 +50,12 @@
     :reader        agenda-item-updated-at
     :type          timestamp
     :documentation "The universal time at which this item last changed.")
-   (memory-identifiers
-    :initarg       :memory-identifiers
+   (fact-identifiers
+    :initarg       :fact-identifiers
     :initform      nil
-    :reader        agenda-item-memory-identifiers
+    :reader        agenda-item-fact-identifiers
     :type          list
-    :documentation "Stable persistent-memory identifiers attached to this item."))
+    :documentation "Stable persistent-fact identifiers attached to this item."))
   (:documentation "One stable task, thought, or note in a workspace agenda."))
 
 (defclass workspace-agenda ()
@@ -81,14 +81,14 @@
     :documentation "Every known workspace agenda, ordered by directory key."))
   (:documentation "Validated user-specific agendas for all known workspaces."))
 
-(-> agenda--memory-identifiers-p (t) boolean)
-(defun agenda--memory-identifiers-p (identifiers)
-  "Return true when IDENTIFIERS is a bounded unique memory-id list."
+(-> agenda--fact-identifiers-p (t) boolean)
+(defun agenda--fact-identifiers-p (identifiers)
+  "Return true when IDENTIFIERS is a bounded unique fact-id list."
   (and (proper-list-p identifiers)
-       (<= (length identifiers) *agenda-item-memory-limit*)
+       (<= (length identifiers) *agenda-item-fact-limit*)
        (every (lambda (identifier)
                 (and (non-empty-string-p identifier)
-                     (<= (length identifier) *agenda-memory-identifier-limit*)))
+                     (<= (length identifier) *agenda-fact-identifier-limit*)))
               identifiers)
        (alexandria:setp identifiers :test #'string=)))
 
@@ -112,9 +112,9 @@
                   (typep (getf properties :created-at) 'timestamp)
                   (typep (getf properties :updated-at) 'timestamp)
                   (or (= version *agenda-legacy-version*)
-                      (and (record-property-present-p form :memory-ids)
-                           (agenda--memory-identifiers-p
-                            (getf properties :memory-ids)))))))
+                      (and (record-property-present-p form :fact-ids)
+                           (agenda--fact-identifiers-p
+                            (getf properties :fact-ids)))))))
     (error ()
       nil)))
 
@@ -176,10 +176,10 @@
                    :status     (getf properties :status)
                    :created-at (getf properties :created-at)
                    :updated-at (getf properties :updated-at)
-                   :memory-identifiers
+                   :fact-identifiers
                    (if (= version *agenda-legacy-version*)
                        nil
-                       (copy-list (getf properties :memory-ids))))))
+                       (copy-list (getf properties :fact-ids))))))
 
 (-> agenda--record-form->record (list integer) workspace-agenda)
 (defun agenda--record-form->record (form version)
@@ -228,6 +228,7 @@
 (-> agenda--read (configuration &key (:lock-held-p boolean)) agenda-state)
 (defun agenda--read (configuration &key lock-held-p)
   "Read fresh agenda state, optionally under a caller's coordinated store lock."
+  (unless lock-held-p (fact-store-upgrade configuration))
   (handler-case
       (sexp-store:store-read (agenda--store configuration) :lock-held-p lock-held-p)
     (sexp-store:store-error (cause)
@@ -253,7 +254,7 @@
         :status     (agenda-item-status item)
         :created-at (agenda-item-created-at item)
         :updated-at (agenda-item-updated-at item)
-        :memory-ids (agenda-item-memory-identifiers item)))
+        :fact-ids (agenda-item-fact-identifiers item)))
 
 (-> agenda--record->form (workspace-agenda) list)
 (defun agenda--record->form (record)
@@ -329,13 +330,13 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
 (-> agenda--prompt-item-line (agenda-item) string)
 (defun agenda--prompt-item-line (item)
   "Return one untrusted agenda item line for the system prompt."
-  (format nil "- [~(~A~)] ~A  ~A~@[  memory_ids: ~A~]"
+  (format nil "- [~(~A~)] ~A  ~A~@[  fact_ids: ~A~]"
           (agenda-item-status item)
           (agenda-item-identifier item)
           (json-encode (agenda-item-text item))
-          (and (agenda-item-memory-identifiers item)
+          (and (agenda-item-fact-identifiers item)
                (json-encode
-                (coerce (agenda-item-memory-identifiers item) 'vector)))))
+                (coerce (agenda-item-fact-identifiers item) 'vector)))))
 
 (-> agenda--prompt-visible-item-p (agenda-item) boolean)
 (defun agenda--prompt-visible-item-p (item)
@@ -385,30 +386,30 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
            :cause     nil))
   (copy-seq text))
 
-(-> agenda--validate-memory-identifiers (configuration t) list)
-(defun agenda--validate-memory-identifiers (configuration identifiers)
-  "Return copied active memory IDENTIFIERS or signal an agenda failure."
-  (unless (agenda--memory-identifiers-p identifiers)
+(-> agenda--validate-fact-identifiers (configuration t) list)
+(defun agenda--validate-fact-identifiers (configuration identifiers)
+  "Return copied active fact IDENTIFIERS or signal an agenda failure."
+  (unless (agenda--fact-identifiers-p identifiers)
     (error 'agenda-error
            :message   (format nil
-                              "Agenda memory-ids must be a unique list of at most ~D bounded strings."
-                              *agenda-item-memory-limit*)
+                              "Agenda fact-ids must be a unique list of at most ~D bounded strings."
+                              *agenda-item-fact-limit*)
            :pathname  (configuration-agenda-path configuration)
            :operation ':validate-item
            :cause     nil))
   (dolist (identifier identifiers)
     (handler-case
-        (unless (memory-find configuration identifier)
+        (unless (fact-find configuration identifier)
           (error 'agenda-error
-                 :message   (format nil "Memory ~A does not exist." identifier)
+                 :message   (format nil "Fact ~A does not exist." identifier)
                  :pathname  (configuration-agenda-path configuration)
                  :operation ':validate-item
                  :cause     nil))
       (agenda-error (condition)
         (error condition))
-      (memory-error (cause)
+      (fact-error (cause)
         (error 'agenda-error
-               :message   (format nil "Cannot validate linked memory ~A: ~A"
+               :message   (format nil "Cannot validate linked fact ~A: ~A"
                                   identifier
                                   (autolith-error-message cause))
                :pathname  (configuration-agenda-path configuration)
@@ -419,10 +420,10 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
 (-> agenda--add-unlocked
     (&key (:configuration configuration) (:state agenda-state)
           (:text string) (:status agenda-status)
-          (:memory-identifiers list) (:now timestamp))
+          (:fact-identifiers list) (:now timestamp))
     agenda-item)
 (defun agenda--add-unlocked
-    (&key configuration state text (status ':todo) memory-identifiers
+    (&key configuration state text (status ':todo) fact-identifiers
           (now (get-universal-time)))
   "Add a new agenda item to CONFIGURATION's current workspace."
   (unless (typep status 'agenda-status)
@@ -449,9 +450,9 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
                             :status      status
                             :created-at  now
                             :updated-at  now
-                            :memory-identifiers
-                            (agenda--validate-memory-identifiers
-                             configuration memory-identifiers)))
+                            :fact-identifiers
+                            (agenda--validate-fact-identifiers
+                             configuration fact-identifiers)))
            (replacement
              (make-instance 'workspace-agenda
                             :directory directory
@@ -464,11 +465,11 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
 (-> agenda--update-unlocked
     (configuration agenda-state string
      &key (:text (option string)) (:status (option agenda-status))
-          (:memory-identifiers list) (:now timestamp))
+          (:fact-identifiers list) (:now timestamp))
     agenda-item)
 (defun agenda--update-unlocked
     (configuration state identifier
-     &key text status (memory-identifiers nil memory-identifiers-supplied-p)
+     &key text status (fact-identifiers nil fact-identifiers-supplied-p)
        (now (get-universal-time)))
   "Update IDENTIFIER in the current workspace and return its replacement."
   (when (and status (not (typep status 'agenda-status)))
@@ -477,9 +478,9 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
            :pathname  (configuration-agenda-path configuration)
            :operation ':validate-item
            :cause     nil))
-  (unless (or text status memory-identifiers-supplied-p)
+  (unless (or text status fact-identifiers-supplied-p)
     (error 'agenda-error
-           :message   "agenda.update requires text, status, or memory-ids."
+           :message   "agenda.update requires text, status, or fact-ids."
            :pathname  (configuration-agenda-path configuration)
            :operation ':update
            :cause     nil))
@@ -504,12 +505,12 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
                             :status      (or status (agenda-item-status item))
                             :created-at  (agenda-item-created-at item)
                             :updated-at  now
-                            :memory-identifiers
-                            (if memory-identifiers-supplied-p
-                                (agenda--validate-memory-identifiers
-                                 configuration memory-identifiers)
+                            :fact-identifiers
+                            (if fact-identifiers-supplied-p
+                                (agenda--validate-fact-identifiers
+                                 configuration fact-identifiers)
                                 (copy-list
-                                 (agenda-item-memory-identifiers item)))))
+                                 (agenda-item-fact-identifiers item)))))
            (replacement-record
              (make-instance
               'workspace-agenda
@@ -549,12 +550,12 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
           t))))
 
 (-> agenda--copy-item
-    (agenda-item &key (:identifier (option string)) (:memory-identifiers list))
+    (agenda-item &key (:identifier (option string)) (:fact-identifiers list))
     agenda-item)
 (defun agenda--copy-item
     (item &key identifier
-          (memory-identifiers nil memory-identifiers-supplied-p))
-  "Return a detached copy of ITEM with optional identifier and memory links."
+          (fact-identifiers nil fact-identifiers-supplied-p))
+  "Return a detached copy of ITEM with optional identifier and fact links."
   (make-instance 'agenda-item
                  :identifier (or identifier
                                  (copy-seq (agenda-item-identifier item)))
@@ -562,23 +563,23 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
                  :status     (agenda-item-status item)
                  :created-at (agenda-item-created-at item)
                  :updated-at (agenda-item-updated-at item)
-                 :memory-identifiers
+                 :fact-identifiers
                  (copy-list
-                  (if memory-identifiers-supplied-p
-                      memory-identifiers
-                      (agenda-item-memory-identifiers item)))))
+                  (if fact-identifiers-supplied-p
+                      fact-identifiers
+                      (agenda-item-fact-identifiers item)))))
 
-(-> agenda--merge-memory-identifiers (configuration list list) list)
-(defun agenda--merge-memory-identifiers (configuration target source)
-  "Return stable union of TARGET and SOURCE memory identifiers."
+(-> agenda--merge-fact-identifiers (configuration list list) list)
+(defun agenda--merge-fact-identifiers (configuration target source)
+  "Return stable union of TARGET and SOURCE fact identifiers."
   (let ((merged (remove-duplicates (append target source)
                                    :test     #'string=
                                    :from-end t)))
-    (when (> (length merged) *agenda-item-memory-limit*)
+    (when (> (length merged) *agenda-item-fact-limit*)
       (error 'agenda-error
              :message   (format nil
-                                "Transport would attach more than ~D memories to one agenda item."
-                                *agenda-item-memory-limit*)
+                                "Transport would attach more than ~D facts to one agenda item."
+                                *agenda-item-fact-limit*)
              :pathname  (configuration-agenda-path configuration)
              :operation ':transport
              :cause     nil))
@@ -601,11 +602,11 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
                 (substitute
                  (agenda--copy-item
                   duplicate
-                  :memory-identifiers
-                  (agenda--merge-memory-identifiers
+                  :fact-identifiers
+                  (agenda--merge-fact-identifiers
                    configuration
-                   (agenda-item-memory-identifiers duplicate)
-                   (agenda-item-memory-identifiers source)))
+                   (agenda-item-fact-identifiers duplicate)
+                   (agenda-item-fact-identifiers source)))
                  duplicate
                  result
                  :test #'eq))
@@ -677,6 +678,7 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
 (-> agenda--call-with-transaction (configuration agenda-state function) t)
 (defun agenda--call-with-transaction (configuration state function)
   "Apply FUNCTION to private state and install it only after durable publication."
+  (fact-store-upgrade configuration)
   (with-recursive-lock-held (*agenda-lock*)
     (handler-case
         (sexp-store:store-transact
@@ -693,10 +695,10 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
 (-> agenda-add
     (&key (:configuration configuration) (:state agenda-state)
           (:text string) (:status agenda-status)
-          (:memory-identifiers list) (:now timestamp))
+          (:fact-identifiers list) (:now timestamp))
     agenda-item)
 (defun agenda-add
-    (&key configuration state text (status ':todo) memory-identifiers
+    (&key configuration state text (status ':todo) fact-identifiers
           (now (get-universal-time)))
   "Add an item in one process-shared read-modify-write transaction."
   (agenda--call-with-transaction
@@ -706,17 +708,17 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
                            :state              current
                            :text               text
                            :status             status
-                           :memory-identifiers memory-identifiers
+                           :fact-identifiers fact-identifiers
                            :now                now))))
 
 (-> agenda-update
     (configuration agenda-state string
      &key (:text (option string)) (:status (option agenda-status))
-          (:memory-identifiers list) (:now timestamp))
+          (:fact-identifiers list) (:now timestamp))
     agenda-item)
 (defun agenda-update
     (configuration state identifier
-     &key text status (memory-identifiers nil memory-identifiers-supplied-p)
+     &key text status (fact-identifiers nil fact-identifiers-supplied-p)
        (now (get-universal-time)))
   "Update an item in one process-shared read-modify-write transaction."
   (agenda--call-with-transaction
@@ -726,8 +728,8 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
             configuration current identifier
             (append (and text (list :text text))
                     (and status (list :status status))
-                    (and memory-identifiers-supplied-p
-                         (list :memory-identifiers memory-identifiers))
+                    (and fact-identifiers-supplied-p
+                         (list :fact-identifiers fact-identifiers))
                     (list :now now))))))
 
 (-> agenda-remove (configuration agenda-state string) boolean)

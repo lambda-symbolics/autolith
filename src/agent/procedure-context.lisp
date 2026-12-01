@@ -27,8 +27,8 @@
          (terms (remove-duplicates
                  (loop for text in texts
                        when (non-empty-string-p text)
-                         append (when-let ((query (memory-context--query text)))
-                                  (memory--search-terms query)))
+                         append (when-let ((query (fact-context--query text)))
+                                  (fact--search-terms query)))
                  :test #'string= :from-end t)))
     (subseq terms 0 (min (length terms) *knowledge-catalog-query-term-limit*))))
 
@@ -87,7 +87,7 @@
      :introduction "## Procedures
 
 Run an existing procedure with procedure.run instead of reconstructing its workflow."
-      :resource    "memory:procedures"
+      :resource    "fact:procedures"
       :rows        (knowledge-catalog--rank
                     (loop for entry in (knowledge-base-procedures
                                         base (knowledge--workspace

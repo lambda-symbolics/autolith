@@ -481,19 +481,19 @@ treats it like any other refused item."))
   (:documentation
    "All 58 conversation identifier seeds were occupied for one second."))
 
-(define-condition memory-error (autolith-error)
+(define-condition fact-error (autolith-error)
   ((pathname
     :initarg       :pathname
-    :reader        memory-error-pathname
+    :reader        fact-error-pathname
     :type          pathname
-    :documentation "The persistent memory file being processed.")
+    :documentation "The persistent fact file being processed.")
    (identifier
     :initarg       :identifier
     :initform      nil
-    :reader        memory-error-identifier
+    :reader        fact-error-identifier
     :type          (option string)
-    :documentation "The memory identifier involved in the failure, when known."))
-  (:documentation "Persistent memory data is invalid or cannot be updated."))
+    :documentation "The fact identifier involved in the failure, when known."))
+  (:documentation "Persistent fact data is invalid or cannot be updated."))
 
 (define-condition knowledge-error (autolith-error)
   ((code

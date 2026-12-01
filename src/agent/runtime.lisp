@@ -687,14 +687,13 @@ CONVERSATION is given, persisted as provider metadata under REQUEST-NUMBER so
 retries stay auditable next to the request they belong to."
   (lambda (event)
     (typecase event
-      (memory-context-event
+      (fact-context-event
        (agent-observer-status
-        observer :related-memories
-        (list :count      (memory-context-event-count event)
-              :stale      (memory-context-event-stale-count event)
-              :unverified (memory-context-event-unverified-count event)
-              :facts      (memory-context-event-fact-count event)
-              :ids        (copy-list (memory-context-event-identifiers event)))))
+         observer :related-facts
+        (list :count      (fact-context-event-count event)
+              :stale      (fact-context-event-stale-count event)
+              :unverified (fact-context-event-unverified-count event)
+              :ids        (copy-list (fact-context-event-identifiers event)))))
       (knowledge-change-event
        (agent-observer-status
         observer :knowledge-changes

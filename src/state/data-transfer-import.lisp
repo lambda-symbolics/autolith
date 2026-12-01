@@ -205,37 +205,30 @@
             (data-transfer--forms-bytes (cons (list kind :version 1) added)))
         data-root :replace-p t)))))
 
-(defmethod data-transfer-family-plan ((family (eql :memories)) configuration archive)
-  "Plan additions to complete memory histories."
-  (data-transfer--plan-histories configuration archive
-                                :kind family :path (configuration-memory-path configuration)))
-
 (defmethod data-transfer-family-plan ((family (eql :papercuts)) configuration archive)
   "Plan additions to complete papercut histories."
   (data-transfer--plan-histories configuration archive
                                 :kind family :path (configuration-papercut-path configuration)))
 
-(defmethod data-transfer-family-plan ((family (eql :knowledge)) configuration archive)
-  "Plan knowledge-log additions after conflict and tail checks."
+(defmethod data-transfer-family-plan ((family (eql :facts)) configuration archive)
+  "Plan one append to the fact ledger after conflict and tail checks."
   (declare (ignore family))
   (let* ((data-root (config :data-root configuration))
-         (path      (configuration-knowledge-path configuration))
-         (existing  (data-transfer--knowledge-records configuration))
-         (added     (data-transfer--merge-knowledge existing (getf archive :knowledge) path)))
+         (path      (configuration-fact-path configuration))
+         (existing  (data-transfer--fact-records configuration))
+         (added     (data-transfer--merge-facts existing (getf archive :facts) path)))
     (when added
-      (when (and (probe-file path) (nth-value 1 (log-read path)))
-        (data-transfer--fail path ':conflict
-                             "An incomplete knowledge log tail needs repair before import."))
-      (list
-       (data-transfer--plan-write
-        path
-        (if (probe-file path)
-            (concatenate '(vector (unsigned-byte 8))
-                         (data-transfer--bytes path) (vector 10)
-                         (data-transfer--forms-bytes added))
-            (data-transfer--forms-bytes
-             (cons (list :knowledge :version *knowledge-format-version*) added)))
-        data-root :replace-p t)))))
+      (multiple-value-bind (forms incomplete-p) (log-read path)
+        (when incomplete-p
+          (data-transfer--fail path ':conflict "An incomplete fact ledger tail needs repair before import."))
+        (let ((bytes (data-transfer--forms-bytes
+                      (append (unless forms (list (knowledge--header)))
+                              (list (list :transaction :version *knowledge-format-version* :records added))))))
+          (list (data-transfer--plan-write
+                 path (if (probe-file path)
+                          (concatenate '(vector (unsigned-byte 8)) (data-transfer--bytes path) (vector 10) bytes)
+                          bytes)
+                 data-root :replace-p t)))))))
 
 (defmethod data-transfer-family-plan ((family (eql :agendas)) configuration archive)
   "Plan merged workspace agendas when imported records add content."

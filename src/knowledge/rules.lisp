@@ -630,7 +630,7 @@ restricted, not well typed, or exceeds its bounds."
   nil)
 
 (-> knowledge--plan-rule-definition
-    (knowledge-base list &key (:scope memory-scope) (:workspace (option string))
+    (knowledge-base list &key (:scope knowledge-scope) (:workspace (option string))
                                (:viewer (option string)) (:source-conversation (option string))
                                (:check-cycle-p boolean) (:now timestamp))
     (values list list boolean))
@@ -671,7 +671,7 @@ If CHECK-CYCLE-P is false, skip cycle validation."
                 t))))
 
 (-> knowledge--plan-rule-retirement
-    (knowledge-base string &key (:scope memory-scope) (:workspace (option string)) (:now timestamp))
+    (knowledge-base string &key (:scope knowledge-scope) (:workspace (option string)) (:now timestamp))
     (values list integer boolean))
 (defun knowledge--plan-rule-retirement (base id &key scope workspace now)
   "Return the records, latest version and write-p for deactivating RULE ID."
@@ -686,7 +686,7 @@ If CHECK-CYCLE-P is false, skip cycle validation."
                             :rule-version version :time now))
                 version t))))
 
-(-> knowledge-retire-rule (configuration string &key (:scope memory-scope)) integer)
+(-> knowledge-retire-rule (configuration string &key (:scope knowledge-scope)) integer)
 (defun knowledge-retire-rule (configuration id &key (scope ':workspace))
   "Deactivate rule ID and return its latest version; its conclusions lose that support."
   (let ((workspace (knowledge--owner configuration scope)))

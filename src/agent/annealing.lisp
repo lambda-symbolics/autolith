@@ -267,7 +267,7 @@
   "Review SNAPSHOT and return publication status and decisions."
   (annealing-progress-update configuration :phase "review" :completed 0 :total 0)
   (funcall check-function)
-  (let* ((facts     (annealing--fact-snapshot snapshot :memories (memory-list configuration :visibility ':all)))
+  (let* ((facts     (annealing--fact-snapshot snapshot :facts (fact-list configuration :visibility ':all)))
          (value     (infer (annealing--review-task)
                            :context         (annealing--review-context snapshot facts)
                            :contract        *annealing-review-contract*

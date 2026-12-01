@@ -394,7 +394,7 @@
                     (path (merge-pathnames "retained.txt" workspace))
                     (other-observation
                       (make-instance 'resource-observation
-                                     :uri      "memory:retained"
+                                     :uri      "fact:retained"
                                      :revision "other-retained-revision"
                                      :content  nil))
                     (other-state
@@ -1393,8 +1393,8 @@
                      (every (lambda (operation)
                               (member operation operations :test #'equal))
                             '("replace-lines" "scratchpad-delete" "agenda-add"
-                               "memory-remember" "papercut-close")))
-                   "resource.edit exposes workspace, scratchpad, agenda, memory, and papercut operations")
+                               "fact-assert" "papercut-close")))
+                   "resource.edit exposes workspace, scratchpad, agenda, fact, and papercut operations")
                   (test-assert
                    (every (lambda (variant)
                             (and (json-get variant "required")

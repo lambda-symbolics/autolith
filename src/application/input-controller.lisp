@@ -2396,7 +2396,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
                 (list ':array (map 'list #'canonical value)))
                (t
                 value))))
-    (memory-source-text-digest
+    (fact-source-text-digest
      (with-standard-io-syntax
        (let ((*print-pretty* nil))
          (prin1-to-string

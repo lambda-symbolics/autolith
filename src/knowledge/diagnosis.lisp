@@ -160,7 +160,7 @@ positive cost. Every variable must be a parameter."
 
 (-> knowledge-define-diagnosis
     (configuration &key (:id string) (:parameters sequence) (:hypotheses sequence)
-                        (:probes sequence) (:description (option string)) (:scope memory-scope)
+                        (:probes sequence) (:description (option string)) (:scope knowledge-scope)
                         (:source-conversation (option string)))
     (values string boolean))
 (defun knowledge-define-diagnosis
@@ -200,7 +200,7 @@ Return its ID and whether the definition changed."
 
 ;;;; -- Predictions --
 
-(-> knowledge-prediction-status (knowledge-view list) (values keyword (option knowledge-node)))
+(-> knowledge-prediction-status (knowledge-view list) (values keyword (option fact)))
 (defun knowledge-prediction-status (view prediction)
   "Return whether ground PREDICTION is :CONFIRMED, :CONTRADICTED, or :UNKNOWN in VIEW.
 
@@ -224,7 +224,7 @@ fact it denies. Missing facts do not contradict predictions."
             (rival     (let ((pattern (knowledge--observation-key view prediction)))
                          (and pattern
                               (find-if-not (lambda (node)
-                                             (equal (knowledge-node-proposition node)
+                                             (equal (fact-proposition node)
                                                     prediction))
                                            (knowledge--established view pattern))))))
         (cond
@@ -240,7 +240,7 @@ fact it denies. Missing facts do not contradict predictions."
 (-> knowledge--established (knowledge-view list) list)
 (defun knowledge--established (view pattern)
   "Return VIEW's admissible facts matching PATTERN."
-  (remove-if-not (lambda (node) (knowledge-node-admissible-p view node))
+  (remove-if-not (lambda (node) (fact-admissible-p view node))
                  (knowledge-view-holds view pattern)))
 
 
@@ -328,8 +328,8 @@ one hypothesis remains and names one, and :OPEN when several remain."
                                      (knowledge-prediction-status view prediction)
                                    (when (eq status ':contradicted)
                                      (push (list :hypothesis (getf hypothesis :id)
-                                                 :by         (knowledge-node-identifier node)
-                                                 :text       (knowledge-node-text node))
+                                                 :by         (fact-identifier node)
+                                                 :text       (fact-text node))
                                            eliminated)
                                      (return t)))))
                       hypotheses))
@@ -559,7 +559,7 @@ Skip unavailable tools, known observations, and calls refused by contracts."
                                                           (knowledge-error ()
                                                             nil))
                                      for key = (knowledge--observation-key view observation)
-                                     append (mapcar #'knowledge-node-text
+                                     append (mapcar #'fact-text
                                                     (and key (knowledge--established view key))))))))
 
 (-> knowledge--record-case (configuration list &key (:conversation (option string))) null)

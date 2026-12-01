@@ -131,13 +131,13 @@
                       (call first-context "resource" "read"
                             "uri" "agenda:current" "start-line" 1)))
                 "agenda resource reads reject workspace line windows")
-               (let* ((memory
-                        (memory-remember configuration
+               (let* ((fact
+                        (fact-remember configuration
                                          :title   "Agenda resource attachment"
-                                         :content "Validate stable memory links."
+                                         :content "Validate stable fact links."
                                          :scope   ':workspace
                                          :tags    '("agenda-resource")))
-                      (memory-id    (memory-identifier memory))
+                      (fact-id    (fact-identifier fact))
                       (add-result
                         (edit-agenda
                          first-context empty-revision
@@ -145,7 +145,7 @@
                           "agenda-add"
                           "text" "Implement agenda resources"
                           "status" "doing"
-                          "memory-ids" (json-array memory-id))))
+                          "fact-ids" (json-array fact-id))))
                       (add-revision (revision add-result))
                       (item         (agenda-resource-tests--current-item configuration)))
                  (test-assert (tool-result-success-p add-result)
@@ -154,9 +154,9 @@
                   (and (string= (agenda-item-text item)
                                 "Implement agenda resources")
                        (eq (agenda-item-status item) ':doing)
-                       (equal (agenda-item-memory-identifiers item)
-                              (list memory-id)))
-                  "agenda-add preserves text, status, and memory validation")
+                       (equal (agenda-item-fact-identifiers item)
+                              (list fact-id)))
+                  "agenda-add preserves text, status, and fact validation")
                  (test-assert
                   (search (agenda-item-identifier item)
                           (tool-result-content add-result))
@@ -187,7 +187,7 @@
                             "id" (agenda-item-identifier item)
                             "text" "Finish agenda resource integration"
                             "status" "blocked"
-                            "memory-ids" (json-array))))
+                            "fact-ids" (json-array))))
                         (update-revision (revision update-result))
                         (updated         (agenda-resource-tests--current-item configuration)))
                    (test-assert (tool-result-success-p update-result)
@@ -196,8 +196,8 @@
                     (and (string= (agenda-item-text updated)
                                   "Finish agenda resource integration")
                          (eq (agenda-item-status updated) ':blocked)
-                         (null (agenda-item-memory-identifiers updated)))
-                    "agenda-update changes fields and detaches memories")
+                         (null (agenda-item-fact-identifiers updated)))
+                    "agenda-update changes fields and detaches facts")
                    (test-assert
                     (not (tool-result-success-p
                           (edit-agenda
@@ -257,7 +257,7 @@
                              :state              state
                              :text               "temporary ABA mutation"
                              :status             ':todo
-                             :memory-identifiers nil)))))
+                             :fact-identifiers nil)))))
                  (test-assert
                   (not (tool-result-success-p
                         (edit-agenda

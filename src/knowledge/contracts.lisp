@@ -182,7 +182,7 @@ allow predicted effects from earlier calls to satisfy requirements."
 (-> knowledge-define-contract
     (configuration &key (:id string) (:tool string) (:when t) (:requires sequence)
                         (:effects sequence) (:observes sequence) (:accepts sequence)
-                        (:description (option string)) (:scope memory-scope)
+                        (:description (option string)) (:scope knowledge-scope)
                         (:source-conversation (option string)) (:admit boolean))
     (values string boolean integer))
 (defun knowledge-define-contract
@@ -229,7 +229,7 @@ Return its ID, whether content changed, and its version."
                       t))))))))
 
 (-> knowledge-admit-contract
-    (configuration string &key (:scope memory-scope) (:contract list)
+    (configuration string &key (:scope knowledge-scope) (:contract list)
                                (:version integer) (:by knowledge-admitter))
     integer)
 (defun knowledge-admit-contract (configuration id &key (scope ':workspace) contract version by)
@@ -344,7 +344,7 @@ claim identities. Incomplete searches and ambiguous environments refuse the call
           (multiple-value-bind (solutions cut-p)
               (knowledge-view-solve view requires
                                     :test (lambda (node)
-                                            (knowledge-node-admissible-p
+                                            (fact-admissible-p
                                              view node :accepted accepted)))
             (let* ((environments (remove-duplicates (mapcar #'first solutions) :test #'equal))
                    (reason       (cond
@@ -366,7 +366,7 @@ claim identities. Incomplete searches and ambiguous environments refuse the call
                           (append environment (first environments))
                           (remove-duplicates
                            (loop for solution in solutions
-                                append (mapcar #'knowledge-node-identifier (rest solution)))
+                                append (mapcar #'fact-identifier (rest solution)))
                            :test #'equal))
                     admitted))))))))
 
@@ -392,7 +392,7 @@ never change the external action's outcome and never disappear silently."
       (destructuring-bind (contract environment &optional supports) match
         (let* ((identifier (getf (rest contract) :id))
                (call       (format nil "~A/~A" identifier
-                                   (subseq (memory-source-text-digest
+                                   (subseq (fact-source-text-digest
                                             (json-encode (or arguments (json-object))))
                                            0 16)))
                (source     (list :tool :name tool :conversation conversation
@@ -405,7 +405,7 @@ never change the external action's outcome and never disappear silently."
                                                         (list :shell-logs
                                                               (shell-log-result-evidence-references
                                                                configuration result)))
-                                       :digest  (memory-source-text-digest (tool-result-content result))
+                                       :digest  (fact-source-text-digest (tool-result-content result))
                                        :excerpt (tool-result-content result)
                                        :adapter (format nil "contract/~A/~(~A~)" identifier basis))
                             :basis basis :source-conversation conversation :contract contract)
@@ -503,9 +503,9 @@ Preserve unrelated members of an atomic transaction."
 Read forms with evaluation disabled, bypassing semantic validation and replay.
 Archive the original bytes privately, then atomically publish the retained log
 under the ordinary knowledge writer lock. Preserve facts, evidence, rules,
-procedures and prose memories. Return the removed count and archive pathname,
+procedures and prose facts. Return the removed count and archive pathname,
 or zero and NIL if no log exists. New contracts may be defined normally afterward."
-  (let ((pathname (configuration-knowledge-path configuration)))
+  (let ((pathname (configuration-fact-path configuration)))
     (knowledge--translate-store-errors
      (lambda ()
        (with-recursive-lock-held (*knowledge-lock*)

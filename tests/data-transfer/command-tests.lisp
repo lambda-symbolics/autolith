@@ -10,7 +10,7 @@
     (let* ((application (make-instance 'application :configuration configuration))
            (observed    nil)
            (report      (list :pathname "archive.sexp" :workspace nil :workspaces nil
-                              :conversations 0 :memories 0 :agendas 0 :plans 0
+                              :conversations 0 :facts 0 :agendas 0 :plans 0
                               :papercuts 0 :files 0)))
       (labels ((transfer (operation pathname &key workspace received-configuration)
                  (test-assert (eq configuration received-configuration)
@@ -149,7 +149,7 @@
   (let* ((path   (uiop:native-namestring
                   #P"猫/wide archive/subdirectory/another directory/archive.sexp"))
          (report (list :pathname path :workspace "猫/workspace/"
-                       :conversations 11 :memories 12 :agendas 13
+                       :conversations 11 :facts 12 :agendas 13
                        :plans 14 :papercuts 15 :files 16))
          (entry  (data-transfer-report-entry "Exported" report)))
     (test-assert (terminal-styled-text-p entry) "transfer receipt is a semantic transcript entry")

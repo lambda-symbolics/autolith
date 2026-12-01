@@ -1522,7 +1522,7 @@ update through their flake or Nix profile."
    :description "remove the installation and keep user data"
    :long-description
    "Removes the packaged installation, managed runtimes, built images, and
-caches. Conversations, memories, agendas, image commits, settings, credentials,
+caches. Conversations, facts, agendas, image commits, settings, credentials,
 and configuration stay. The stable launcher performs the removal before any
 Lisp starts; on Windows it prints the folders to delete."
    :options     (list (make-option ':flag

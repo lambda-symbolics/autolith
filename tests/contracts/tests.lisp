@@ -120,19 +120,19 @@
            (arguments    (json-object "uri" "workspace:report.txt"))
            (result       (make-instance 'tool-result :content "read succeeded" :success-p t)))
       (labels ((propose (operation)
-                 "Edit memory:facts using OPERATION."
+                 "Edit fact:relevant using OPERATION."
                  (test-resource-call
                   registry context
                   :namespace "resource"
                   :name      "edit"
-                  :arguments (list "uri" "memory:facts"
+                  :arguments (list "uri" "fact:relevant"
                                    "base-revision" (test-resource-field
                                                     (tool-result-content
                                                      (test-resource-call
                                                       registry context
                                                       :namespace "resource"
                                                       :name      "read"
-                                                      :arguments (list "uri" "memory:facts")))
+                                                      :arguments (list "uri" "fact:relevant")))
                                                     "Revision: ")
                                    "operations" (vector operation))))
 
@@ -195,7 +195,7 @@
                      "admitting unchanged content does not create a new definition version")
         (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
                                    :requires #(#("report.ready" "missing-report")))
-        (memory-knowledge--define-contract context (contract-tests--operation "report-43"))
+        (fact-knowledge--define-contract context (contract-tests--operation "report-43"))
         (test-assert (knowledge-contract-refusal configuration (matches))
                      "a denied proposal cannot remove previously admitted call requirements"))))
   nil)
@@ -213,9 +213,9 @@
            (version  (getf entry :contract-version)))
       (knowledge-admit-contract configuration "report-read" :contract contract :version version
                                 :by ':user)
-      (let* ((records  (data-transfer--knowledge-records configuration))
+      (let* ((records  (data-transfer--fact-records configuration))
              (base     (make-instance 'knowledge-base))
-             (pathname (configuration-knowledge-path configuration)))
+             (pathname (configuration-fact-path configuration)))
         (dolist (record records) (knowledge--reduce pathname base record))
         (test-assert (= 1 (length (knowledge-base-contracts
                                    base "resource.read" :workspace (knowledge--workspace configuration))))
@@ -238,20 +238,16 @@
           (test-assert (null (knowledge-base-contracts
                               legacy-base "resource.read" :workspace (knowledge--workspace configuration)))
                        "legacy records without admission provenance are inactive"))
-        (let ((exported (data-transfer--collect-knowledge configuration
-                                                         (knowledge--workspace configuration))))
+        (let* ((workspace (knowledge--workspace configuration))
+               (exported  (data-transfer--collect-facts configuration nil :workspace workspace)))
           (test-assert (some (lambda (record) (getf (rest record) :admission)) exported)
                        "export retains admission provenance")
-          (dolist (archive-records (list exported
-                                        (list (list :transaction :version *knowledge-format-version*
-                                                    :records     exported))))
-            (data-transfer--validate-knowledge (list :knowledge archive-records) pathname)
-            (let ((imported    (data-transfer--merge-knowledge nil archive-records pathname))
-                  (import-base (make-instance 'knowledge-base)))
-              (dolist (record imported) (knowledge--reduce pathname import-base record))
-              (test-assert (null (knowledge-base-contracts
-                                  import-base "resource.read" :workspace (knowledge--workspace configuration)))
-                           "imported authorization, including in transactions, cannot authorize a local contract")))))
+          (data-transfer--validate-facts (list :facts exported :workspace workspace) pathname)
+          (let ((imported    (data-transfer--merge-facts nil exported pathname))
+                (import-base (make-instance 'knowledge-base)))
+            (dolist (record imported) (knowledge--reduce pathname import-base record))
+            (test-assert (null (knowledge-base-contracts import-base "resource.read" :workspace workspace))
+                         "exported authorization cannot authorize a local contract"))))
       (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
                                  :observes (gethash "observes" (contract-tests--operation "report-43"))
                                  :admit    nil)
@@ -264,8 +260,8 @@
       (test-assert (not (knowledge-contract-admitted-p (contract-tests--entry configuration)))
                    "stale approval leaves the current proposal inactive")
       (let ((base     (make-instance 'knowledge-base))
-            (pathname (configuration-knowledge-path configuration)))
-        (dolist (record (data-transfer--knowledge-records configuration))
+            (pathname (configuration-fact-path configuration)))
+        (dolist (record (data-transfer--fact-records configuration))
           (knowledge--reduce pathname base record))
         (test-assert (equal (list contract)
                             (knowledge-base-contracts base "resource.read"
@@ -284,9 +280,9 @@
     (contract-tests--define-ready configuration)
     (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
                                :observes (gethash "observes" (contract-tests--operation "report-42")))
-    (let* ((records               (data-transfer--knowledge-records configuration))
+    (let* ((records               (data-transfer--fact-records configuration))
            (record                (first (last records)))
-           (pathname              (configuration-knowledge-path configuration))
+           (pathname              (configuration-fact-path configuration))
            (duplicate-admission   (append (list :contract-defined :admission nil) (rest record)))
            (duplicate-receipt     (copy-tree record))
            (duplicate-contract    (copy-tree record))
@@ -308,11 +304,11 @@
                                (list (list :transaction :records (list hostile)))))
           (test-assert
            (test-data-transfer--fails-p
-            (lambda () (data-transfer--validate-knowledge (list :knowledge imported) pathname)))
-           "archive validation rejects ambiguous records, including transaction contents")
+           (lambda () (data-transfer--validate-facts (list :facts imported) pathname)))
+           "archive validation rejects ambiguous records and batch envelopes")
           (test-assert
            (test-data-transfer--fails-p
-            (lambda () (data-transfer--merge-knowledge records imported pathname)))
+           (lambda () (data-transfer--merge-facts records imported pathname)))
            "merge cannot expose a hidden admission while stripping metadata")))))
   nil)
 
@@ -324,20 +320,20 @@
       (contract-tests--define-ready configuration)
       (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
                                  :observes (gethash "observes" (contract-tests--operation "report-42")))
-      (let ((exported (data-transfer--knowledge-records configuration)))
+      (let ((exported (data-transfer--fact-records configuration)))
         (when newer-p
           (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
                                      :requires #(#("report.ready" "required-report"))))
         (let* ((entry     (contract-tests--entry configuration))
                (admission (getf entry :admission))
                (version   (getf entry :contract-version))
-               (pathname  (configuration-knowledge-path configuration))
-               (existing  (data-transfer--knowledge-records configuration)))
+               (pathname  (configuration-fact-path configuration))
+               (existing  (data-transfer--fact-records configuration)))
           (knowledge-transact
            configuration
            (lambda (base)
              (declare (ignore base))
-             (let ((added (data-transfer--merge-knowledge existing exported pathname)))
+             (let ((added (data-transfer--merge-facts existing exported pathname)))
                (values added nil (not (null added))))))
           (let ((restored (contract-tests--entry configuration)))
             (test-assert (equal admission (getf restored :admission))
@@ -410,7 +406,7 @@
   "Replay vector-valued admissions and reject structurally different receipts before append."
   (with-test-configuration (configuration)
     (contract-tests--define-ready configuration)
-    (let ((pathname (configuration-knowledge-path configuration)))
+    (let ((pathname (configuration-fact-path configuration)))
       (labels ((conditions ()
                  "Return independently allocated conditions with an array-valued argument."
                  (json-object "targets" (vector "Report" 1)))

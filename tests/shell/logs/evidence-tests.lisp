@@ -21,7 +21,7 @@
                  (getf (shell-log-artifact-metadata artifact) :root-conversation)
                  :shell-logs (list (shell-log-reference artifact stream)))
    :observed-at (knowledge-now) :valid-until valid-until
-   :digest (memory-source-text-digest "captured") :adapter "capture-test/1"))
+   :digest (fact-source-text-digest "captured") :adapter "capture-test/1"))
 
 (-> shell-log-evidence-tests--age (shell-log-artifact) null)
 (defun shell-log-evidence-tests--age (artifact)
@@ -439,7 +439,7 @@
                                                         (uiop:native-namestring path))
                                       :relative relative-p)
                      :workspace (and anchored-p (namestring root))
-                     :observed-at 100000 :digest (memory-source-text-digest "captured")
+                     :observed-at 100000 :digest (fact-source-text-digest "captured")
                      :adapter   "file-contract/1")))
               (test-assert
                (equal (shell-log--file-evidence-reference configuration (rest evidence)

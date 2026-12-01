@@ -64,9 +64,9 @@ renderer, including in fullscreen."
                   (terminal-span ':plain (agenda-item-text item))
                   (terminal-span
                    ':dim
-                   (format nil "~%           id ~A~@[ · memories ~{~A~^, ~}~]~%"
+                   (format nil "~%           id ~A~@[ · facts ~{~A~^, ~}~]~%"
                            (agenda-item-identifier item)
-                           (agenda-item-memory-identifiers item))))))))))
+                           (agenda-item-fact-identifiers item))))))))))
 
 (-> application--papercut-list-row (papercut) list)
 (defun application--papercut-list-row (papercut)

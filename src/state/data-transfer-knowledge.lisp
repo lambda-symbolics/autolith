@@ -1,190 +1,298 @@
 (in-package #:autolith)
 
-;;;; -- Knowledge in Portable Archives --
+;;;; -- Portable Fact Ledger --
 
-(-> data-transfer--knowledge-owner (list) (option string))
-(defun data-transfer--knowledge-owner (record)
-  "Return the workspace owning knowledge RECORD, or NIL for global or ownerless records."
-  (getf (rest record) :workspace))
+(-> data-transfer--fact-records (configuration) list)
+(defun data-transfer--fact-records (configuration)
+  "Return complete logical records from the fact ledger in order."
+  (let* ((path (configuration-fact-path configuration))
+         (forms (log-read path)))
+    (when (and forms (not (equal (first forms) (knowledge--header))))
+      (data-transfer--fail path ':invalid "Unsupported fact ledger header."))
+    (loop for record in (rest forms)
+          append (if (eq (first record) ':transaction)
+                     (copy-list (getf (rest record) :records)) (list record)))))
 
-(-> data-transfer--knowledge-records (configuration) list)
-(defun data-transfer--knowledge-records (configuration)
-  "Return the complete records of CONFIGURATION's knowledge log, without its header."
-  (let ((pathname (configuration-knowledge-path configuration)))
-    (if (probe-file pathname)
-        (loop for record in (data-transfer--log-records pathname ':knowledge)
-              append (if (eq (first record) :transaction)
-                         (copy-list (getf (rest record) :records))
-                         (list record)))
-        nil)))
+(-> data-transfer--record-fact-id (list) (option string))
+(defun data-transfer--record-fact-id (record)
+  "Return RECORD's durable fact identity, if any."
+  (case (first record)
+    ((:fact-updated :fact-forgotten) (getf (rest record) :id))
+    (:claim-asserted (getf (rest record) :claim))))
 
-(-> data-transfer--collect-knowledge (configuration t) list)
-(defun data-transfer--collect-knowledge (configuration workspace)
-  "Return knowledge records for WORKSPACE, or all records if WORKSPACE is NIL."
-  (let ((records (data-transfer--knowledge-records configuration)))
-    (if (null workspace)
-        records
-        (let* ((owned    (lambda (record)
-                           (and (member (first record)
-                                        '(:schema-defined :claim-asserted :rule-defined
-                                          :rule-admitted :rule-retired
-                                          :contract-defined :lisp-procedure-defined
-                                          :lisp-procedure-retired :procedure-defined
-                                          :procedure-admitted :procedure-retired
-                                          :procedure-run :diagnosis-defined
-                                          :diagnosis-recorded))
-                                (eq (getf (rest record) :scope) ':workspace)
-                                (equal (data-transfer--knowledge-owner record) workspace))))
-               (claims   (remove-if-not (lambda (record)
-                                          (and (eq (first record) :claim-asserted)
-                                               (funcall owned record)))
-                                        records))
-               (supports (mapcar (lambda (record) (getf (rest record) :support)) claims))
-               (evidence (remove nil (mapcar (lambda (record) (getf (rest record) :evidence))
-                                             claims)))
-               (predicates
-                 (remove-duplicates
-                  (append
-                   (mapcar (lambda (record)
-                             (knowledge-proposition-predicate (getf (rest record) :proposition)))
-                           claims)
-                   (loop for record in records
-                         when (and (eq (first record) :rule-defined) (funcall owned record))
-                           append (cons (knowledge-rule-conclusion-predicate
-                                         (getf (rest record) :rule))
-                                        (knowledge-rule-premise-predicates
-                                         (getf (rest record) :rule)))))
-                  :test #'string=)))
-          (remove-if-not
-           (lambda (record)
-             (case (first record)
-               ((:evidence :evidence-renewed)
-                (member (getf (rest record) :id) evidence :test #'string=))
-               (:support-retracted
-                (member (getf (rest record) :support) supports :test #'string=))
-               (:schema-defined
-                (or (funcall owned record)
-                    (and (eq (getf (rest record) :scope) ':global)
-                         (member (knowledge-schema-predicate (getf (rest record) :schema))
-                                 predicates :test #'string=))))
-               (otherwise
-                (funcall owned record))))
-           records)))))
+(-> data-transfer--record-place (list) list)
+(defun data-transfer--record-place (properties)
+  "Return scope, workspace and durable owner from PROPERTIES."
+  (list (getf properties :scope) (getf properties :workspace) (getf properties :owner)))
 
-(-> data-transfer--validate-knowledge (list t) null)
-(defun data-transfer--validate-knowledge (archive pathname)
-  "Require ARCHIVE's knowledge records to be well formed and to fold consistently."
-  (let ((records (getf archive :knowledge)))
-    (unless (and (listp records) (every #'knowledge--record-valid-p records))
-      (data-transfer--fail pathname ':invalid "Malformed knowledge record."))
-    (handler-case
-        (let ((base (make-instance 'knowledge-base)))
-          (dolist (record records)
-            (knowledge--reduce pathname base record)))
-      (knowledge-error (condition)
-        (data-transfer--fail pathname ':invalid
-                             (format nil "Inconsistent knowledge records: ~A"
-                                     (autolith-error-message condition))))))
+(-> data-transfer--fact-places (list) hash-table)
+(defun data-transfer--fact-places (records)
+  "Index current durable placements, including forgotten or archived facts."
+  (let ((places (make-hash-table :test #'equal)))
+    (dolist (record records places)
+      (let ((id (data-transfer--record-fact-id record)))
+        (when (or (eq (first record) ':fact-updated)
+                  (and (eq (first record) ':claim-asserted) (not (gethash id places))))
+          (setf (gethash id places) (data-transfer--record-place (rest record))))))))
+
+(-> data-transfer--agenda-fact-ids (list) list)
+(defun data-transfer--agenda-fact-ids (archive)
+  "Return identifiers attached to any archived agenda item."
+  (loop for agenda in (getf archive :agendas)
+        append (loop for item in (getf (rest agenda) :items)
+                     append (copy-list (getf (rest item) :fact-ids)))))
+
+(-> data-transfer--workspace-facts (list list string) list)
+(defun data-transfer--workspace-facts (records roots workspace)
+  "Keep owned ledger records and the evidence, premises and schemas they cite."
+  (let ((places     (data-transfer--fact-places records))
+        (by-fact    (make-hash-table :test #'equal))
+        (by-source  (make-hash-table :test #'equal))
+        (facts      (make-hash-table :test #'equal))
+        (supports   (make-hash-table :test #'equal))
+        (evidence   (make-hash-table :test #'equal))
+        (retained   (make-hash-table :test #'equal))
+        (predicates (make-hash-table :test #'equal)))
+    (dolist (record records)
+      (when-let ((id (data-transfer--record-fact-id record)))
+        (push record (gethash id by-fact)))
+      (when (eq (first record) ':evidence)
+        (setf (gethash (getf (rest record) :id) by-source) (getf (rest record) :source))))
+    (labels ((in-workspace-p (properties)
+               (and (eq (getf properties :scope) ':workspace) (equal (getf properties :workspace) workspace)))
+
+             (matching-place-p (record id)
+               (or (eq (first record) ':fact-forgotten)
+                   (equal (gethash id places) (data-transfer--record-place (rest record)))))
+
+             (include-source (id)
+               (unless (gethash id evidence)
+                 (setf (gethash id evidence) t)
+                 (let ((source (gethash id by-source)))
+                   (when (eq (first source) ':fact)
+                     (include-fact (getf (rest source) :id))))))
+
+             (include-fact (id)
+               (let ((place (gethash id places)))
+                 (when (and (not (gethash id facts))
+                            (or (eq (first place) ':global) (equal place (list ':workspace workspace nil))))
+                   (setf (gethash id facts) t)
+                   (dolist (record (gethash id by-fact))
+                     (when (matching-place-p record id)
+                       (let* ((properties (rest record))
+                              (proposition (getf properties :proposition)))
+                         (when proposition
+                           (setf (gethash (knowledge-proposition-predicate proposition) predicates) t))
+                         (when (eq (first record) ':claim-asserted)
+                           (setf (gethash (getf properties :support) supports) t)
+                         (mapc #'include-source (knowledge-support-evidence-identifiers properties))))))))))
+      (maphash (lambda (id place)
+                 (when (equal place (list ':workspace workspace nil)) (include-fact id))) places)
+      (mapc #'include-fact roots)
+      (dolist (record records)
+        (when (and (eq (first record) ':rule-defined) (in-workspace-p (rest record)))
+          (let ((rule (getf (rest record) :rule)))
+            (setf (gethash (knowledge-rule-conclusion-predicate rule) predicates) t)
+            (dolist (predicate (knowledge-rule-premise-predicates rule))
+              (setf (gethash predicate predicates) t)))))
+      (remove-if-not
+       (lambda (record)
+         (let ((properties (rest record)))
+           (case (first record)
+              ((:fact-updated :claim-asserted)
+               (let ((id (data-transfer--record-fact-id record)))
+                 (when (and (gethash id facts) (matching-place-p record id))
+                   (setf (gethash id retained) t))))
+              (:fact-forgotten
+               (gethash (data-transfer--record-fact-id record) retained))
+             ((:evidence :evidence-renewed) (gethash (getf properties :id) evidence))
+             (:support-retracted (gethash (getf properties :support) supports))
+             (:schema-defined
+              (or (in-workspace-p properties)
+                  (and (eq (getf properties :scope) ':global)
+                       (gethash (knowledge-schema-predicate (getf properties :schema)) predicates))))
+             (otherwise (in-workspace-p properties)))))
+       records))))
+
+(-> data-transfer--collect-facts (configuration list &key (:workspace (option string))) list)
+(defun data-transfer--collect-facts (configuration archive &key workspace)
+  "Collect one ledger, keeping personal histories only in an all-data export."
+  (let ((records (data-transfer--fact-records configuration)))
+    (if workspace
+        (data-transfer--workspace-facts records (data-transfer--agenda-fact-ids archive) workspace)
+        records)))
+
+(-> data-transfer--fact-event-key (list) (option list))
+(defun data-transfer--fact-event-key (record)
+  "Return the unique immutable key of a support or evidence record."
+  (let ((properties (rest record)))
+    (case (first record)
+      (:evidence (list ':evidence (getf properties :id)))
+      (:claim-asserted (list ':support (getf properties :support)))
+      (:support-retracted (list ':retraction (getf properties :support))))))
+
+(-> data-transfer--fold-facts (list pathname keyword) knowledge-base)
+(defun data-transfer--fold-facts (records pathname reason)
+  "Check that RECORDS fold into a standalone ledger."
+  (handler-case
+      (let ((base   (make-instance 'knowledge-base))
+            (events (make-hash-table :test #'equal)))
+        (dolist (record records base)
+          (when-let ((key (data-transfer--fact-event-key record)))
+            (when-let ((previous (gethash key events)))
+              (unless (equal previous record)
+                (data-transfer--fail pathname reason (format nil "Fact ledger event ~S has different content." key))))
+            (setf (gethash key events) record))
+          (knowledge--reduce pathname base record)))
+    (knowledge-error (condition)
+      (data-transfer--fail pathname reason (autolith-error-message condition)))))
+
+(-> data-transfer--portable-fact-record-p (t) boolean)
+(defun data-transfer--portable-fact-record-p (record)
+  "Return true for a logical fact ledger record, not a header or batch envelope."
+  (and (knowledge--record-valid-p record)
+       (not (member (first record) '(:fact :facts :knowledge :transaction)))
+       t))
+(-> data-transfer--validate-facts (list pathname) null)
+(defun data-transfer--validate-facts (archive pathname)
+  "Validate ledger records and recheck workspace selection before publication."
+  (let ((records   (getf archive :facts))
+        (workspace (getf archive :workspace)))
+    (unless (every #'data-transfer--portable-fact-record-p records)
+      (data-transfer--fail pathname ':invalid "Malformed portable fact ledger record."))
+    (data-transfer--fold-facts records pathname ':invalid)
+    (when (and workspace
+               (not (equal records (data-transfer--workspace-facts
+                                    records (data-transfer--agenda-fact-ids archive) workspace))))
+      (data-transfer--fail pathname ':invalid "The fact ledger includes records outside the selected workspace.")))
   nil)
 
-(-> data-transfer--knowledge-workspaces (list) list)
-(defun data-transfer--knowledge-workspaces (archive)
-  "Return the workspaces ARCHIVE's knowledge records belong to."
-  (remove nil (mapcar #'data-transfer--knowledge-owner (getf archive :knowledge))))
+(-> data-transfer--fact-canonical-id (list string) (option string))
+(defun data-transfer--fact-canonical-id (properties workspace)
+  "Return the generated identifier of a typed workspace fact, if present."
+  (and (getf properties :proposition)
+       (eq (getf properties :scope) ':workspace)
+       (knowledge-claim-identifier (getf properties :proposition) :scope ':workspace :workspace workspace)))
+(-> data-transfer--canonical-moved-facts (list string string) hash-table)
+(defun data-transfer--canonical-moved-facts (records old new)
+  "Map canonical old workspace proposition hashes, preserving assigned fact IDs."
+  (let ((seen    (make-hash-table :test #'equal))
+        (mapping (make-hash-table :test #'equal)))
+    (dolist (record records mapping)
+      (let ((properties (rest record))
+            (id         (data-transfer--record-fact-id record)))
+        (when (and id (not (gethash id seen)))
+          (setf (gethash id seen) t)
+          (when (and (equal (getf properties :workspace) old)
+                     (equal id (data-transfer--fact-canonical-id properties old)))
+            (setf (gethash id mapping) (data-transfer--fact-canonical-id properties new))))))))
 
-(-> data-transfer--remap-knowledge (list string string) list)
-(defun data-transfer--remap-knowledge (archive old new)
-  "Return ARCHIVE with its knowledge and claim premises moved from workspace OLD to NEW.
+(-> data-transfer--remap-facts (list string string) list)
+(defun data-transfer--remap-facts (archive old new)
+  "Relocate fact placement and every structured support, evidence, premise and agenda reference."
+  (unless (equal old new)
+    (let* ((records  (getf archive :facts))
+           (facts    (data-transfer--canonical-moved-facts records old new))
+           (evidence (make-hash-table :test #'equal))
+           (supports (make-hash-table :test #'equal)))
+      (labels ((mapped (id table) (gethash id table id)))
+        (dolist (record records)
+          (let* ((properties (rest record))
+                 (moved      (equal (getf properties :workspace) old)))
+            (when moved (setf (getf (rest record) :workspace) new))
+            (when (eq (first record) ':evidence)
+              (let* ((source    (getf properties :source))
+                     (premise   (and (eq (first source) ':fact) (getf (rest source) :id)))
+                     (relocated (mapped premise facts))
+                     (id        (getf properties :id)))
+                (unless (equal premise relocated)
+                  (setf (getf (rest source) :id) relocated)
+                  (when (and (eq (getf (rest source) :digest-kind) ':identity)
+                             (equal (getf (rest source) :digest) (fact-source-text-digest premise)))
+                    (let ((digest (fact-source-text-digest relocated)))
+                      (setf (getf (rest source) :digest) digest (getf (rest record) :digest) digest))))
+                (when (or moved (not (equal premise relocated)))
+                  (let ((new-id (knowledge-digest-identifier #\e
+                                 (list source (getf properties :digest) (getf properties :adapter)
+                                       (getf properties :workspace)))))
+                    (setf (gethash id evidence) new-id (getf (rest record) :id) new-id)))))))
+        (dolist (record records)
+          (let ((properties (rest record)))
+            (case (first record)
+              ((:fact-updated :fact-forgotten)
+               (setf (getf (rest record) :id) (mapped (getf properties :id) facts)))
+              (:evidence-renewed
+               (setf (getf (rest record) :id) (mapped (getf properties :id) evidence)))
+              (:claim-asserted
+               (let* ((id           (getf properties :support))
+                      (claim        (mapped (getf properties :claim) facts))
+                      (observation  (mapped (getf properties :evidence) evidence))
+                      (requirements (mapcar (lambda (key) (mapped key evidence)) (getf properties :requirements))))
+                 (when (or (equal (getf properties :workspace) new) (not (equal claim (getf properties :claim)))
+                           (not (equal observation (getf properties :evidence)))
+                           (not (equal requirements (getf properties :requirements))))
+                   (let ((new-id (knowledge-digest-identifier #\s (list id old new))))
+                     (setf (gethash id supports) new-id (getf (rest record) :support) new-id)))
+                 (setf (getf (rest record) :claim) claim)
+                 (when (get-properties properties '(:evidence))
+                   (setf (getf (rest record) :evidence) observation))
+                 (when (get-properties properties '(:requirements))
+                   (setf (getf (rest record) :requirements) requirements)))))))
+        (dolist (record records)
+          (when (eq (first record) ':support-retracted)
+            (setf (getf (rest record) :support) (mapped (getf (rest record) :support) supports))))
+        (dolist (agenda (getf archive :agendas))
+          (dolist (item (getf (rest agenda) :items))
+            (setf (getf (rest item) :fact-ids)
+                  (mapcar (lambda (id) (mapped id facts)) (getf (rest item) :fact-ids))))))))
+  archive)
 
-Claim and evidence identifiers that depend on the workspace are recomputed and
-every reference to them, in supports and in memory premises, follows."
-  (let ((claims   (make-hash-table :test #'equal))
-        (evidence (make-hash-table :test #'equal))
-        (copy     (copy-tree archive)))
-    (dolist (record (getf copy :knowledge))
-      (let ((properties (rest record)))
-        (when (equal (getf properties :workspace) old)
-          (setf (getf (rest record) :workspace) new)
-          (case (first record)
-            (:claim-asserted
-             (let ((identifier (knowledge-claim-identifier (getf properties :proposition)
-                                                           :scope     (getf properties :scope)
-                                                           :workspace new)))
-               (setf (gethash (getf properties :claim) claims) identifier
-                     (getf (rest record) :claim) identifier)))
-            (:evidence
-             (let ((identifier (knowledge-digest-identifier
-                                #\e (list (getf properties :source) (getf properties :digest)
-                                          (getf properties :adapter) new))))
-               (setf (gethash (getf properties :id) evidence) identifier
-                     (getf (rest record) :id) identifier)))))))
-    (dolist (record (getf copy :knowledge))
-      (case (first record)
-        (:claim-asserted
-         (when (gethash (getf (rest record) :evidence) evidence)
-           (setf (getf (rest record) :evidence)
-                 (gethash (getf (rest record) :evidence) evidence))))
-        (:evidence-renewed
-         (when (gethash (getf (rest record) :id) evidence)
-           (setf (getf (rest record) :id) (gethash (getf (rest record) :id) evidence))))))
-    (dolist (record (getf copy :memories))
-      (when (eq (first record) :memory)
-        (dolist (premise (getf (rest record) :premises))
-          (when (and (eq (getf premise :kind) ':claim) (gethash (getf premise :id) claims))
-            (setf (getf premise :id) (gethash (getf premise :id) claims)
-                  (getf premise :digest) (memory-source-text-digest (getf premise :id)))))))
-    copy))
+(-> data-transfer--fact-revisions (list) hash-table)
+(defun data-transfer--fact-revisions (records)
+  "Index metadata histories so an import cannot overwrite a divergent fact."
+  (let ((histories (make-hash-table :test #'equal)))
+    (dolist (record records histories)
+      (when (member (first record) '(:fact-updated :fact-forgotten))
+        (push record (gethash (data-transfer--record-fact-id record) histories))))))
 
-(-> data-transfer--knowledge-identity (list) (option list))
-(defun data-transfer--knowledge-identity (record)
-  "Return the identity under which knowledge RECORD may appear only once."
-  (case (first record)
-    (:evidence
-     (list :evidence (getf (rest record) :id)))
-    (:claim-asserted
-     (list :support (getf (rest record) :support)))
-    (:support-retracted
-     (list :retraction (getf (rest record) :support)))
-    (otherwise
-     nil)))
-
-(-> data-transfer--merge-knowledge (list list t) list)
-(defun data-transfer--merge-knowledge (existing imported pathname)
-  "Return IMPORTED records EXISTING lacks, refusing divergent identities or an inconsistent result.
-
-Contract admissions are local authorization receipts. Preserve exported metadata
-in the archive, but import contract definitions as inactive proposals."
-  (unless (every #'knowledge--record-valid-p imported)
-    (data-transfer--fail pathname ':invalid "Malformed imported knowledge record."))
-  (let ((added nil))
-    (dolist (source-record (loop for record in imported
-                                 append (if (eq (first record) :transaction)
-                                            (copy-list (getf (rest record) :records))
-                                            (list record))))
-      (let* ((record   (if (eq (first source-record) :contract-defined)
-                           (let ((copy (copy-tree source-record)))
-                             (remf (rest copy) :admission)
-                             copy)
-                           source-record))
-             (identity (data-transfer--knowledge-identity record))
-             (match    (if identity
-                           (find identity existing :key  #'data-transfer--knowledge-identity
-                                                   :test #'equal)
-                           (find record existing :test #'equal))))
-        (cond
-          ((null match)
-           (push record added))
-          ((not (equal match record))
-           (data-transfer--fail pathname ':conflict
-                                (format nil "Knowledge identity ~S already has different content."
-                                        identity))))))
+(-> data-transfer--merge-facts (list list pathname) list)
+(defun data-transfer--merge-facts (existing imported pathname)
+  "Plan new ledger events, rejecting divergent durable identities and stripping foreign admissions."
+  (unless (every #'data-transfer--portable-fact-record-p imported)
+    (data-transfer--fail pathname ':invalid "Malformed imported fact ledger record."))
+  (let ((old-places  (data-transfer--fact-places existing))
+        (old-history (data-transfer--fact-revisions existing))
+        (events      (make-hash-table :test #'equal))
+        (seen        (make-hash-table :test #'equal))
+        (added       nil))
+    (maphash (lambda (id place)
+               (when-let ((local (gethash id old-places)))
+                 (unless (equal local place)
+                   (data-transfer--fail pathname ':conflict "A fact identity already belongs to a different owner."))))
+             (data-transfer--fact-places imported))
+    (maphash (lambda (id history)
+               (when-let ((local (gethash id old-history)))
+                 (unless (equal local history)
+                   (data-transfer--fail pathname ':conflict (format nil "Fact ~A has different history." id)))))
+             (data-transfer--fact-revisions imported))
+    (dolist (record existing)
+      (setf (gethash record seen) t)
+      (when-let ((key (data-transfer--fact-event-key record)))
+        (setf (gethash key events) record)))
+    (dolist (source imported)
+      (let* ((record (if (eq (first source) ':contract-defined)
+                         (let ((copy (copy-tree source)))
+                           (remf (rest copy) :admission)
+                           copy)
+                         source))
+             (key    (data-transfer--fact-event-key record))
+             (match  (and key (gethash key events))))
+        (when (and match (not (equal match record)))
+          (data-transfer--fail pathname ':conflict (format nil "Fact ledger event ~S has different content." key)))
+        (unless (gethash record seen)
+          (push record added)
+          (setf (gethash record seen) t)
+          (when key (setf (gethash key events) record)))))
     (setf added (nreverse added))
-    (handler-case
-        (let ((base (make-instance 'knowledge-base)))
-          (dolist (record (append existing added))
-            (knowledge--reduce pathname base record)))
-      (knowledge-error (condition)
-        (data-transfer--fail pathname ':conflict
-                             (format nil "Imported knowledge does not fit existing knowledge: ~A"
-                                     (autolith-error-message condition)))))
+    (data-transfer--fold-facts (append existing added) pathname ':conflict)
     added))

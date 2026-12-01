@@ -328,6 +328,7 @@ earlier form."
 (-> plan--call-with-lock (configuration function) t)
 (defun plan--call-with-lock (configuration function)
   "Call FUNCTION under the process-local and shared plan publication locks."
+  (fact-store-upgrade configuration)
   (with-recursive-lock-held (*plan-lock*)
     (call-with-file-lock (merge-pathnames "plans.lock" (config :state-root configuration))
                          function)))
@@ -449,15 +450,15 @@ step also reports :CHANGED, the facts it relied on that no longer hold, and
                           (t
                            ':blocked))
             :bindings   (first solution)
-            :facts      (mapcar #'knowledge-node-identifier (rest solution))
-            :conflicted (remove-if-not (lambda (node) (knowledge-node-conflicts node))
+            :facts      (mapcar #'fact-identifier (rest solution))
+            :conflicted (remove-if-not (lambda (node) (fact-conflicts node))
                                        (rest solution))
             :unmet      (and (plan-step-requires step) (null solution) (not cut-p)
                              (plan--unmet-pattern step view))
             :changed    (and (eq (plan-step-status step) ':done)
                              (remove-if (lambda (identifier)
                                           (let ((node (knowledge-view-node view identifier)))
-                                            (and node (knowledge-node-supported-p node))))
+                                            (and node (fact-supported-p node))))
                                         (getf (plan-step-receipt step) :facts)))
             :unverified (and (eq (plan-step-status step) ':done)
                              (plan-step-verify step)
@@ -474,7 +475,7 @@ step also reports :CHANGED, the facts it relied on that no longer hold, and
                                 (getf (plan-step-receipt step) :texts))))
              (cond
                (node
-                (knowledge-node-text node))
+                (fact-text node))
                (recorded
                 recorded)
                (t
@@ -495,7 +496,7 @@ step also reports :CHANGED, the facts it relied on that no longer hold, and
        "requirements not fully checked: the search reached its limit")
       ((getf check :conflicted)
        (format nil "relies on conflicting facts: ~{~A~^, ~}"
-               (mapcar #'knowledge-node-text (getf check :conflicted))))
+               (mapcar #'fact-text (getf check :conflicted))))
       (t
        nil))))
 

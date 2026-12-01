@@ -322,8 +322,8 @@
 (-> test-telemetry-resource-policy-denial-hooks () null)
 (defun test-telemetry-resource-policy-denial-hooks ()
   "Actual scheme and ownership policy failures retain access-denied and count as denials."
-  (dolist (case '((restricted-scheme t "memory:relevant")
-                  (unregistered-personal nil "memory:personal")))
+  (dolist (case '((restricted-scheme t "fact:relevant")
+                  (unregistered-personal nil "fact:personal")))
     (test-telemetry--call
      (lambda (configuration)
        (let* ((restricted-p (second case))

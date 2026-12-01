@@ -51,8 +51,8 @@
                    :tool "web_extra.gist"
                    :url             url
                    :call-id         (tool-context-call-id context)
-                   :result-digest   (memory-source-text-digest output)
-                   :output-digest   (memory-source-text-digest (tool-result-content result))
+                   :result-digest   (fact-source-text-digest output)
+                   :output-digest   (fact-source-text-digest (tool-result-content result))
                    :retained-length (bounded-string-prefix-length (length output))
                    :content-object  content-object
                    :observed-at     observed-at)))

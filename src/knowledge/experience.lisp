@@ -225,7 +225,7 @@ or shortened files restart from zero. Knowledge identities deduplicate replay."
           (workspace (knowledge--workspace configuration)))
       (dolist (pathname (conversation-storage-pathnames (conversation-pathname conversation)))
         (let* ((status   (platform-path-status *platform* pathname :follow-links-p t))
-               (key      (list (namestring (configuration-knowledge-path configuration))
+               (key      (list (namestring (configuration-fact-path configuration))
                                workspace (namestring pathname)))
                (cached   (gethash key *experience-recovery-positions*))
                (identity (and status (platform-file-status-identity status)))

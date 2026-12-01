@@ -81,12 +81,12 @@ Call under the knowledge lock before taking the shell lock. The caller also
 checks that BASE is still the authoritative folded snapshot."
   (let ((entry (shell-log-legacy-evidence--snapshot configuration base)))
     (and entry
-         (equal (knowledge-base-pathname base) (configuration-knowledge-path configuration))
+         (equal (knowledge-base-pathname base) (configuration-fact-path configuration))
          (eq references (shell-log-legacy-evidence-snapshot-references entry))
          (>= (get-universal-time) (shell-log-legacy-evidence-snapshot-time entry))
          (equal (shell-log-legacy-evidence-snapshot-knowledge entry)
                 (shell-log-legacy-evidence--file-stamp
-                 (configuration-knowledge-path configuration)))
+                 (configuration-fact-path configuration)))
          (every (lambda (source)
                   (equal (third source)
                          (shell-log-legacy-evidence--source-stamp (second source))))
@@ -188,7 +188,7 @@ resolved only when a transaction explicitly requests its reuse."
       (let* ((source (getf item :source))
              (digest (getf item :digest))
              (key    (list (getf (rest source) :name) digest)))
-        (unless (and digest (memory-source-digest-p digest))
+        (unless (and digest (fact-source-digest-p digest))
           (knowledge--fail ':unresolved-legacy-shell-evidence (getf item :id)
                            "Old tool evidence has no exact content digest."))
         (push item (gethash key requests))))
@@ -201,7 +201,7 @@ resolved only when a transaction explicitly requests its reuse."
                     (output     (getf properties :output))
                     (key        (and (stringp output)
                                      (list (getf properties :tool)
-                                           (memory-source-text-digest output)))))
+                                           (fact-source-text-digest output)))))
                (when (gethash key requests)
                  (pushnew (shell-log-legacy-evidence--record-references configuration record)
                           (gethash key matches) :test #'equal))))))
@@ -242,7 +242,7 @@ INCLUDE-EVIDENCE requests exact stored rows being reused by a transaction,
 including dormant or orphan evidence. SOURCE :CALL is a synthetic contract
 identity, never a provider call ID. Match only owner, tool name and full content
 digest, then validate actual metadata. Missing or divergent proof refuses."
-  (unless (equal (knowledge-base-pathname base) (configuration-knowledge-path configuration))
+  (unless (equal (knowledge-base-pathname base) (configuration-fact-path configuration))
     (knowledge--fail ':unresolved-legacy-shell-evidence (knowledge-base-pathname base)
                      "Legacy resolution requires the authoritative knowledge pathname."))
   (let ((cached (shell-log-legacy-evidence--snapshot configuration base)))
@@ -260,7 +260,7 @@ digest, then validate actual metadata. Missing or divergent proof refuses."
                   (references   (make-hash-table :test #'equal))
                   (fingerprints (make-hash-table :test #'equal))
                   (knowledge    (shell-log-legacy-evidence--file-stamp
-                                 (configuration-knowledge-path configuration)))
+                                 (configuration-fact-path configuration)))
                   (sources      nil))
              (dolist (evidence required)
                (let ((owner (getf (rest (getf evidence :source)) :conversation)))
@@ -287,7 +287,7 @@ digest, then validate actual metadata. Missing or divergent proof refuses."
                                         :evidence fingerprints :references references)))
                (when (and (equal knowledge
                                  (shell-log-legacy-evidence--file-stamp
-                                  (configuration-knowledge-path configuration)))
+                                  (configuration-fact-path configuration)))
                           (every (lambda (source)
                                    (equal (third source)
                                           (shell-log-legacy-evidence--source-stamp (second source))))

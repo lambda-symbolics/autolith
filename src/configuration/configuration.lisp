@@ -645,10 +645,13 @@ then its default. A durable value that no longer validates is dropped rather
 than applied. DEFER-PROVIDER-VALIDATION-P leaves model checks to
 CONFIGURATION-VALIDATE-DEFERRED once executable user initialization has
 registered providers. DURABLE-P NIL skips the preferences file."
-  (setinka:configuration-load
-   :overrides             (configuration--overrides overrides '(:defer-provider-validation-p :durable-p))
-   :validation-deferred-p defer-provider-validation-p
-   :durable-p             durable-p))
+  (let ((configuration
+          (setinka:configuration-load
+           :overrides             (configuration--overrides overrides '(:defer-provider-validation-p :durable-p))
+           :validation-deferred-p defer-provider-validation-p
+           :durable-p             durable-p)))
+    (fact-store-upgrade configuration)
+    configuration))
 
 (-> configuration--overrides (list list &optional (option configuration)) list)
 (defun configuration--overrides (arguments options &optional configuration)
@@ -803,15 +806,10 @@ selects its own registration, rather than inheriting the previous provider."
   (merge-pathnames "directory-scopes.sexp"
                    (config :config-root configuration)))
 
-(-> configuration-memory-path (configuration) pathname)
-(defun configuration-memory-path (configuration)
-  "Return the append-only persistent memory pathname."
-  (merge-pathnames "memories.sexp" (config :data-root configuration)))
-
-(-> configuration-knowledge-path (configuration) pathname)
-(defun configuration-knowledge-path (configuration)
-  "Return the append-only structured knowledge pathname."
-  (merge-pathnames "knowledge.sexp" (config :data-root configuration)))
+(-> configuration-fact-path (configuration) pathname)
+(defun configuration-fact-path (configuration)
+  "Return the append-only fact ledger pathname."
+  (merge-pathnames "facts.sexp" (config :data-root configuration)))
 
 (-> configuration-papercut-path (configuration) pathname)
 (defun configuration-papercut-path (configuration)

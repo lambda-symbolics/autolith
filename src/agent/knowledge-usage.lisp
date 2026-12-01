@@ -22,17 +22,14 @@
 
 (-> knowledge-usage--tool-call-p (t) boolean)
 (defun knowledge-usage--tool-call-p (call)
-  "Return true when function CALL reads or edits a structured knowledge view."
+  "Return true when function CALL reads or edits a fact resource."
   (and (member (function-call-canonical-name call) '("resource.read" "resource.edit")
                :test #'equal)
        (let* ((arguments (handler-case (json-decode (or (json-get call "arguments") "{}"))
                            ((or json-error type-error) ()
                              nil)))
               (uri       (and (json-object-p arguments) (json-get arguments "uri"))))
-         (and (stringp uri)
-              (some (lambda (prefix) (uiop:string-prefix-p prefix uri))
-                    '("memory:facts" "memory:claim/" "memory:predicates" "memory:rules"
-                      "memory:changes"))))
+         (and (stringp uri) (uiop:string-prefix-p "fact:" uri)))
        t))
 
 (-> knowledge-usage-capture

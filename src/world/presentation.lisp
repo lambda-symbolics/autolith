@@ -656,7 +656,7 @@ ends as the end of input."
      &key (cursor-row 0) (cursor-column 0) (cursor-visible-p t) whole-screen-p)
   "Give ROWS to the channel's clients as a page that takes their whole pane.
 
-Only a page paints rows here, such as the memory manager or the onboarding
+Only a page paints rows here, such as the fact manager or the onboarding
 tour: the transcript, the live rows and the composer are the clients' own to
 compose."
   (declare (ignore painter))

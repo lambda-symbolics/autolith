@@ -1128,12 +1128,12 @@ structural discriminator as a readable heading instead."
                  (item "update agenda item"))
                 (:agenda-remove
                  (item "remove agenda item"))
-                (:memory-remember
-                 "remember memory")
-                (:memory-replace
-                 "replace memory")
-                (:memory-forget
-                 "forget memory")
+                 (:fact-assert
+                  "assert fact")
+                 (:fact-replace
+                  "replace fact")
+                 (:fact-retract
+                  "retract fact")
                 (:papercut-close
                  "close papercut")
                 (otherwise

@@ -10,16 +10,16 @@
   "A Common Lisp universal-time timestamp."
   '(integer 0))
 
-(deftype memory-scope ()
-  "The global or workspace-local reach of one persistent memory."
+(deftype knowledge-scope ()
+  "The global or workspace-local reach of one persistent fact."
   '(member :global :workspace))
 
-(deftype prose-memory-scope ()
-  "The shared or participant-personal reach of one prose memory."
+(deftype fact-scope ()
+  "The shared or participant-personal reach of one fact."
   '(member :personal :global :workspace))
 
-(deftype memory-visibility ()
-  "The subset of persistent memories selected for one operation."
+(deftype fact-visibility ()
+  "The subset of facts selected for one operation."
   '(member :personal :relevant :global :workspace :all))
 
 (deftype tool-conversation-persistence ()

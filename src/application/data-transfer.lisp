@@ -26,9 +26,9 @@
 (-> data-transfer-render-report (string list) string)
 (defun data-transfer-render-report (action report)
   "Render a compact transfer receipt for terminal and command-line callers."
-  (format nil "~A ~A~%~D conversations, ~D memories, ~D agendas, ~D plans, ~D papercuts, ~D files.~%~A"
+  (format nil "~A ~A~%~D conversations, ~D facts, ~D agendas, ~D plans, ~D papercuts, ~D files.~%~A"
           action (uiop:native-namestring (pathname (getf report :pathname)))
-          (getf report :conversations) (getf report :memories)
+          (getf report :conversations) (getf report :facts)
           (getf report :agendas) (getf report :plans)
           (getf report :papercuts) (getf report :files)
           (if (getf report :workspace)
@@ -46,7 +46,7 @@
     (append
      (list (list "archive" ':code
                  (uiop:native-namestring (pathname (getf report :pathname)))))
-     (loop for key in '(:conversations :memories :agendas :plans :papercuts :files)
+     (loop for key in '(:conversations :facts :agendas :plans :papercuts :files)
            collect (list (string-downcase (symbol-name key)) ':plain (getf report key)))
      (list (if (getf report :workspace)
                (list "workspace" ':code

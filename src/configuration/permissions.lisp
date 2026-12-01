@@ -261,7 +261,7 @@
     sexp-store:snapshot-store)
 (defun permissions--channel-mode-store (configuration identity created-at &key recover-read-error)
   "Store channel authority in private state, outside transferable conversation data."
-  (let* ((key      (memory-source-text-digest (namestring identity)))
+  (let* ((key      (fact-source-text-digest (namestring identity)))
          (pathname (merge-pathnames (format nil "channel-permissions/~A.sexp" key)
                                     (config :state-root configuration))))
     (make-instance 'sexp-store:snapshot-store

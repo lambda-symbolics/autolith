@@ -2,7 +2,7 @@
 
 ;;;; -- Identified Item Resource Machinery --
 
-;;; Memory, papercut, and agenda resources share one shape: a URI scheme
+;;; Fact, papercut, and agenda resources share one shape: a URI scheme
 ;;; with reserved collection names and revision-gated observations of
 ;;; exact items. The scheme-independent machinery lives here once; each
 ;;; resource supplies its identity protocol methods and nouns.

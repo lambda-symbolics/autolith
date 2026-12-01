@@ -12,9 +12,9 @@
                                        :ui            (terminal-ui-create :terminal terminal)
                                        :conversation  (conversation-create configuration
                                                                            :identifier (make-identifier)))))
-      (dolist (case (list (list ':related-memories '(:count 2 :facts 3) ':dim)
-                         (list ':related-memories '(:count 2 :stale 1) ':notice)
-                         (list ':related-memories '(:count 2 :unverified 1) ':notice)
+      (dolist (case (list (list ':related-facts '(:count 2 :facts 3) ':dim)
+                         (list ':related-facts '(:count 2 :stale 1) ':notice)
+                         (list ':related-facts '(:count 2 :unverified 1) ':notice)
                          (list ':knowledge-changes '(:count 1) ':notice)
                          (list ':plan-changes '(:count 1) ':notice)))
         (destructuring-bind (status details style) case

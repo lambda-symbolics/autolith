@@ -125,11 +125,11 @@
 (-> agenda-resource--render-item (agenda-item) string)
 (defun agenda-resource--render-item (item)
   "Return complete model-visible data for agenda ITEM."
-  (format nil "~A  [~(~A~)]  ~A~@[  memories: ~{~A~^, ~}~]"
+  (format nil "~A  [~(~A~)]  ~A~@[  facts: ~{~A~^, ~}~]"
           (agenda-item-identifier item)
           (agenda-item-status item)
           (agenda-item-text item)
-          (agenda-item-memory-identifiers item)))
+          (agenda-item-fact-identifiers item)))
 
 (-> agenda-resource--render-record ((option workspace-agenda)) string)
 (defun agenda-resource--render-record (record)
@@ -270,13 +270,13 @@ When truncating, report how many characters were kept."
              :tool-name tool-name))
     value))
 
-(-> agenda-resource--memory-identifiers
+(-> agenda-resource--fact-identifiers
     (json-object string)
     (values list boolean))
-(defun agenda-resource--memory-identifiers (arguments tool-name)
-  "Return memory-ids as a list and indicate whether the argument was supplied to TOOL-NAME."
+(defun agenda-resource--fact-identifiers (arguments tool-name)
+  "Return fact-ids as a list and indicate whether the argument was supplied to TOOL-NAME."
   (multiple-value-bind (value present-p)
-      (gethash "memory-ids" arguments)
+      (gethash "fact-ids" arguments)
     (cond
       ((not present-p)
        (values nil nil))
@@ -285,7 +285,7 @@ When truncating, report how many characters were kept."
        (values (coerce value 'list) t))
       (t
        (error 'tool-error
-              :message   "memory-ids must be an array of non-empty strings."
+              :message   "fact-ids must be an array of non-empty strings."
               :tool-name tool-name)))))
 
 
@@ -308,39 +308,39 @@ When truncating, report how many characters were kept."
        (resource-item-validate-operation-fields
         "Agenda"
         operation
-        :allowed  '("op" "text" "status" "memory-ids")
+        :allowed  '("op" "text" "status" "fact-ids")
         :required '("op" "text"))
-       (multiple-value-bind (memory-identifiers memory-identifiers-supplied-p)
-           (agenda-resource--memory-identifiers operation "resource.edit")
-         (declare (ignore memory-identifiers-supplied-p))
+       (multiple-value-bind (fact-identifiers fact-identifiers-supplied-p)
+           (agenda-resource--fact-identifiers operation "resource.edit")
+         (declare (ignore fact-identifiers-supplied-p))
          (list :kind               ':add
                :text               (agenda-resource--text operation :required t)
                :status             (or (agenda-resource--status operation) ':todo)
-               :memory-identifiers memory-identifiers)))
+               :fact-identifiers fact-identifiers)))
       ((string= name "agenda-update")
        (resource-item-validate-operation-fields
         "Agenda"
         operation
-        :allowed  '("op" "id" "text" "status" "memory-ids")
+        :allowed  '("op" "id" "text" "status" "fact-ids")
         :required '("op" "id"))
        (let ((identifier
                (agenda-resource--string-argument
                 operation "id" "resource.edit" :required t))
              (text   (agenda-resource--text operation))
              (status (agenda-resource--status operation)))
-         (multiple-value-bind (memory-identifiers memory-identifiers-supplied-p)
-             (agenda-resource--memory-identifiers operation "resource.edit")
-           (unless (or text status memory-identifiers-supplied-p)
+         (multiple-value-bind (fact-identifiers fact-identifiers-supplied-p)
+             (agenda-resource--fact-identifiers operation "resource.edit")
+           (unless (or text status fact-identifiers-supplied-p)
              (error 'tool-error
-                    :message   "agenda-update requires text, status, or memory-ids."
+                    :message   "agenda-update requires text, status, or fact-ids."
                     :tool-name "resource.edit"))
            (list :kind               ':update
                  :identifier         identifier
                  :text               text
                  :status             status
-                 :memory-identifiers memory-identifiers
-                 :memory-identifiers-supplied-p
-                 memory-identifiers-supplied-p))))
+                 :fact-identifiers fact-identifiers
+                 :fact-identifiers-supplied-p
+                 fact-identifiers-supplied-p))))
       ((string= name "agenda-remove")
        (resource-item-validate-operation-fields
         "Agenda"
@@ -369,8 +369,8 @@ When truncating, report how many characters were kept."
                          :state         state
                          :text          (getf operation :text)
                          :status        (getf operation :status)
-                         :memory-identifiers
-                         (getf operation :memory-identifiers))))
+                         :fact-identifiers
+                         (getf operation :fact-identifiers))))
        (format nil "Added agenda item ~A." (agenda-item-identifier item))))
     (:update
      (let ((item
@@ -381,9 +381,9 @@ When truncating, report how many characters were kept."
                           (list :text (getf operation :text)))
                      (and (getf operation :status)
                           (list :status (getf operation :status)))
-                     (and (getf operation :memory-identifiers-supplied-p)
-                          (list :memory-identifiers
-                                (getf operation :memory-identifiers)))))))
+                     (and (getf operation :fact-identifiers-supplied-p)
+                          (list :fact-identifiers
+                                (getf operation :fact-identifiers)))))))
        (format nil "Updated agenda item ~A." (agenda-item-identifier item))))
     (:remove
      (let ((identifier (getf operation :identifier)))

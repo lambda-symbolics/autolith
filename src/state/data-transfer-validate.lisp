@@ -75,48 +75,32 @@
         (setf first-p nil))))
   nil)
 
-(-> data-transfer--validate-history (list keyword t) null)
-(defun data-transfer--validate-history (records kind pathname)
-  "Validate memory and papercut lifecycle records, retaining their full history."
+(-> data-transfer--validate-papercut-history (list pathname) null)
+(defun data-transfer--validate-papercut-history (records pathname)
+  "Validate the ordered lifecycle of each papercut."
   (let ((seen   (make-hash-table :test #'equal))
         (closed (make-hash-table :test #'equal)))
     (dolist (record records)
-      (unless (and (conversation--record-form-p record)
-                   (non-empty-string-p (getf (rest record) :id)))
-        (data-transfer--fail pathname ':invalid "Invalid durable history record."))
+      (unless (and (conversation--record-form-p record) (non-empty-string-p (getf (rest record) :id)))
+        (data-transfer--fail pathname ':invalid "Invalid papercut history record."))
       (let ((identifier (getf (rest record) :id)))
-        (ecase kind
-          (:memory
-           (case (first record)
-             (:memory
-              (memory--record->memory #P"memories.sexp" record)
-              (setf (gethash identifier seen) t))
-             (:memory-forgotten
-              (unless (and (gethash identifier seen)
-                           (eql (getf (rest record) :version) 1)
-                           (typep (getf (rest record) :time) 'timestamp)
-                           (typep (getf (rest record) :source-conversation) '(or null string)))
-                (data-transfer--fail pathname ':invalid "Invalid memory tombstone.")))
-             (otherwise
-              (data-transfer--fail pathname ':invalid "Unknown memory record."))))
+        (case (first record)
           (:papercut
-           (case (first record)
-             (:papercut
-              (papercut--record->papercut #P"papercuts.sexp" record)
-              (when (gethash identifier seen)
-                (data-transfer--fail pathname ':invalid "Repeated papercut report."))
-              (setf (gethash identifier seen) t))
-             (:papercut-assessed
-              (papercut--validate-assessed-record #P"papercuts.sexp" record)
-              (unless (and (gethash identifier seen) (not (gethash identifier closed)))
-                (data-transfer--fail pathname ':invalid "Assessment has no active papercut.")))
-             (:papercut-closed
-              (papercut--validate-closed-record #P"papercuts.sexp" record)
-              (unless (gethash identifier seen)
-                (data-transfer--fail pathname ':invalid "Closure has no papercut."))
-              (setf (gethash identifier closed) t))
-             (otherwise
-              (data-transfer--fail pathname ':invalid "Unknown papercut record."))))))))
+           (papercut--record->papercut pathname record)
+           (when (gethash identifier seen)
+             (data-transfer--fail pathname ':invalid "Repeated papercut report."))
+           (setf (gethash identifier seen) t))
+          (:papercut-assessed
+           (papercut--validate-assessed-record pathname record)
+           (unless (and (gethash identifier seen) (not (gethash identifier closed)))
+             (data-transfer--fail pathname ':invalid "Assessment has no active papercut.")))
+          (:papercut-closed
+           (papercut--validate-closed-record pathname record)
+           (unless (gethash identifier seen)
+             (data-transfer--fail pathname ':invalid "Closure has no papercut."))
+           (setf (gethash identifier closed) t))
+          (otherwise
+           (data-transfer--fail pathname ':invalid "Unknown papercut record."))))))
   nil)
 
 (-> data-transfer--file-key (list) list)
@@ -251,17 +235,13 @@
   "Validate child ownership, result records and image references."
   (data-transfer--validate-children archive pathname))
 
-(defmethod data-transfer-family-validate ((family (eql :memories)) archive pathname)
-  "Validate complete memory revision histories."
-  (data-transfer--validate-history (getf archive :memories) ':memory pathname))
+(defmethod data-transfer-family-validate ((family (eql :facts)) archive pathname)
+  "Validate all fact ledger records and their references."
+  (data-transfer--validate-facts archive pathname))
 
 (defmethod data-transfer-family-validate ((family (eql :papercuts)) archive pathname)
   "Validate complete papercut revision histories."
-  (data-transfer--validate-history (getf archive :papercuts) ':papercut pathname))
-
-(defmethod data-transfer-family-validate ((family (eql :knowledge)) archive pathname)
-  "Validate structured knowledge records and references."
-  (data-transfer--validate-knowledge archive pathname))
+  (data-transfer--validate-papercut-history (getf archive :papercuts) pathname))
 
 (defmethod data-transfer-family-validate ((family (eql :agendas)) archive pathname)
   "Validate agenda forms and unique workspace ownership."
@@ -299,16 +279,15 @@
                   archive :properties-p t :versions (list *data-transfer-version*)
                   :allow-other-keys nil
                   :fields           (append
-                                     (list (list :indicator ':format :required t
-                                                 :validate (lambda (value) (eq value ':autolith-data)))
-                                           (list :indicator ':knowledge :validate #'listp))
+                                       (list (list :indicator ':format :required t
+                                                   :validate (lambda (value) (eq value ':autolith-data))))
                                      (mapcar (lambda (key) (list :indicator key :required t))
-                                             '(:workspace :workspaces :sessions :children :memories
+                                             '(:workspace :workspaces :sessions :children :facts
                                                :papercuts :agendas :plans :files :states))))
                  (or (null (getf archive :workspace))
                      (data-transfer--directory-p (getf archive :workspace)))
                  (every (lambda (key) (listp (getf archive key)))
-                        '(:workspaces :sessions :children :memories :papercuts :agendas
+                        '(:workspaces :sessions :children :facts :papercuts :agendas
                           :plans :files :states))
                  (every #'data-transfer--directory-p (getf archive :workspaces)))
           (data-transfer--fail pathname ':invalid "Malformed or unsupported data archive."))
@@ -368,27 +347,15 @@
                     (append (when workspace (list workspace))
                             (mapcar (lambda (session) (getf session :directory)) (getf archive :sessions))
                             (mapcar (lambda (child) (getf (getf child :session) :directory)) (getf archive :children))
-                            (loop for key in '(:memories :papercuts) append
+                            (loop for key in '(:facts :papercuts) append
                               (mapcar (lambda (record) (getf (rest record) :workspace)) (getf archive key)))
                             (loop for key in '(:agendas :plans) append
-                              (mapcar (lambda (record) (getf (rest record) :directory)) (getf archive key)))
-                            (data-transfer--knowledge-workspaces archive)))
+                                (mapcar (lambda (record) (getf (rest record) :directory)) (getf archive key)))))
             :test #'equal)))
     (unless (and (every #'data-transfer--directory-p actual)
                  (null (set-exclusive-or actual (getf archive :workspaces) :test #'equal))
                  (or (null workspace) (every (lambda (key) (equal key workspace)) actual)))
-      (data-transfer--fail pathname ':invalid "Declared archive scope disagrees with entity ownership."))
-    (when workspace
-      (let ((linked (data-transfer--memory-links
-                     (getf archive :memories)
-                     :workspace workspace
-                     :linked    (loop for agenda in (getf archive :agendas) append
-                                  (loop for item in (getf (rest agenda) :items)
-                                        append (getf (rest item) :memory-ids))))))
-        (dolist (record (getf archive :memories))
-          (when (and (eq (first record) ':memory) (eq (getf (rest record) :scope) ':global)
-                     (not (member (getf (rest record) :id) linked :test #'equal)))
-            (data-transfer--fail pathname ':invalid "An unlinked global memory is outside this workspace archive."))))))
+      (data-transfer--fail pathname ':invalid "Declared archive scope disagrees with entity ownership.")))
   nil)
 
 (-> data-transfer--remap (list string) list)
@@ -406,11 +373,10 @@
         (setf (getf session :directory) directory)
         (dolist (segment (getf session :segments))
           (setf (getf (rest (first (getf segment :records))) :directory) directory))))
-    (dolist (key '(:memories :papercuts))
-      (dolist (record (getf copy key))
-        (when (equal (getf (rest record) :workspace) old)
-          (setf (getf (rest record) :workspace) directory))))
-    (setf copy (data-transfer--remap-knowledge copy old directory))
+    (dolist (record (getf copy :papercuts))
+      (when (equal (getf (rest record) :workspace) old)
+        (setf (getf (rest record) :workspace) directory)))
+    (data-transfer--remap-facts copy old directory)
     (dolist (key '(:agendas :plans))
       (dolist (record (getf copy key))
         (when (equal (getf (rest record) :directory) old)

@@ -92,7 +92,7 @@
     (when (and (not (request-context-compaction-p request))
                (knowledge-active-p configuration))
       (let* ((identifier (conversation-identifier conversation))
-             (turn       (memory-context--turn-key conversation))
+             (turn       (fact-context--turn-key conversation))
              (cached     (gethash identifier *plan-context-turn-changes*)))
         (if (and cached (eql (first cached) turn))
             (rest cached)

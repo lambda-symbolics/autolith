@@ -8,7 +8,7 @@
   (with-test-configuration (configuration)
     (contract-tests--define-ready configuration)
     (knowledge-assert configuration '("report.ready" "retained") :basis ':assumption)
-    (let* ((pathname     (configuration-knowledge-path configuration))
+    (let* ((pathname     (configuration-fact-path configuration))
            (registry     (make-default-tool-registry))
            (conversation (conversation-create configuration :identifier "contract-reset"))
            (context      (make-instance 'tool-context :configuration configuration :worker nil
@@ -29,7 +29,7 @@
       (let* ((original (read-file-into-byte-vector pathname))
              (refused  (test-resource-call
                         registry context :namespace "resource" :name "read"
-                        :arguments '("uri" "memory:facts")))
+                        :arguments '("uri" "fact:relevant")))
              (reset    (test-resource-call
                         registry context :namespace "contracts" :name "reset"
                         :arguments nil)))
@@ -60,7 +60,7 @@
         (test-assert
          (tool-result-success-p
           (test-resource-call registry context :namespace "resource" :name "read"
-                                       :arguments '("uri" "memory:facts")))
+                                       :arguments '("uri" "fact:relevant")))
          "ordinary tool dispatch succeeds after recovery")
         (knowledge-define-contract configuration :id "new-probe" :tool "resource.read")
         (remhash (namestring pathname) *knowledge-base-cache*)
@@ -74,7 +74,7 @@
   "Failed recovery publication leaves the operational log intact and the archive available."
   (with-test-configuration (configuration)
     (knowledge-define-contract configuration :id "probe" :tool "resource.read")
-    (let* ((pathname (configuration-knowledge-path configuration))
+    (let* ((pathname (configuration-fact-path configuration))
            (original (uiop:read-file-string pathname))
            (writer   (symbol-function 'sexp-store:log-write-streaming)))
       (test-assert
@@ -104,7 +104,7 @@
   "Keep the operational log intact when unrelated persisted data cannot be read safely."
   (with-test-configuration (configuration)
     (knowledge-define-contract configuration :id "probe" :tool "resource.read")
-    (let ((pathname (configuration-knowledge-path configuration)))
+    (let ((pathname (configuration-fact-path configuration)))
       (with-open-file (stream pathname :direction ':output :if-exists ':append)
         (write-line "#.(error \"Read-time evaluation must not run.\")" stream))
       (let ((original (read-file-into-byte-vector pathname)))

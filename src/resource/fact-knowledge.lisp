@@ -1,0 +1,885 @@
+(in-package #:autolith)
+
+;;;; -- Fact Collections and Explanations --
+
+(defparameter *fact-resource-default-results* 16
+  "The default number of facts shown by a collection read.")
+
+(defparameter *fact-resource-maximum-results* 50
+  "The largest number of facts shown by a collection read.")
+
+(-> fact-resource--matches-p (fact (option fact) list) boolean)
+(defun fact-resource--matches-p (fact evaluated terms)
+  "Return true if each query term appears in FACT or its EVALUATED proposition."
+  (let ((text (string-downcase (format nil "~A ~@[~A~] ~@[~A~] ~{~A~^ ~}"
+                                      (fact-identifier fact) (fact-title fact)
+                                      (fact-content fact) (fact-tags fact)))))
+    (every (lambda (term)
+             (or (search term text)
+                 (and evaluated (plusp (fact-relevance evaluated (list term))))))
+           terms)))
+
+(-> fact-resource--collection-line (fact &key (:evaluated (option fact)) (:view (option knowledge-view))
+                                   (:assessor fact-assessor))
+    string)
+(defun fact-resource--collection-line (fact &key evaluated view assessor)
+  "Return a bounded summary of FACT and, when available, its evaluated proposition."
+  (let* ((object  (if evaluated (fact-json view evaluated) (json-object)))
+         (content (fact-content fact))
+         (title   (fact-title fact)))
+    (when (and view (not evaluated) (fact-proposition fact))
+      (setf (gethash "fact" object) (knowledge-proposition-display (fact-proposition fact) nil)
+            (gethash "status" object) "not evaluated in this workspace"))
+    (setf (gethash "id" object)    (fact-identifier fact)
+          (gethash "uri" object)   (resource-item-uri "fact" (fact-identifier fact))
+          (gethash "scope" object) (fact-resource--scope-label fact))
+    (when title
+      (setf (gethash "title" object) title))
+    (when content
+      (setf (gethash "excerpt" object)
+            (if (> (length content) 240) (concatenate 'string (subseq content 0 237) "...") content)))
+    (when (fact-tags fact)
+      (setf (gethash "tags" object) (coerce (fact-tags fact) 'vector)))
+    (when (or content (fact-sources fact) (fact-premises fact))
+      (let ((status (fact-assessment-status (fact-assess assessor fact))))
+        (unless (eq status ':current)
+          (setf (gethash "prose-status" object) (string-downcase (symbol-name status))))))
+    (json-encode object)))
+
+(-> fact-resource--render-collection
+    (fact-resource configuration fact-assessor &key (:base knowledge-base) (:view (option knowledge-view))
+     (:query (option string)) (:maximum-results integer))
+    (values string list))
+(defun fact-resource--render-collection (resource configuration assessor &key base view query maximum-results)
+  "Render the scoped union of stored and evaluated facts, and return delivered proof IDs."
+  (let* ((terms     (and query (fact--search-terms query)))
+         (kind      (fact-resource-kind resource))
+         (inventory (if view
+                        (fact-current configuration :visibility kind :view view)
+                        (fact-list configuration :visibility kind :base base)))
+         (delivered nil))
+    (let* ((matches (sort (loop for fact in inventory
+                               for evaluated = (and view (knowledge-view-node view (fact-identifier fact)))
+                               when (fact-resource--matches-p fact evaluated terms)
+                                 collect (cons fact evaluated))
+                          (lambda (left right)
+                            (let ((a (fact-updated-at (first left)))
+                                  (b (fact-updated-at (first right))))
+                              (if (= a b)
+                                  (string< (fact-identifier (first left)) (fact-identifier (first right)))
+                                  (> a b))))))
+           (shown   (subseq matches 0 (min maximum-results (length matches)))))
+      (values
+       (with-output-to-string (stream)
+         (format stream "collection: ~(~A~)~@[ matching ~S~]~%count: ~D~:[~; (showing ~D; narrow with query or raise max-results)~]~%"
+                 kind query (length matches) (> (length matches) (length shown)) (length shown))
+         (when (and view (knowledge-view-incomplete view))
+           (format stream "incomplete: rules ~{~A~^, ~} reached a work limit; missing conclusions are unknown, not false~%"
+                   (knowledge-view-incomplete view)))
+         (dolist (entry shown)
+           (let ((fact (first entry)) (evaluated (rest entry)))
+             (when evaluated
+               (push (fact-identifier evaluated) delivered))
+             (write-line (fact-resource--collection-line fact :evaluated evaluated :view view :assessor assessor)
+                         stream))))
+       (nreverse delivered)))))
+
+(-> fact-knowledge--render-support (list stream integer) null)
+(defun fact-knowledge--render-support (support stream indent)
+  "Write one explained SUPPORT to STREAM at INDENT."
+  (format stream "~vTsupport ~A: ~(~A~), ~A (~A)~%"
+          indent
+          (getf support :support)
+          (getf support :basis)
+          (getf support :text)
+          (knowledge-applicability-text (getf support :state) (getf support :reason)))
+  nil)
+
+(-> fact-resource--render-tree (list stream integer) null)
+(defun fact-resource--render-tree (tree stream indent)
+  "Write the explanation TREE to STREAM with links to exact premise resources."
+  (let* ((id  (getf tree :claim))
+         (uri (resource-item-uri "fact" id)))
+    (cond
+      ((getf tree :repeated)
+       (format stream "~vT~A (shown above)~%" indent uri))
+      ((getf tree :more)
+       (format stream "~vT~A: read ~A~%" indent (getf tree :text) uri))
+      (t
+       (format stream "~vT~A ~A [~(~A~), ~(~A~)]~@[ bases ~{~{~(~A~)~^+~}~^ or ~}~]~%"
+               indent uri (or (getf tree :text) "unknown fact")
+               (getf tree :status) (getf tree :applicability) (getf tree :bases))
+       (dolist (support (getf tree :supports))
+         (fact-knowledge--render-support support stream (+ indent 2)))
+       (dolist (justification (getf tree :justifications))
+         (format stream "~vTderived by ~A~@[ with ~{~A~^, ~}~] from:~%"
+                 (+ indent 2) (knowledge-justification-label justification)
+                 (mapcar (lambda (binding)
+                           (format nil "~A = ~A" (first binding) (knowledge-term-display (rest binding))))
+                         (getf justification :bindings)))
+         (dolist (premise (getf justification :premises))
+           (fact-resource--render-tree premise stream (+ indent 4))))
+       (when (getf tree :conflicts)
+         (format stream "~vTconflicts with ~{~A~^, ~}~%" (+ indent 2)
+                 (mapcar (lambda (id) (resource-item-uri "fact" id)) (getf tree :conflicts)))))))
+  nil)
+
+(-> fact-knowledge--render-contracts (knowledge-base (option string)) string)
+(defun fact-knowledge--render-contracts (base workspace)
+  "Return the action contracts visible from WORKSPACE."
+  (let ((entries
+          (sort (loop for entry being the hash-values of (knowledge-base-contracts-table base)
+                      when (knowledge-visible-p (getf entry :scope) (getf entry :workspace) workspace)
+                        append (let ((admission (getf entry :admission)))
+                                 (cons entry
+                                       (when (and admission (not (knowledge-contract-admitted-p entry)))
+                                         (list (list :contract         (getf admission :contract)
+                                                     :contract-version (getf admission :contract-version)
+                                                     :admission admission :scope (getf entry :scope)))))))
+                #'string< :key (lambda (entry) (getf (rest (getf entry :contract)) :id)))))
+    (with-output-to-string (stream)
+      (format stream "collection: contracts~%count: ~D~%" (length entries))
+      (dolist (entry entries)
+        (let ((contract (rest (getf entry :contract))))
+          (format stream "~%~A ~(~A~) v~D [~A]: ~A~@[ when ~{~A~^, ~}~]~@[~%  requires ~{~A~^ and ~}~]~@[ on ~{~(~A~)~^, ~}~]~@[~%  predicts ~{~A~^ and ~}~]~@[~%  observes ~{~A~^ and ~}~]~@[~%  ~A~]~%"
+                  (getf contract :id) (getf entry :scope) (getf entry :contract-version)
+                  (if (knowledge-contract-admitted-p entry) "admitted" "proposed")
+                  (getf contract :tool)
+                  (mapcar (lambda (condition) (format nil "~A = ~A" (first condition) (rest condition)))
+                          (getf contract :when))
+                  (mapcar #'knowledge-pattern-text (getf contract :requires))
+                  (getf contract :accepts)
+                  (mapcar #'knowledge-pattern-text (getf contract :effects))
+                  (mapcar (lambda (observation)
+                            (format nil "~A(~{~A~^, ~})" (getf observation :predicate)
+                                    (getf observation :arguments)))
+                          (getf contract :observes))
+                  (getf contract :description))))
+      (unless entries
+        (format stream "~%No contracts are defined.")))))
+
+(-> fact-knowledge--render-procedures (knowledge-base string) string)
+(defun fact-knowledge--render-procedures (base workspace)
+  "Return the status and source of the procedures of WORKSPACE as text."
+  (let ((entries (knowledge-base-procedures base workspace)))
+    (with-output-to-string (stream)
+      (format stream "collection: procedures~%count: ~D~%" (length entries))
+      (dolist (entry entries)
+        (format stream "~%~A~:[~; (retired)~]~%~A~%"
+                (getf entry :id) (getf entry :retired-p) (getf entry :source)))
+      (unless entries
+        (format stream "~%No procedures are defined yet. Define one with procedure.define.")))))
+
+(-> fact-knowledge--render-changes (configuration string knowledge-view) string)
+(defun fact-knowledge--render-changes (configuration viewer view)
+  "Return what changed for VIEWER since it last read fact:changes, and record this read."
+  (multiple-value-bind (changes previous first-p)
+      (knowledge-viewer-changes configuration viewer view)
+    (cond
+      (first-p
+       (format nil "First look: ~D fact~:P hold now. Later reads of fact:changes report what changed since this one."
+               (length (knowledge-view-snapshot view))))
+      (changes
+       (format nil "Changes since ~A:~%~{~A~%~}"
+               (format-utc-timestamp previous) (knowledge-change-lines changes)))
+      (t
+       (format nil "Nothing changed since ~A." (format-utc-timestamp previous))))))
+
+(-> fact-knowledge--render-predicates (knowledge-base (option string)) string)
+(defun fact-knowledge--render-predicates (base workspace)
+  "Return the predicates visible from WORKSPACE with their arguments and templates."
+  (let ((entries (sort (loop for key being the hash-keys of (knowledge-base-schemas base)
+                               using (hash-value value)
+                             when (knowledge-visible-p (first key) (second key) workspace)
+                               collect (list key value))
+                       #'string< :key (lambda (entry) (third (first entry))))))
+    (with-output-to-string (stream)
+      (format stream "collection: predicates~%count: ~D~%" (length entries))
+      (dolist (entry entries)
+        (destructuring-bind ((scope owner predicate) (schema version)) entry
+          (declare (ignore owner))
+          (format stream "~%~A(~{~A~^, ~}) v~D ~(~A~)~@[ key ~{~A~^, ~}~]~@[ template ~S~]~@[: ~A~]"
+                  predicate
+                  (mapcar (lambda (argument)
+                            (format nil "~A ~(~A~)~@[ in ~A~]"
+                                    (getf argument :name) (getf argument :type)
+                                    (getf argument :unit)))
+                          (knowledge-schema-arguments schema))
+                  version scope
+                  (mapcar (lambda (position)
+                            (getf (nth position (knowledge-schema-arguments schema)) :name))
+                          (knowledge-schema-key schema))
+                  (getf (rest schema) :template)
+                  (getf (rest schema) :description))))
+      (unless entries
+        (format stream "~%No predicates are defined. Define one with predicate-define on fact:relevant.")))))
+
+(-> fact-knowledge--render-rules (knowledge-base (option string)) string)
+(defun fact-knowledge--render-rules (base workspace)
+  "Return the rules visible from WORKSPACE with each version's state."
+  (let ((entries (sort (knowledge-base-rule-entries base :workspace workspace)
+                       #'string< :key (lambda (entry) (getf entry :id)))))
+    (with-output-to-string (stream)
+      (format stream "collection: rules~%count: ~D~%" (length entries))
+      (dolist (entry entries)
+        (let* ((latest (first (last (getf entry :versions))))
+               (rule   (getf latest :rule)))
+          (format stream "~%~A v~D ~(~A~): ~:[inactive~;~:*active version ~D~]~%  ~{~A~^ and ~}~@[ where ~{~A~^, ~}~]~@[ with ~{~A~^, ~}~] => ~A~@[~%  ~A~]~%"
+                  (getf entry :id) (getf latest :version) (getf entry :scope)
+                  (getf entry :active)
+                  (mapcar #'knowledge-pattern-text (getf (rest rule) :premises))
+                  (fact-knowledge--guard-texts rule)
+                  (fact-knowledge--binding-texts rule)
+                  (knowledge-pattern-text (getf (rest rule) :conclusion))
+                  (getf (rest rule) :description))))
+      (unless entries
+        (format stream "~%No rules are defined.")))))
+
+
+;;;; -- Observation --
+
+(-> fact-resource--record-snapshot ((option fact)) list)
+(defun fact-resource--record-snapshot (fact)
+  "Return the detached direct record fields that exact edits compare in the store lock."
+  (when fact (fact--record fact)))
+
+(-> fact-resource--observe-item (fact-resource configuration fact-assessor
+                                 &key (:base knowledge-base) (:view (option knowledge-view)))
+    (values string list list))
+(defun fact-resource--observe-item (resource configuration assessor &key base view)
+  "Return the rendered exact item, delivered proof IDs and direct record snapshot."
+  (let* ((id        (fact-resource-identifier resource))
+         (stored    (fact-find configuration id :base base))
+         (evaluated (and view (knowledge-view-node view id)))
+         (tree      (when (and view (or (null stored) evaluated (fact-proposition stored)))
+                      (first (knowledge-explain view id))))
+         (proof     (and (getf tree :text) tree)))
+    (unless (and (not (getf (knowledge-base-claim base id) :forgotten-at))
+                 (or stored evaluated proof))
+      (error 'tool-error :message (format nil "No accessible fact at ~A." (resource-uri resource))
+                         :tool-name "resource.read"))
+    (values
+     (with-output-to-string (stream)
+       (let ((fact (or stored evaluated)))
+         (when fact
+           (write-string
+            (fact-resource--render-item
+             fact (when (and stored (or (fact-content stored) (fact-sources stored) (fact-premises stored)))
+                    (fact-assess assessor stored))
+             (fact-assessor-dependents assessor id))
+            stream)))
+       (cond
+         (proof
+          (format stream "~%Proposition and evidence:~%")
+          (fact-resource--render-tree proof stream 0))
+         ((and view stored (fact-proposition stored))
+          (format stream "~%Proposition: ~A (not evaluated in this workspace)~%"
+                  (knowledge-proposition-display (fact-proposition stored) nil)))))
+     (and evaluated proof (list id))
+     (fact-resource--record-snapshot stored))))
+
+(-> fact-resource--observe
+    (fact-resource tool-context &key (:query (option string)) (:maximum-results (option integer)))
+    (values fact-observation list (option knowledge-view)))
+(defun fact-resource--observe (resource context &key query maximum-results)
+  "Observe RESOURCE, returning the proof IDs and view actually presented to the caller."
+  (let* ((configuration (tool-context-configuration context))
+         (workspace     (knowledge--workspace configuration))
+         (kind          (fact-resource-kind resource))
+         (items-p       (or (fact-resource--collection-p resource) (eq kind ':item)))
+         (assessor      (when items-p (fact-assessor-create configuration)))
+         (assessment-view (when assessor (fact-assessor-view assessor)))
+         (view          (when (fact-resource-knowledge-p resource)
+                          (or assessment-view (when (eq kind ':changes) (knowledge-view-current configuration)))))
+         (base          (if (or view assessment-view)
+                            (knowledge-view-base (or view assessment-view))
+                            (knowledge-base-read configuration))))
+    (multiple-value-bind (content delivered record)
+        (if (fact-resource--collection-p resource)
+            (fact-resource--render-collection resource configuration assessor :base base :view view :query query
+                                              :maximum-results (min (or maximum-results *fact-resource-default-results*)
+                                                                    *fact-resource-maximum-results*))
+            (ecase kind
+              (:item
+               (fact-resource--observe-item resource configuration assessor :base base :view view))
+              (:predicates
+               (fact-knowledge--render-predicates base workspace))
+              (:rules
+               (fact-knowledge--render-rules base workspace))
+              (:contracts
+               (fact-knowledge--render-contracts base workspace))
+              (:procedures
+               (fact-knowledge--render-procedures base workspace))
+              (:changes
+               (fact-knowledge--render-changes configuration
+                                               (format nil "conversation:~A"
+                                                       (conversation-identifier (tool-context-conversation context)))
+                                               view))))
+      (let ((snapshot (list :uri (resource-uri resource) :workspace workspace :owner *fact-owner*
+                            :query query :maximum-results maximum-results :content content :record record)))
+        (values (make-instance 'fact-observation
+                               :uri        (resource-uri resource)
+                               :revision   (resource-readable-snapshot-digest *fact-resource-digest-key* snapshot)
+                               :content    content
+                               :metadata   (list :kind kind :query query :maximum-results maximum-results)
+                               :identifier (fact-resource-identifier resource)
+                               :snapshot   snapshot)
+                delivered view)))))
+
+(defmethod resource-observe ((resource fact-resource) (context tool-context))
+  "Observe a fact resource without recording proof delivery."
+  (fact-resource--observe resource context))
+
+(defmethod resource-tool-read
+    ((resource fact-resource) (tool resource-read-tool) (context tool-context) (arguments hash-table))
+  "Read a complete fact or a bounded fact collection."
+  (declare (ignore tool))
+  (flet ((fail (message)
+           (error 'tool-error :message message :tool-name "resource.read")))
+    (let ((query   (tool-argument arguments "query"))
+          (maximum (tool-argument arguments "max-results")))
+      (when (or (nth-value 1 (gethash "start-line" arguments))
+                (nth-value 1 (gethash "line-count" arguments)))
+        (fail "Fact resources do not accept line windows."))
+      (when (and (or query maximum) (not (fact-resource--collection-p resource)))
+        (resource-tool-note "Only fact collections search. Showing ~A in full." (resource-uri resource))
+        (setf query nil maximum nil))
+      (when (and query (not (non-empty-string-p query)))
+        (fail "query must be non-empty text."))
+      (when (and maximum (not (and (integerp maximum) (plusp maximum))))
+        (fail "max-results must be a positive integer."))
+      (handler-case
+          (multiple-value-bind (observation delivered view)
+              (fact-resource--observe resource context :query query :maximum-results maximum)
+            (let* ((conversation (tool-context-conversation context))
+                   (state        (resource-observation-state-ensure conversation observation)))
+              (when delivered
+                (fact-context-note-given (tool-context-configuration context) conversation delivered :view view))
+              (tool-success (resource-item-read-result state))))
+        (knowledge-error (condition)
+          (fail (autolith-error-message condition)))
+        (fact-error (condition)
+          (fail (autolith-error-message condition)))))))
+
+
+;;;; -- Operations --
+
+(defparameter *fact-knowledge-type-names*
+  '("entity" "string" "number" "boolean" "instant" "date" "duration" "quantity")
+  "The argument type names a predicate definition accepts.")
+
+(-> fact-knowledge--fields
+    (hash-table string &key (:allowed list) (:required list))
+    null)
+(defun fact-knowledge--fields (operation name &key allowed required)
+  "Require OPERATION, a NAME operation, to use only ALLOWED and all REQUIRED fields."
+  (loop for field being the hash-keys of operation
+        unless (member field allowed :test #'string=)
+          do (fact-resource--fail "~A does not accept field ~A; it accepts ~{~A~^, ~}."
+                                    name field allowed))
+  (dolist (field required)
+    (unless (nth-value 1 (gethash field operation))
+      (fact-resource--fail "~A requires ~A." name field)))
+  nil)
+
+(-> fact-knowledge--scope (hash-table) knowledge-scope)
+(defun fact-knowledge--scope (operation)
+  "Return OPERATION's scope, workspace unless it names global."
+  (let ((scope (gethash "scope" operation "workspace")))
+    (cond
+      ((equal scope "workspace")
+       ':workspace)
+      ((equal scope "global")
+       ':global)
+      (t
+       (fact-resource--fail "scope must be workspace or global.")))))
+
+(-> fact-knowledge--list (t string) list)
+(defun fact-knowledge--list (value field)
+  "Return JSON array VALUE of FIELD as a list."
+  (unless (fact-resource--array-p value)
+    (fact-resource--fail "~A must be an array." field))
+  (coerce value 'list))
+
+(-> fact-knowledge--define (configuration hash-table) string)
+(defun fact-knowledge--define (configuration operation)
+  "Apply one predicate-define OPERATION and describe the result."
+  (fact-knowledge--fields operation "predicate-define"
+                            :allowed  '("op" "predicate" "arguments" "key" "template" "description" "scope")
+                            :required '("predicate" "arguments"))
+  (let ((schema
+          (knowledge-make-schema
+           :predicate   (gethash "predicate" operation)
+           :arguments
+           (mapcar (lambda (argument)
+                     (unless (hash-table-p argument)
+                       (fact-resource--fail "Each argument is an object with name and type."))
+                     (let ((type (gethash "type" argument)))
+                       (unless (member type *fact-knowledge-type-names* :test #'equal)
+                         (fact-resource--fail "Argument type ~S must be one of ~{~A~^, ~}."
+                                                type *fact-knowledge-type-names*))
+                       (append (list :name (gethash "name" argument)
+                                     :type (intern (string-upcase type) :keyword))
+                               (when (gethash "unit" argument)
+                                 (list :unit (gethash "unit" argument))))))
+                   (fact-knowledge--list (gethash "arguments" operation) "arguments"))
+           :key         (and (gethash "key" operation)
+                             (fact-knowledge--list (gethash "key" operation) "key"))
+           :template    (gethash "template" operation)
+           :description (gethash "description" operation))))
+    (multiple-value-bind (schema version)
+        (knowledge-define-schema configuration schema
+                                 :scope (fact-knowledge--scope operation))
+      (format nil "Defined ~A version ~D." (knowledge-schema-predicate schema) version))))
+
+(-> fact-knowledge--evidence (tool-context list) list)
+(defun fact-knowledge--evidence (context source)
+  "Return knowledge evidence for SOURCE, a checked fact source record."
+  (let ((properties (rest source))
+        (workspace  (knowledge--workspace (tool-context-configuration context))))
+    (ecase (first source)
+      (:file
+       (let* ((pathname (uiop:parse-native-namestring (getf properties :path)))
+              (relative (uiop:subpathp pathname (uiop:ensure-directory-pathname workspace))))
+         (knowledge-observe :source    (list :file
+                                             :path (if relative
+                                                       (uiop:unix-namestring relative)
+                                                       (getf properties :path))
+                                             :relative (and relative t)
+                                             :quote    (getf properties :quote))
+                            :workspace (and relative workspace)
+                            :digest    (getf properties :digest)
+                            :excerpt   (getf properties :quote)
+                            :adapter   "file/1"
+                            :time      (getf properties :observed-at))))
+      (:url
+       (let ((receipt (fact-knowledge--url-receipt
+                       (tool-context-conversation context)
+                       (getf properties :url) (getf properties :quote)
+                       :configuration (tool-context-configuration context))))
+         (knowledge-observe
+          :source  (append (list :url       :url (getf properties :url)
+                                     :quote (getf properties :quote))
+                           (when receipt (list :retrieval "web_extra.gist")))
+          :digest  (getf receipt :result-digest)
+          :excerpt (getf properties :quote)
+          :adapter (if receipt "web-retrieval/1" "web-proposal/1")
+          :time    (if receipt (getf receipt :observed-at) (getf properties :observed-at)))))
+      (:user
+       (knowledge-observe :source  (list :user         :quote (getf properties :quote)
+                                         :conversation (getf properties :conversation))
+                          :excerpt (getf properties :quote)
+                          :adapter "user/1"
+                          :time    (getf properties :observed-at))))))
+
+(-> fact-knowledge--time (hash-table string) (option timestamp))
+(defun fact-knowledge--time (operation field)
+  "Return OPERATION's optional instant FIELD as a universal time."
+  (multiple-value-bind (value supplied-p) (gethash field operation)
+    (when supplied-p
+      (or (and (stringp value) (knowledge-parse-instant value))
+          (fact-resource--fail "~A must be an ISO-8601 instant with a zone." field)))))
+
+(-> fact-resource--proposition (fact-resource configuration hash-table) (values list boolean))
+(defun fact-resource--proposition (resource configuration operation)
+  "Return the typed proposition, and whether OPERATION supplied one."
+  (let ((predicate-p (nth-value 1 (gethash "predicate" operation)))
+        (arguments-p (nth-value 1 (gethash "arguments" operation)))
+        (negated-p   (nth-value 1 (gethash "negated" operation))))
+    (unless (and (eq predicate-p arguments-p) (or predicate-p (not negated-p)))
+      (fact-resource--fail "Supply predicate and arguments together. negated requires a proposition."))
+    (unless predicate-p
+      (return-from fact-resource--proposition (values nil nil)))
+    (unless (fact-resource-knowledge-p resource)
+      (fact-resource--fail "Typed propositions require the knowledge feature."))
+    (let* ((predicate (gethash "predicate" operation))
+           (schema    (and (non-empty-string-p predicate)
+                           (knowledge-base-schema (knowledge-base-read configuration) predicate
+                                                  :workspace (knowledge--workspace configuration))))
+           (negated   (gethash "negated" operation)))
+      (unless schema
+        (fact-resource--fail "Define predicate ~S with predicate-define on fact:relevant first." predicate))
+      (when (and negated-p (not (or (json-true-p negated) (json-false-p negated))))
+        (fact-resource--fail "negated must be a boolean."))
+      (values (knowledge-make-proposition schema
+                                           (fact-knowledge--list (gethash "arguments" operation) "arguments")
+                                           :negated (and negated-p (json-true-p negated)))
+              t))))
+
+(-> fact-knowledge--requested-basis (hash-table) (option keyword))
+(defun fact-knowledge--requested-basis (operation)
+  "Return OPERATION's requested basis, or NIL if it was omitted."
+  (multiple-value-bind (basis supplied-p) (gethash "basis" operation)
+    (when supplied-p
+      (or (and (stringp basis)
+               (find basis '(:observation :user-assertion :assumption :model-proposal)
+                     :key (lambda (item) (string-downcase (symbol-name item))) :test #'string=))
+          (fact-resource--fail "basis must be observation, user-assertion, assumption, or model-proposal.")))))
+
+(-> fact-resource--write-scope (fact-resource hash-table (option keyword)) keyword)
+(defun fact-resource--write-scope (resource operation existing-scope)
+  "Return the scope specified by an edit and reject an incompatible destination."
+  (let* ((kind     (fact-resource-kind resource))
+         (explicit (fact-resource--operation-scope operation))
+         (scope    (or explicit existing-scope (if (eq kind ':relevant) ':workspace kind))))
+    (unless (case kind
+              (:relevant (member scope '(:global :workspace)))
+              (:item (and existing-scope (eq (eq scope ':personal) (eq existing-scope ':personal))))
+              (otherwise (eq kind scope)))
+      (fact-resource--fail "Scope ~A is not accepted at ~A." scope (resource-uri resource)))
+    scope))
+
+(-> fact-resource--remember
+    (fact-resource tool-context hash-table &key (:existing list) (:guard (option function)))
+    string)
+(defun fact-resource--remember (resource context operation &key existing guard)
+  "Capture prose and proposition inputs, then write one atomic fact revision."
+  (let* ((replacement-p (eq (fact-resource-kind resource) ':item))
+         (name          (if replacement-p "fact-replace" "fact-assert"))
+         (configuration (tool-context-configuration context))
+         (conversation  (tool-context-conversation context)))
+    (fact-knowledge--fields operation name
+                            :allowed '("op" "title" "content" "tags" "scope" "sources" "premises"
+                                       "predicate" "arguments" "negated" "basis" "valid-from" "valid-until"))
+    (multiple-value-bind (proposition proposition-p) (fact-resource--proposition resource configuration operation)
+      (multiple-value-bind (requests sources-p) (fact-resource--operation-sources operation)
+        (multiple-value-bind (premises premises-p) (fact-resource--operation-premises operation)
+          (multiple-value-bind (tags tags-p) (fact-resource--operation-tags operation)
+            (let* ((scope      (fact-resource--write-scope resource operation (getf existing :scope)))
+                   (typed-p    (or proposition-p (and (fact-resource-knowledge-p resource)
+                                                      (getf existing :proposition))))
+                   (now        (knowledge-now))
+                   (sources    (mapcar (lambda (request) (fact-resource--observe-source context request now)) requests))
+                   (requested  (fact-knowledge--requested-basis operation))
+                   (valid-from (fact-knowledge--time operation "valid-from"))
+                   (valid-until (fact-knowledge--time operation "valid-until"))
+                   (evidence   nil)
+                   (bases      nil)
+                   (notes      nil)
+                   (options    (list :source-conversation (conversation-identifier conversation))))
+              (when (or (not replacement-p) (nth-value 1 (gethash "scope" operation)))
+                (setf (getf options :scope) scope))
+              (when (and (or requested valid-from valid-until) (not (or proposition-p (and typed-p sources-p))))
+                (fact-resource--fail "basis, valid-from and valid-until require a proposition or new sources for a typed fact."))
+              (unless (or replacement-p proposition-p (non-empty-string-p (gethash "content" operation)))
+                (fact-resource--fail "Record prose in content, or supply a predicate and its arguments."))
+              (dolist (field '("title" "content"))
+                (multiple-value-bind (value supplied-p) (gethash field operation)
+                  (when supplied-p
+                    (unless (non-empty-string-p value)
+                      (fact-resource--fail "~A must be non-empty text." field))
+                    (setf (getf options (if (string= field "title") ':title ':content)) value))))
+              (when tags-p (setf (getf options :tags) tags))
+              (when sources-p (setf (getf options :sources) sources))
+              (when premises-p (setf (getf options :premises) premises))
+              (when replacement-p
+                (setf (getf options :identifier) (fact-resource-identifier resource)
+                      (getf options :guard) guard))
+              (when proposition-p
+                (setf (getf options :proposition) proposition))
+              (when (and typed-p (or proposition-p sources-p))
+                (dolist (source sources)
+                  (let ((item (fact-knowledge--evidence context source)))
+                    (multiple-value-bind (basis note) (fact-knowledge--basis item requested)
+                      (push item evidence)
+                      (push basis bases)
+                      (when note (pushnew note notes :test #'string=)))))
+                (when (and (null bases) (member requested '(:observation :user-assertion)))
+                  (push "No checked source supports the requested basis. Recorded as a model proposal." notes))
+                (when (or sources-p requested (not (getf existing :proposition)))
+                  (setf (getf options :basis) (or (nreverse bases)
+                                                 (if (eq requested ':assumption) ':assumption ':model-proposal))))
+                (when valid-from (setf (getf options :valid-from) valid-from))
+                (when valid-until (setf (getf options :valid-until) valid-until))
+                (when sources-p
+                  (setf (getf options :evidence) (nreverse evidence))))
+              (let* ((fact (apply #'fact-remember configuration options))
+                     (uri  (resource-item-uri "fact" (fact-identifier fact))))
+                (format nil "~A ~A.~{ ~A~}" (if replacement-p "Replaced" "Asserted") uri (nreverse notes))))))))))
+
+(-> fact-knowledge--basis (list (option keyword)) (values keyword (option string)))
+(defun fact-knowledge--basis (evidence requested)
+  "Return the basis EVIDENCE establishes, at most REQUESTED, and a note when it was lowered.
+
+A basis comes from where the evidence was checked, never from the label the
+model asks for: a file Autolith read is an observation, the user's own words
+are a user assertion, and a page counts as observed only when this
+conversation retrieved it with the quoted text. Otherwise the support is the
+model's proposal. The model may lower a basis to an assumption or a proposal,
+never raise it."
+  (let* ((source      (getf (rest evidence) :source))
+         (established (ecase (first source)
+                        (:file
+                         ':observation)
+                        (:user
+                         ':user-assertion)
+                        (:url
+                         (if (and (equal (getf (rest source) :retrieval) "web_extra.gist")
+                                  (getf (rest evidence) :digest))
+                             ':observation
+                             ':model-proposal)))))
+    (cond
+      ((member requested '(:assumption :model-proposal))
+       (values requested nil))
+      ((or (null requested) (eq requested established))
+       (values established
+               (and (eq established ':model-proposal)
+                    (format nil "~A was not retrieved with that text in this conversation, so it supports the fact as your proposal; retrieve it with web_extra.gist to make it an observation."
+                            (getf (rest source) :url)))))
+      (t
+       (values established
+               (format nil "The ~(~A~) source supports it as ~(~A~), not ~(~A~)."
+                       (first source) established requested))))))
+
+(-> fact-knowledge--receipt-content
+    (list string (option configuration)) (option string))
+(defun fact-knowledge--receipt-content (receipt output configuration)
+  "Verify OUTPUT's presentation and return the retained retrieved text.
+
+Without overflow storage only the original prefix is evidence, never the
+omission notice. With storage, verify the complete object's retrieval digest.
+Older receipts identify their complete, unbounded output directly."
+  (let ((output-digest   (getf receipt :output-digest))
+        (content-object  (getf receipt :content-object))
+        (retained-length (getf receipt :retained-length)))
+    (when (equal (or output-digest (getf receipt :result-digest))
+                 (fact-source-text-digest output))
+      (cond
+        ((null output-digest)
+         output)
+        (content-object
+         (when (and configuration
+                    (stringp content-object)
+                    (uiop:string-prefix-p "context:" content-object))
+           (multiple-value-bind (object content)
+               (rlm-context-object-find configuration (subseq content-object 8))
+             (when (and object (stringp content)
+                        (equal (getf receipt :result-digest)
+                               (fact-source-text-digest content)))
+               content))))
+        ((typep retained-length `(integer 0 ,(length output)))
+         (subseq output 0 retained-length))))))
+
+(-> fact-knowledge--url-receipt
+    (conversation string (option string) &key (:configuration (option configuration)))
+    (option list))
+(defun fact-knowledge--url-receipt (conversation url quote &key configuration)
+  "Return the latest completed, verified retrieval receipt for URL containing QUOTE.
+
+Match the durable presentation separately from the immutable retrieved content.
+Only retained retrieved text supports quotations. Reuse the retrieval time,
+never the time a later assertion cites it."
+  (let ((receipts (make-hash-table :test #'equal))
+        (found    nil))
+    (handler-case
+        (conversation-map-records
+         conversation
+         (lambda (record)
+           (let ((properties (rest record)))
+             (case (first record)
+               (:web-retrieval
+                (when (and (equal (getf properties :tool) "web_extra.gist")
+                           (equal (getf properties :url) url)
+                           (non-empty-string-p (getf properties :call-id))
+                           (fact-source-digest-p (getf properties :result-digest))
+                           (typep (getf properties :observed-at) 'timestamp)
+                           (<= (getf properties :observed-at) (knowledge-now)))
+                  (setf (gethash (getf properties :call-id) receipts) properties)))
+               (:tool-result
+                (let* ((receipt (gethash (getf properties :call-id) receipts))
+                       (output  (getf properties :output))
+                       (content
+                         (when (and receipt
+                                    (equal (getf properties :tool) "web_extra.gist")
+                                    (eq (getf properties :status) ':ok)
+                                    (stringp output))
+                           (fact-knowledge--receipt-content receipt output configuration))))
+                  (when (and content
+                             (or (null quote) (fact-source-quote-found-p quote content))
+                             (or (null found)
+                                 (> (getf receipt :observed-at) (getf found :observed-at))))
+                    (setf found receipt))))))))
+      (error ()
+        (setf found nil)))
+    found))
+
+(-> fact-resource--retract (fact-resource tool-context hash-table &key (:guard function)) string)
+(defun fact-resource--retract (resource context operation &key guard)
+  "Retract the observed exact record or one named support in a comparison-guarded write."
+  (fact-knowledge--fields operation "fact-retract" :allowed '("op" "support" "reason"))
+  (let ((support (gethash "support" operation))
+        (reason  (gethash "reason" operation))
+        (id      (fact-resource-identifier resource)))
+    (when (and (nth-value 1 (gethash "support" operation)) (not (non-empty-string-p support)))
+      (fact-resource--fail "support must be a non-empty support ID."))
+    (when (and (nth-value 1 (gethash "reason" operation)) (not (non-empty-string-p reason)))
+      (fact-resource--fail "reason must be non-empty text."))
+    (when (and support (not (fact-resource-knowledge-p resource)))
+      (fact-resource--fail "Support IDs require the knowledge feature."))
+    (fact-forget (tool-context-configuration context) id :support support :reason reason :guard guard
+                 :source-conversation (conversation-identifier (tool-context-conversation context)))
+    (format nil "Retracted ~@[support ~A of ~]~A." support (resource-uri resource))))
+
+(-> fact-knowledge--rule-text (list) string)
+(defun fact-knowledge--rule-text (rule)
+  "Return RULE's premises, guards, bindings and conclusion as text."
+  (format nil "~{~A~^ and ~}~@[ where ~{~A~^, ~}~]~@[ with ~{~A~^, ~}~] => ~A"
+          (mapcar #'knowledge-pattern-text (getf (rest rule) :premises))
+          (fact-knowledge--guard-texts rule)
+          (fact-knowledge--binding-texts rule)
+          (knowledge-pattern-text (getf (rest rule) :conclusion))))
+
+(-> fact-knowledge--guard-texts (list) list)
+(defun fact-knowledge--guard-texts (rule)
+  "Return RULE's guards as text."
+  (mapcar (lambda (guard)
+            (format nil "~A ~A ~A"
+                    (fact-knowledge--expression-text (second guard))
+                    (first guard)
+                    (fact-knowledge--expression-text (third guard))))
+          (getf (rest rule) :guards)))
+
+(-> fact-knowledge--binding-texts (list) list)
+(defun fact-knowledge--binding-texts (rule)
+  "Return RULE's bindings as text."
+  (mapcar (lambda (binding)
+            (format nil "~A = ~A" (first binding)
+                    (fact-knowledge--expression-text (second binding))))
+          (getf (rest rule) :bindings)))
+
+(-> fact-knowledge--expression-text (t) string)
+(defun fact-knowledge--expression-text (expression)
+  "Return a rule EXPRESSION in infix-style text people read."
+  (cond
+    ((knowledge-variable-p expression)
+     expression)
+    ((and (knowledge-expression-call-p expression)
+          (= (length expression) 3)
+          (member (first expression) '("+" "-" "*" "/") :test #'string=))
+     (format nil "(~A ~A ~A)"
+             (fact-knowledge--expression-text (second expression))
+             (first expression)
+             (fact-knowledge--expression-text (third expression))))
+    ((knowledge-expression-call-p expression)
+     (format nil "~A(~{~A~^, ~})" (first expression)
+             (mapcar #'fact-knowledge--expression-text (rest expression))))
+    (t
+     (knowledge-term-display expression))))
+
+(-> fact-knowledge--define-contract (tool-context hash-table) string)
+(defun fact-knowledge--define-contract (context operation)
+  "Propose a contract and admit its exact content only after command authorization."
+  (fact-knowledge--fields operation "contract-define"
+                            :allowed  '("op" "id" "tool" "when" "requires" "effects" "observes"
+                                        "accepts" "description" "scope")
+                            :required '("id" "tool"))
+  (let* ((configuration (tool-context-configuration context))
+         (scope         (fact-knowledge--scope operation))
+         (workspace     (knowledge--owner configuration scope)))
+    (multiple-value-bind (identifier changed-p version)
+        (knowledge-define-contract configuration
+                                   :id                  (gethash "id" operation)
+                                   :tool                (gethash "tool" operation)
+                                   :when                (gethash "when" operation)
+                                   :requires            (gethash "requires" operation #())
+                                   :effects             (gethash "effects" operation #())
+                                   :observes            (gethash "observes" operation #())
+                                   :accepts             (gethash "accepts" operation #())
+                                   :description         (gethash "description" operation)
+                                   :scope scope :admit nil
+                                   :source-conversation (conversation-identifier
+                                                         (tool-context-conversation context)))
+      (let* ((entry    (gethash (list scope workspace identifier)
+                               (knowledge-base-contracts-table (knowledge-base-read configuration))))
+             (contract (getf entry :contract))
+             (active-p (knowledge-contract-admitted-p entry))
+             (decision
+               (unless active-p
+                 (tool-context-authorize-command
+                  context
+                  (with-standard-io-syntax
+                    (format nil "contract.admit -- ~(~A~) ~A v~D: ~S"
+                            scope identifier version contract))
+                  (config :working-directory configuration)))))
+        (cond
+          (active-p
+           (format nil "Contract ~A version ~D is unchanged and active." identifier version))
+          ((eq decision ':deny)
+           (format nil "~:[Contract ~A version ~D is unchanged~;Proposed contract ~A version ~D~]; admission was declined, so that version has no runtime effects."
+                   changed-p identifier version))
+          (t
+           (knowledge-admit-contract configuration identifier :scope scope
+                                     :contract contract :version version
+                                     :by                             decision)
+           (format nil "Admitted contract ~A version ~D." identifier version)))))))
+
+(-> fact-resource--apply-collection (fact-resource tool-context hash-table) string)
+(defun fact-resource--apply-collection (resource context operation)
+  "Apply one assertion or admitted definition in RESOURCE's scope."
+  (let ((name          (gethash "op" operation))
+        (definitions-p (and (fact-resource-knowledge-p resource) (eq (fact-resource-kind resource) ':relevant))))
+    (cond
+      ((equal name "fact-assert")
+       (fact-resource--remember resource context operation))
+      ((and definitions-p (equal name "predicate-define"))
+       (fact-knowledge--define (tool-context-configuration context) operation))
+      ((and definitions-p (equal name "contract-define"))
+       (fact-knowledge--define-contract context operation))
+      (t
+       (fact-resource--fail "~A accepts fact-assert~:[~;, predicate-define and contract-define~]."
+                            (resource-uri resource) definitions-p)))))
+
+(-> fact-resource--apply-item (fact-resource tool-context hash-table &key (:observation fact-observation)) string)
+(defun fact-resource--apply-item (resource context operation &key observation)
+  "Apply one guarded write against the direct record captured in OBSERVATION."
+  (let* ((snapshot      (fact-observation-snapshot observation))
+         (expected      (getf snapshot :record))
+         (configuration (tool-context-configuration context))
+         (uri           (resource-uri resource))
+         (id            (fact-resource-identifier resource))
+         (name          (gethash "op" operation)))
+    (unless expected
+      (fact-resource--fail "~A has no stored assertion to replace or retract." uri))
+    (flet ((guard (base)
+             (unless (equal expected (fact-resource--record-snapshot (fact-find configuration id :base base)))
+               (fact-resource--fail "~A has changed since this observation. Reread it before editing." uri))))
+      (cond
+        ((equal name "fact-replace")
+         (fact-resource--remember resource context operation :existing (rest expected) :guard #'guard))
+        ((equal name "fact-retract")
+         (fact-resource--retract resource context operation :guard #'guard))
+        (t
+         (fact-resource--fail "~A accepts fact-replace and fact-retract." uri))))))
+
+(defmethod resource-tool-edit
+    ((resource fact-resource) (tool resource-edit-tool) (context tool-context) (arguments hash-table))
+  "Apply one fact operation against a revision observed in this conversation."
+  (declare (ignore tool))
+  (let* ((conversation  (tool-context-conversation context))
+         (revision      (tool-argument arguments "base-revision" :required t))
+         (operations    (tool-argument arguments "operations" :required t))
+         (uri           (resource-uri resource))
+         (configuration (tool-context-configuration context)))
+    (unless (non-empty-string-p revision)
+      (fact-resource--fail "base-revision must be a non-empty revision returned by resource.read."))
+    (unless (and (fact-resource--array-p operations) (= (length operations) 1) (hash-table-p (aref operations 0)))
+      (fact-resource--fail "Fact resources accept exactly one operation object per edit."))
+    (let* ((state       (handler-case (resource-item-find-observation-state conversation resource revision)
+                          (resource-revision-stale ()
+                            (fact-resource--fail "Revision ~A was not observed for ~A or has expired. Reread it first."
+                                                 revision uri))))
+           (observation (resource-observation-state-observation state))
+           (snapshot    (fact-observation-snapshot observation))
+           (operation   (aref operations 0)))
+      (unless (and (equal *fact-owner* (getf snapshot :owner))
+                   (equal (knowledge--workspace configuration) (getf snapshot :workspace)))
+        (fact-resource--fail "Reread ~A in the current workspace and participant context before editing." uri))
+      (handler-case
+          (tool-success
+           (if (eq (fact-resource-kind resource) ':item)
+               (fact-resource--apply-item resource context operation :observation observation)
+               (fact-resource--apply-collection resource context operation)))
+        (knowledge-error (condition)
+          (fact-resource--fail "~A" (autolith-error-message condition)))
+        (fact-error (condition)
+          (fact-resource--fail "~A" (autolith-error-message condition)))))))

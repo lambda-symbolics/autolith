@@ -60,7 +60,7 @@
 (-> context-rule-saved--workspace-key (configuration) string)
 (defun context-rule-saved--workspace-key (configuration)
   "Return the stable digest key for CONFIGURATION's canonical workspace."
-  (memory-source-text-digest (context-rule-saved--canonical-workspace configuration)
+  (fact-source-text-digest (context-rule-saved--canonical-workspace configuration)
                              :babel-utf8-p t))
 
 (-> context-rule-saved-path (configuration keyword) pathname)

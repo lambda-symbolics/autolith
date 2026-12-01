@@ -25,9 +25,9 @@
          (image        (merge-pathnames "queued.png" root))
          (object       (rlm-context-intern configuration "portable context object"))
          (digest       (cl-llm-provider-api:rlm-context-object-digest object))
-         (memory       (memory-remember configuration :title "Workspace fact" :content "remember me"))
-         (global       (memory-remember configuration :scope ':global :title "Linked global" :content "global guidance"))
-         (forgotten    (memory-remember configuration :title "Forgotten" :content "old guidance"))
+         (fact       (fact-remember configuration :title "Workspace fact" :content "remember me"))
+         (global       (fact-remember configuration :scope ':global :title "Linked global" :content "global guidance"))
+         (forgotten    (fact-remember configuration :title "Forgotten" :content "old guidance"))
          (papercut     (papercut-report configuration :title "Resolved issue" :content "durable issue history"))
          (inference    (conversation-create configuration :storage-root (configuration-inference-root configuration))))
     (knowledge-define-schema
@@ -36,21 +36,21 @@
                             :arguments '((:name "item" :type :entity)
                                          (:name "present" :type :boolean))
                             :key '("item") :description "Portable schema"))
-    (knowledge-assert configuration '("transfer.present" "fixture" :true) :basis ':assumption)
+    (fact-remember configuration :proposition '("transfer.present" "fixture" :true) :basis ':assumption)
     (test-conversation--write-tiny-png image)
     (conversation-append-user-message
      conversation (user-message-input-create :text "An image with history" :image-pathnames (list image)))
     (conversation-append-user-message conversation (format nil "Inspect context:~A" digest))
     (conversation-append-user-message inference (format nil "Derived from context:~A" digest))
-    (memory-forget configuration (memory-identifier forgotten))
-    (memory-remember configuration :identifier (memory-identifier memory)
+    (fact-forget configuration (fact-identifier forgotten))
+    (fact-remember configuration :identifier (fact-identifier fact)
                      :title "Workspace fact" :content "updated guidance" :source-conversation identifier)
     (papercut-assess configuration (papercut-identifier papercut)
                      :verdict ':improved :note "verified")
     (papercut-mark-closed configuration (papercut-identifier papercut) :resolution "fixed")
     (agenda-add :configuration configuration :state (agenda-load configuration)
-                :text "Next task" :memory-identifiers (list (memory-identifier global)
-                                                          (memory-identifier memory)))
+                :text "Next task" :fact-identifiers (list (fact-identifier global)
+                                                          (fact-identifier fact)))
     (plan-update configuration '((:text "Finish transfer" :status :doing)))
     ;; Asset names hold pathname metacharacters where the host allows them.
     (dolist (name (if (test-fixture-available-p *platform* ':wildcard-file-names)
@@ -92,25 +92,23 @@
       (test-data-transfer--write
        (merge-pathnames "child.lisp" (data-transfer--asset-root configuration ':scratchpad child-id))
        (data-transfer--forms-bytes '((:child :data "kept as data"))))
-      (list :conversation conversation :child child :memory memory :global global
+      (list :conversation conversation :child child :fact fact :global global
             :forgotten forgotten :papercut papercut :digest digest :image image))))
 
 (-> test-data-transfer--remember-unrelated
-    (configuration configuration &key (:title string) (:content string)) memory)
+    (configuration configuration &key (:title string) (:content string)) fact)
 (defun test-data-transfer--remember-unrelated (source target &key title content)
-  "Create a native target memory distinct from every source history, including tombstones."
-  (let ((identifiers (mapcar #'first
-                             (data-transfer--histories
-                              (data-transfer--log-records
-                               (configuration-memory-path source) ':memories)))))
+  "Create a native target fact distinct from all source facts, including tombstones."
+  (let ((identifiers (loop for id being the hash-keys of
+                            (data-transfer--fact-places (data-transfer--fact-records source)) collect id)))
     (test-call-with-function-replacements
-     (list (list 'memory--generate-identifier
+     (list (list 'fact--generate-identifier
                  (lambda (configuration active)
                    (identifier-generate
-                    :namespace            (namestring (configuration-memory-path configuration))
+                    :namespace            (namestring (configuration-fact-path configuration))
                     :reserved-identifiers (append identifiers
-                                                  (mapcar #'memory-short-identifier active))))))
-     (lambda () (memory-remember target :title title :content content)))))
+                                                  (mapcar #'fact-short-identifier active))))))
+     (lambda () (fact-remember target :title title :content content)))))
 
 (-> test-data-transfer--empty-and-log-boundaries () null)
 (defun test-data-transfer--empty-and-log-boundaries ()
@@ -131,21 +129,21 @@
                                                :workspace     (and workspace destination)
                                                :configuration target) :installed-files))
                        "empty all-data and workspace archives round-trip without durable writes"))))
-    (let* ((memory (memory-remember source :title "Imported" :content "first appended record"))
+    (let* ((fact (fact-remember source :title "Imported" :content "first appended record"))
            (path   (merge-pathnames "log-boundary.sexp" root)))
       (data-export path :configuration source)
       (dolist (kind '(:empty :comment))
         (with-test-configuration (target)
           (when (eq kind ':comment)
             (test-data-transfer--remember-unrelated source target
-                                                   :title "Existing" :content "local memory"))
-          (let ((destination (configuration-memory-path target)))
+                                                   :title "Existing" :content "local fact"))
+          (let ((destination (configuration-fact-path target)))
             (ensure-directories-exist destination)
             (with-open-file (stream destination :direction ':output :if-exists ':append
                                                :if-does-not-exist ':create)
               (when (eq kind ':comment) (write-string "; unterminated final comment" stream)))
             (data-import path :configuration target)
-            (test-assert (memory-find target (memory-identifier memory))
+            (test-assert (fact-find target (fact-identifier fact))
                          "empty logs gain a header and final comments cannot swallow imported records"))))))
   nil)
 
@@ -209,16 +207,17 @@
                         (lambda (copy)
                           (test-data-transfer--extend-session
                            (getf (first (getf copy :children)) :session))))
-                  (cons :memories
+                  (cons :facts
                         (lambda (copy)
-                          (setf (getf (rest (first (getf copy :memories))) :content) "Divergent history")))
+                           (setf (getf (rest (find ':fact-updated (getf copy :facts) :key #'first)) :content)
+                                 "Divergent history")))
                   (cons :papercuts
                         (lambda (copy)
                           (setf (getf (rest (first (getf copy :papercuts))) :title) "Divergent issue")))
-                  (cons :knowledge
-                        (lambda (copy)
-                          (incf (getf (rest (find ':claim-asserted (getf copy :knowledge)
-                                                  :key #'first)) :time))))
+                   (cons :facts
+                         (lambda (copy)
+                           (incf (getf (rest (find ':claim-asserted (getf copy :facts)
+                                                   :key #'first)) :time))))
                   (cons :agendas
                         (lambda (copy)
                           (setf (getf (rest (first (getf (rest (first (getf copy :agendas))) :items)))
@@ -360,7 +359,7 @@
         (let ((report (data-export path :configuration source)))
           (test-assert (= (getf report :conversations) 1) "all export includes the conversation")
           (test-assert (= (getf report :inferences) 1) "all export includes inference replay")
-          (test-assert (= (getf report :memories) 3) "all export retains forgotten memory history")
+          (test-assert (= (getf report :facts) 4) "the count includes prose, typed facts and tombstones once each")
           (test-assert (test-fixture-permissions-p *platform* path ':private-file)
                        "the archive is private"))
         (test-assert (plusp (getf (data-import path :configuration target) :installed-files))
@@ -372,8 +371,8 @@
         (let ((restored (conversation-load-by-id target identifier)))
           (test-assert (= (conversation-user-turn-count restored) 2) "conversation replay restores user turns")
           (test-assert (probe-file (conversation-log-pathname restored)) "conversation chunks are resumable"))
-        (test-assert (null (memory-find target (memory-identifier (getf fixture :forgotten))))
-                     "memory tombstones survive import")
+        (test-assert (null (fact-find target (fact-identifier (getf fixture :forgotten))))
+                     "fact tombstones survive import")
         (test-assert (null (papercut-list target)) "closed papercuts do not reactivate")
         (test-assert (plan-load target) "the imported plan is found under its workspace hash")
         (test-assert (equal (nth-value 1 (rlm-context-object-find target (getf fixture :digest)))
@@ -486,19 +485,53 @@
                                "native workspace remapping preserves literal path characters")))))))))
   nil)
 
+(-> test-data-transfer--personal-facts () null)
+(defun test-data-transfer--personal-facts ()
+  "Restore personal fact ownership only from a full archive."
+  (with-test-configuration (source root)
+    (with-test-configuration (scoped-target)
+      (with-test-configuration (full-target)
+        (let* ((scoped   (merge-pathnames "scoped-facts.sexp" root))
+               (full     (merge-pathnames "all-facts.sexp" root))
+               (owners   '("test-owner-one" "test-owner-two"))
+               (ids      (loop for owner in owners
+                               collect (let* ((*fact-owner* owner)
+                                              (fact (fact-remember source :scope ':personal :title "Personal" :content owner))
+                                              (id (fact-identifier fact)))
+                                         (agenda-add :configuration source :state (agenda-load source)
+                                                     :text "Personal reference" :fact-identifiers (list id))
+                                         id))))
+          (test-assert (zerop (getf (data-export scoped :configuration source
+                                                       :workspace (config :working-directory source)) :facts))
+                       "workspace attachments cannot pull personal facts into a scoped archive")
+          (data-import scoped :configuration scoped-target)
+          (test-assert (null (data-transfer--fact-records scoped-target))
+                       "scoped imports install no personal payload")
+          (test-assert (= 2 (getf (data-export full :configuration source) :facts))
+                       "full export includes personal facts for both owners without an owner binding")
+          (data-import full :configuration full-target)
+          (loop for owner in owners
+                for id in ids
+                do (let ((*fact-owner* owner))
+                     (test-assert (equal (mapcar #'fact-identifier (fact-list full-target :visibility ':personal))
+                                         (list id))
+                                  "each importing participant can see only their own personal fact")))))))
+  nil)
+
 (-> test-data-transfer-workspace () null)
 (defun test-data-transfer-workspace ()
   "Filter strictly by ownership, include linked globals, and relocate structured keys."
   (test-data-transfer--state-contexts)
   (test-data-transfer--stored-workspace)
   (test-data-transfer--native-workspaces)
+  (test-data-transfer--personal-facts)
   (with-test-configuration (base root)
     (with-test-configuration (target target-root)
       (let* ((source         (test-data-transfer--workspace base (merge-pathnames "project one/" root)))
              (other          (test-data-transfer--workspace base (merge-pathnames "project two/" root)))
              (fixture        (test-data-transfer--populate source root))
              (foreign        (conversation-create other))
-             (foreign-memory (memory-remember other :title "Foreign fact" :content "not exported"))
+             (foreign-fact (fact-remember other :title "Foreign fact" :content "not exported"))
              (destination    (merge-pathnames
                               (uiop:parse-native-namestring
                                (if (test-fixture-available-p *platform* ':wildcard-file-names)
@@ -511,22 +544,24 @@
          (getf fixture :conversation)
          (format nil "Literal foreign id ~A and folder ~A must remain prose."
                  (conversation-identifier foreign) (config :working-directory source)))
-        (memory-remember source :scope ':global :title "Unlinked global" :content "not a workspace dependency")
+        (fact-remember source :scope ':global :title "Unlinked global" :content "not a workspace dependency")
+        (fact-remember source :identifier (fact-identifier (getf fixture :fact))
+                             :proposition '("transfer.present" "assigned" :true))
         (rlm-context-intern source "unreferenced object")
-        ;; An old agenda may contain a link whose memory later moved elsewhere.
+        ;; An old agenda may contain a link whose fact later moved elsewhere.
         (let* ((form (snapshot-read (configuration-agenda-path source)))
                (item (first (getf (rest (first (getf (rest form) :records))) :items))))
-          (push (memory-identifier foreign-memory) (getf (rest item) :memory-ids))
+          (push (fact-identifier foreign-fact) (getf (rest item) :fact-ids))
           (snapshot-write (configuration-agenda-path source) form))
         (let* ((report  (data-export path :workspace (config :working-directory source) :configuration source))
                (archive (data-transfer--read path)))
           (test-assert (= (getf report :conversations) 1) "mentions of foreign IDs do not export foreign conversations")
-          (test-assert (= (getf report :memories) 3) "only owned histories and the linked global are exported")
+          (test-assert (= (getf report :facts) 4) "only owned facts and the linked global are exported")
           (test-assert (= (count ':context (getf archive :files) :key (lambda (file) (getf file :area))) 1)
                        "workspace exports include referenced context objects only")
-          (test-assert (not (find (memory-identifier foreign-memory) (getf archive :memories)
-                                  :key (lambda (record) (getf (rest record) :id)) :test #'equal))
-                       "links cannot pull another workspace's memory into an export"))
+          (test-assert (not (find (fact-identifier foreign-fact) (getf archive :facts)
+                                  :key #'data-transfer--record-fact-id :test #'equal))
+                       "links cannot pull another workspace's fact into an export"))
         (ensure-directories-exist destination)
         (data-import path :workspace destination :configuration target)
         (let* ((target     (configuration-copy target :working-directory destination))
@@ -536,10 +571,13 @@
                (directory  (workspace-directory-name destination)))
           (test-assert (equal (conversation-origin-directory loaded) directory) "session ownership follows remapping")
           (test-assert (plan-load target) "the plan is rekeyed for the destination workspace")
-          (test-assert (equal (memory-workspace (memory-find target (memory-identifier (getf fixture :memory)))) directory)
-                       "workspace memories follow remapping")
-          (test-assert (eq (memory-scope (memory-find target (memory-identifier (getf fixture :global)))) ':global)
-                       "linked global memories keep global scope")
+          (let ((formalized (fact-find target (fact-identifier (getf fixture :fact)))))
+            (test-assert (and formalized
+                              (equal (fact-workspace formalized) directory)
+                              (equal (fact-proposition formalized) '("transfer.present" "assigned" :true)))
+                         "formalizing and relocating a prose fact preserves its assigned identity"))
+          (test-assert (eq (fact-scope (fact-find target (fact-identifier (getf fixture :global)))) ':global)
+                       "linked global facts keep global scope")
           (test-assert (some (lambda (text) (search "Literal foreign id" text)) (data-transfer--strings archive))
                        "transcript prose is not rewritten")
           (test-assert (not (conversation-storage-occupied-p
@@ -720,10 +758,10 @@
     (with-test-configuration (target)
       (test-data-transfer--populate source root)
       (test-data-transfer--remember-unrelated source target
-                                              :title "Local memory" :content "preserve local history")
+                                              :title "Local fact" :content "preserve local history")
       (let* ((path          (merge-pathnames "rollback.sexp" root))
-             (memory-path   (configuration-memory-path target))
-             (memory-before (data-transfer--bytes memory-path))
+             (fact-path   (configuration-fact-path target))
+             (fact-before (data-transfer--bytes fact-path))
              (publish       (symbol-function 'files-publish)))
         (data-export path :configuration source)
         (test-call-with-function-replacements
@@ -733,8 +771,8 @@
                                 :check (lambda (pathname)
                                          (funcall check pathname)
                                          (when (and (equal pathname (configuration-agenda-path target))
-                                                    (not (equalp memory-before
-                                                                 (data-transfer--bytes memory-path))))
+                                                    (not (equalp fact-before
+                                                                 (data-transfer--bytes fact-path))))
                                            (error 'simple-error
                                                   :format-control "Injected agenda publication failure")))))))
          (lambda ()
@@ -742,9 +780,9 @@
                          (lambda () (data-import path :configuration target)) 'data-transfer-error)
                         "import reports a late publication failure")))
         (test-assert (null (conversation-list target)) "rollback removes newly imported sessions")
-        (test-assert (equalp memory-before (data-transfer--bytes memory-path))
-                     "rollback restores the existing memory collection")
-        (let ((failures (list (list :pathname (namestring memory-path)
+        (test-assert (equalp fact-before (data-transfer--bytes fact-path))
+                     "rollback restores the existing fact collection")
+        (let ((failures (list (list :pathname (namestring fact-path)
                                    :backup    (namestring (merge-pathnames "retained.sexp" root))
                                    :message   "Unable to restore the previous contents."))))
           (test-call-with-function-replacements
@@ -753,7 +791,7 @@
                          (declare (ignore arguments))
                          (error 'publication-rollback-failed
                                 :operation ':rollback
-                                :pathname  memory-path
+                                :pathname  fact-path
                                 :message   "Injected incomplete rollback"
                                 :failures  failures))))
            (lambda ()

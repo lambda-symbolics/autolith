@@ -317,8 +317,8 @@
                (visit (node)
                  (unless (gethash node visited)
                    (setf (gethash node visited) t)
-                   (dolist (proof (knowledge-node-justifications node))
-                     (note proof (if (knowledge-node-conflicts node) ':failure ':success) (getf proof :id))
+                   (dolist (proof (fact-justifications node))
+                     (note proof (if (fact-conflicts node) ':failure ':success) (getf proof :id))
                      (dolist (premise (getf proof :premises))
                        (when-let ((parent (knowledge-view-node view premise)))
                          (visit parent)))))))
@@ -427,22 +427,21 @@ FORCE-P bypasses the trace threshold without making immature objects due."
 
 ;;;; -- Rule Verification --
 
-(-> annealing--fact-snapshot (list &key (:now timestamp) (:memories list)) list)
-(defun annealing--fact-snapshot (snapshot &key (now (getf snapshot :time)) memories)
+(-> annealing--fact-snapshot (list &key (:now timestamp) (:facts list)) list)
+(defun annealing--fact-snapshot (snapshot &key (now (getf snapshot :time)) facts)
   "Capture the current, directly established facts from the base in SNAPSHOT."
   (let* ((base  (getf snapshot :base))
-         (view  (make-instance 'knowledge-view :base base :workspace (getf snapshot :workspace) :now now))
-         (check (evidence-check-create :now now :memories memories)))
-    (knowledge--evaluate-stored view check)
+         (check (evidence-check-create :now now :facts facts))
+         (view  (knowledge-evaluate base :workspace (getf snapshot :workspace) :check check)))
     (list :time now :roots
           (sort (loop for node being the hash-values of (knowledge-view-nodes view)
                       for support = (find-if (lambda (item)
                                                (and (eq (getf item :state) ':current)
                                                     (member (getf item :basis) *knowledge-established-bases*)))
-                                             (knowledge-node-supports node))
-                      when support
-                        collect (list (knowledge-node-identifier node) (knowledge-node-proposition node)
-                                      (knowledge-node-scope node) (knowledge-node-workspace node)))
+                                             (fact-supports node))
+                      when (and support (fact-proposition node))
+                        collect (list (fact-identifier node) (fact-proposition node)
+                                      (fact-scope node) (fact-workspace node)))
                 #'string< :key #'first))))
 
 (-> annealing--rule-view (knowledge-base string list &key (:goals list)) knowledge-view)
@@ -451,7 +450,7 @@ FORCE-P bypasses the trace threshold without making immature objects due."
   (let ((view (make-instance 'knowledge-view :base base :workspace workspace :now (getf facts :time))))
     (loop for (id proposition scope owner) in (getf facts :roots)
           for node = (knowledge--view-node view id :proposition proposition :scope scope :workspace owner)
-          do (push (list :id id :state ':current :basis ':observation) (knowledge-node-supports node))
+          do (push (list :id id :state ':current :basis ':observation) (fact-supports node))
              (knowledge--add-basis-set node '(:observation))
              (knowledge--index-supported view node))
     (knowledge--evaluate-rules view goals)))
@@ -508,14 +507,14 @@ output may differ from the value in TARGET."
                             expected
                             (if (knowledge-negation-p expected) (second expected) (list :not expected)))))
     (and expected
-         expected-node (knowledge-node-admissible-p view expected-node)
+         expected-node (fact-admissible-p view expected-node)
          (every (lambda (id node)
-                  (and (assoc id roots :test #'equal) node (knowledge-node-admissible-p view node)))
+                  (and (assoc id roots :test #'equal) node (fact-admissible-p view node)))
                 ids nodes)
-         (annealing--associated-case-p rule (mapcar #'knowledge-node-proposition nodes) target
+         (annealing--associated-case-p rule (mapcar #'fact-proposition nodes) target
                                         :allow-opposed-p (not positive-p))
          (let ((proofs (loop for node in (knowledge-view-holds view target)
-                             append (knowledge-node-justifications node))))
+                             append (fact-justifications node))))
            (if positive-p
                (some (lambda (proof) (annealing--proof-matches-p proof owner version :premises ids)) proofs)
                (notany (lambda (proof) (annealing--proof-matches-p proof owner version)) proofs)))
@@ -536,9 +535,9 @@ output may differ from the value in TARGET."
                  (annealing--rule-case-p view facts :entry entry :case-data (getf cases :positive) :positive-p t)
                  (annealing--rule-case-p view facts :entry entry :case-data (getf cases :negative))
                  (not (loop for node being the hash-values of (knowledge-view-nodes view)
-                            thereis (and (knowledge-node-conflicts node)
+                            thereis (and (fact-conflicts node)
                                          (some (lambda (proof) (annealing--proof-matches-p proof owner version))
-                                               (knowledge-node-justifications node))))))
+                                               (fact-justifications node))))))
       (knowledge--fail ':verification-failed (getf decision :id)
                        "Rule ~A did not pass the checks against the observed facts." (getf decision :id)))
     t))
@@ -637,10 +636,10 @@ output may differ from the value in TARGET."
 Return :PUBLISHED, :CONFLICT or :DISABLED. No trace is consumed if publication fails."
   (let* ((ids           (annealing--selected-trace-ids snapshot))
          (rule-review-p (some (lambda (decision) (eq (annealing--kind decision) ':rule)) decisions))
-         (memory-path   (and rule-review-p rule-facts (configuration-memory-path configuration)))
-         ;; Memory writes can read knowledge while resolving premises.
-         (memory-key    (and memory-path (knowledge-file-status-key memory-path)))
-         (memories      (and memory-path (memory-list configuration :visibility ':all))))
+         (fact-path   (and rule-review-p rule-facts (configuration-fact-path configuration)))
+         ;; Fact writes can read knowledge while resolving premises.
+         (fact-key    (and fact-path (knowledge-file-status-key fact-path)))
+         (facts      (and fact-path (fact-list configuration :visibility ':all))))
     (dolist (decision decisions)
       (unless (subsetp (getf decision :evidence) ids :test #'equal)
         (knowledge--fail ':invalid-review (getf decision :id) "Cite only traces selected for this review."))
@@ -676,9 +675,9 @@ Return :PUBLISHED, :CONFLICT or :DISABLED. No trace is consumed if publication f
                                        (and (equal (getf rule-facts :roots)
                                                    (getf (annealing--fact-snapshot (list* :base base snapshot)
                                                                                   :now      (get-universal-time)
-                                                                                  :memories memories)
+                                                                                  :facts facts)
                                                          :roots))
-                                            (equal memory-key (knowledge-file-status-key memory-path))))))
+                                            (equal fact-key (knowledge-file-status-key fact-path))))))
                           (every (lambda (decision)
                                    (let* ((key     (annealing--key decision))
                                           (current (annealing--entry base workspace key)))

@@ -3865,36 +3865,20 @@ other channels show their model, since no agent reads it."
             ':strong
             (sanitize-text name :single-line-p t)))))))
 
-(-> application--related-memories-notice
-    ((integer 0) &key (:stale (integer 0)) (:unverified (integer 0))
-                  (:facts (integer 0)) (:ids list))
-    list)
-(defun application--related-memories-notice
-    (count &key (stale 0) (unverified 0) (facts 0) (ids nil))
-  "Return the recall notice with highlighted, click-to-insert memory lookups.
-
-STALE and UNVERIFIED count memories whose evidence changed or could not be checked."
+(-> application--related-facts-notice
+    ((integer 0) &key (:stale (integer 0)) (:unverified (integer 0)) (:ids list)) list)
+(defun application--related-facts-notice (count &key (stale 0) (unverified 0) ids)
+  "Return the delivered fact count, evidence warnings and click-to-insert lookups."
   (let* ((style (if (or (plusp stale) (plusp unverified)) ':notice ':dim))
-         (text  (format nil "@ ~{~A~^ · ~}"
-                        (remove nil
-                                (list (when (plusp count)
-                                        (format nil "~D relevant memor~:@P exist~:[~;s~]"
-                                                count (= count 1)))
-                                      (when (plusp stale)
-                                        (format nil "~D stale" stale))
-                                      (when (plusp unverified)
-                                        (format nil "~D unverified" unverified))
-                                      (when (plusp facts)
-                                        (format nil "~D ~:[~;relevant ~]fact~P"
-                                                facts (zerop count) facts)))))))
-    (cons (terminal-span style text)
-          (application--lookup-spans style ids))))
+         (text (format nil "@ ~D related fact~:P~@[ · ~D stale~]~@[ · ~D unverified~]"
+                       count (and (plusp stale) stale) (and (plusp unverified) unverified))))
+    (cons (terminal-span style text) (application--lookup-spans style ids))))
 
 (-> application--lookup-spans (terminal-style list) list)
 (defun application--lookup-spans (style ids)
-  "Return a highlighted, click-to-insert (memory ID) lookup for each of IDS, each after a STYLE separator."
+  "Return a highlighted, click-to-insert (fact ID) lookup for each of IDS, each after a STYLE separator."
   (loop for id in ids
-        for call = (format nil "(memory ~S)" id)
+        for call = (format nil "(fact ~S)" id)
         for action = (list ':insert call)
         append (cons (terminal-span style " · ")
                      (mapcar (lambda (token)
@@ -3909,7 +3893,7 @@ STALE and UNVERIFIED count memories whose evidence changed or could not be check
 (defun application--knowledge-changes-notice (count &key ids)
   "Return the notice that COUNT facts given earlier changed, with a click-to-insert lookup of each of IDS."
   (cons (terminal-span ':notice (format nil "@ ~D fact~:P given earlier changed" count))
-        (application--lookup-spans ':notice (mapcar #'application-memory--short ids))))
+        (application--lookup-spans ':notice (mapcar #'application-fact--short ids))))
 
 (-> application-agent-observer
     (application
@@ -3932,7 +3916,7 @@ The turn's text, reasoning and status also go to the channel's structured
 clients as :TEXT, :REASONING and :STATUS events."
   (let ((ui                       (application-ui application))
         (activity-label           (application-thinking-label))
-        (related-memories-shown-p nil)
+        (related-facts-shown-p nil)
         (request-empty-p          nil)
         (reasoning-text           (text-buffer-create))
         (presented-reasoning-text nil)
@@ -4103,7 +4087,7 @@ clients as :TEXT, :REASONING and :STATUS events."
            (application-clients-publish application (list :status :status status :details details))
            (case status
              (:user-message-persisted
-              (setf related-memories-shown-p nil)
+              (setf related-facts-shown-p nil)
               (let ((pending-input-identifier
                       (getf details :pending-input-identifier)))
                 (when (and pending-input-identifier
@@ -4130,17 +4114,16 @@ clients as :TEXT, :REASONING and :STATUS events."
                                        :operation-request (unless continuation-p operation-request))))
                     (application--present-conversation-record application record))
                   (setf (application-rendered-sequence application) sequence))))
-             (:related-memories
-              (unless related-memories-shown-p
+             (:related-facts
+              (unless related-facts-shown-p
                 (application-present
                  application
-                 (application--related-memories-notice
+                 (application--related-facts-notice
                   (getf details :count)
                   :stale      (getf details :stale 0)
                   :unverified (getf details :unverified 0)
-                  :facts      (getf details :facts 0)
                   :ids        (getf details :ids)))
-                (setf related-memories-shown-p t)))
+                (setf related-facts-shown-p t)))
              (:knowledge-changes
               (application-present
                application
@@ -4245,7 +4228,7 @@ clients as :TEXT, :REASONING and :STATUS events."
                         application details)))))
               (application-set-activity application activity-label))
              (:steering-applied
-              (setf related-memories-shown-p nil)
+              (setf related-facts-shown-p nil)
               (application-render-records application)
               (application-set-activity application activity-label))
              (:compaction-started

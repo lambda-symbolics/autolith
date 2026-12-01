@@ -301,7 +301,7 @@
            (given        (lambda ()
                            (mapcar (lambda (entry) (getf entry :claim))
                                    (knowledge-viewer-snapshot
-                                    configuration (memory-context-recall-viewer conversation)
+                                    configuration (fact-context-recall-viewer conversation)
                                     (knowledge--workspace configuration))))))
       (flet ((claim (text)
                "Return the reference a checkpoint taken now holds for the fact reading TEXT."
@@ -318,11 +318,11 @@
                      "a fact the conversation was never given is not offered")
         (test-resource-call (make-default-tool-registry) context
                                      :namespace "resource" :name "read"
-                                     :arguments (list "uri" "memory:facts"))
+                                     :arguments (list "uri" "fact:relevant"))
         (let ((asserted (claim "travel to review"))
               (derived  (claim "leave for review")))
           (test-assert (and (equal travel (getf asserted :claim))
-                            (search (format nil "memory:claim/~A" travel) (getf asserted :label))
+                            (search (format nil "fact:id/~A" travel) (getf asserted :label))
                             (equal "supported, current, on user-assertion" (getf asserted :observed))
                             (equal (getf asserted :observed) (getf derived :observed)))
                        "given facts are offered with their address, status and basis, derived ones included")
@@ -338,7 +338,7 @@
                        "a fact derived from it can no longer be found")
           (test-resource-call (make-default-tool-registry) context
                                        :namespace "resource" :name "read"
-                                       :arguments (list "uri" (format nil "memory:claim/~A" travel)))
+                                       :arguments (list "uri" (format nil "fact:id/~A" travel)))
           (test-assert (member travel (funcall given) :test #'equal)
                        "a later read keeps what the conversation was given before")
           (setf (config :knowledge-mode configuration) ':off)

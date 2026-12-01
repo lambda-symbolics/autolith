@@ -129,7 +129,7 @@
                nil)
               (otherwise
                (push (first record) kinds))))
-           (configuration-knowledge-path configuration))
+           (configuration-fact-path configuration))
           (test-assert
            (and kinds (notany (lambda (kind)
                                 (member kind '(:procedure-defined :procedure-admitted

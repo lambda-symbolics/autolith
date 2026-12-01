@@ -81,10 +81,8 @@
 
 (-> default-tools--resource-operation-schema (&key (:knowledge-p boolean)) json-object)
 (defun default-tools--resource-operation-schema (&key (knowledge-p t))
-  "Return closed resource.edit schemas for workspace, scratchpad, agenda, memory,
-and papercut resources.
-
-KNOWLEDGE-P adds structured knowledge operations on memory:facts."
+  "Return closed resource.edit schemas for workspace, scratchpad, agenda, fact,
+and papercut resources. KNOWLEDGE-P enables typed propositions and definitions."
   (labels ((line-property (description)
              "Return one positive original-snapshot line schema."
              (let ((schema (tool-integer-property description)))
@@ -103,57 +101,82 @@ KNOWLEDGE-P adds structured knowledge operations on memory:facts."
               '("todo" "doing" "blocked" "done" "note")
               "The agenda item's lifecycle or note status."))
 
-           (memory-identifiers-property ()
-             "Return the bounded agenda memory attachment schema."
+           (fact-identifiers-property ()
+             "Return the bounded agenda fact attachment schema."
              (let ((schema
                      (cl-llm-provider-api:provider-array-schema
-                      (tool-string-property "One stable memory identifier.")
-                      "Stable memory identifiers to attach; empty detaches all.")))
-               (setf (gethash "maxItems" schema) *agenda-item-memory-limit*)
+                      (tool-string-property "One stable fact identifier.")
+                      "Stable fact identifiers to attach; empty detaches all.")))
+               (setf (gethash "maxItems" schema) *agenda-item-fact-limit*)
                schema))
 
-           (memory-tags-property ()
-             "Return the bounded persistent-memory tag schema."
+           (fact-tags-property ()
+             "Return the bounded fact tag schema."
              (let ((schema
                      (cl-llm-provider-api:provider-array-schema
-                      (json-object "type" "string"
-                                   "minLength" 1
-                                   "maxLength" *memory-tag-limit*)
-                      "Optional complete replacement tag list; empty clears tags.")))
-               (setf (gethash "maxItems" schema) *memory-tag-count-limit*)
+                      (json-object "type" "string" "minLength" 1 "maxLength" *fact-tag-limit*)
+                      "Replacement tag list; empty clears tags.")))
+               (setf (gethash "maxItems" schema) *fact-tag-count-limit*)
                schema))
 
-           (memory-scope-property (&optional personal-p)
-             "Return the closed persistent-memory replacement scope schema."
+           (fact-scope-property (&optional personal-p)
+             "Return the closed fact scope schema."
              (cl-llm-provider-api:provider-enum-schema
               (if personal-p '("personal" "global" "workspace") '("global" "workspace"))
-              "Optional complete replacement scope."))
+              "Optional scope; defaults to the collection or the exact fact's existing scope."))
 
-           (memory-sources-property ()
-             "Return the bounded persistent-memory evidence schema."
+           (fact-sources-property ()
+             "Return the bounded fact evidence schema."
              (let ((schema
                      (cl-llm-provider-api:provider-array-schema
                       (tool-object-schema
                        (json-object
                         "file" (tool-string-property "A cited file path.")
-                        "url" (tool-string-property "A cited http or https address.")
-                        "user" (tool-string-property
-                                "The user's exact words in this conversation.")
+                        "url" (tool-string-property "A cited HTTP or HTTPS address.")
+                        "user" (tool-string-property "The user's exact words in this conversation.")
                         "quote" (tool-string-property
                                  "The exact supporting passage of the file or page; a file quote must occur in the file now."))
                        nil)
-                      "Optional supporting evidence; each object names one of file, url, or user. A memory is reported stale if its quoted file text changes. Replacing a memory without sources keeps the recorded sources; supply current sources to clear staleness, or an empty array to remove the sources.")))
-               (setf (gethash "maxItems" schema) *memory-source-count-limit*)
+                      "Supporting evidence; each object names one of file, url, or user. A changed file may make a fact stale. Omit to keep existing evidence or pass an empty array to clear it.")))
+               (setf (gethash "maxItems" schema) *fact-source-count-limit*)
                schema))
 
-           (memory-premises-property ()
-             "Return the bounded persistent-memory premise schema."
+           (fact-premises-property ()
+             "Return the bounded fact premise schema."
              (let ((schema
                      (cl-llm-provider-api:provider-array-schema
-                      (tool-string-property "One premise memory identifier.")
-                      "Optional premise memories. When a premise changes, this memory is reported stale. Replacing without premises keeps the recorded premise versions. Supply premise identifiers again only after checking that this memory still follows from the premises.")))
-               (setf (gethash "maxItems" schema) *memory-premise-count-limit*)
+                      (tool-string-property "A premise fact ID or exact fact:id/ URI.")
+                      "Facts this fact relies on. Omit to keep existing premise revisions; resupply after verifying the conclusion still follows.")))
+               (setf (gethash "maxItems" schema) *fact-premise-count-limit*)
                schema))
+
+           (fact-write-properties ()
+             "Return fields shared by assertion and replacement."
+             (let ((properties (json-object
+                                "title" (tool-string-property "Optional title, at most 200 characters.")
+                                "content" (tool-string-property "Assertion in prose, at most 5,000 characters.")
+                                "tags" (fact-tags-property)
+                                "scope" (fact-scope-property t)
+                                "sources" (fact-sources-property)
+                                "premises" (fact-premises-property))))
+               (when knowledge-p
+                 (setf (gethash "predicate" properties)
+                       (tool-string-property "Defined predicate. Supply it with arguments.")
+                       (gethash "arguments" properties)
+                       (json-object "type" "array"
+                                    "items" (json-object "description" "One typed argument value.")
+                                    "description" "Values in predicate argument order, such as strings, numbers, dates, instants, durations, or {magnitude, unit} quantities.")
+                       (gethash "negated" properties)
+                       (tool-boolean-property "Negate the supplied proposition.")
+                       (gethash "basis" properties)
+                       (cl-llm-provider-api:provider-enum-schema
+                        '("observation" "user-assertion" "assumption" "model-proposal")
+                        "The checked sources determine the basis. Use assumption or model-proposal to claim less.")
+                       (gethash "valid-from" properties)
+                       (tool-string-property "ISO instant from which the proposition holds.")
+                       (gethash "valid-until" properties)
+                       (tool-string-property "ISO instant after which the proposition no longer holds.")))
+               properties))
 
            (operation-schema (name properties required &key any-required)
              "Return one closed resource edit operation variant."
@@ -187,7 +210,7 @@ KNOWLEDGE-P adds structured knowledge operations on memory:facts."
                          (json-object
                           "name" (tool-string-property "Lowercase argument name.")
                           "type" (cl-llm-provider-api:provider-enum-schema
-                                  *memory-knowledge-type-names* "The argument's value type.")
+                                   *fact-knowledge-type-names* "The argument's value type.")
                           "unit" (tool-string-property
                                   "For a quantity, a unit defining the required dimension."))
                          '("name" "type"))
@@ -197,24 +220,8 @@ KNOWLEDGE-P adds structured knowledge operations on memory:facts."
                   "Arguments identifying the subject; facts agreeing on them and differing elsewhere conflict.")
            "template" (tool-string-property "Sentence with {argument} placeholders.")
            "description" (tool-string-property "What the predicate means.")
-           "scope" (memory-scope-property))
-          '("predicate" "arguments"))
-         (operation-schema
-          "fact-assert"
-          (json-object
-           "predicate" (tool-string-property "A defined predicate.")
-           "arguments" (json-object "type" "array"
-                                    "items" (json-object "description" "One argument value.")
-                                    "description" "Values in argument order: strings, numbers, ISO instants and dates, durations such as PT30M, quantities as {magnitude, unit}.")
-           "negated" (tool-boolean-property "Assert that the fact does not hold.")
-           "sources" (memory-sources-property)
-           "basis" (cl-llm-provider-api:provider-enum-schema
-                    '("observation" "user-assertion" "assumption" "model-proposal")
-                    "Why it is believed. The sources decide it: a file is an observation, the user's words a user assertion, a page an observation only once retrieved with that text in this conversation, and no source a model proposal. Give assumption or model-proposal to claim less.")
-           "valid-from" (tool-string-property "ISO instant from which the fact holds.")
-           "valid-until" (tool-string-property "ISO instant after which it no longer holds.")
-           "scope" (memory-scope-property))
-          '("predicate" "arguments"))
+            "scope" (fact-scope-property))
+           '("predicate" "arguments"))
          (operation-schema
           "contract-define"
           (json-object
@@ -237,14 +244,8 @@ KNOWLEDGE-P adds structured knowledge operations on memory:facts."
                                            "A basis a requirement may rest on.")
                                   "description" "Bases requirements may rest on; default observation and user-assertion. Add model-proposal to let earlier calls' predicted effects count.")
            "description" (tool-string-property "What the contract states.")
-           "scope" (memory-scope-property))
-          '("id" "tool"))
-         (operation-schema
-          "fact-retract"
-          (json-object
-           "id" (tool-string-property "A claim or support identifier.")
-           "reason" (tool-string-property "Why it no longer holds."))
-          '("id"))))
+            "scope" (fact-scope-property))
+           '("id" "tool"))))
       (vector
        (operation-schema
         "replace-lines"
@@ -298,9 +299,9 @@ KNOWLEDGE-P adds structured knowledge operations on memory:facts."
         (json-object
          "text" (tool-string-property
                  (format nil "Complete agenda item text, 1 to ~D characters; longer text is cut at a word boundary with a note."
-                         *agenda-item-text-limit*))
-         "status" (status-property)
-         "memory-ids" (memory-identifiers-property))
+                          *agenda-item-text-limit*))
+          "status" (status-property)
+          "fact-ids" (fact-identifiers-property))
         '("text"))
        (operation-schema
         "agenda-update"
@@ -310,41 +311,26 @@ KNOWLEDGE-P adds structured knowledge operations on memory:facts."
                  (format nil "Replacement agenda item text, 1 to ~D characters; longer text is cut at a word boundary with a note."
                          *agenda-item-text-limit*))
          "status" (status-property)
-         "memory-ids" (memory-identifiers-property))
-        '("id")
-        :any-required '("text" "status" "memory-ids"))
+          "fact-ids" (fact-identifiers-property))
+         '("id")
+         :any-required '("text" "status" "fact-ids"))
        (operation-schema
         "agenda-remove"
         (json-object
          "id" (tool-string-property "The stable agenda item identifier."))
         '("id"))
-       (operation-schema
-        "memory-remember"
-        (json-object
-         "title" (tool-string-property
-                  (format nil "Complete persistent-memory title, at most ~:D characters." *memory-title-limit*))
-         "content" (tool-string-property
-                    (format nil "Complete persistent-memory content, at most ~:D characters." *memory-content-limit*))
-         "tags" (memory-tags-property)
-         "sources" (memory-sources-property)
-         "premises" (memory-premises-property))
-        '("title" "content"))
-       (operation-schema
-        "memory-replace"
-        (json-object
-         "title" (tool-string-property
-                  (format nil "Complete replacement memory title, at most ~:D characters." *memory-title-limit*))
-         "content" (tool-string-property
-                    (format nil "Complete replacement memory content, at most ~:D characters." *memory-content-limit*))
-         "tags" (memory-tags-property)
-         "scope" (memory-scope-property t)
-         "sources" (memory-sources-property)
-         "premises" (memory-premises-property))
-        '("title" "content"))
-       (operation-schema
-        "memory-forget"
-        (json-object)
-        nil)
+        (operation-schema
+         "fact-assert" (fact-write-properties) nil
+         :any-required (if knowledge-p '("content" "predicate") '("content")))
+        (operation-schema "fact-replace" (fact-write-properties) nil)
+        (operation-schema
+         "fact-retract"
+         (let ((properties (json-object "reason" (tool-string-property "Why the fact no longer holds."))))
+           (when knowledge-p
+             (setf (gethash "support" properties)
+                   (tool-string-property "Retract just this support ID; omit to retract the entire fact.")))
+           properties)
+         nil)
        (operation-schema
         "papercut-assess"
         (json-object
@@ -369,7 +355,7 @@ KNOWLEDGE-P adds structured knowledge operations on memory:facts."
 (defun default-tools--register-workspace (registry &key (knowledge-p t))
   "Register the default resource and image-inspection tools in REGISTRY.
 
-KNOWLEDGE-P offers structured knowledge through memory: resources."
+KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
   (tool-registry-describe-namespace
    registry "resource"
    "Revision-gated observation and structured editing of model-addressable resources.")
@@ -388,7 +374,7 @@ KNOWLEDGE-P offers structured knowledge through memory: resources."
      (make-instance 'agenda-resolver :scheme "agenda"))
     (resource-registry-register
      resource-registry
-     (make-instance 'memory-resolver :scheme "memory" :knowledge-p knowledge-p))
+     (make-instance 'fact-resolver :scheme "fact" :knowledge-p knowledge-p))
     (resource-registry-register
      resource-registry
      (make-instance 'papercut-resolver :scheme "papercut"))
@@ -428,9 +414,9 @@ KNOWLEDGE-P offers structured knowledge through memory: resources."
              "record-count" (tool-integer-property
                               "How many records a channel history window returns; default 20, maximum 200.")
              "query" (tool-string-property
-                        "Optional lexical memory or channel history query, or literal shell-log: text search.")
-             "max-results" (tool-integer-property
-                             "Optional memory, channel history, or shell-log: search result limit, capped at 50."))
+                         "Optional lexical fact or channel history query, or literal shell-log: text search.")
+              "max-results" (tool-integer-property
+                             "Optional fact, channel history, or shell-log: search result limit, capped at 50."))
             '("uri"))
            :resource-registry resource-registry)
           (list
@@ -446,9 +432,7 @@ KNOWLEDGE-P offers structured knowledge through memory: resources."
              "operations" (json-object
                            "type" "array"
                            "description"
-                           (if knowledge-p
-                               "Resource-specific operations. Agenda, papercut, and memory collection or item resources accept exactly one, and memory:facts accepts up to 16 in one edit; line-edited text and observed missing files accept non-overlapping original-line operations; scratchpad: resources additionally accept one scratchpad-delete operation."
-                               "Resource-specific operations. Agenda, memory, and papercut resources accept exactly one; line-edited text and observed missing files accept non-overlapping original-line operations; scratchpad: resources additionally accept one scratchpad-delete operation.")
+                            "Agenda, fact, and papercut resources accept exactly one operation. Line-edited resources accept non-overlapping original-line operations. A scratchpad resource also accepts one scratchpad-delete operation."
                            "minItems" 1
                            "items" (default-tools--resource-operation-schema
                                     :knowledge-p knowledge-p)))
@@ -710,7 +694,7 @@ KNOWLEDGE-P offers structured knowledge through memory: resources."
      registry
      (list 'diagnosis-run-tool
            "diagnosis" "run"
-           "Diagnose a failure from up to 4 hypotheses before repairing it. Each hypothesis predicts facts; each probe is a tool call with a contract that observes result facts (define contracts with contract-define on memory:facts). Known facts are checked first. At most 3 probes are then run, ranked by remaining hypotheses distinguished per unit of cost, without intervening model requests. A hypothesis is ruled out only by a contradictory fact. Report the surviving hypothesis and repair, or unresolved possibilities, with the deciding facts."
+            "Diagnose a failure from up to 4 hypotheses before repairing it. Each hypothesis predicts facts; each probe is a tool call with a contract that observes result facts (define contracts with contract-define on fact:relevant). Known facts are checked first. At most 3 probes are then run, ranked by remaining hypotheses distinguished per unit of cost, without intervening model requests. A hypothesis is ruled out only by a contradictory fact. Report the surviving hypothesis and repair, or unresolved possibilities, with the deciding facts."
            (tool-object-schema
             (json-object
              "diagnosis" (tool-string-property "The name of a saved diagnosis to run.")
@@ -1116,7 +1100,7 @@ socket."
     (default-tools--register
      registry
      (list 'contracts-reset-tool "contracts" "reset"
-           "Abandon all tool contracts and saved diagnosis probes, including unreadable contract state. Preserve facts, rules and memories; archive the original log. This recovery call bypasses contract preconditions."
+            "Abandon all tool contracts and saved diagnosis probes, including unreadable contract state. Preserve facts and rules; archive the original log. This recovery call bypasses contract preconditions."
            (tool-object-schema (json-object) nil)))
     (default-tools--register-papercut registry)
     (default-tools--register-agenda registry)

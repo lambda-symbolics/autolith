@@ -130,8 +130,8 @@ observation; an absent root is empty. Directory sizes are not file content bytes
    (lambda ()
      (usage--conversation-count
       (conversation-task-pathnames (config :data-root configuration)))))
-  (usage--observe-count report "Memories"
-                        (lambda () (length (memory-list configuration :visibility ':all))))
+  (usage--observe-count report "Facts"
+                        (lambda () (length (fact-list configuration :visibility ':all))))
   (usage--observe-count
    report "Agenda items"
    (lambda ()

@@ -2413,7 +2413,7 @@
       (test-assert (apply #'= value-columns)
                    "generic argument values share one column across nested fields"))
     (dolist (columns '(24 40 100))
-      (dolist (uri '("memory:workspace" "workspace:example" "extension:example"))
+      (dolist (uri '("fact:relevant" "workspace:example" "extension:example"))
         (let* ((entry
                  (response-item-entry
                   (application-tests--ui-application :columns columns)
@@ -2424,7 +2424,7 @@
                     (json-object
                      "uri" uri "base-revision" "Rfixture"
                      "operations"
-                     (vector (json-object "op" "memory-remember"
+                     (vector (json-object "op" "fact-assert"
                                           "title" "TITLE" "scope" "global"
                                           "tags" (vector "TAG")
                                           "content" (format nil "first content~%second content"))))))))
@@ -2444,6 +2444,21 @@
                 (position-if (lambda (line) (search "first content" line)) lines)
                 (every (lambda (line) (< (text-cell-width line) columns)) lines))
            "resource operations retain argument names, multiline previews and cell bounds"))))
+    (let* ((fact (make-instance 'fact :identifier "Exact-Case" :scope ':workspace
+                                :workspace "/workspace/" :created-at 1 :updated-at 1
+                                :content "Observed prose" :tags '("old-tag")
+                                :proposition '("sample.present" "item" :true)))
+           (observation (make-instance 'fact-observation :uri "fact:id/Exact-Case" :revision "Rfixture"
+                                      :identifier "Exact-Case" :content ""
+                                      :metadata '(:kind :item) :snapshot (list :record (fact--record fact)))))
+      (multiple-value-bind (before after old-line new-line available-p)
+          (application--fact-resource-operation-change-documents
+           (json-object "op" "fact-replace" "content" "Replacement prose") observation)
+        (test-assert (and available-p (= old-line new-line 1)
+                          (search "Observed prose" before) (search "Replacement prose" after)
+                          (search "sample.present" before) (search "sample.present" after)
+                          (search "old-tag" after))
+                     "the fact preview compares observed prose and preserves omitted proposition and tags")))
     (let* ((source (format nil "~{form-line-~D~^~%~}"
                            (loop for index from 1 to 10 collect index)))
            (entry  (response-item-entry
