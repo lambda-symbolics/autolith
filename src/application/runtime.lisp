@@ -1737,10 +1737,10 @@ retiring the old registry."
     (application (or pathname string))
     pathname)
 (defun application-set-working-directory (application location)
-  "Atomically replace APPLICATION's runtime in existing directory LOCATION.
+  "Replace the runtime in LOCATION and save the workspace of the durable channel.
 
-Publish client state and update the title afterward; later failures do not roll
-back the runtime."
+Return the canonical directory. Publish client state and update the title after
+commitment; later failures do not roll back the move."
   (let* ((previous-configuration      (application-configuration application))
          (configuration
            (configuration-copy previous-configuration :working-directory location))
@@ -1812,6 +1812,12 @@ back the runtime."
                  (application-connect-task-presentation application)
                  (context-runtime-reset)
                  (sb-sys:without-interrupts
+                   (when (conversation-persisted-p previous-conversation)
+                     (world-register-conversation configuration previous-conversation)
+                     (world-channel-update configuration
+                                           (conversation-identifier previous-conversation)
+                                           :workspace (namestring directory)
+                                           :on-commit (lambda () (setf committed-p t))))
                    (setf committed-p t)))
              (serious-condition (condition)
                (if committed-p

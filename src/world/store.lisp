@@ -624,13 +624,14 @@ another world."
       (sexp-store:store-error (cause)
         (world--store-error cause)))))
 
-(-> world--transact (configuration function) t)
-(defun world--transact (configuration update)
+(-> world--transact (configuration function &key (:on-commit (option function))) t)
+(defun world--transact (configuration update &key on-commit)
   "Apply UPDATE to fresh world state and append the records it returns.
 
 UPDATE receives the world and returns the records to append and a result. The
 records are folded into a private copy and checked before publication, so a
-batch that would leave a dangling reference is refused whole."
+batch that would leave a dangling reference is refused whole. Call ON-COMMIT
+after publication and before change notifications."
   (let ((pathname  (configuration-world-path configuration))
         (changed-p nil))
     (multiple-value-prog1
@@ -649,6 +650,8 @@ batch that would leave a dangling reference is refused whole."
                    (values records result (not (null records))))))
             (sexp-store:store-error (cause)
               (world--store-error cause))))
+      (when on-commit
+        (funcall on-commit))
       (when changed-p
         (world-change-notify configuration)))))
 
@@ -1542,11 +1545,14 @@ participant has is given a numbered suffix in the same transaction."
 
 (-> world-channel-update
     (configuration string &key (:title (option string)) (:workspace (option string))
-                          (:now timestamp))
+                               (:on-commit (option function)) (:now timestamp))
     channel)
 (defun world-channel-update
-    (configuration identifier &key title workspace (now (get-universal-time)))
-  "Replace the given channel fields; an execution-directory move replaces repository attribution."
+    (configuration identifier &key title workspace on-commit (now (get-universal-time)))
+  "Replace channel fields and return the updated channel.
+
+A workspace move replaces repository attribution. Call ON-COMMIT after saving
+and before change notifications."
   (let* ((directory  (and workspace (world-workspace-name workspace)))
          (repository (and directory (world-repository-resolve-directory directory))))
     (world--transact
@@ -1565,7 +1571,8 @@ participant has is given a numbered suffix in the same transaction."
                         :repository-directory (if (or moved-p repository) (getf repository :directory)
                                                   (channel-repository-directory channel))
                         :updated-at           (max now (channel-updated-at channel)))))
-         (values (list (world--channel-record updated)) updated))))))
+         (values (list (world--channel-record updated)) updated)))
+     :on-commit on-commit)))
 
 (-> world-participant-subscribe (configuration string string &key (:now timestamp)) participant)
 (defun world-participant-subscribe (configuration identifier channel-identifier &key (now (get-universal-time)))

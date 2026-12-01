@@ -264,6 +264,9 @@ To cancel the current turn before detaching, press Escape first. Use =(cwd)=
 to see the current workspace. If you submit =(cwd "../other-project")= during a
 turn, the change applies at the next safe provider boundary, using the workspace
 active at that point to resolve the relative path.
+For saved channels, a successful change is recorded in the channel index.
+The channel is then listed under the new repository or directory. When you
+reopen it, the saved workspace is used.
 
 ** Command arguments
 

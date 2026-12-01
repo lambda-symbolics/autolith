@@ -5790,6 +5790,8 @@
                                   (make-instance 'recording-terminal :columns 80))))
                 (worker        nil)
                 (publish-count 0))
+           (conversation-append-user-message conversation "Move this channel to another workspace.")
+           (world-register-conversation configuration conversation)
            (setf pool worker-pool
                  closable-application application
                  worker (lisp-worker-manager-start pool "workspace" "pristine"))
@@ -5927,19 +5929,52 @@
                   "workspace-scoped"))
                 :directory))
               "failed preparation restores the runtime without announcing a commit"))
-           (dolist (failure-stage '(:state :title))
-             (let* ((target               (if (eq failure-stage ':state)
-                                              workspace
-                                              old-workspace))
+           (let* ((active-configuration (application-configuration application))
+                  (active-agent         (application-agent application))
+                  (failure              (make-condition 'world-error
+                                                        :message "The channel location could not be saved."
+                                                        :operation ':update-channel)))
+             (test-call-with-function-replacements
+              (list (list 'world-channel-update
+                          (lambda (&rest arguments)
+                            (declare (ignore arguments))
+                            (error failure))))
+              (lambda ()
+                (test-assert
+                 (handler-case
+                     (progn (application-set-working-directory application old-workspace) nil)
+                   (working-directory-error (condition)
+                     (eq (working-directory-error-cause condition) failure)))
+                 "a channel save failure prevents the workspace switch")))
+             (test-assert
+              (and (eq active-configuration (application-configuration application))
+                   (eq active-agent (application-agent application))
+                   (equal (uiop:getcwd) (platform-truename *platform* workspace))
+                   (string= (world-workspace-name workspace)
+                            (channel-workspace
+                             (world-channel-find (world-load configuration)
+                                                 (conversation-identifier conversation)))))
+              "a failed channel save restores the runtime and retains the durable location"))
+           (dolist (failure-stage '(:state :title :channel-notice))
+             (let* ((target               (if (eq failure-stage ':title)
+                                              old-workspace
+                                              workspace))
                     (active-configuration (application-configuration application))
                     (active-provider      (application-provider application))
                     (active-registry      (application-tool-registry application))
                     (active-agent         (application-agent application))
                     (failure              (make-condition 'simple-error
                                                           :format-control "Post-commit failure."))
+                    (notify-function      (symbol-function 'world-change-notify))
                     (events               nil))
                (test-call-with-function-replacements
                 (list
+                 (list 'world-change-notify
+                       (lambda (&rest arguments)
+                         (when (eq failure-stage ':channel-notice)
+                           (push ':channel-notice events)
+                           (error failure))
+                         (apply notify-function arguments)))
                  (list 'application-clients-publish-state
                        (lambda (application)
                          (declare (ignore application))
@@ -5961,8 +5996,13 @@
                      (simple-error (condition)
                        (eq condition failure)))
                    "post-commit presentation failures propagate directly")))
-               (test-assert (equal (reverse events) (if (eq failure-stage ':state) '(:state) '(:state :title)))
-                            "title publication follows successful client state publication")
+               (test-assert
+                (equal (reverse events)
+                       (case failure-stage
+                         (:state '(:state))
+                         (:title '(:state :title))
+                         (:channel-notice '(:channel-notice))))
+                "post-commit failures prevent later publication")
                (test-assert
                 (and (not (eq (application-configuration application) active-configuration))
                      (not (eq (application-provider application) active-provider))
@@ -5973,6 +6013,12 @@
                      (equal (uiop:getcwd) (platform-truename *platform* target))
                      (equal *default-pathname-defaults* (platform-truename *platform* target)))
                 "post-commit failures retain the new application and process runtime")
+               (test-assert
+                (string= (world-workspace-name target)
+                         (channel-workspace
+                          (world-channel-find (world-load configuration)
+                                              (conversation-identifier conversation))))
+                "the committed channel location survives presentation failures")
                (let ((worker-state
                        (lisp-worker-request
                         worker :eval
@@ -7762,7 +7808,7 @@
          (terminal                   (make-instance 'recording-terminal :columns 80))
          (ui                         (terminal-ui-create :terminal terminal))
          (registry                   (make-default-tool-registry)))
-    (ensure-directories-exist workspace)
+    (world-repository-tests--initialize workspace)
     (ensure-directories-exist lisp-workspace)
     (unwind-protect
          (let* ((conversation
@@ -7782,6 +7828,8 @@
                                  :worker        nil
                                  :agent         agent
                                  :ui            ui)))
+           (conversation-append-user-message conversation "Change this channel to the selected workspace.")
+           (world-register-conversation configuration conversation)
            (let ((received nil))
              (test-call-with-function-replacements
               (list (list 'application-set-working-directory
@@ -7821,6 +7869,15 @@
                     (application-configuration application))
                    (truename workspace))
             "(cwd pathname) passes the complete path to workspace switching")
+           (let* ((identifier (conversation-identifier conversation))
+                  (channel    (world-channel-find (world-load configuration) identifier))
+                  (group      (first (world-repository-groups (list channel) identifier))))
+             (test-assert
+              (and (string= (world-workspace-name workspace) (channel-workspace channel))
+                   (channel-repository-key channel)
+                   (string= (world-workspace-name workspace)
+                            (world-repository-group-directory group)))
+              "a cwd command durably moves the channel into the selected repository group"))
            (test-assert
             (search (format nil "working directory is now ~A"
                             (namestring (truename workspace)))
@@ -7848,7 +7905,17 @@
               (equal (config :working-directory
                       (application-configuration application))
                      (truename lisp-workspace))
-              "a canonical CWD pathname switches workspaces")))
+              "a canonical CWD pathname switches workspaces"))
+           (let* ((identifier (conversation-identifier conversation))
+                  (channel    (world-channel-find (world-load configuration) identifier))
+                  (group      (first (world-repository-groups (list channel) identifier))))
+             (test-assert
+              (and (string= (world-workspace-name lisp-workspace) (channel-workspace channel))
+                   (null (channel-repository-key channel))
+                   (null (channel-repository-directory channel))
+                   (string= (world-workspace-name lisp-workspace)
+                            (world-repository-group-directory group)))
+              "moving outside a repository clears the saved repository group")))
       (ignore-errors (terminal-ui-stop ui))
       (ignore-errors (tool-registry-close-runtime-state registry))
       (uiop:chdir previous-process-directory)
