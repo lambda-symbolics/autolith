@@ -8,30 +8,6 @@
 (defparameter *knowledge-catalog-entry-character-limit* 512
   "The most characters of one reusable definition shown in a catalog.")
 
-(defparameter *knowledge-catalog-query-term-limit* 64
-  "The most distinct retrieval terms used to rank reusable definitions.")
-
-(-> knowledge-catalog--terms (request-context) list)
-(defun knowledge-catalog--terms (request)
-  "Return bounded retrieval terms from REQUEST and its current plan step."
-  (let* ((plan  (plan-load (request-context-configuration request)))
-         (steps (and plan (workspace-plan-steps plan)))
-         (step  (or (find ':doing steps :key #'plan-step-status)
-                    (find ':pending steps :key #'plan-step-status)))
-         (texts (list (request-context-latest-user-text request)
-                      (request-context-goal-context request)
-                      (and step (format nil "~A ~{~A~^ ~}"
-                                        (plan-step-text step)
-                                        (mapcar #'knowledge-pattern-text
-                                                (plan-step-requires step))))))
-         (terms (remove-duplicates
-                 (loop for text in texts
-                       when (non-empty-string-p text)
-                         append (when-let ((query (fact-context--query text)))
-                                  (fact--search-terms query)))
-                 :test #'string= :from-end t)))
-    (subseq terms 0 (min (length terms) *knowledge-catalog-query-term-limit*))))
-
 (-> knowledge-catalog--rank (list list) list)
 (defun knowledge-catalog--rank (rows terms)
   "Return ROWS in descending order by the number of TERMS that occur in each row."
@@ -154,9 +130,29 @@ Run an existing procedure with procedure.run instead of reconstructing its workf
                                    (getf properties :hypotheses)))
                    :single-line-p t)))
 
+(-> knowledge-catalog--contract-rows (knowledge-base (option string)) list)
+
+(defun knowledge-catalog--contract-rows (base workspace)
+  "Return summaries of admitted preconditions visible from WORKSPACE."
+  (sort (loop for entry being the hash-values of (knowledge-base-contracts-table base)
+              for admission = (getf entry :admission)
+              for contract = (rest (getf admission :contract))
+              when (and (getf contract :requires)
+                        (knowledge-visible-p (getf entry :scope) (getf entry :workspace) workspace))
+                collect (sanitize-text
+                         (format nil "~A v~D (~(~A~)): ~A~@[ when ~{~A~^, ~}~] requires ~{~A~^ and ~}~@[. ~A~]"
+                                 (getf contract :id) (getf admission :contract-version) (getf entry :scope)
+                                 (getf contract :tool)
+                                 (mapcar (lambda (condition) (format nil "~A = ~A" (first condition) (rest condition)))
+                                         (getf contract :when))
+                                 (mapcar #'knowledge-pattern-text (getf contract :requires))
+                                 (getf contract :description))
+                         :single-line-p t))
+        #'string<))
+
 (-> symbolic-knowledge-catalog-context (request-context) list)
 (defun symbolic-knowledge-catalog-context (request)
-  "Return nonempty catalogs of active rules, stored predicates and saved diagnoses."
+  "Return nonempty catalogs of rules, predicates, diagnoses and admitted preconditions."
   (when-let ((base (knowledge-catalog--base request)))
     (let* ((workspace (knowledge--workspace (request-context-configuration request)))
            (catalogs  (list (list "rule-catalog" "## Active rules" "fact:rules"
@@ -164,7 +160,9 @@ Run an existing procedure with procedure.run instead of reconstructing its workf
                             (list "predicate-catalog" "## Predicate schemas" "fact:predicates"
                                   (knowledge-catalog--predicate-rows base workspace))
                             (list "diagnosis-catalog" "## Saved diagnoses" "fact:diagnoses"
-                                  (knowledge-catalog--diagnosis-rows base workspace))))
+                                  (knowledge-catalog--diagnosis-rows base workspace))
+                            (list "contract-catalog" "## Admitted tool preconditions" "fact:contracts"
+                                  (knowledge-catalog--contract-rows base workspace))))
            (terms     (when (some #'fourth catalogs) (knowledge-catalog--terms request))))
       (loop for (identifier introduction resource rows) in catalogs
             when rows

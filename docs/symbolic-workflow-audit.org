@@ -116,3 +116,18 @@ Here are my suggestions for the remaining issues from sections 1 to 4.
 
 - *Turn credit decoupled from compaction:* Right now, turns are only credited toward procedure and rule maturity when a conversation compacts. In workspaces with short sessions that do not compact, definitions do not accumulate turns and do not become due for review. Credit model turns at ordinary turn boundaries instead. Deduplicate those records by conversation and sequence in the same way as =:annealing-compacted=.
 - *Experience capture without extra summary calls:* Do not add an automatic idle-time LLM summary call to capture traces, because cold-cache calls cost too much. Make two small changes instead. First, allow =(anneal)= to review the current uncompacted conversation range if no compaction traces are pending. The reviewer is already instructed to read =channel:id/ID=. Second, broaden =self-review-context= so the agent checks for reusable workspace procedures during ordinary turns while the cache is warm.
+
+* Follow-up implementation
+
+** Recall and preconditions
+
+I added a bounded catalog of admitted contracts with requirements. Pending
+replacements are listed through the earlier admitted version. Observation-only
+contracts are omitted.
+
+Predicate names and entity arguments receive the tag weight in fact ranking.
+Raw propositions are searchable alongside their rendered text. Recall and the
+catalogs use the same terms from the latest input, goal and active plan step.
+
+Focused worker checks passed: 3 cases, 38 checks. These cover catalog selection,
+typed recall on short follow-ups, and fact persistence.

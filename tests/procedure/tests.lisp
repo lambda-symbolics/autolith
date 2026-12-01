@@ -213,7 +213,7 @@
                (remove-if-not
                 (lambda (contribution)
                   (member (context-contribution-identifier contribution)
-                          '("rule-catalog" "predicate-catalog" "diagnosis-catalog") :test #'string=))
+                          '("rule-catalog" "predicate-catalog" "diagnosis-catalog" "contract-catalog") :test #'string=))
                 (context-delivery-contributions
                  (context-resolve-request configuration conversation #() :compaction-p compaction-p)))))
         (test-assert (null (catalogs)) "an empty workspace contributes no symbolic catalogs")
@@ -230,10 +230,19 @@
                  (knowledge-define-diagnosis
                   owner :id id :parameters '("?report")
                   :hypotheses (vector (json-object "id" "not-ready" "predicts" (vector (vector predicate "?report"))))))
+        (knowledge-define-contract configuration :id "z-sendable" :tool "procedure.run"
+                                   :when (json-object "id" "send")
+                                   :requires '(("report.sendable" "monthly")))
+        (knowledge-define-contract configuration :id "z-sendable" :tool "procedure.run"
+                                   :requires '(("report.pending" "monthly")) :admit nil)
+        (knowledge-define-contract other :id "a-sendable-foreign" :tool "procedure.run"
+                                   :requires '(("report.sendable" "monthly")))
+        (knowledge-define-contract configuration :id "observe" :tool "shell.run")
         (let ((selected (catalogs)))
           (dolist (case '(("rule-catalog" "z-sendable" "fact:rules")
                           ("predicate-catalog" "report.sendable" "fact:predicates")
-                          ("diagnosis-catalog" "z-sendable" "fact:diagnoses")))
+                          ("diagnosis-catalog" "z-sendable" "fact:diagnoses")
+                          ("contract-catalog" "report.sendable" "fact:contracts")))
             (destructuring-bind (identifier expected resource) case
               (let* ((catalog (find identifier selected :test #'string= :key #'context-contribution-identifier))
                      (text    (and catalog (context-contribution-instruction catalog))))

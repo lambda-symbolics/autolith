@@ -510,19 +510,30 @@ Punctuation surrounding a term is ignored."
   "Return true when TERM appears in FACT's prose or rendered proposition."
   (and (or (search term (fact-text fact) :test #'char-equal)
            (and (fact-proposition fact)
-                (search term (knowledge-proposition-display (fact-proposition fact) (fact-schema fact))
-                        :test #'char-equal)))
+                (or (search term (knowledge-proposition-display (fact-proposition fact) (fact-schema fact))
+                            :test #'char-equal)
+                    (search term (knowledge-pattern-text (fact-proposition fact)) :test #'char-equal))))
        t))
 (-> fact--term-score (string fact) integer)
 (defun fact--term-score (term fact)
   "Return the field-weighted relevance of TERM to FACT."
-  (+ (if (search term (or (fact-title fact) "") :test #'char-equal) 12 0)
-     (if (find term (fact-tags fact) :test #'string-equal) 9 0)
-     (if (fact--content-matches-p term fact) 4 0)
-     (if (and (fact-workspace fact)
-              (search term (fact-workspace fact) :test #'char-equal))
-         1
-         0)))
+  (let ((proposition (fact-proposition fact))
+        (schema      (fact-schema fact)))
+    (+ (if (search term (or (fact-title fact) "") :test #'char-equal) 12 0)
+       (if (or (find term (fact-tags fact) :test #'string-equal)
+               (and proposition
+                    (or (search term (knowledge-proposition-predicate proposition) :test #'char-equal)
+                        (and schema
+                             (loop for argument in (knowledge-proposition-arguments proposition)
+                                   for field in (knowledge-schema-arguments schema)
+                                   thereis (and (eq (getf field :type) ':entity)
+                                                (search term argument :test #'char-equal)))))))
+           9 0)
+       (if (fact--content-matches-p term fact) 4 0)
+       (if (and (fact-workspace fact)
+                (search term (fact-workspace fact) :test #'char-equal))
+           1
+           0))))
 (-> fact--match (fact string list) (option fact-match))
 (defun fact--match (fact query terms)
   "Return FACT's ranked match for QUERY and TERMS, or NIL when unrelated."

@@ -286,13 +286,37 @@ each is explained once, retries included."
           (setf (gethash identifier *fact-context-turn-changes*) (cons turn advice))
           advice))))
 
+(defparameter *knowledge-catalog-query-term-limit* 64
+  "The most distinct retrieval terms used to rank reusable definitions.")
+
+(-> knowledge-catalog--terms (request-context) list)
+(defun knowledge-catalog--terms (request)
+  "Return bounded retrieval terms from REQUEST and its current plan step."
+  (let* ((plan  (plan-load (request-context-configuration request)))
+         (steps (and plan (workspace-plan-steps plan)))
+         (step  (or (find ':doing steps :key #'plan-step-status)
+                    (find ':pending steps :key #'plan-step-status)))
+         (texts (list (request-context-latest-user-text request)
+                      (request-context-goal-context request)
+                      (and step (format nil "~A ~{~A~^ ~}"
+                                        (plan-step-text step)
+                                        (mapcar #'knowledge-pattern-text
+                                                (plan-step-requires step))))))
+         (terms (remove-duplicates
+                 (loop for text in texts
+                       when (non-empty-string-p text)
+                         append (when-let ((query (fact-context--query text)))
+                                  (fact--search-terms query)))
+                 :test #'string= :from-end t)))
+    (subseq terms 0 (min (length terms) *knowledge-catalog-query-term-limit*))))
+
 (-> fact-related-context (request-context) list)
 (defun fact-related-context (request)
   "Offer one ranked set of facts and explain changes to earlier formal premises."
   (let* ((*fact-owner* (let ((participant (request-context-participant request)))
                         (and (typep participant 'participant) (participant-identifier participant))))
-         (query (and (non-empty-string-p (request-context-latest-user-text request))
-                     (fact-context--query (request-context-latest-user-text request)))))
+         (query (when-let ((terms (knowledge-catalog--terms request)))
+                  (format nil "~{~A~^ ~}" terms))))
     (when (and (not (request-context-compaction-p request)) (non-empty-string-p query))
       (let* ((configuration (request-context-configuration request))
              (assessor (fact-assessor-create configuration))
