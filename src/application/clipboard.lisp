@@ -37,12 +37,8 @@ the route that worked, or the host failure."
 
 (-> terminal-ui-open-url (terminal-ui string) boolean)
 (defun terminal-ui-open-url (ui url)
-  "Open web URL in the default browser of UI's host and report the outcome in a notice."
+  "Open URL with the default application of UI's host and announce the outcome."
   (cond
-    ((not (web-url-p url))
-     (terminal-ui--transcript-action-notice
-      ui "only http and https links open from the transcript")
-     nil)
     ((platform-open-url *platform* url)
      (terminal-ui--transcript-action-notice
       ui
@@ -51,7 +47,7 @@ the route that worked, or the host failure."
      t)
     (t
      (terminal-ui--transcript-action-notice
-      ui "no browser launcher is available on this host")
+      ui "no URL launcher is available on this host")
      nil)))
 
 (-> terminal-ui-transcript-action (terminal-ui list) null)
