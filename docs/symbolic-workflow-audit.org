@@ -1,0 +1,89 @@
+#+title: Symbolic workflow audit
+#+author: neon
+#+date: 2026-12-01 20:43:46
+
+* Source
+
+This is the full response from =neon= in channel =/neon= (=w-3AFuRS=),
+message =433=. Only the markup has been converted from Markdown to Org.
+
+* Audit
+
+Reading =docs/annealing.org=, =docs/annealing-prompt.org=, =docs/guide.org=, =docs/system-prompt.org=, the =src/knowledge/= + =src/agent/= code, and inspecting this workspace's own live =fact:*= store gives a very clear picture. The live store here is actually the best diagnostic we could ask for:
+
+- =fact:rules=: *0*
+- =fact:procedures=: *1* (=autolith-check=)
+- =fact:workspace= / =fact:global=: the genuinely useful durable knowledge (Fossil/Denis workflow, push policy, pin ancestry, test discipline, annealing goal) is *100% prose*
+- =fact:predicates= (*33*) and =fact:contracts= (*29*): almost entirely *one-off incident probe artifacts* (e.g. =completion-repaint-probe= matching a hardcoded =lisp.eval= form and observing a constant =completion.repaint-queries(6)=), created solely to satisfy =diagnosis.run=
+
+An LLM behaves pragmatically: it only reaches for a symbolic feature autonomously when (1) it can see what exists without paying an exploration tax, (2) using it is cheaper or clearly more reliable than prose/one-shot tools, and (3) the loop actually pays off on later turns. Right now several specific mechanisms break that loop.
+
+** 1. Visibility asymmetry (affordances)
+Compare what the model sees automatically in request context:
+- *Procedures* (=procedure-catalog=) and *Skills*: listed directly in context, so the agent actually uses them. I saw =autolith-check= on turn 1 and would immediately call it instead of reconstructing =CL_SOURCE_REGISTRY=.
+- *Prose facts* (=related-facts=): auto-recalled by lexical match (=title= +12, =tags= +9, text +4).
+- *Predicates, active rules, admitted contracts, saved diagnoses*: *invisible*. None of them have a request-local catalog. Saved diagnoses aren't even readable through =fact:= (there is no =fact:diagnoses=, only the terminal =(diagnoses)= command).
+
+Without seeing existing predicates and active rules, the agent has no reason to assert a typed fact in the right schema, and no awareness that asserting it would trigger a local derivation or satisfy a plan/contract.
+
+** 2. Derivation rules are trapped in an annealing Catch-22
+Right now, even in a workspace designed around Autolith, rules are almost impossible to get into the store:
+- *Ordinary turns cannot define rules* (=fact:relevant= only accepts =fact-assert=, =predicate-define=, =contract-define=). Even if the user explicitly states a rule in conversation, the agent cannot record it as one.
+- *Annealing cannot define predicates* (=capabilities: :read=, =annealing.submit= only accepts =procedure= and =rule=). So if traces reveal a recurring derivable relationship, the reviewer still cannot create a rule unless the exact schemas were already defined beforehand.
+- *The negative-case check is too strict for real workspaces.* In =src/knowledge/annealing.lisp= (=annealing--rule-case-p=), a positive conclusion =P(...)= strictly requires an *explicitly negated*, directly established (=:observation= or =:user-assertion=), non-expired stored fact =(:not (P ...))= in =roots=. Even a rival value for a keyed predicate (like two different departure times for the same event) does not pass, and agents almost never store observed explicit negations of predicates meant to be derived.
+- *Timing + snapshot fragility fight rule creation.* Tool observations expire after 24 hours (=*knowledge-tool-lifetime*=), while annealing waits for *15 compaction-only traces* (~3+ full compactions, hundreds of turns). Worse, =annealing--review-context= slices only the first 96 =roots= sorted alphabetically by hash ID (and only exposes schemas appearing in those 96), and =annealing-publish= compares =(knowledge-file-status-key fact-path)= plus full =:roots= at current wall time, so /any/ concurrent fact write or expiry during the background review aborts rule publication with =:conflict=.
+
+** 3. =diagnosis.run= + =contract-define= is causing symbolic pollution
+This is the sharpest anti-pattern visible in this repo's live store:
+- The system prompt tells the agent to call =diagnosis.run= before repairing any multi-cause failure.
+- =diagnosis.run= only runs probes that match an admitted persistent contract with =:observes=.
+- =contract.when= (=src/knowledge/contracts.lisp=) only supports exact JSON equality or binding a whole argument to a variable (no command prefix/pattern matching).
+- So for ad-hoc debugging in =shell.run= or =lisp.eval=, the agent invents a throwaway predicate, invents a throwaway contract matching a literal one-off command/form, interrupts the user for =contract.admit=, runs =diagnosis.run= once, and leaves the dead predicate and contract in =facts.sexp= forever (there is no single-contract or predicate retirement either, only nuclear =contracts.reset=).
+
+That turns symbolic features into ceremony instead of leverage.
+
+** 4. Procedures work when they exist, they just rarely get created
+Procedures are probably the highest-ROI symbolic feature for everyday engineering work, and =procedure-catalog= already nails reuse. The bottlenecks are on the *creation* side:
+- *Zero prompt nudge during ordinary work.* =self-review-context= (=src/self/review.lisp=) wakes up every ~12 turns / 10 minutes to ask about =self.*= modifications, while =procedure.define= is one buried sentence inside =Typed facts and rules=.
+- *Compaction-only capture + 15-trace threshold.* Clean 10-to-30-turn sessions that never compact record zero experience traces. In smaller or moderate workspaces, background annealing can take days or weeks to fire even once.
+- *Procedure exercise trap in =annealing-prompt.org=.* Saying "Use local stand-ins for tool calls" invites an LLM to write =(flet ((shell.run ...)) (funcall proc ...))=, which fails in Common Lisp because =proc= calls global =shell.run=, not a lexical binding. Without a small stub helper in the verification worker (or explicit dynamic-rebinding guidance), annealing procedure proposals can fail verification on their own test harness.
+
+** 5. Prompt framing explains mechanics, not decision boundaries
+Compare =* RLM= in =docs/system-prompt.org= (crisp table showing when each mechanism beats the alternative) with =** Typed facts and rules= (API syntax dump already duplicated in tool schemas). The model is never given a clear rule of thumb for:
+- prose fact (preferences, conventions, qualitative lessons) vs. typed fact (changing structured state, numbers/dates/versions/booleans that drive rules, conflict checks, or plans),
+- reusable =procedure.define= (repeated multi-step or finicky workspace commands/queries) vs. one-off =shell.run=/=lisp.eval=,
+- reusable =diagnosis.run= vs. ordinary interactive debugging.
+
+-----
+
+** Surgical Starting Points (High Leverage, Low Bloat)
+
+If you want to do this cleanly and incrementally without adding heavy machinery:
+
+1. *Extend =src/agent/procedure-context.lisp= with compact, non-empty-only catalogs* (reusing =knowledge-catalog--contribution= and =knowledge-catalog--rank=):
+   - Active rules (omitted when 0).
+   - Reusable predicates (omitted when 0; once probe junk is out of the way).
+   - Saved diagnoses (omitted when 0), plus a =fact:diagnoses= read view in =fact-resolver=.
+   Zero new subsystems, zero prompt tokens when a workspace hasn't defined them, immediate discoverability when it has.
+
+2. *Fix the annealing rule pipeline so rules can actually be born and published:*
+   - Decide whether the ordinary agent should also be able to define rules directly (going through the same deterministic validator: acyclic, schema-checked, zero conflicts with live facts) instead of making annealing the sole birth canal. Letting the agent define a rule when the user states one, while annealing discovers/revises/retires rules from traces, mirrors how =procedure.define= already works.
+   - Relax =annealing--rule-case-p= so negative cases can be satisfied by rival keyed values or self-contained exercise test cases (just like procedure exercises use stand-in inputs), while still checking the staged rule against the live workspace snapshot for zero errors/conflicts/cycles.
+   - Allow annealing to introduce missing predicates alongside a proposed rule (or accept predicate definitions in =annealing.submit=).
+   - Scope =annealing-publish='s rule conflict check to the relevant graph/predicates instead of the whole =facts.sexp= file stat, and stop truncating =roots= alphabetically by hash ID (sort newest-first and include schemas for all workspace predicates, or at least the trace-relevant ones).
+
+3. *Decouple ad-hoc debugging from persistent contracts / =diagnosis.run=:*
+   - Narrow the system prompt's =diagnosis.run= guidance to recurring/parameterized failure modes over structured tools or saved diagnoses, rather than every multi-cause bug.
+   - Add single-item retirement (or pruning) for contracts and unused predicates so =fact:contracts= and =fact:predicates= stay clean enough to be worth showing in context.
+
+4. *Lower friction on procedure creation & verification:*
+   - Broaden =*self-review-instruction*= by one phrase so the existing periodic review considers workspace =procedure.define= (and durable facts/rules) /before/ reaching for =self.*= ("least durable mechanism that fits" is already there; naming workspace procedures makes it concrete).
+   - Add a tiny =with-tool-stubs= (or =call-with-tool-stubs=) helper in the annealing verification worker and mention it in one line in =docs/annealing-prompt.org= so exercises don't fail on =flet= vs global tool bindings.
+   - Reconsider =*annealing-trace-threshold*= (15 is quite high for cold start; something like 5-8, or a lower cold-start threshold when a workspace has no procedures/rules yet, gets the loop turning much sooner with zero extra LLM calls).
+
+5. *Tighten the symbolic section of =docs/system-prompt.org=:*
+   - Replace tool-schema repetition with a short decision table (like =* RLM= has) stating /when/ to choose prose fact vs. typed fact vs. procedure vs. rule vs. saved diagnosis.
+
+Two design calls worth your take before touching anything:
+1. Should the ordinary agent be allowed to define derivation rules directly (validated against conflicts/cycles + test cases), or do you intentionally want rules to remain annealing-only?
+2. For =diagnosis.run=, do you want to keep it narrow for recurring/structured probes (stopping the one-off contract sprawl), or do you want ad-hoc probes to work without polluting =fact:contracts=?
