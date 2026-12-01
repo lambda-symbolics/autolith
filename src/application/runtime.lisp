@@ -2163,14 +2163,17 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
   (nth-value 0
              (terminal-ui--markdown-render
               (list :source text :finished-p t)
-              (application--transcript-columns application))))
+              (application--transcript-columns application)
+              :base-directory (terminal-ui--completion-root (application-ui application)))))
 
 (-> application--render-message (application string list &key (:footer list)) (values list list))
 (defun application--render-message (application text header &key footer)
   "Return a full message's styled entry and its portable reflow source."
   (let ((markdown (list :source text :header header :footer footer :finished-p t
                         :mentions (application--message-mentions text (application--mention-resolver application)))))
-    (values (terminal-ui--markdown-render markdown (application--transcript-columns application))
+    (values (terminal-ui--markdown-render
+             markdown (application--transcript-columns application)
+             :base-directory (terminal-ui--completion-root (application-ui application)))
             markdown)))
 
 (-> application--stream-markdown-update
@@ -4028,7 +4031,9 @@ clients as :TEXT, :REASONING and :STATUS events."
                            stream-started-at (get-universal-time)
                            stream-renderer (terminal-ui--markdown-renderer
                                             (application--transcript-columns application)
-                                            :resolve (application--mention-resolver application)))
+                                            :resolve (application--mention-resolver application)
+                                             :base-directory
+                                             (terminal-ui--completion-root ui)))
                      (application-set-activity application "receiving response")
                      (push
                       (application--transcript-entry

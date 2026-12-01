@@ -428,12 +428,43 @@ A theme that does not define STYLE renders it plainly instead of failing the row
 
 ;;;; -- Markdown Presentation --
 
-(-> terminal-markdown-renderer (integer &key (:inline-decorator (option function))) termdown:markdown-renderer)
-(defun terminal-markdown-renderer (width &key inline-decorator)
-  "Create a renderer using the terminal's heading roles and fenced-source actions."
+(-> terminal--markdown-link-url (string pathname) string)
+(defun terminal--markdown-link-url (destination base-directory)
+  "Resolve a local DESTINATION against BASE-DIRECTORY as an encoded file URI."
+  (let ((uri (quri:uri destination)))
+    (if (or (quri:uri-scheme uri) (quri:uri-host uri))
+        destination
+        (let* ((merged   (quri:merge-uris uri (platform-file-uri *platform* base-directory)))
+               (path     (quri:uri-path merged))
+               (decoded  (handler-case (resource-uri-decode destination path)
+                           (resource-uri-malformed ()
+                             path)))
+               (file-uri (platform-file-uri
+                          *platform* (platform-file-uri-pathname *platform* decoded))))
+          (setf (quri:uri-path merged) (quri:uri-path (quri:uri file-uri)))
+          (quri:render-uri merged)))))
+
+(-> terminal--markdown-link-item ((or cons termdown:widget) pathname) (or cons termdown:widget))
+(defun terminal--markdown-link-item (item base-directory)
+  "Resolve the destination of a link ITEM against BASE-DIRECTORY."
+  (let ((action (and (termdown:widget-p item) (termdown:widget-action item))))
+    (if (and (consp action) (eq (first action) ':open-url))
+        (termdown:make-widget
+         (termdown:widget-role item) (termdown:widget-label item)
+         (list ':open-url (terminal--markdown-link-url (second action) base-directory)))
+        item)))
+
+(-> terminal-markdown-renderer
+    (integer &key (:inline-decorator (option function)) (:base-directory pathname))
+    termdown:markdown-renderer)
+(defun terminal-markdown-renderer (width &key inline-decorator (base-directory (uiop:getcwd)))
+  "Create a terminal renderer with local links relative to BASE-DIRECTORY."
   (termdown:markdown-renderer-create
    :width                 width
-   :inline-decorator      inline-decorator
+   :inline-decorator      (lambda (items)
+                            (mapcar (lambda (item)
+                                      (terminal--markdown-link-item item base-directory))
+                                    (if inline-decorator (funcall inline-decorator items) items)))
    :heading-role-function (lambda (role)
                             (case role
                               ((:plain :strong)

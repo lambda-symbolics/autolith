@@ -241,7 +241,9 @@ screen after leaving the alternate buffer."
 (defun terminal-ui-fullscreen--markdown-content (ui record width)
   "Render RECORD's original Markdown at WIDTH, retaining its structural separators."
   (multiple-value-bind (spans tail state)
-      (terminal-ui--markdown-render (getf record :markdown) width :state (getf record :markdown-state))
+      (terminal-ui--markdown-render
+       (getf record :markdown) width :state (getf record :markdown-state)
+       :base-directory                      (terminal-ui--completion-root ui))
     (setf (getf record :markdown-state) state)
     (let ((prefix (getf record :prefix "")))
       (multiple-value-bind (text display regions)

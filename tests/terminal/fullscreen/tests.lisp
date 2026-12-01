@@ -1319,8 +1319,12 @@
                                         :ui                         ui))
            (source       (format nil "~{~A ~}~%~%Intentional first line~%Intentional second line~%~%- first list item with several words to wrap~%- second item~%~%```lisp~%(print :first)~%(print :second)~%```~%~%| Name | Description |~%| --- | --- |~%| alpha | a sufficiently long table cell to wrap |"
                                  (loop repeat 12 append '("alpha" "beta" "gamma" "delta"))))
-           (presentation (fullscreen-test--markdown-presentation application source 1)))
+           (presentation (fullscreen-test--markdown-presentation
+                          application (concatenate 'string source
+                                                   (format nil "~%~%[local-file](docs/a+b%20c.md#part)"))
+                          1)))
       (with-terminal-ui (active ui)
+        (setf (terminal-ui-completion-root active) (config :working-directory configuration))
         (terminal-ui-present-records active (list presentation))
         (let* ((viewport (fullscreen-terminal-ui-viewport active))
                (tag      (clinedi:transcript-viewport-last-tag viewport))
@@ -1355,7 +1359,24 @@
                           (string= (string-trim '(#\Newline) (second action))
                                    (format nil "(print :first)~%(print :second)"))))
                    actions)
-             "reflow retains a code-copy widget with the original multiline source"))))))
+             "reflow retains a code-copy widget with the original multiline source"))
+          (let ((action
+                  (loop for row below (clinedi:transcript-viewport-row-count viewport)
+                        for text = (fullscreen-test--row-text active row)
+                        for column = (search "local-file" text)
+                        when column
+                          return (nth-value 0 (clinedi:transcript-viewport-hit
+                                               viewport (1+ column) (1+ row))))))
+            (test-assert
+             (equal action
+                    (list ':open-url
+                          (concatenate 'string
+                                       (platform-file-uri
+                                        *platform*
+                                        (merge-pathnames "docs/a+b c.md"
+                                                         (config :working-directory configuration)))
+                                       "#part")))
+             "a local link resolves against the workspace after reflow"))))))
   nil)
 
 (-> test-terminal-fullscreen-markdown-stream-reflow () null)

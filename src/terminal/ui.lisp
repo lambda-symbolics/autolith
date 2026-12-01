@@ -2322,12 +2322,14 @@ and the modeline last, so the response being received stays in view."
          (push (terminal-span (first item) (subseq text cursor end)) pieces))
        (nreverse pieces)))))
 
-(-> terminal-ui--markdown-renderer (integer &key (:mentions list) (:resolve (option function)))
+(-> terminal-ui--markdown-renderer
+    (integer &key (:mentions list) (:resolve (option function)) (:base-directory pathname))
     termdown:markdown-renderer)
-(defun terminal-ui--markdown-renderer (width &key mentions resolve)
-  "Create a message renderer at pane WIDTH using portable MENTIONS or a local resolver."
+(defun terminal-ui--markdown-renderer (width &key mentions resolve (base-directory (uiop:getcwd)))
+  "Create a message renderer at WIDTH with mentions and local file links."
   (terminal-markdown-renderer
    (max 24 (1- width))
+   :base-directory   base-directory
    :inline-decorator (cond
                        (resolve
                         (terminal-ui--mention-decorator resolve))
@@ -2335,8 +2337,9 @@ and the modeline last, so the response being received stays in view."
                         (terminal-ui--mention-decorator
                           (lambda (name) (second (assoc name mentions :test #'string=))))))))
 
-(-> terminal-ui--markdown-render (list integer &key (:state list)) (values list list list))
-(defun terminal-ui--markdown-render (publication width &key state)
+(-> terminal-ui--markdown-render
+    (list integer &key (:state list) (:base-directory pathname)) (values list list list))
+(defun terminal-ui--markdown-render (publication width &key state (base-directory (uiop:getcwd)))
   "Return committed spans, speculative rows and reusable local state at WIDTH.
 Append-only streams consume new text once. Replay after resizing, source replacement,
 mention changes or completion, when trailing whitespace must be trimmed."
@@ -2349,11 +2352,13 @@ mention changes or completion, when trailing whitespace must be trimmed."
                           (getf state :renderer)
                           (eql width (getf state :width))
                           (equal mentions (getf state :mentions))
+                          (equal base-directory (getf state :base-directory))
                           (eq #'highlight-lines (getf state :highlighter))
                           (<= (length previous) (length source))
                           (string= previous source :end2 (length previous))))
          (renderer   (if reuse-p (getf state :renderer)
-                         (terminal-ui--markdown-renderer width :mentions mentions)))
+                         (terminal-ui--markdown-renderer width :mentions mentions
+                                                         :base-directory base-directory)))
          (text       (cond
                        (finished-p
                         (string-right-trim '(#\Space #\Tab #\Newline #\Return) source))
@@ -2377,6 +2382,7 @@ mention changes or completion, when trailing whitespace must be trimmed."
          tail
          (when (and stream-p (not finished-p))
            (list :width width :source source :mentions mentions :highlighter #'highlight-lines
+                :base-directory base-directory
                  :renderer renderer :rows committed :pending pending)))))))
 
 (defgeneric terminal-ui-stream-markdown (ui identifier &key source header mentions finished-p)
