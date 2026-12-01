@@ -746,50 +746,56 @@ retries stay auditable next to the request they belong to."
 
 (-> agent--persist-provider-result
     (agent provider-result
-     &key (:request-number integer) (:call-plans list) (:items list))
+     &key (:request-number integer) (:call-plans list) (:items list) (:ordinary-p boolean))
     null)
 (defun agent--persist-provider-result
-    (agent result &key request-number call-plans (items (provider-result-output-items result)))
+    (agent result &key request-number call-plans (items (provider-result-output-items result)) ordinary-p)
   "Append ITEMS in wire order and record the billed usage of RESULT.
 
-The provider billed the response before it reached this image, so the usage
-record is written even when an item is refused and the turn then fails."
-  (let ((conversation (agent-conversation agent)))
+Record usage even if an item is refused. Mark successful ordinary responses for maturity credit."
+  (let ((conversation (agent-conversation agent))
+        (completed-p  nil))
     (unwind-protect
-         (dolist (item items)
-           (unless (json-object-p item)
-             (error 'agent-loop-error
-                    :message         "The provider returned a completed item that is not a JSON object."
-                    :conversation-id (conversation-identifier conversation)
-                    :request-number  request-number))
-           (let ((plan
-                   (and
-                    (function-call-item-p item)
-                    (find (json-get item "call_id")
-                          call-plans
-                          :key  (lambda (entry)
-                                  (json-get (getf entry :call) "call_id"))
-                          :test #'equal))))
-             (when (and plan (getf plan :argument-error))
-               (setf (gethash "arguments" item) "{}"))
-             (agent--append-provider-item
-              agent
-              item
-              :tool-label     (when (getf plan :tool)
-                                (tool-display-name (getf plan :tool)))
-              :persistence
-              (if plan
-                  (getf plan :persistence)
-                  ':durable)
-              :request-number request-number)))
-      (agent--record-provider-result-usage agent result :request-number request-number)))
+         (progn
+           (dolist (item items)
+             (unless (json-object-p item)
+               (error 'agent-loop-error
+                      :message         "The provider returned a completed item that is not a JSON object."
+                      :conversation-id (conversation-identifier conversation)
+                      :request-number  request-number))
+             (let ((plan
+                     (and
+                      (function-call-item-p item)
+                      (find (json-get item "call_id")
+                            call-plans
+                            :key  (lambda (entry)
+                                    (json-get (getf entry :call) "call_id"))
+                            :test #'equal))))
+               (when (and plan (getf plan :argument-error))
+                 (setf (gethash "arguments" item) "{}"))
+               (agent--append-provider-item
+                agent
+                item
+                :tool-label     (when (getf plan :tool)
+                                  (tool-display-name (getf plan :tool)))
+                :persistence    (if plan (getf plan :persistence) ':durable)
+                :request-number request-number)))
+           (setf completed-p t))
+      (agent--record-provider-result-usage
+       agent result :request-number request-number
+                    :annealing-turn-p
+                    (and ordinary-p completed-p
+                         (let ((configuration (agent-configuration agent)))
+                           (and (knowledge-capture-p configuration)
+                                (handler-case (annealing-enabled-p configuration)
+                                  (knowledge-error () (config :annealing-p configuration)))))))))
   nil)
 
 (-> agent--record-provider-result-usage
-    (agent provider-result &key (:request-number integer))
+    (agent provider-result &key (:request-number integer) (:annealing-turn-p boolean))
     null)
-(defun agent--record-provider-result-usage (agent result &key request-number)
-  "Record RESULT's billed usage independently of its item validation."
+(defun agent--record-provider-result-usage (agent result &key request-number annealing-turn-p)
+  "Record billed usage and whether RESULT qualifies for maturity credit."
   (let ((conversation (agent-conversation agent)))
     (conversation-append-provider-metadata
      conversation
@@ -798,7 +804,8 @@ record is written even when an item is refused and the turn then fails."
                    :usage            (agent--portable-value
                                       (provider-usage-normalize
                                        (provider-result-usage result)))
-                   :request-identity (conversation-request-identity conversation))
+                   :request-identity (conversation-request-identity conversation)
+                   :annealing-turn-p annealing-turn-p)
              ;; The service's effective retention mode, when it reports one.
              (let ((context (agent--result-reasoning-context result)))
                (and context (list :reasoning-context context))))))
@@ -2344,7 +2351,8 @@ compaction before the user message."
                         (agent--persist-provider-result agent result
                                                         :request-number request-number
                                                         :call-plans     call-plans
-                                                        :items          items)))
+                                                        :items          items
+                                                        :ordinary-p     (not tool-restriction-p))))
                   (unless persistence-started-p
                     (agent--record-provider-result-usage
                      agent result :request-number request-number)))
@@ -2352,6 +2360,8 @@ compaction before the user message."
                 ;; Rejected calls still carry billable provider usage.
                 (agent-observer-status observer :provider-request-completed completion-details)
                 (error condition)))
+            (unless tool-restriction-p
+              (annealing-prepare (agent-configuration agent) conversation :observer observer))
             (provider-context-note-response context-request result)
             (unless submission-p
               (agent--answer-tool-searches agent result tool-namespaces :request-number request-number))

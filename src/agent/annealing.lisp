@@ -377,11 +377,12 @@ Restore all bindings on normal and nonlocal exits, including unbound names."
   nil)
 
 (-> annealing-start
-    (configuration &key (:force-p boolean) (:observer (option agent-observer))) (option job))
-(defun annealing-start (configuration &key force-p observer)
+    (configuration &key (:force-p boolean) (:conversation (option conversation)) (:observer (option agent-observer)))
+    (option job))
+(defun annealing-start (configuration &key force-p conversation observer)
   "Start one due workspace review or return the job that is already running.
 
-Delay automatic retries after failures and conflicts."
+Delay automatic retries after failures and conflicts. A forced review can consider CONVERSATION."
   (when (and (annealing-enabled-p configuration) (knowledge-active-p configuration))
     (let ((workspace (knowledge--workspace configuration))
           (now       (get-universal-time)))
@@ -394,7 +395,7 @@ Delay automatic retries after failures and conflicts."
             ((and (not force-p) (< now (getf previous :retry-at 0)))
              nil)
             (t
-             (when-let ((snapshot (annealing-snapshot configuration :force-p force-p)))
+             (when-let ((snapshot (annealing-snapshot configuration :force-p force-p :conversation conversation)))
                (unless *annealing-pool*
                  (setf *annealing-pool*
                        (make-job-pool :name "Autolith annealing" :maximum-concurrency 2
@@ -408,7 +409,7 @@ Delay automatic retries after failures and conflicts."
                                          configuration snapshot job :observer observer
                                          :authority-function
                                          (lambda ()
-                                          (and observer (annealing-authorized-p observer)))))
+                                           (and observer (annealing-authorized-p observer)))))
                                       :name "Anneal workspace definitions")))
                  (setf (gethash workspace *annealing-jobs*)
                        (list :job job :retry-at (+ now *annealing-retry-seconds*)))
@@ -417,7 +418,7 @@ Delay automatic retries after failures and conflicts."
 (-> annealing-prepare
     (configuration conversation &key (:observer (option agent-observer))) null)
 (defun annealing-prepare (configuration conversation &key observer)
-  "Recover durable traces and schedule review independently of the next provider request."
+  "Recover durable turn credit and traces, then schedule any due review."
   (when (knowledge-capture-p configuration)
     (handler-case
         (when (annealing-enabled-p configuration)

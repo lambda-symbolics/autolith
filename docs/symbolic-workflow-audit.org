@@ -160,3 +160,29 @@ conflict, so the exact-case comparison alone would be insufficient.
 Focused worker checks passed: 3 cases, 15 checks. These cover expired cases,
 concurrent case retraction, harmless writes within the same predicate, new live
 conflicts, proposed schemas and the rule lifecycle.
+
+** Ordinary turns and manual review
+
+Completed ordinary responses receive maturity credit after their output items
+are persisted. Credit is deduplicated by conversation and sequence. Durable
+provider metadata is used to recover missed credit after a restart. Compaction
+adds only legacy responses that were not marked for ordinary credit.
+
+Use =(anneal)= to review the current uncompacted range if no experience traces
+are pending. The reviewer receives a transient range reference. Successful
+publication records the reviewed cursor in the same transaction. Failed reviews
+can be retried. Automatic scheduling uses pending traces and due definitions.
+
+The existing periodic self-review instruction already covers workspace
+procedures during ordinary turns. Contract admission and the recurring-check
+diagnosis guidance require no further change.
+
+Focused worker checks passed: 6 cases, 60 checks. They cover ordinary credit,
+recovery, manual range consumption and retries, maturity, scheduling and disablement.
+
+** Final verification
+
+The focused CLI run passed all 15 selected cases and 147 checks, with no failed
+cases. It covered the four implementation sections above using isolated workers.
+The run reported ASDF/UIOP version warnings. No full check or live-image project
+load was run.

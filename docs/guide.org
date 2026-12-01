@@ -605,9 +605,8 @@ structured knowledge.
 *** Annealing
 
 Annealing is enabled by default. Use =(settings :annealing-p nil)= to disable
-experience capture and reviews and request cancellation of an active review.
-Compactions while disabled do not credit model turns. Use
-=(settings :annealing-p t)= to re-enable annealing, or set
+experience capture, maturity credit and reviews and request cancellation of an
+active review. Use =(settings :annealing-p t)= to re-enable annealing, or set
 =AUTOLITH_ANNEALING= to =off= to disable it at startup.
 
 During compaction, the model can record up to seven experience traces. Each
@@ -619,8 +618,9 @@ Diagnostics for those omissions are recorded in the provider metadata.
 At 15 pending traces, Autolith starts a background review of experience,
 Lisp procedures and derivation rules. The threshold is five if the workspace
 has no active procedures or rules. A due procedure or rule also triggers
-review. Each enabled compaction credits completed model request/response
-rounds since the previous durable compaction, excluding compaction requests.
+review. Each completed ordinary model request/response round receives maturity
+credit once its output has been persisted, independently of compaction. Credit
+is recovered after a restart and deduplicated by conversation and sequence.
 A procedure or rule becomes due after =342 × age= credited model turns, even
 if no experience traces were captured. Age starts at one at definition or
 revision and increases on supported retention. A definition or rule
@@ -629,9 +629,11 @@ include predicate schemas and upstream rule definitions.
 
 New and revised procedures are compiled and exercised in a disposable worker
 under the current full-access grant. Rule proposals are checked against predicate
-schemas and detached facts, including expected conclusions and counterexamples.
+schemas and isolated historical or self-contained cases, including expected
+conclusions and counterexamples. Conflict checks use current facts.
 Publication is conditional on the observed definitions. Rule publication also
-requires the observed supporting facts and predicate schemas.
+checks the affected rule graph, schemas and cited cases, then rechecks live
+conflicts against current facts.
 A running procedure call uses its captured source, and a later call uses the
 newly published source. Published rules use the ordinary derivation engine.
 Reviews select the oldest pending traces first. Decisions can cite only traces
@@ -642,6 +644,8 @@ consume no traces.
 The cobalt-blue modeline bar shows review, verification and publication.
 On completion, a colored =◈ annealing= entry contains the short definition diff
 or the no-change result. Run =(anneal)= to start a review before the threshold.
+If no traces are pending, the review covers the current conversation since its
+last compaction or successful manual review. Failed reviews can be retried.
 
 *** Diagnosis
 

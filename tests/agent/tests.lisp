@@ -1297,52 +1297,57 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
 
 (-> test-agent-refused-item-keeps-usage () null)
 (defun test-agent-refused-item-keeps-usage ()
-  "Record billed usage once across item refusal, early validation and acceptance."
+  "Test that refused responses are billed and that only accepted ordinary responses earn credit."
   (with-test-configuration (configuration)
-    (dolist (scenario '(:duplicate :arguments :missing-identifier :accepted))
-      (let* ((conversation (conversation-create
-                            configuration :identifier (string-downcase (symbol-name scenario))))
-             (items        (case scenario
-                             (:duplicate
-                              (list (agent-test-call :call-id "twice" :arguments "{}")
-                                    (agent-test-call :call-id "twice" :arguments "{\"value\":1}")))
-                             (:arguments
-                              (list (agent-test-call :call-id "string" :arguments "\"{}\"")))
-                             (:missing-identifier
-                              (list (agent-test-call :arguments "{}")))
-                             (:accepted
-                              (list (agent-test-message "accepted")))))
-             (result       (agent-test-result "accounted" items))
-             (agent        (agent-create
-                            :configuration configuration
-                            :provider      (make-instance 'scripted-provider :results (list result))
-                            :conversation  conversation
-                            :tool-registry (agent-test-registry)
-                            :worker        ':unused))
-             (before       (conversation-next-sequence conversation))
-             (failed-p     (handler-case
-                               (progn
-                                 (if (eq scenario ':missing-identifier)
-                                     (agent-run-user-turn agent "reject missing identity")
-                                     (agent--persist-provider-result agent result :request-number 1))
-                                 nil)
-                             (agent-loop-error () t))))
-        (test-assert (eq failed-p (not (eq scenario ':accepted)))
-                     "refused responses report the agent boundary failure")
-        (test-assert (equal '(1 1 2) (subseq (conversation-usage conversation) 0 3))
-                     "each response accounts for exactly its billed tokens")
-        (let* ((records (conversation--read-records (conversation-pathname conversation)))
-               (usage-records
-                 (remove-if-not
-                  (lambda (record)
-                    (and (eq (first record) ':provider)
-                         (getf (getf (rest record) :metadata) :usage)))
-                  records)))
-          (test-assert (= (length usage-records) 1)
-                       "refusal and acceptance each append one usage record"))
-        (when (eq scenario ':accepted)
-          (test-assert (= (- (conversation-next-sequence conversation) before) 2)
-                       "accepted responses append one item and one usage record")))))
+    (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 1)")
+    (let ((workspace (knowledge--workspace configuration)))
+      (dolist (scenario '(:duplicate :arguments :missing-identifier :accepted))
+        (let* ((conversation (conversation-create
+                              configuration :identifier (string-downcase (symbol-name scenario))))
+               (items        (case scenario
+                               (:duplicate
+                                (list (agent-test-call :call-id "twice" :arguments "{}")
+                                      (agent-test-call :call-id "twice" :arguments "{\"value\":1}")))
+                               (:arguments
+                                (list (agent-test-call :call-id "string" :arguments "\"{}\"")))
+                               (:missing-identifier
+                                (list (agent-test-call :arguments "{}")))
+                               (:accepted
+                                (list (agent-test-message "accepted")))))
+               (result       (agent-test-result "accounted" items))
+               (agent        (agent-create
+                              :configuration configuration
+                              :provider      (make-instance 'scripted-provider :results (list result))
+                              :conversation  conversation
+                              :tool-registry (agent-test-registry)
+                              :worker        ':unused))
+               (accepted-p   (eq scenario ':accepted))
+               (failed-p     (handler-case
+                                 (progn
+                                   (if (member scenario '(:missing-identifier :accepted))
+                                       (agent-run-user-turn agent "Check the response.")
+                                       (agent--persist-provider-result agent result :request-number 1 :ordinary-p t))
+                                   nil)
+                               (agent-loop-error () t))))
+          (test-assert (eq failed-p (not accepted-p))
+                       "Refused responses report the agent boundary failure.")
+          (test-assert (equal '(1 1 2) (subseq (conversation-usage conversation) 0 3))
+                       "Each response accounts for exactly the billed tokens.")
+          (let* ((records (conversation--read-records (conversation-pathname conversation)))
+                 (usage-records
+                   (remove-if-not
+                    (lambda (record)
+                      (and (eq (first record) ':provider)
+                           (getf (getf (rest record) :metadata) :usage)))
+                    records)))
+            (test-assert (= (length usage-records) 1)
+                         "Refusal and acceptance each append one usage record."))
+          (unless accepted-p
+            (experience-recover-compactions configuration conversation))
+          (let* ((state  (annealing--state (knowledge-base-read configuration) workspace))
+                 (object (annealing--object-state state "amount")))
+            (test-assert (= (if accepted-p 1 0) (getf object :turns 0))
+                         "Only the accepted response earns maturity credit before compaction."))))))
   nil)
 
 (-> test-agent-malformed-tool-arguments () null)

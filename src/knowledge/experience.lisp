@@ -213,48 +213,53 @@
 
 (-> experience-recover-compactions (configuration conversation) (integer 0))
 (defun experience-recover-compactions (configuration conversation)
-  "Index flat traces from durable compaction records and return how many were added.
+  "Index durable review inputs in CONVERSATION and return the number of new traces.
 
-Resume each unchanged log at its last successful byte position. A failed write
-leaves that position unchanged, so the next safe request retries it. Replaced
-or shortened files restart from zero. Knowledge identities deduplicate replay."
+Resume each unchanged log at the last successful byte position. Retry failed
+writes from that position. Replaced or shortened files restart from zero."
   (with-recursive-lock-held (*knowledge-lock*)
-    (unless (annealing-enabled-p configuration) (return-from experience-recover-compactions 0))
-    (let ((count 0) (workspace (knowledge--workspace configuration)))
+    (unless (and (knowledge-capture-p configuration) (annealing-enabled-p configuration))
+      (return-from experience-recover-compactions 0))
+    (let ((count      0)
+          (workspace  (knowledge--workspace configuration))
+          (identifier (conversation-identifier conversation)))
       (dolist (pathname (conversation-storage-pathnames (conversation-pathname conversation)))
-        (let* ((status (platform-path-status *platform* pathname :follow-links-p t))
-               (key
-                (list (namestring (configuration-fact-path configuration)) workspace
-                      (namestring pathname)))
-               (cached (gethash key *experience-recovery-positions*))
+        (let* ((status   (platform-path-status *platform* pathname :follow-links-p t))
+               (key      (list (namestring (configuration-fact-path configuration)) workspace (namestring pathname)))
+               (cached   (gethash key *experience-recovery-positions*))
                (identity (and status (platform-file-status-identity status)))
-               (size (and status (platform-file-status-size status)))
-               (position
-                (if (and status cached (equal identity (first cached)) (<= (second cached) size))
-                    (second cached)
-                    0)))
+               (size     (and status (platform-file-status-size status)))
+               (position (if (and status cached (equal identity (first cached)) (<= (second cached) size))
+                             (second cached)
+                             0)))
           (when (and status (/= position size))
             (let ((next
-                   (log-map
-                    (lambda (record)
-                      (when (and (consp record) (eq (first record) ':summary))
-                        (when (member :annealing-turns (rest record))
-                          (annealing-note-compaction configuration :conversation
-                           (conversation-identifier conversation) :sequence
-                           (getf (rest record) :seq) :turns (getf (rest record) :annealing-turns)
-                           :now (getf (rest record) :time)))
-                        (when (getf (rest record) :experience-traces)
-                          (incf count
-                                (experience--record configuration
-                                                    (getf (rest record) :experience-traces))))))
-                    pathname :start-position position)))
+                    (log-map
+                     (lambda (record)
+                       (when (consp record)
+                         (let ((properties (rest record)))
+                           (case (first record)
+                             (:provider
+                              (when (getf (getf properties :metadata) :annealing-turn-p)
+                                (annealing-note-turn configuration :conversation identifier
+                                                                   :sequence (getf properties :seq)
+                                                                   :now (getf properties :time))))
+                             (:summary
+                              (when (member :annealing-turns properties)
+                                (annealing-note-compaction configuration :conversation identifier
+                                                                         :sequence (getf properties :seq)
+                                                                         :turns (getf properties :annealing-turns)
+                                                                         :now (getf properties :time)))
+                              (when (getf properties :experience-traces)
+                                (incf count (experience--record configuration (getf properties :experience-traces)))))))))
+                     pathname :start-position position)))
               (setf (gethash key *experience-recovery-positions*) (list identity next))))))
       count)))
 
 (-> annealing-compaction-turns (conversation) (integer 0))
 
 (defun annealing-compaction-turns (conversation)
-  "Count completed ordinary model responses since the previous durable compaction."
+  "Count legacy model responses since the previous durable compaction."
   (let ((turns 0))
     (catch 'previous-compaction
       (conversation-map-records-reverse
@@ -264,6 +269,8 @@ or shortened files restart from zero. Knowledge identities deduplicate replay."
            (throw 'previous-compaction nil))
          (when (eq (first record) ':provider)
            (let ((metadata (getf (rest record) :metadata)))
-             (when (and (member :response-id metadata) (not (getf metadata :compaction)))
+             (when (and (member :response-id metadata)
+                        (not (member :annealing-turn-p metadata))
+                        (not (getf metadata :compaction)))
                (incf turns)))))))
     turns))

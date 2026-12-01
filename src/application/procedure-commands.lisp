@@ -117,16 +117,18 @@ Include the parameters and documentation of the procedures."
     (:name              "anneal"
      :argument          nil
      :description       "review workspace experience and procedures in the background."
-     :tip               "reviews pending experience without waiting for the trace threshold"
+     :tip               "reviews pending experience or the current uncompacted conversation"
      :busy-behavior     :apply
      :terminal-behavior :shared)
     (application)
-  (let ((configuration (application-configuration application)))
+  (let ((configuration (application-configuration application))
+        (conversation  (application-conversation application)))
     (if (annealing-enabled-p configuration)
         (progn
-          (experience-recover-compactions configuration (application-conversation application))
+          (experience-recover-compactions configuration conversation)
           (unless (annealing-start configuration :force-p t
+                                                :conversation conversation
                                                 :observer (application-agent-observer application))
-            (application-present application (application-hint-line "no pending experience or due procedures to review"))))
+            (application-present application (application-hint-line "no new experience or due definitions to review"))))
         (application-present application (application-hint-line "annealing is disabled; use (settings :annealing-p t) to enable it"))))
   ':continue)

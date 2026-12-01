@@ -363,7 +363,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                  (typep (getf properties :time) 'timestamp))))
          (:experience-trace-recorded
           (experience-trace-record-valid-p record))
-         ((:annealing-compacted :annealing-reviewed :annealing-signal :annealing-toggled
+         ((:annealing-compacted :annealing-turn :annealing-reviewed :annealing-signal :annealing-toggled
            :annealing-rules-reviewed :annealing-rule-signal)
           (annealing-record-valid-p record))
          ((:lisp-procedure-defined :lisp-procedure-retired
@@ -576,7 +576,7 @@ by a newer generation stays readable after a rollback."
                        :time      (getf properties :time)))))
         (:experience-trace-recorded
          (experience-record-apply base record))
-        ((:annealing-compacted :annealing-reviewed :annealing-signal :annealing-toggled
+        ((:annealing-compacted :annealing-turn :annealing-reviewed :annealing-signal :annealing-toggled
           :annealing-rules-reviewed :annealing-rule-signal)
          (annealing-record-apply base record))
         ((:lisp-procedure-defined :lisp-procedure-retired
@@ -610,8 +610,8 @@ by a newer generation stays readable after a rollback."
         (otherwise
          ;; A record kind from a newer generation: skip it.
          nil)))
-    (unless (member (first record) '(:annealing-compacted :transaction :experience-trace-recorded :annealing-reviewed
-                                     :annealing-signal :annealing-toggled
+    (unless (member (first record) '(:transaction :experience-trace-recorded :annealing-compacted :annealing-turn
+                                     :annealing-reviewed :annealing-signal :annealing-toggled
                                      :annealing-rules-reviewed :annealing-rule-signal))
       (setf (knowledge-base-graph-token base) (list nil)))
     (incf (knowledge-base-revision base))
