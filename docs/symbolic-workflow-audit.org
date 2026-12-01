@@ -87,3 +87,32 @@ If you want to do this cleanly and incrementally without adding heavy machinery:
 Two design calls worth your take before touching anything:
 1. Should the ordinary agent be allowed to define derivation rules directly (validated against conflicts/cycles + test cases), or do you intentionally want rules to remain annealing-only?
 2. For =diagnosis.run=, do you want to keep it narrow for recurring/structured probes (stopping the one-off contract sprawl), or do you want ad-hoc probes to work without polluting =fact:contracts=?
+
+
+* Follow-up, 2026-12-01 21:55:46
+
+This is the full response from =neon= in channel =/neon= (=w-3AFuRS=),
+message =453=. Only the markup has been converted from Markdown to Org.
+
+Here are my suggestions for the remaining issues from sections 1 to 4.
+
+** 1. Recall and visibility
+
+- *Admitted contracts:* Add a compact catalog for admitted contracts that have =requires= patterns. Omit the catalog if no such contracts are defined. The agent then sees preconditions before a call is blocked. Observation-only contracts do not need to appear in every prompt.
+- *Typed and derived facts in =related-facts=:* In =src/state/facts.lisp=, titles are weighted at 12 points, tags at 9 points, and proposition text at 4 points. Typed and derived facts usually have no title or tags. Because of that gap, typed and derived facts are crowded out of the 6-item recall window by prose facts. I suggest weighting predicate names and entity arguments at the same level as tags. I also suggest collecting recall terms from the active plan step and goal, in the same way as =procedure-catalog=. Relevant typed facts are then still recalled on short follow-up replies.
+
+** 2. Annealing rule timing and snapshot conflicts
+
+- *24-hour expiry of tool observations:* Keep the 24-hour expiry for live contract checks and mission gates. However, allow non-retracted historical observations as positive and negative cases during rule verification. Operational freshness is needed before an action is taken. Historical observations are still valid test cases for a derivation rule. Live conflict checks still only run against current facts.
+- *96-fact truncation and missing schemas:* In =annealing--review-context=, roots are currently cut at 96 entries in alphabetical ID order. Put facts cited by the selected traces or active rules first, then sort the remaining roots newest first. Include all workspace predicate schemas rather than limiting schemas to that 96-fact slice.
+- *Publication conflicts during background review:* Right now, rule publication fails with =:conflict= if any unrelated fact is written to =facts.sexp= or expires during the review. Restrict the freshness check to the rule graph token, the schemas used by the proposed rules, and the exact fact IDs cited in the rule cases.
+
+** 3. Rigid =contract.when= matching and ad-hoc debugging
+
+- *Dotted paths in =contract.when=:* Right now, only top-level argument keys are checked in =knowledge--contract-bindings=. Extend =when= to accept dotted paths by reusing =json-path-get-present=. That helper is already used for =$arg.= references. Contracts can then be matched against =procedure.run= on the =id= field and nested fields under =arguments=, as well as nested MCP tool arguments. You then do not need pattern matching for raw =shell.run= command strings. Messy shell or Lisp checks can be wrapped in a workspace procedure instead.
+- *Admission prompts for one-off probes:* Do not weaken =contract.admit= for persistent contracts, because =:observation= facts recorded through admitted contracts can satisfy later gates. Instead, stop routing one-off debugging through =diagnosis.run=. Reserve =diagnosis.run= and persistent contracts for recurring checks over structured tools, MCP tools, and workspace procedures. For ordinary interactive debugging, the agent can call =shell.run= and =lisp.eval= directly without creating throwaway predicates or prompting you for contract admission.
+
+** 4. Non-compacting sessions
+
+- *Turn credit decoupled from compaction:* Right now, turns are only credited toward procedure and rule maturity when a conversation compacts. In workspaces with short sessions that do not compact, definitions do not accumulate turns and do not become due for review. Credit model turns at ordinary turn boundaries instead. Deduplicate those records by conversation and sequence in the same way as =:annealing-compacted=.
+- *Experience capture without extra summary calls:* Do not add an automatic idle-time LLM summary call to capture traces, because cold-cache calls cost too much. Make two small changes instead. First, allow =(anneal)= to review the current uncompacted conversation range if no compaction traces are pending. The reviewer is already instructed to read =channel:id/ID=. Second, broaden =self-review-context= so the agent checks for reusable workspace procedures during ordinary turns while the cache is warm.
