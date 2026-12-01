@@ -46,8 +46,13 @@ Encode =source= as a JSON object in a string. Include arrays for =premises=,
 =guards=, =bindings= and =conclusion=. Use empty arrays for unused guards or
 bindings. A =description= string is optional.
 
-Use the predicate schemas in the snapshot. Write atoms as
-=["build.duration", "?target", "?elapsed"]=, with arguments in schema order. Variables
+Use the predicate schemas in the snapshot. If a necessary schema is missing,
+include it in the source's optional =predicates= array. Each object has
+=predicate= and =arguments=, with optional =key=, =template= and =description=,
+as in =predicate-define= without =op= or =scope=. Proposals introduce missing
+schemas only. Schemas and rules are published together after verification.
+
+Write atoms as =["build.duration", "?target", "?elapsed"]=, with arguments in schema order. Variables
 start with =?=. At least one premise must be positive. Write an explicitly
 negated premise or conclusion as =["not", ATOM]=. Variables in negated
 premises must come from positive premises. Write each binding as a new
@@ -61,16 +66,23 @@ both guards and the conclusion.
 
 For a definition or supported retention, encode =exercise= as a JSON object
 in a string. Include =positive= and =negative= objects. Each has a =premises=
-array of fact IDs in rule premise order, with positive premises first, and
-an =expected= fact ID. Choose directly established facts in the snapshot.
+array in rule premise order, with positive premises first, and an =expected=
+value. Use one of these formats for each case:
 
-- Positive: Choose facts that match every premise at the same polarity and
-  derive the observed conclusion from those exact facts.
-- Negative: Match the premise atoms and the grounded inputs of the
-  conclusion. Choose an explicitly opposed premise, a case excluded by a
-  guard, or a case that excludes a computed result. Use the observed fact
-  with the opposite polarity from the rule conclusion as =expected=. The
-  rule must not derive the opposite of that observed fact.
+- *Observed:* use directly established fact IDs from the snapshot for
+  =premises= and =expected=. The positive case must derive the observed
+  conclusion from those exact premises. For a negative case, use an opposed
+  observation as =expected=. A keyed rival value also works: give the observed
+  rival's ID as =expected= and the excluded candidate proposition as =excluded=.
+  The rival and candidate must share a conflict key and differ in value.
+- *Self-contained:* use ground proposition arrays for =premises= and =expected=.
+  The case is evaluated in isolation. The positive case must derive =expected=
+  from those exact premises. The negative case must not derive =expected=.
+
+For a negative case, match the premise atoms and grounded conclusion inputs.
+Choose an opposed premise, a guard boundary or an excluded computed result.
+Self-contained cases check behavior, not evidence. Support the relationship
+with the selected traces or recorded dependency change.
 
 Propose a rule when you can verify both cases. For supported rule retention,
 leave =source= empty and supply the exercise. For other decisions, leave

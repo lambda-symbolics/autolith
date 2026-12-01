@@ -315,10 +315,15 @@ the quoted text in this conversation. Without checked evidence, record a
 model proposal or an assumption. To withdraw one support rather than the
 whole assertion, pass its ID as =support= to =fact-retract= on the exact URI.
 
-Read =fact:rules= to inspect rules. Active rules recompute derived values
-locally as facts change. Missing information is unknown, not false. Plan
-steps can require and verify facts. See =fact:changes= and request-local
-notices for changes to facts delivered to this conversation.
+Read =fact:rules= to inspect rules. Define a workspace rule with =rule-define=
+on =fact:relevant= when the relationship is known. Supply =id=, =premises= and
+=conclusion=, with optional =guards=, =bindings=, =description= and missing
+=predicates= in predicate-definition format. Definitions are checked for schema
+errors, cycles and conflicts in the affected live graph before publication.
+Active rules recompute derived values locally as facts change. Missing information
+is unknown, not false. Plan steps can require and verify facts. See =fact:changes=
+and request-local notices for changes to facts delivered to this conversation.
+Read =fact:diagnoses= to inspect saved diagnoses.
 
 Procedures are Lisp functions that are stored in the workspace. Define a
 procedure with =procedure.define= if some work is likely to be needed

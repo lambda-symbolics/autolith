@@ -26,7 +26,8 @@ Annealing is a background review for improving *workspace procedures and rules*.
    review metadata in one knowledge-log transaction.
    - *Process every selected trace*, including uncited traces and no-change reviews.
    - *Consume no traces* if review fails, conflicts or is disabled.
-7. *Reuse.* During requests, the agent receives a ranked procedure catalog.
+7. *Reuse.* During requests, the agent receives ranked catalogs of procedures,
+   active rules, predicates and saved diagnoses.
 
 * Scheduling
 
@@ -60,14 +61,20 @@ Annealing is a background review for improving *workspace procedures and rules*.
   The observer must currently have full-access Lisp authority. Running calls
   use their captured source; later calls use the published definition.
 - *Rules:* new or revised definitions and supported retentions need positive
-  and negative cases from the fact snapshot.
-  - Check the exact version and premises. Exclude the candidate derivation
-    from the negative case.
-  - Reject evaluation errors, incomplete results, candidate-rule conflicts
-    and cycles in the staged active-rule graph.
+  and negative cases, using observed fact IDs or isolated ground propositions.
+  - Check the exact version and premises. Negative cases exclude a candidate
+    conclusion using an opposed observation, a keyed rival value, or a
+    self-contained boundary case.
+  - Stage missing predicate schemas with the rule. Existing schemas cannot be
+    replaced by a proposal.
+  - Reject evaluation errors, incomplete results, conflicts in the affected
+    live graph and cycles in the staged active-rule graph.
+- *Review context:* include visible predicate schemas and up to 96 recent,
+  directly established facts, with an omitted count.
 - *Snapshot freshness:* check workspace identity, enablement, review and
-  setting counters, selected traces and object revisions. For rules, also
-  check the observed rule graph and supporting facts.
+  setting counters, selected traces and object revisions. For rules, compare
+  schemas, active rules and established facts in the connected predicate graph.
+  Unrelated writes and expirations do not invalidate publication.
 - The reviewer has no provider-call, token or tool-round budget.
   See [[file:annealing-prompt.org][the review prompt]].
 
@@ -88,9 +95,13 @@ Annealing is a background review for improving *workspace procedures and rules*.
 
 * Reuse
 
-- Read =fact:procedures= for full definitions. The request-local catalog has
-  up to *32 entries* of *512 characters* each, ranked using the latest user
-  text, goal and current plan step.
+- Read =fact:procedures=, =fact:rules=, =fact:predicates= and =fact:diagnoses=
+  for full definitions. Each request-local catalog has up to *32 entries* of
+  *512 characters* each, ranked using the latest user text, goal and current
+  plan step.
+- Define known workspace relationships directly with =rule-define= on
+  =fact:relevant=. These definitions receive schema, cycle and live-graph checks
+  without annealing exercises.
 
 * Controls
 
@@ -108,4 +119,4 @@ Annealing is a background review for improving *workspace procedures and rules*.
 - [[file:../src/conversation/continuation.lisp][Checkpoint validation]] and [[file:../src/knowledge/experience.lisp][trace capture and recovery]].
 - [[file:../src/knowledge/annealing.lisp][Selection, maturity, rule verification and publication]].
 - [[file:../src/agent/annealing.lisp][Background scheduling, review and procedure verification]].
-- [[file:../src/agent/procedure-context.lisp][Request-local procedure retrieval]].
+- [[file:../src/agent/procedure-context.lisp][Request-local knowledge catalogs]].

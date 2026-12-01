@@ -325,3 +325,24 @@ Two supported claims with equal keys and different values conflict."
     (if (knowledge-negation-p proposition)
         (format nil "not: ~A" text)
         text)))
+
+(-> knowledge-schema-from-json (hash-table) list)
+(defun knowledge-schema-from-json (object)
+  "Read a predicate schema from its JSON definition."
+  (let ((arguments (gethash "arguments" object)))
+    (unless (and (vectorp arguments) (not (stringp arguments)))
+      (knowledge--fail ':invalid-schema object "Schema arguments must be an array."))
+    (knowledge-make-schema
+     :predicate (gethash "predicate" object)
+     :arguments
+     (map 'list
+          (lambda (argument)
+            (unless (and (hash-table-p argument) (stringp (gethash "type" argument)))
+              (knowledge--fail ':invalid-schema argument "An argument needs a name and a type."))
+            (append (list :name (gethash "name" argument)
+                          :type (intern (string-upcase (gethash "type" argument)) :keyword))
+                    (when (gethash "unit" argument) (list :unit (gethash "unit" argument)))))
+          arguments)
+     :key (and (gethash "key" object) (coerce (gethash "key" object) 'list))
+     :template (gethash "template" object)
+     :description (gethash "description" object))))

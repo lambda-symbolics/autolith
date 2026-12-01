@@ -79,44 +79,43 @@
 
 (-> annealing--rule-source (string) list)
 (defun annealing--rule-source (text)
-  "Read a rule definition from JSON TEXT."
+  "Read a rule and any missing predicate definitions from JSON TEXT."
   (let* ((object
            (annealing--json-object
             text '(:type :object :required ("premises" "guards" "bindings" "conclusion")
                    :additional-properties nil
                    :properties (("premises" nil) ("guards" nil) ("bindings" nil)
-                                ("conclusion" nil) ("description" nil)))))
-         (premises    (gethash "premises" object))
-         (guards      (gethash "guards" object))
-         (bindings    (gethash "bindings" object))
-         (conclusion  (gethash "conclusion" object))
-         (description (gethash "description" object)))
-    (unless (and (every (lambda (value)
-                          (cl-llm-provider-api:output-schema-valid-p value '(:type :array)))
-                        (list premises guards bindings conclusion))
-                 (typep description '(option string)))
+                                ("conclusion" nil) ("description" (:type :string))
+                                ("predicates" (:type :array :items (:type :object)))))))
+         (premises (gethash "premises" object))
+         (guards (gethash "guards" object))
+         (bindings (gethash "bindings" object))
+         (conclusion (gethash "conclusion" object)))
+    (unless (every (lambda (value)
+                     (cl-llm-provider-api:output-schema-valid-p value '(:type :array)))
+                   (list premises guards bindings conclusion))
       (knowledge--fail ':invalid-review text "Use arrays for rule patterns, guards and bindings."))
-    (list :premises premises :guards guards :bindings bindings
-          :conclusion conclusion :description description)))
+    (list :premises premises :guards guards :bindings bindings :conclusion conclusion
+          :description (gethash "description" object)
+          :schemas (map 'list #'knowledge-schema-from-json (gethash "predicates" object #())))))
 
 (-> annealing--rule-cases (string) list)
 (defun annealing--rule-cases (text)
-  "Read the positive and negative rule cases from JSON TEXT."
+  "Read observed or self-contained positive and negative rule cases from JSON TEXT."
   (let ((object
           (annealing--json-object
            text '(:type :object :required ("positive" "negative") :additional-properties nil
                   :properties (("positive" nil) ("negative" nil)))))
-        (schema '(:type :object :required ("premises" "expected") :additional-properties t
-                  :properties (("premises" (:type :array :min-items 1 :items (:type :string)))
-                               ("expected" (:type :string))))))
+        (schema '(:type :object :required ("premises" "expected") :additional-properties nil
+                  :properties (("premises" (:type :array :min-items 1))
+                               ("expected" nil) ("excluded" (:type :array))))))
     (loop for (key name) in '((:positive "positive") (:negative "negative"))
           for item = (gethash name object)
-          unless (and (cl-llm-provider-api:output-schema-valid-p item schema)
-                      (every #'non-empty-string-p (gethash "premises" item))
-                      (non-empty-string-p (gethash "expected" item)))
-            do (knowledge--fail ':invalid-review text "Each rule case needs premise IDs and an expected fact ID.")
+          unless (cl-llm-provider-api:output-schema-valid-p item schema)
+            do (knowledge--fail ':invalid-review text "Each rule case needs premises and an expected fact.")
           append (list key (list :premises (coerce (gethash "premises" item) 'list)
-                                 :expected (gethash "expected" item))))))
+                                 :expected (gethash "expected" item)
+                                 :excluded (gethash "excluded" item))))))
 
 (-> annealing--decisions (list list) list)
 (defun annealing--decisions (value snapshot)
@@ -221,34 +220,33 @@
 
 (-> annealing--review-context (list list) list)
 (defun annealing--review-context (snapshot facts)
-  "Return the evidence, definitions and observed facts for the review."
-  (let* ((base      (getf snapshot :base))
+  "Return evidence, definitions, visible schemas and recent established facts for review."
+  (let* ((base (getf snapshot :base))
          (workspace (getf snapshot :workspace))
-         (roots     (getf facts :roots))
-         (rules     (knowledge-base-active-rules base :workspace workspace))
-         (listed    (subseq roots 0 (min (length roots) 96)))
-         (view      (list :workspace workspace
-                           :traces   (getf snapshot :traces)
-                          :due       (getf snapshot :objects)
-                          :workspace-definitions
-                          (loop for object in (getf snapshot :catalog)
-                                collect (list :kind (annealing--kind object) :id (getf object :id)
-                                              :definition (if (eq (annealing--kind object) ':rule)
-                                                              (getf object :source)
-                                                              (bounded-string (getf object :source) :limit 512))))
-                          :global-rules
-                          (loop for (entry nil rule) in rules
-                                if (eq (getf entry :scope) ':global)
-                                  collect rule into globals
-                                if (>= (length globals) 16) return globals
-                                finally (return globals))
-                          :schemas   (loop for predicate in (remove-duplicates
-                                                             (mapcar (lambda (fact)
-                                                                       (knowledge-proposition-predicate (second fact)))
-                                                                     listed)
-                                                             :test #'equal)
-                                           collect (knowledge-base-schema base predicate :workspace workspace))
-                          :facts     (loop for (id proposition) in listed collect (list id proposition)))))
+         (roots (getf facts :roots))
+         (rules (knowledge-base-active-rules base :workspace workspace))
+         (listed (subseq roots 0 (min (length roots) 96)))
+         (schemas (loop for (scope owner predicate) being the hash-keys of (knowledge-base-schemas base)
+                        using (hash-value entry)
+                        when (and (knowledge-visible-p scope owner workspace)
+                                  (eq (first entry) (knowledge-base-schema base predicate :workspace workspace)))
+                          collect (first entry)))
+         (view (list :workspace workspace :traces (getf snapshot :traces)
+                     :due (getf snapshot :objects)
+                     :workspace-definitions
+                     (loop for object in (getf snapshot :catalog)
+                           collect (list :kind (annealing--kind object) :id (getf object :id)
+                                         :definition (if (eq (annealing--kind object) ':rule)
+                                                         (getf object :source)
+                                                         (bounded-string (getf object :source) :limit 512))))
+                     :global-rules
+                     (loop for (entry nil rule) in rules
+                           when (eq (getf entry :scope) ':global) collect rule into globals
+                           when (>= (length globals) 16) return globals
+                           finally (return globals))
+                     :schemas (sort schemas #'string< :key #'knowledge-schema-predicate)
+                     :facts (loop for (id proposition) in listed collect (list id proposition))
+                     :omitted-facts (- (length roots) (length listed)))))
     (list (list :label "review snapshot" :content (write-to-string view :readably t)))))
 
 (-> annealing-review

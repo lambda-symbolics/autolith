@@ -431,32 +431,12 @@
 (defun fact-knowledge--define (configuration operation)
   "Apply one predicate-define OPERATION and describe the result."
   (fact-knowledge--fields operation "predicate-define"
-                            :allowed  '("op" "predicate" "arguments" "key" "template" "description" "scope")
-                            :required '("predicate" "arguments"))
-  (let ((schema
-          (knowledge-make-schema
-           :predicate   (gethash "predicate" operation)
-           :arguments
-           (mapcar (lambda (argument)
-                     (unless (hash-table-p argument)
-                       (fact-resource--fail "Each argument is an object with name and type."))
-                     (let ((type (gethash "type" argument)))
-                       (unless (member type *fact-knowledge-type-names* :test #'equal)
-                         (fact-resource--fail "Argument type ~S must be one of ~{~A~^, ~}."
-                                                type *fact-knowledge-type-names*))
-                       (append (list :name (gethash "name" argument)
-                                     :type (intern (string-upcase type) :keyword))
-                               (when (gethash "unit" argument)
-                                 (list :unit (gethash "unit" argument))))))
-                   (fact-knowledge--list (gethash "arguments" operation) "arguments"))
-           :key         (and (gethash "key" operation)
-                             (fact-knowledge--list (gethash "key" operation) "key"))
-           :template    (gethash "template" operation)
-           :description (gethash "description" operation))))
-    (multiple-value-bind (schema version)
-        (knowledge-define-schema configuration schema
-                                 :scope (fact-knowledge--scope operation))
-      (format nil "Defined ~A version ~D." (knowledge-schema-predicate schema) version))))
+                          :allowed '("op" "predicate" "arguments" "key" "template" "description" "scope")
+                          :required '("predicate" "arguments"))
+  (multiple-value-bind (schema version)
+      (knowledge-define-schema configuration (knowledge-schema-from-json operation)
+                               :scope (fact-knowledge--scope operation))
+    (format nil "Defined ~A version ~D." (knowledge-schema-predicate schema) version)))
 
 (-> fact-knowledge--evidence (tool-context list) list)
 (defun fact-knowledge--evidence (context source)
@@ -839,20 +819,42 @@ never the time a later assertion cites it."
                                      :by                             decision)
            (format nil "Admitted contract ~A version ~D." identifier version)))))))
 
+(-> fact-knowledge--define-rule (tool-context hash-table) string)
+(defun fact-knowledge--define-rule (context operation)
+  "Define a validated workspace rule from OPERATION and describe its version."
+  (fact-knowledge--fields operation "rule-define"
+                          :allowed '("op" "id" "premises" "guards" "bindings" "conclusion" "description" "predicates")
+                          :required '("id" "premises" "conclusion"))
+  (multiple-value-bind (id version)
+      (knowledge-define-rule
+       (tool-context-configuration context)
+       (list :id (gethash "id" operation)
+             :premises (fact-knowledge--list (gethash "premises" operation) "premises")
+             :guards (fact-knowledge--list (gethash "guards" operation #()) "guards")
+             :bindings (fact-knowledge--list (gethash "bindings" operation #()) "bindings")
+             :conclusion (fact-knowledge--list (gethash "conclusion" operation) "conclusion")
+             :description (gethash "description" operation)
+             :schemas (mapcar #'knowledge-schema-from-json
+                              (fact-knowledge--list (gethash "predicates" operation #()) "predicates")))
+       :source-conversation (conversation-identifier (tool-context-conversation context)))
+    (format nil "Defined rule ~A version ~D." id version)))
+
 (-> fact-resource--apply-collection (fact-resource tool-context hash-table) string)
 (defun fact-resource--apply-collection (resource context operation)
   "Apply one assertion or admitted definition in RESOURCE's scope."
-  (let ((name          (gethash "op" operation))
+  (let ((name (gethash "op" operation))
         (definitions-p (and (fact-resource-knowledge-p resource) (eq (fact-resource-kind resource) ':relevant))))
     (cond
       ((equal name "fact-assert")
        (fact-resource--remember resource context operation))
       ((and definitions-p (equal name "predicate-define"))
        (fact-knowledge--define (tool-context-configuration context) operation))
+      ((and definitions-p (equal name "rule-define"))
+       (fact-knowledge--define-rule context operation))
       ((and definitions-p (equal name "contract-define"))
        (fact-knowledge--define-contract context operation))
       (t
-       (fact-resource--fail "~A accepts fact-assert~:[~;, predicate-define and contract-define~]."
+       (fact-resource--fail "~A accepts fact-assert~:[~;, predicate-define, rule-define and contract-define~]."
                             (resource-uri resource) definitions-p)))))
 
 (-> fact-resource--apply-item (fact-resource tool-context hash-table &key (:observation fact-observation)) string)

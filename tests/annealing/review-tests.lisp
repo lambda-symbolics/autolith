@@ -577,3 +577,78 @@
                           (not (getf (knowledge-base-procedure base workspace "calculate") :retired-p)))
                      "retiring the rule does not retire the same-ID procedure"))))
   nil)
+
+(-> test-annealing-rule-proposals () null)
+
+(defun test-annealing-rule-proposals ()
+  "Test atomic predicate proposals, isolated cases and keyed negative observations."
+  (with-test-configuration (configuration)
+    (dolist (predicate '("item.input" "item.other" "unused.schema"))
+      (knowledge-define-schema configuration
+                               (knowledge-make-schema :predicate predicate
+                                                      :arguments '((:name "item" :type :entity)
+                                                                   (:name "amount" :type :number)))))
+    (annealing-tests--observe configuration '("item.input" "A" 2))
+    (annealing-tests--trace configuration 1 "Triple positive item amounts.")
+    (let* ((extra (knowledge-make-schema :predicate "item.annotation"
+                                        :arguments '((:name "item" :type :entity))))
+           (source (json-encode
+                    (json-object
+                     "premises" #(#("item.input" "?item" "?n"))
+                     "guards" #(#(">" "?n" 0))
+                     "bindings" #(#("?result" #("*" "?n" 3)))
+                     "conclusion" #("item.output" "?item" "?result")
+                     "predicates" (vector (json-object
+                                           "predicate" "item.output"
+                                           "arguments" (vector (json-object "name" "item" "type" "entity")
+                                                               (json-object "name" "amount" "type" "number"))
+                                           "key" #("item"))
+                                          (json-object "predicate" "item.annotation"
+                                                       "arguments" (vector (json-object "name" "item" "type" "entity"))))))))
+      (flet ((exercise (amount)
+               "Return isolated positive and guard-boundary cases."
+               (json-encode
+                (json-object
+                 "positive" (json-object "premises" #(#("item.input" "A" 2))
+                                         "expected" #("item.output" "A" 6))
+                 "negative" (json-object "premises" (vector (vector "item.input" "B" amount))
+                                         "expected" (vector "item.output" "B" (* 3 amount))))))
+             (review (exercise trace &optional before-result)
+               "Review one proposed rule with EXERCISE and supporting TRACE."
+               (annealing-tests--review
+                configuration
+                (list (annealing-tests--rule-decision "triple" :source source :exercise exercise :evidence (list trace)))
+                :before-result before-result)))
+        (let* ((snapshot (annealing-snapshot configuration :force-p t))
+               (facts (annealing--fact-snapshot snapshot :facts (fact-list configuration :visibility ':all)))
+               (*read-eval* nil)
+               (context (read-from-string (getf (first (annealing--review-context snapshot facts)) :content))))
+          (test-assert (find "unused.schema" (getf context :schemas) :test #'equal :key #'knowledge-schema-predicate)
+                       "review includes visible schemas without current facts"))
+        (test-assert (and (eq ':verification-failed
+                             (knowledge-tests--error-code (lambda () (review (exercise 2) "rule-review/1"))))
+                          (null (knowledge-base-schema (knowledge-tests--reread configuration) "item.output"
+                                                       :workspace (knowledge--workspace configuration))))
+                     "a failed negative exercise publishes neither rule nor predicate")
+        (test-assert (eq ':conflict
+                         (review (exercise 0) "rule-review/1"
+                                 (lambda () (knowledge-define-schema configuration extra))))
+                     "a concurrent write to a proposed schema invalidates publication")
+        (test-assert (and (eq ':published
+                              (review (exercise 0) "rule-review/1"
+                                      (lambda () (annealing-tests--observe configuration '("item.other" "C" 9)))))
+                          (knowledge-view-holds (knowledge-tests--view configuration) '("item.output" "A" 6)))
+                     "unrelated writes permit atomic publication and live derivation")
+        (let* ((premise (annealing-tests--observe configuration '("item.input" "B" 4)))
+               (positive (annealing-tests--observe configuration '("item.output" "A" 6)))
+               (rival (annealing-tests--observe configuration '("item.output" "B" 12)))
+               (cases (json-encode
+                       (json-object
+                        "positive" (json-object "premises" (vector (annealing-tests--observe configuration '("item.input" "A" 2)))
+                                                "expected" positive)
+                        "negative" (json-object "premises" (vector premise) "expected" rival
+                                                "excluded" #("item.output" "B" 25))))))
+          (annealing-tests--trace configuration 2 "A different keyed result excludes the wrong calculation.")
+          (test-assert (eq ':published (review cases "rule-review/2"))
+                       "a keyed rival verifies the negative case without a negated observation")))))
+  nil)

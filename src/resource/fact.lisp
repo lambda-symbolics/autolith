@@ -149,7 +149,7 @@ are not substitutes for a registered identity."
 (defmethod resource-resolver-edit-documentation ((resolver fact-resolver))
   "Document canonical fact operations."
   (let ((knowledge-p (fact-resolver-knowledge-p resolver)))
-    (format nil "Use fact-assert on fact:relevant, fact:workspace, fact:global, or your fact:personal to record a fact with prose~:[~;, a typed proposition, or both~]. Cite sources or premise fact IDs. On an exact fact URI use fact-replace to update it or fact-retract to withdraw it. Reread before replacing or retracting.~:[~; Use predicate-define and contract-define on fact:relevant.~]"
+    (format nil "Use fact-assert on fact:relevant, fact:workspace, fact:global, or your fact:personal to record a fact with prose~:[~;, a typed proposition, or both~]. Cite sources or premise fact IDs. On an exact fact URI use fact-replace to update it or fact-retract to withdraw it. Reread before replacing or retracting.~:[~; Use predicate-define, rule-define and contract-define on fact:relevant. Rule definitions are workspace-owned and checked before publication.~]"
             knowledge-p knowledge-p)))
 
 (defmethod resource-resolver-resolve

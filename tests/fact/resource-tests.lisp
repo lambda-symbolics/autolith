@@ -1478,3 +1478,85 @@
           (test-assert (eq (tool-result-error-code edit) ':access-denied)
                        "the view does not grant fact write authority")))))
   nil)
+
+(-> test-fact-rule-definition () null)
+(defun test-fact-rule-definition ()
+  "Test that resource edits publish valid rules and their schemas in one transaction."
+  (with-test-configuration (base root)
+    (let* ((configuration (configuration-copy base :working-directory root))
+           (workspace     (knowledge--workspace configuration))
+           (registry      (make-default-tool-registry :configuration configuration))
+           (conversation  (conversation-create configuration))
+           (context       (make-instance 'tool-context :configuration configuration :worker nil
+                                                      :conversation conversation))
+           (statement     "The review is drafted and its phase is pending."))
+      (conversation-append-user-message conversation statement)
+      (labels ((read-resource (uri)
+                 "Read a fact resource through the tool registry."
+                 (test-resource-call registry context :namespace "resource" :name "read" :arguments (list "uri" uri)))
+
+               (edit (operation)
+                 "Apply a fact edit against a fresh collection observation."
+                 (let ((read (read-resource "fact:relevant")))
+                   (fact-resource-tests--edit
+                    registry context :uri "fact:relevant" :operation operation
+                                     :revision (test-resource-field (tool-result-content read) "Revision: "))))
+
+               (rule (id premise conclusion &rest fields)
+                 "Return a rule-define operation with one premise."
+                 (apply #'json-object "op" "rule-define" "id" id "premises" (vector premise)
+                        "conclusion" conclusion fields))
+
+               (schema (predicate &optional (type "entity"))
+                 "Return a one-argument predicate proposal."
+                 (json-object "predicate" predicate "arguments" (vector (json-object "name" "report" "type" type)))))
+        (knowledge-define-schema configuration
+                                 (knowledge-make-schema :predicate "report.draft"
+                                                        :arguments '((:name "report" :type :entity))))
+        (knowledge-define-schema configuration
+                                 (knowledge-make-schema :predicate "report.phase"
+                                                        :arguments '((:name "report" :type :entity)
+                                                                     (:name "phase" :type :string))
+                                                        :key '("report")))
+        (loop for (predicate arguments) in '(("report.draft" #("review"))
+                                            ("report.phase" #("review" "pending")))
+              for result = (edit (json-object "op" "fact-assert" "predicate" predicate "arguments" arguments
+                                             "sources" (vector (json-object "user" statement))))
+              do (test-assert (tool-result-success-p result) (tool-result-content result)))
+        (let* ((draft    #("report.draft" "?report"))
+               (sent     #("report.sent" "?report"))
+               (define   (rule "send-report" draft sent "predicates" (vector (schema "report.sent"))))
+               (result   (edit define))
+               (facts    (tool-result-content (read-resource "fact:relevant")))
+               (current  (knowledge-tests--reread configuration))
+               (revision (knowledge-base-revision current)))
+          (test-assert (and (tool-result-success-p result)
+                            (knowledge-base-schema current "report.sent" :workspace workspace)
+                            (search "workspace send-report v1" facts)
+                            (search "report.sent" facts))
+                       "the rule and its missing schema persist and the conclusion is derived")
+          (let ((repeat (edit define)))
+            (test-assert (and (tool-result-success-p repeat)
+                              (= revision (knowledge-base-revision (knowledge-tests--reread configuration))))
+                         "repeating the definition does not write another version"))
+          (dolist (case (list (list (rule "invalid-rule" draft #("report.rollback" "?unbound")
+                                         "predicates" (vector (schema "report.rollback")))
+                                   "must be bound")
+                              (list (rule "cyclic-rule" sent draft) "cycle")
+                              (list (rule "conflicting-rule" draft #("report.phase" "?report" "approved"))
+                                    "conflicting conclusions")
+                              (list (rule "schema-overwrite" draft sent
+                                          "predicates" (vector (schema "report.draft" "string")))
+                                    "not replace existing")
+                              (list (rule "global-rule" draft sent "scope" "global") "scope")))
+            (destructuring-bind (operation reason) case
+              (let* ((rejected (edit operation))
+                     (after    (knowledge-tests--reread configuration)))
+                (test-assert (and (not (tool-result-success-p rejected))
+                                  (search reason (tool-result-content rejected) :test #'char-equal)
+                                  (= revision (knowledge-base-revision after))
+                                  (not (knowledge-base-rule after (gethash "id" operation) :workspace workspace))
+                                  (not (knowledge-base-schema after "report.rollback" :workspace workspace)))
+                             (format nil "~A is rejected without persisting changes: ~A"
+                                     (gethash "id" operation) (tool-result-content rejected))))))))))
+  nil)

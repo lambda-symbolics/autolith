@@ -635,7 +635,8 @@
   test-annealing-worker-verification
   test-annealing-background-scheduler
   test-annealing-review-progress
-  test-annealing-modeline)
+  test-annealing-modeline
+  test-annealing-rule-proposals)
 
 (define-test-suite diagnosis
   test-diagnosis-predictions
@@ -1268,7 +1269,8 @@
   test-fact-resource-filtered-read-write
   test-fact-resource-sources
   test-fact-knowledge-resources
-  test-fact-diagnoses-resource)
+  test-fact-diagnoses-resource
+  test-fact-rule-definition)
 
 (define-test-suite papercut-resource
   test-papercut-resources)

@@ -497,11 +497,17 @@ calendar file. The two sources are kept separately. A derived fact keeps
 the basis of its premises: a calculation based on an assumption is still an
 assumption.
 
-New rules are published through [[*Annealing][annealing]] after they are checked against
-observed facts. For example, if an active departure rule subtracts 30 minutes
-of travel and a 10-minute buffer from a meeting start time, changing the start
-from 13:00 to 13:15 changes the derived departure from 12:20 to 12:35. Run
-=(facts)= to see the updated departure time.
+Define a workspace rule with =rule-define= on =fact:relevant=. Supply =id=,
+=premises= and =conclusion=, with optional =guards=, =bindings= and =description=.
+Include missing predicate schemas in =predicates=, using predicate-definition
+objects without =op= or =scope=. The definition and schemas are published together
+after schema, cycle and affected live-graph checks. [[*Annealing][Annealing]] can also propose
+rules, with positive and negative exercises.
+
+For example, if an active departure rule subtracts 30 minutes of travel and a
+10-minute buffer from a meeting start time, changing the start from 13:00 to
+13:15 changes the derived departure from 12:20 to 12:35. Run =(facts)= to see
+the updated departure time.
 
 #+BEGIN_SRC lisp
 (rules)
@@ -518,8 +524,9 @@ when a cited file changes. Web evidence expires after a week and tool output
 after a day. Observe it again to renew it.
 
 With active knowledge, read =fact:predicates=, =fact:rules=, =fact:contracts=,
-=fact:procedures=, and =fact:changes=. Define vocabulary with
-=predicate-define= on =fact:relevant=.
+=fact:procedures=, =fact:diagnoses= and =fact:changes=. Define vocabulary with
+=predicate-define= on =fact:relevant=. During ordinary requests, the agent receives
+ranked catalogs of procedures, active rules, predicates and saved diagnoses.
 
 Set =knowledge-mode= in =(settings)= or through =AUTOLITH_KNOWLEDGE=. Use
 =active= to record and recall knowledge, =passive= to record without giving
