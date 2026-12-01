@@ -323,24 +323,37 @@ FORCE-P bypasses the trace threshold without making immature objects due."
 
 (-> annealing--fact-snapshot (list &key (:now timestamp) (:facts list)) list)
 (defun annealing--fact-snapshot (snapshot &key (now (getf snapshot :time)) facts)
-  "Capture current, directly established facts in newest-first order."
-  (let* ((base (getf snapshot :base))
+  "Capture current live roots and current or expired established exercise cases."
+  (let* ((base  (getf snapshot :base))
          (check (evidence-check-create :now now :facts facts))
-         (view (knowledge-evaluate base :workspace (getf snapshot :workspace) :check check))
-         (nodes (loop for node being the hash-values of (knowledge-view-nodes view)
-                      when (and (fact-proposition node)
-                                (some (lambda (support)
-                                        (and (eq (getf support :state) ':current)
-                                             (member (getf support :basis) *knowledge-established-bases*)))
-                                      (fact-supports node)))
-                        collect node)))
-    (list :time now :roots
-          (loop for node in (sort nodes (lambda (left right)
-                                         (if (= (fact-updated-at left) (fact-updated-at right))
-                                             (string< (fact-identifier left) (fact-identifier right))
-                                             (> (fact-updated-at left) (fact-updated-at right)))))
-                collect (list (fact-identifier node) (fact-proposition node)
-                              (fact-scope node) (fact-workspace node))))))
+         (view  (knowledge-evaluate base :workspace (getf snapshot :workspace) :check check))
+         (nodes (sort (loop for node being the hash-values of (knowledge-view-nodes view)
+                            when (fact-proposition node) collect node)
+                      (lambda (left right)
+                        (if (= (fact-updated-at left) (fact-updated-at right))
+                            (string< (fact-identifier left) (fact-identifier right))
+                            (> (fact-updated-at left) (fact-updated-at right)))))))
+    (labels ((established-p (support states)
+               (and (member (getf support :state) states)
+                    (member (getf support :basis) *knowledge-established-bases*)))
+
+             (root (node)
+               (list (fact-identifier node) (fact-proposition node)
+                     (fact-scope node) (fact-workspace node))))
+      (list :time now
+            :roots (loop for node in nodes
+                         when (some (lambda (support) (established-p support '(:current))) (fact-supports node))
+                           collect (root node))
+            :cases (loop for node in nodes
+                         for supports = (remove-if-not (lambda (support) (established-p support '(:current :expired)))
+                                                       (fact-supports node))
+                         when supports
+                           collect (append (root node)
+                                           (list (knowledge-digest-identifier
+                                                  #\e (sort (mapcar (lambda (support)
+                                                                      (knowledge-base-support base (getf support :id)))
+                                                                    supports)
+                                                            #'string< :key #'prin1-to-string)))))))))
 
 (-> annealing--rule-view (knowledge-base string list &key (:goals list)) knowledge-view)
 (defun annealing--rule-view (base workspace facts &key goals)
@@ -402,42 +415,45 @@ output may differ from the value in TARGET."
 (-> annealing--rule-case-p
     (knowledge-view list &key (:entry list) (:case-data list) (:positive-p boolean)) boolean)
 (defun annealing--rule-case-p (view facts &key entry case-data positive-p)
-  "Check an observed or isolated exercise against the exact active version of ENTRY."
-  (let* ((base (knowledge-view-base view))
-         (workspace (knowledge-view-workspace view))
+  "Check an observed or self-contained case in isolation against the active ENTRY."
+  (let* ((base        (knowledge-view-base view))
+         (workspace   (knowledge-view-workspace view))
+         (rule        (getf (annealing--rule-definition entry) :rule))
          (synthetic-p (not (stringp (getf case-data :expected))))
-         (ids (getf case-data :premises))
-         (roots (getf facts :roots))
-         (expected (if synthetic-p
-                       (annealing--ground-proposition (getf case-data :expected) base workspace)
-                       (second (assoc (getf case-data :expected) roots :test #'equal))))
-         (target expected))
-    (when synthetic-p
-      (setf roots
-            (loop for value in ids
-                  for proposition = (annealing--ground-proposition value base workspace)
-                  collect (list (knowledge-claim-identifier proposition :scope ':workspace :workspace workspace)
-                                proposition ':workspace workspace))
-            ids (mapcar #'first roots)
-            view (annealing--rule-view base workspace (list :time (getf facts :time) :roots roots))))
+         (ids         (getf case-data :premises))
+         (roots       (or (getf facts :cases) (getf facts :roots)))
+         (expected    (if synthetic-p
+                          (annealing--ground-proposition (getf case-data :expected) base workspace)
+                          (second (assoc (getf case-data :expected) roots :test #'equal))))
+         (target      expected))
     (unless expected (return-from annealing--rule-case-p nil))
+    (setf roots
+          (if synthetic-p
+              (loop for value in ids
+                    for proposition = (annealing--ground-proposition value base workspace)
+                    collect (list (knowledge-claim-identifier proposition :scope ':workspace :workspace workspace)
+                                  proposition ':workspace workspace))
+              (remove-if-not (lambda (root)
+                               (member (first root) (cons (getf case-data :expected) ids) :test #'equal)) roots)))
+    (when synthetic-p (setf ids (mapcar #'first roots)))
+    (setf view (annealing--rule-view base workspace (list :time (getf facts :time) :roots roots)
+                                   :goals (list (knowledge-rule-conclusion-predicate rule))))
     (unless (or synthetic-p positive-p)
       (setf target
             (if (getf case-data :excluded)
                 (let* ((excluded (annealing--ground-proposition (getf case-data :excluded) base workspace))
-                       (schema (knowledge-base-schema base (knowledge-proposition-predicate expected)
-                                                      :workspace workspace))
-                       (key (knowledge-proposition-key expected schema)))
+                       (schema   (knowledge-base-schema base (knowledge-proposition-predicate expected)
+                                                        :workspace workspace))
+                       (key      (knowledge-proposition-key expected schema)))
                   (unless (and key (equal key (knowledge-proposition-key excluded schema))
                                (not (knowledge-propositions-equal-p expected excluded)))
                     (return-from annealing--rule-case-p nil))
                   excluded)
                 (if (knowledge-negation-p expected) (second expected) (list :not expected)))))
-    (let ((nodes (mapcar (lambda (id) (knowledge-view-node view id)) ids))
+    (let ((nodes         (mapcar (lambda (id) (knowledge-view-node view id)) ids))
           (expected-node (and (not synthetic-p) (knowledge-view-node view (getf case-data :expected))))
-          (rule (getf (annealing--rule-definition entry) :rule))
-          (owner (knowledge--rule-owner-key entry))
-          (version (getf entry :active)))
+          (owner         (knowledge--rule-owner-key entry))
+          (version       (getf entry :active)))
       (and (or synthetic-p (and expected-node (fact-admissible-p view expected-node)))
            (null (knowledge-view-errors view)) (null (knowledge-view-incomplete view))
            (every (lambda (id node)
@@ -487,8 +503,16 @@ output may differ from the value in TARGET."
 
 (-> annealing--rule-inputs (knowledge-base list &key (:workspace string) (:facts list)) list)
 (defun annealing--rule-inputs (base decisions &key workspace facts)
-  "Capture the visible schemas, rules and established facts relevant to DECISIONS."
-  (let ((predicates (annealing--related-predicates base decisions :workspace workspace)))
+  "Capture the relevant graph, schemas and exact observed case revisions."
+  (let* ((predicates (annealing--related-predicates base decisions :workspace workspace))
+         (case-ids   (remove-duplicates
+                      (loop for decision in decisions
+                            when (eq (annealing--kind decision) ':rule)
+                              append (loop for key in '(:positive :negative)
+                                           for case-data = (getf (getf decision :cases) key)
+                                           when (stringp (getf case-data :expected))
+                                             append (cons (getf case-data :expected) (getf case-data :premises))))
+                      :test #'equal)))
     (list :schemas (loop for predicate in predicates
                          collect (list predicate (multiple-value-list
                                                   (knowledge-base-schema base predicate :workspace workspace))))
@@ -496,11 +520,8 @@ output may differ from the value in TARGET."
                              when (member (knowledge-rule-conclusion-predicate rule) predicates :test #'equal)
                                collect (list (knowledge--rule-owner-key entry) version rule))
                        #'string< :key #'prin1-to-string)
-          :facts (sort (remove-if-not (lambda (root)
-                                       (member (knowledge-proposition-predicate (second root))
-                                               predicates :test #'equal))
-                                     (copy-list (getf facts :roots)))
-                       #'string< :key #'first))))
+          :facts (loop for id in (sort case-ids #'string<)
+                       collect (list id (assoc id (or (getf facts :cases) (getf facts :roots)) :test #'equal))))))
 
 (-> annealing--check-rule-view (knowledge-base list &key (:workspace string) (:facts list)) knowledge-view)
 (defun annealing--check-rule-view (base decisions &key workspace facts)
@@ -631,58 +652,60 @@ output may differ from the value in TARGET."
 
 (-> annealing-publish (configuration list list &key (:now timestamp) (:rule-facts (option list))) keyword)
 (defun annealing-publish (configuration snapshot decisions &key (now (get-universal-time)) rule-facts)
-  "Publish verified decisions and consume all selected traces in one transaction.
+  "Publish verified decisions and consume the selected evidence in one transaction.
 
-Return :PUBLISHED, :CONFLICT or :DISABLED. No trace is consumed if publication fails."
+Return :PUBLISHED, :CONFLICT or :DISABLED. Failed publication consumes no evidence."
   (let* ((ids           (annealing--selected-trace-ids snapshot))
          (rule-review-p (some (lambda (decision) (eq (annealing--kind decision) ':rule)) decisions))
-         (inputs (and rule-review-p
-                      (annealing--rule-inputs (getf snapshot :base) decisions
-                                              :workspace (getf snapshot :workspace) :facts rule-facts))))
+         (inputs        (and rule-review-p
+                             (annealing--rule-inputs (getf snapshot :base) decisions
+                                                    :workspace (getf snapshot :workspace) :facts rule-facts))))
     (dolist (decision decisions)
       (unless (subsetp (getf decision :evidence) ids :test #'equal)
-        (knowledge--fail ':invalid-review (getf decision :id) "Cite only traces selected for this review."))
+        (knowledge--fail ':invalid-review (getf decision :id) "Cite only evidence selected for this review."))
       (when (and (or (equal (getf decision :action) "define")
                      (and (eq (annealing--kind decision) ':rule) (getf decision :supported-p)))
                  (not (getf decision :verified-p)))
         (knowledge--fail ':unverified-review (getf decision :id) "Verify the decision before publication.")))
     (when (and rule-review-p (null rule-facts)
                (some (lambda (decision)
-                       (and (eq (annealing--kind decision) ':rule) (getf decision :verified-p)))
-                     decisions))
+                       (and (eq (annealing--kind decision) ':rule) (getf decision :verified-p))) decisions))
       (knowledge--fail ':unverified-review nil "Supply the facts used to verify the rules."))
-    (multiple-value-bind (staged records) (annealing--stage snapshot decisions :now now)
-      (knowledge-transact
-       configuration
-       (lambda (base)
-         (block nil
-           (let* ((workspace (getf snapshot :workspace))
-                  (state     (annealing--state base workspace)))
-             (unless (annealing-enabled-p configuration base)
-               (return (values nil ':disabled nil)))
-             (unless (and (equal workspace (knowledge--workspace configuration))
-                          (= (getf snapshot :review-count 0) (getf state :review-count 0))
-                          (= (getf snapshot :toggle-count 0) (getf state :toggle-count 0))
-                          (not (intersection ids (getf state :processed) :test #'equal))
-                          (every (lambda (id)
-                                   (gethash (list workspace id) (knowledge-base-experience-traces-table base)))
-                                 ids)
-                           (or (not rule-review-p)
-                               (equal inputs
-                                      (annealing--rule-inputs
-                                       base decisions :workspace workspace
-                                       :facts (and rule-facts
-                                                   (annealing--fact-snapshot
-                                                    (list :base base :workspace workspace :time now)
-                                                    :now (get-universal-time)
-                                                   :facts (fact-list configuration :visibility ':all :base base))))))
-                          (every (lambda (decision)
-                                   (let* ((key     (annealing--key decision))
-                                          (current (annealing--entry base workspace key)))
-                                     (equal (annealing--observed-revision key snapshot)
-                                            (annealing--revision (first key) current))))
-                                 decisions))
-               (return (values nil ':conflict nil)))
+    (knowledge-transact
+     configuration
+     (lambda (base)
+       (block nil
+         (let* ((workspace (getf snapshot :workspace))
+                (state     (annealing--state base workspace))
+                (current-facts (when rule-review-p
+                                 (annealing--fact-snapshot
+                                  (list :base base :workspace workspace :time now) :now (knowledge-now)
+                                  :facts (fact-list configuration :visibility ':all :base base)))))
+           (unless (annealing-enabled-p configuration base)
+             (return (values nil ':disabled nil)))
+           (unless (and (equal workspace (knowledge--workspace configuration))
+                        (= (getf snapshot :review-count 0) (getf state :review-count 0))
+                        (= (getf snapshot :toggle-count 0) (getf state :toggle-count 0))
+                        (not (intersection ids (getf state :processed) :test #'equal))
+                        (every (lambda (id)
+                                 (gethash (list workspace id) (knowledge-base-experience-traces-table base))) ids)
+                        (or (not rule-review-p)
+                            (equal inputs (annealing--rule-inputs base decisions :workspace workspace :facts current-facts)))
+                        (every (lambda (decision)
+                                 (let* ((key     (annealing--key decision))
+                                        (current (annealing--entry base workspace key)))
+                                   (equal (annealing--observed-revision key snapshot)
+                                          (annealing--revision (first key) current)))) decisions))
+             (return (values nil ':conflict nil)))
+           (multiple-value-bind (staged records)
+               (annealing--stage (list :base base :workspace workspace) decisions :now now)
+             (when rule-review-p
+               (handler-case
+                   (annealing--check-rule-view staged decisions :workspace workspace :facts current-facts)
+                 (knowledge-error (condition)
+                   (if (eq (knowledge-error-code condition) ':verification-failed)
+                       (return (values nil ':conflict nil))
+                       (error condition)))))
              (let* ((objects (loop for decision in decisions
                                    collect (annealing--reviewed-object
                                             staged decision snapshot :workspace workspace :state state :now now)))
@@ -690,8 +713,7 @@ Return :PUBLISHED, :CONFLICT or :DISABLED. No trace is consumed if publication f
                (values
                 (append records
                         (list (list :annealing-reviewed :workspace workspace :time now
-                                    :traces  ids
-                                    :objects (remove ':rule objects :key #'annealing--kind)))
+                                    :traces ids :objects (remove ':rule objects :key #'annealing--kind)))
                         (when rules
                           (list (list :annealing-rules-reviewed :workspace workspace :time now :objects rules))))
                 ':published t)))))))))

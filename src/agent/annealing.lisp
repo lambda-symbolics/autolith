@@ -247,9 +247,23 @@ Restore all bindings on normal and nonlocal exits, including unbound names."
   "Return evidence, definitions, visible schemas and recent established facts for review."
   (let* ((base (getf snapshot :base))
          (workspace (getf snapshot :workspace))
-         (roots (getf facts :roots))
+         (roots (or (getf facts :cases) (getf facts :roots)))
          (rules (knowledge-base-active-rules base :workspace workspace))
-         (listed (subseq roots 0 (min (length roots) 96)))
+         (predicates (remove-duplicates
+                      (loop for (nil nil rule) in rules
+                            append (cons (knowledge-rule-conclusion-predicate rule)
+                                         (knowledge-rule-premise-predicates rule))) :test #'equal))
+         (references (write-to-string (getf snapshot :traces) :readably t))
+         (ranked (stable-sort (copy-list roots) #'>
+                              :key (lambda (root)
+                                     (cond
+                                       ((search (first root) references)
+                                        2)
+                                       ((member (knowledge-proposition-predicate (second root)) predicates :test #'equal)
+                                        1)
+                                       (t
+                                        0)))))
+         (listed (subseq ranked 0 (min (length ranked) 96)))
          (schemas (loop for (scope owner predicate) being the hash-keys of (knowledge-base-schemas base)
                         using (hash-value entry)
                         when (and (knowledge-visible-p scope owner workspace)
@@ -269,7 +283,9 @@ Restore all bindings on normal and nonlocal exits, including unbound names."
                            when (>= (length globals) 16) return globals
                            finally (return globals))
                      :schemas (sort schemas #'string< :key #'knowledge-schema-predicate)
-                     :facts (loop for (id proposition) in listed collect (list id proposition))
+                     :facts (loop for (id proposition) in listed
+                                  collect (list id proposition (if (assoc id (getf facts :roots) :test #'equal)
+                                                                   ':current ':historical)))
                      :omitted-facts (- (length roots) (length listed)))))
     (list (list :label "review snapshot" :content (write-to-string view :readably t)))))
 

@@ -78,6 +78,8 @@ value. Use one of these formats for each case:
   observation as =expected=. A keyed rival value also works: give the observed
   rival's ID as =expected= and the excluded candidate proposition as =excluded=.
   The rival and candidate must share a conflict key and differ in value.
+  Observed cases are evaluated in isolation. Expired observations are available
+  as historical cases. The live graph is checked separately against current facts.
 - *Self-contained:* use ground proposition arrays for =premises= and =expected=.
   The case is evaluated in isolation. The positive case must derive =expected=
   from those exact premises. The negative case must not derive =expected=.

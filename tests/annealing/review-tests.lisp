@@ -468,11 +468,11 @@
 
 ;;;; -- Rule Review --
 
-(-> annealing-tests--observe (configuration list) string)
-(defun annealing-tests--observe (configuration proposition)
-  "Assert PROPOSITION as an established fact and return the claim ID."
-  (values (knowledge-assert configuration proposition :basis ':user-assertion
-                            :evidence                        (knowledge-tests--statement (prin1-to-string proposition)))))
+(-> annealing-tests--observe (configuration list &key (:valid-until (option timestamp))) string)
+(defun annealing-tests--observe (configuration proposition &key valid-until)
+  "Assert PROPOSITION with optional expiry and return the claim ID."
+  (values (knowledge-assert configuration proposition :basis ':user-assertion :valid-until valid-until
+                            :evidence (knowledge-tests--statement (prin1-to-string proposition)))))
 
 (-> annealing-tests--trace (configuration integer string) (integer 0))
 (defun annealing-tests--trace (configuration number goal)
@@ -562,6 +562,7 @@
            (positive     (annealing-tests--observe configuration '("item.output" "A" 6)))
            (negative     (annealing-tests--observe configuration '(:not ("item.output" "B" 25))))
            (boundary     (annealing-tests--observe configuration '("item.input" "B" 4)))
+           (late-conflict nil)
            (source       "{\"premises\":[[\"item.input\",\"?item\",\"?n\"]],\"guards\":[],\"bindings\":[[\"?result\",[\"*\",\"?n\",~D]]],\"conclusion\":[\"item.output\",\"?item\",\"?result\"]}"))
       (procedure-define configuration "calculate" "(lambda nil \"Return a number.\" 1)")
       (flet ((define-rule (factor expected trace &optional before-result)
@@ -577,8 +578,9 @@
                  (knowledge-view-holds view (list "item.output" "B" amount)))))
         (annealing-tests--trace configuration 1 "Triple the input amounts.")
         (test-assert (eq ':conflict (define-rule 3 positive "rule-review/1"
-                                                (lambda () (annealing-tests--observe configuration '("item.input" "C" 3)))))
-                     "a fact added during inference invalidates publication")
+                                                (lambda () (setf late-conflict (annealing-tests--observe configuration '(:not ("item.output" "B" 12)))))))
+                     "a new non-case fact that conflicts with live conclusions prevents publication")
+        (knowledge-retract configuration late-conflict)
         (test-assert (and (null (holds 12)) (eq ':published (define-rule 3 positive "rule-review/1")) (holds 12))
                      "the trace can be retried to publish a computed rule")
         (knowledge-retract configuration positive)
@@ -663,12 +665,12 @@
                      "a concurrent write to a proposed schema invalidates publication")
         (test-assert (and (eq ':published
                               (review (exercise 0) "rule-review/1"
-                                      (lambda () (annealing-tests--observe configuration '("item.other" "C" 9)))))
+                                      (lambda () (annealing-tests--observe configuration '("item.input" "C" 9)))))
                           (knowledge-view-holds (knowledge-tests--view configuration) '("item.output" "A" 6)))
-                     "unrelated writes permit atomic publication and live derivation")
-        (let* ((premise (annealing-tests--observe configuration '("item.input" "B" 4)))
-               (positive (annealing-tests--observe configuration '("item.output" "A" 6)))
-               (rival (annealing-tests--observe configuration '("item.output" "B" 12)))
+                     "non-case facts in the same predicate permit publication after live revalidation")
+        (let* ((premise (annealing-tests--observe configuration '("item.input" "B" 4) :valid-until 1))
+               (positive (annealing-tests--observe configuration '("item.output" "A" 6) :valid-until 1))
+               (rival (annealing-tests--observe configuration '("item.output" "B" 12) :valid-until 1))
                (cases (json-encode
                        (json-object
                         "positive" (json-object "premises" (vector (annealing-tests--observe configuration '("item.input" "A" 2)))
@@ -676,6 +678,11 @@
                         "negative" (json-object "premises" (vector premise) "expected" rival
                                                 "excluded" #("item.output" "B" 25))))))
           (annealing-tests--trace configuration 2 "A different keyed result excludes the wrong calculation.")
-          (test-assert (eq ':published (review cases "rule-review/2"))
-                       "a keyed rival verifies the negative case without a negated observation")))))
+          (test-assert (eq ':conflict
+                           (review cases "rule-review/2" (lambda () (knowledge-retract configuration premise))))
+                       "retracting a historical case during review prevents publication")
+          (annealing-tests--observe configuration '("item.input" "B" 4) :valid-until 1)
+          (test-assert (and (eq ':published (review cases "rule-review/2"))
+                            (null (knowledge-view-holds (knowledge-tests--view configuration) '("item.input" "B" 4))))
+                       "expired observations verify isolated positive and keyed negative cases")))))
   nil)

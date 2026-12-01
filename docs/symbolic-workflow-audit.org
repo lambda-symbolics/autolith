@@ -140,3 +140,23 @@ and uses the same array indices as =$arg.= references.
 
 Focused worker checks passed: 3 cases, 34 checks. They cover repeated variables,
 nested procedure arguments, JSON values and contract admission.
+
+** Rule evidence and publication
+
+Expired established observations are available as historical exercise cases.
+Observed and self-contained cases are evaluated in isolation. Live conflict
+checks use current facts.
+
+Review context includes all visible schemas. Within the 96-fact limit, facts
+cited by selected traces come first, followed by facts used by active rules.
+Each group is ordered newest first.
+
+Publication compares the relevant rule graph, schemas and exact observed case
+revisions. Every proposed schema is included, even if the rule does not use it.
+I also stage against the locked current base and check the affected live graph
+again before writing. A new fact outside the exercise cases can introduce a
+conflict, so the exact-case comparison alone would be insufficient.
+
+Focused worker checks passed: 3 cases, 15 checks. These cover expired cases,
+concurrent case retraction, harmless writes within the same predicate, new live
+conflicts, proposed schemas and the rule lifecycle.
