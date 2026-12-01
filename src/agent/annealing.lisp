@@ -1,6 +1,6 @@
 (in-package #:autolith)
 
-;;;; -- Bounded Background Annealing --
+;;;; -- Background Annealing --
 
 (defparameter *annealing-retry-seconds* 300
   "The minimum delay after a failure or conflict in an automatic review.")
@@ -44,9 +44,6 @@
          :additional-properties nil))))
     :required ("decisions") :additional-properties nil)
   "The schema of a review of traces, procedures and rules.")
-
-(defparameter *annealing-review-call-budget* 10
-  "The provider calls available for investigation, submission and corrections.")
 
 (-> annealing--review-task () string)
 (defun annealing--review-task ()
@@ -277,8 +274,7 @@
                            :submission-tool *annealing-review-submission-tool*
                            :configuration   configuration
                            :capabilities    ':read
-                           :budget          (rlm-budget-create :calls  *annealing-review-call-budget*
-                                                               :tokens 160000)))
+                           :budget          nil))
          (decisions (annealing--decisions value snapshot))
          (staged    (annealing--stage snapshot decisions :now (getf snapshot :time))))
     (loop for decision in decisions

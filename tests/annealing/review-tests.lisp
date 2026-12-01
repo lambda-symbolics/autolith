@@ -73,29 +73,22 @@
                    (agent-test-result
                     identifier
                     (list (agent-test-call :call-id identifier :namespace "resource"
-                                           :name "read" :arguments (json-encode arguments)))))
+                                           :name "read" :arguments (json-encode arguments)))
+                    :usage (json-object "input_tokens" 15000 "output_tokens" 1)))
 
-                 (review (provider calls)
-                   (let ((*annealing-review-call-budget* calls))
-                     (test-call-with-function-replacements
-                      (list (list 'rlm--environment (lambda () (values provider configuration)))
-                            (list 'rlm--environment-registry (lambda () registry)))
-                      (lambda () (annealing-review configuration snapshot)))))
+                 (review (provider)
+                   (test-call-with-function-replacements
+                    (list (list 'rlm--environment (lambda () (values provider configuration)))
+                          (list 'rlm--environment-registry (lambda () registry)))
+                    (lambda () (annealing-review configuration snapshot))))
 
                  (rejected (results)
-                   (let* ((provider    (make-instance 'scripted-provider :results results))
-                          (partial     (handler-case (progn (review provider 3) nil)
-                                         (rlm-partial-result (condition) condition)))
-                          (observation (and partial (rlm-partial-result-observation partial)))
-                          (trace       (getf observation :trace)))
-                     (test-assert
-                      (and (non-empty-string-p trace)
-                           (eq (rlm-budget-exhausted-dimension partial) ':calls)
-                           (= (getf observation :tokens-remaining) (- 160000 6))
-                           (rlm--trace-segments configuration trace)
-                           (equal (reverse (scripted-provider-tool-choices provider))
-                                  '(:auto :auto ("annealing" "submit"))))
-                      "three invalid answers exhaust the call budget, charge six tokens and leave a private trace")
+                   (let* ((failure  (make-condition 'provider-error :message "The scripted review stopped."))
+                          (provider (make-instance 'scripted-provider
+                                                   :results (append results (list failure))))
+                          (failed-p (handler-case (progn (review provider) nil)
+                                      (provider-error (condition) (eq condition failure)))))
+                     (test-assert failed-p "invalid submissions do not publish a review")
                      (test-assert (annealing-snapshot configuration :force-p t :now now)
                                   "a rejected review leaves the trace pending")
                      provider)))
@@ -124,40 +117,43 @@
                  (calls   (remove-if-not #'function-call-item-p history))
                  (outputs (remove-if-not #'function-call-output-item-p history)))
             (test-assert
-             (and (= 4 (length calls) (length outputs))
+             (and (= 5 (length calls) (length outputs))
                   (equal (mapcar (lambda (call) (json-get call "call_id")) calls)
                          (mapcar (lambda (output) (json-get output "call_id")) outputs))
-                  (= 4 (length (remove-duplicates calls :key (lambda (call) (json-get call "call_id"))
+                  (= 5 (length (remove-duplicates calls :key (lambda (call) (json-get call "call_id"))
                                                        :test #'equal))))
              "rejected calls receive one output each after repeated identifiers are reconciled"))
-          (let* ((unfinished (submit "unfinished" arguments))
+          (let* ((unfinished       (submit "unfinished" arguments))
+                 (read-identifiers (cons "read-citation"
+                                         (loop for index below 11
+                                               collect (format nil "read-workspace-~D" index))))
                  (provider
                    (make-instance
                     'scripted-provider
-                    :results (list (read-evidence "read-citation" (json-object "uri" uri
-                                                                             "start-sequence" sequence
-                                                                             "record-count" 1))
-                                   (read-evidence "read-workspace" (json-object "uri" "workspace:build-report.txt"
-                                                                              "start-line" 1 "line-count" 1))
-                                   (agent-test-result "unfinished" (list unfinished))
-                                   (agent-test-result "accepted" (list (submit "accepted" arguments)))))))
+                    :results
+                    (append
+                     (list (read-evidence "read-citation" (json-object "uri" uri
+                                                                      "start-sequence" sequence
+                                                                      "record-count" 1)))
+                     (loop for identifier in (rest read-identifiers)
+                           collect (read-evidence identifier (json-object "uri" "workspace:build-report.txt"
+                                                                          "start-line" 1 "line-count" 1)))
+                     (list (agent-test-result "unfinished" (list unfinished))
+                           (agent-test-result "accepted" (list (submit "accepted" arguments))))))))
             (setf (gethash "status" unfinished) "incomplete")
-            (test-assert (eq (review provider 4) ':published)
-                         "one completed submission with valid arguments publishes the review")
+            (test-assert (eq (review provider) ':published)
+                         "a valid native submission publishes after twelve reads and more than 160,000 tokens")
             (let* ((history (first (scripted-provider-input-snapshots provider)))
                    (calls   (remove-if-not #'function-call-item-p history))
                    (outputs (remove-if-not #'function-call-output-item-p history)))
               (test-assert
-               (and (equal (reverse (scripted-provider-tool-choices provider))
-                           '(:auto :auto :auto ("annealing" "submit")))
-                    (equal (mapcar (lambda (call) (json-get call "call_id")) calls)
-                           '("read-citation" "read-workspace"))
-                    (equal (mapcar (lambda (output) (json-get output "call_id")) outputs)
-                           '("read-citation" "read-workspace"))
+               (and (every (lambda (choice) (eq choice ':auto)) (scripted-provider-tool-choices provider))
+                    (equal (mapcar (lambda (call) (json-get call "call_id")) calls) read-identifiers)
+                    (equal (mapcar (lambda (output) (json-get output "call_id")) outputs) read-identifiers)
                     (search message (json-encode (first outputs)))
                     (search file-text (json-encode (second outputs)))
                     (null (annealing-snapshot configuration :force-p t :now now)))
-               "both evidence reads reach the reviewer, and only the valid retry consumes the trace")))))))
+               "evidence reads reach the reviewer, and only the valid retry consumes the trace")))))))
   nil)
 
 (-> test-annealing-pending-and-conflict () null)

@@ -284,7 +284,7 @@ environment evaluating arbitrary Lisp with user privileges."
                                                       :budget   budget)))
   registry)
 
-(-> rlm--frame-registry (tool-registry model-provider rlm-budget) tool-registry)
+(-> rlm--frame-registry (tool-registry model-provider (option rlm-budget)) tool-registry)
 (defun rlm--frame-registry (source provider budget)
   "Build a frame registry of SOURCE's read-only tools plus nested rlm calls."
   (let ((registry (make-instance 'tool-registry)))

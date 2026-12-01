@@ -67,7 +67,7 @@ Annealing is a background review for improving *workspace procedures and rules*.
 - *Snapshot freshness:* check workspace identity, enablement, review and
   setting counters, selected traces and object revisions. For rules, also
   check the observed rule graph and supporting facts.
-- *Reviewer budget:* ten provider calls and 160,000 tokens.
+- The reviewer has no provider-call, token or tool-round budget.
   See [[file:annealing-prompt.org][the review prompt]].
 
 * Experience traces

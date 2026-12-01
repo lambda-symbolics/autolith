@@ -16,7 +16,7 @@ Reply exactly in the requested shape with no preamble and no meta commentary."
   "The prompt line appended for frames without capabilities.")
 
 (defparameter *rlm-frame-read-guidance*
-  "Read-only tools are available: use resource and search operations to gather evidence from the workspace before answering, and rlm.infer to delegate bounded sub-questions when decomposition helps. The budget is shared and finite, so prefer few well-aimed calls."
+  "Read-only tools are available: use resource and search operations to gather evidence from the workspace before answering, and rlm.infer to delegate bounded sub-questions when decomposition helps. Prefer few well-aimed calls."
   "The prompt line appended for read-capability frames.")
 
 (defparameter *rlm-frame-maximum-tool-rounds* 6
@@ -454,7 +454,7 @@ With no activity CALLBACK, return a no-op provider callback."
           (values nil nil)))))
 
 (-> rlm--run-direct-inference
-    (string &key (:request string) (:contract t) (:budget rlm-budget)
+    (string &key (:request string) (:contract t) (:budget (option rlm-budget))
      (:provider model-provider) (:conversation conversation)
      (:submission-tool list) (:activity-callback (option function)))
     (values t string (integer 0)))
@@ -468,13 +468,13 @@ With no activity CALLBACK, return a no-op provider callback."
                                    (rlm--submission-namespaces submission-tool contract)
                                    #())
         do
-           (let ((tranche   (rlm-budget-acquire-request budget :task task))
+           (let ((tranche   (when budget (rlm-budget-acquire-request budget :task task)))
                  (settled-p nil))
              (rlm--note-activity
               activity-callback
-              (format nil "request ~D · ~D calls left"
+              (format nil "request ~D~@[ · ~D calls left~]"
                       (incf request-count)
-                      (rlm-budget-remaining-calls budget)))
+                      (when budget (rlm-budget-remaining-calls budget))))
              (multiple-value-bind (value done-p)
                  (unwind-protect
                       (let ((result
@@ -491,9 +491,9 @@ With no activity CALLBACK, return a no-op provider callback."
                                                       (rlm--stream-progress-callback
                                                        activity-callback
                                                        :activity
-                                                       (format nil "request ~D · ~D calls left · receiving"
+                                                       (format nil "request ~D~@[ · ~D calls left~] · receiving"
                                                                request-count
-                                                               (rlm-budget-remaining-calls budget))))))
+                                                               (when budget (rlm-budget-remaining-calls budget)))))))
                             (items nil))
                         (unwind-protect
                              (progn
@@ -506,12 +506,13 @@ With no activity CALLBACK, return a no-op provider callback."
                                            (provider-usage-normalize
                                             (provider-result-usage result)))))
                             (incf tokens-spent (or billable 0))
-                            (rlm-budget-settle-output budget tranche billable)
+                            (when budget
+                              (rlm-budget-settle-output budget tranche billable))
                             (setf settled-p t)))
                        (rlm--response-value conversation result contract
                                             :submission-tool submission-tool
                                             :items           items))
-                   (unless settled-p
+                  (when (and budget (not settled-p))
                      (rlm--settle-unreported budget tranche)))
                (when done-p
                  (return (values value
@@ -528,8 +529,8 @@ With no activity CALLBACK, return a no-op provider callback."
    (budget
     :initarg       :budget
     :reader        rlm-frame-agent--budget
-    :type          rlm-budget
-    :documentation "The shared budget for this frame and its descendants."))
+    :type          (option rlm-budget)
+    :documentation "The shared budget for this frame and its descendants, or NIL without a frame budget."))
   (:documentation "An ephemeral inference frame agent."))
 
 (defmethod agent-turn-complete-p ((agent rlm-frame-agent) (result provider-result))
@@ -545,8 +546,10 @@ With no activity CALLBACK, return a no-op provider callback."
 
 (defmethod agent-restricted-final-request-p ((agent rlm-frame-agent))
   "Use the last locally available request for submission in a native answer frame."
-  (and (not (null (agent-restricted-final-tool-choice agent)))
-       (<= (rlm-budget-remaining-calls (rlm-frame-agent--budget agent)) 1)))
+  (let ((budget (rlm-frame-agent--budget agent)))
+    (and budget
+         (not (null (agent-restricted-final-tool-choice agent)))
+         (<= (rlm-budget-remaining-calls budget) 1))))
 
 (defmethod agent-restricted-submission-items
     ((agent rlm-frame-agent) (result provider-result))
@@ -579,7 +582,7 @@ With no activity CALLBACK, return a no-op provider callback."
       (tool-canonical-name submission))))
 
 (defmethod agent-should-compact-p ((agent rlm-frame-agent) &key &allow-other-keys)
-  "Never compact a frame: its conversation is a bounded private trace.
+  "Keep the complete frame conversation as a private trace.
 
 Compaction would also call the provider outside the frame budget's
 request accounting, so disabling it keeps the budget invariant exact."
@@ -590,17 +593,15 @@ request accounting, so disabling it keeps the budget invariant exact."
   nil)
 
 (-> rlm--frame-budget-callback
-    (rlm-budget string &key (:activity-callback (option function)))
+    ((option rlm-budget) string &key (:activity-callback (option function)))
     (values function function function))
 (defun rlm--frame-budget-callback (budget task &key activity-callback)
   "Return an observer callback charging BUDGET and reporting provider requests.
 
-Each request atomically reserves one call and an output tranche before it
-starts, so an exhausted subtree stops the frame's agent loop mid-turn and
-concurrent frames can never overspend the pool. The callback returns the
-reserved tranche to the agent as the next request's output ceiling. The second
-value flushes an unsettled tranche after an aborted turn, and the third
-returns the billable tokens settled so far."
+When BUDGET is non-NIL, each request atomically reserves one call and an output
+tranche before it starts. The callback returns that tranche as the next request's
+output ceiling. NIL omits reservations. The second value flushes an unsettled
+tranche after an aborted turn, and the third returns the billable tokens so far."
   (let ((tranche         nil)
         (request-count   0)
         (tokens-spent    0)
@@ -609,25 +610,24 @@ returns the billable tokens settled so far."
      (lambda (status details)
        (case status
          (:provider-request-started
-          (setf tranche (rlm-budget-acquire-request budget :task task))
+          (setf tranche (when budget (rlm-budget-acquire-request budget :task task)))
           (rlm--note-activity
            activity-callback
-           (format nil "request ~D · ~D calls left"
+           (format nil "request ~D~@[ · ~D calls left~]"
                    (incf request-count)
-                   (rlm-budget-remaining-calls budget)))
+                   (when budget (rlm-budget-remaining-calls budget))))
           (setf stream-progress
                 (rlm--stream-progress-callback
                  activity-callback
-                 :activity (format nil "request ~D · ~D calls left · receiving"
-                                   request-count (rlm-budget-remaining-calls budget))))
+                 :activity (format nil "request ~D~@[ · ~D calls left~] · receiving"
+                                   request-count (when budget (rlm-budget-remaining-calls budget)))))
           tranche)
          (:provider-request-completed
-          (when tranche
-            (let ((billable (rlm-usage-billable-tokens
-                             (getf details ':usage))))
-              (incf tokens-spent (or billable 0))
-              (rlm-budget-settle-output budget (shiftf tranche nil)
-                                        billable))))
+          (let ((billable (rlm-usage-billable-tokens
+                           (getf details ':usage))))
+            (incf tokens-spent (or billable 0))
+            (when tranche
+              (rlm-budget-settle-output budget (shiftf tranche nil) billable))))
          (:provider-progress
           (when stream-progress
             (funcall stream-progress)))
@@ -643,7 +643,7 @@ returns the billable tokens settled so far."
        tokens-spent))))
 
 (-> rlm--run-framed-inference
-    (string &key (:request string) (:contract t) (:budget rlm-budget)
+    (string &key (:request string) (:contract t) (:budget (option rlm-budget))
      (:provider model-provider) (:configuration configuration)
      (:conversation conversation) (:source-registry tool-registry)
      (:submission-tool list) (:activity-callback (option function)))
@@ -679,7 +679,7 @@ returns the billable tokens settled so far."
 
 (-> rlm--run-frame-turns
     (agent (option string) &key (:observer agent-observer) (:allowlist list) (:contract t)
-                                (:budget rlm-budget) (:flush-tranche function) (:tokens-spent function))
+                                (:budget (option rlm-budget)) (:flush-tranche function) (:tokens-spent function))
     (values t string (integer 0)))
 (defun rlm--run-frame-turns
     (agent request &key observer allowlist contract budget flush-tranche tokens-spent)
@@ -688,12 +688,12 @@ returns the billable tokens settled so far."
         (submission-tool (agent-restricted-final-tool-choice agent)))
     (loop
       (let ((result
-              ;; Leave room for an answer in this turn's allowance. Descendants
-              ;; still share the pool and may exhaust it.
+              ;; Leave room for an answer when the frame has a finite allowance.
               (let ((*agent-restricted-maximum-tool-rounds*
-                      (max 0
-                           (min *rlm-frame-maximum-tool-rounds*
-                                (1- (rlm-budget-remaining-calls budget))))))
+                      (when budget
+                        (max 0
+                             (min *rlm-frame-maximum-tool-rounds*
+                                  (1- (rlm-budget-remaining-calls budget)))))))
                 (unwind-protect
                      (if request
                          (agent-run-user-turn agent request
@@ -729,9 +729,9 @@ returns the billable tokens settled so far."
                  (:activity-callback (option function)))
     (values t string (integer 0)))
 (defun infer
-    (task &key context (contract ':text) submission-tool budget capabilities
+    (task &key context (contract ':text) submission-tool (budget (rlm-budget-create)) capabilities
                model effort provider configuration source-registry activity-callback)
-  "Run one bounded inference frame over CONTEXT and return TASK's value.
+  "Run one inference frame over CONTEXT and return TASK's value.
 
 CONTEXT is a list of view designators materialized once for the frame.
 CONTRACT is ':TEXT or a task output schema; schema answers return
@@ -746,6 +746,8 @@ runs on a private conversation persisted under the inference trace root
 and never touches the caller's conversation; the second value is the
 trace conversation identifier and the third is the frame's settled
 billable token spend. Contract violations are repaired by re-asking.
+BUDGET defaults to a fresh inference budget. Supply NIL to omit the frame's
+provider-call, token and tool-round limits.
 Budget exhaustion signals RLM-PARTIAL-RESULT, a subtype of RLM-BUDGET-EXHAUSTED,
 with bounded public outputs and a durable trace, never an unvalidated answer."
   (unless (non-empty-string-p task)
@@ -769,7 +771,6 @@ with bounded public outputs and a durable trace, never an unvalidated answer."
                                 :configuration configuration)
     (let* ((views        (rlm-views-materialize (rlm--context-designators context)))
            (contract     (rlm-contract-normalize contract))
-           (budget       (or budget (rlm-budget-create)))
            (instructions
              (if submission-tool
                  (progn

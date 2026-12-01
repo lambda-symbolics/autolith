@@ -19,6 +19,10 @@ and a child agent, so recursion becomes an ordinary Lisp operation:
        :budget (rlm-budget-create :calls 16 :tokens 80000 :depth 3))
 #+END_SRC
 
+Programmatic callers may pass =:budget nil= to =infer= to omit provider-call,
+token and tool-round limits for that frame. Annealing uses this mode.
+Model-visible RLM tools allocate their usual budgets.
+
 Autolith already has the outer level. Task children are persistent
 agents with conversations, tool registries, and orchestrator
 scheduling. RLM adds the two inner levels plus the paper-defining

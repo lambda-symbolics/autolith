@@ -158,7 +158,7 @@
 Every thread hop must carry the identity to continue quarantined work.")
 
 (defparameter *agent-restricted-maximum-tool-rounds* 4
-  "Maximum executed tool rounds within one restricted agent turn.")
+  "Maximum executed tool rounds within one restricted agent turn, or NIL without a limit.")
 
 (defparameter *agent-compaction-maximum-generations* 4
   "Maximum model generations spent on one compaction checkpoint.")
@@ -1887,6 +1887,7 @@ previous one's notes and names the records of VIEW as unsummarized."
   "Resolve the next request's tool choice from its restricted round budget."
   (if (or (not tools-p)
           (not tool-restriction-p)
+          (null *agent-restricted-maximum-tool-rounds*)
           (< tool-rounds *agent-restricted-maximum-tool-rounds*))
       ':auto
       ':none))
