@@ -930,6 +930,54 @@ never the time a later assertion cites it."
                 (tool-success report)
                 (tool-failure report :denied-p denied-p)))))))
 
+(-> fact-knowledge--write-state (knowledge-view) hash-table)
+(defun fact-knowledge--write-state (view)
+  "Snapshot supported derivations and conflicts without advancing any viewer cursor."
+  (let ((state (make-hash-table :test #'equal)))
+    (maphash (lambda (identifier node)
+               (when (node-supported-p node)
+                 (setf (gethash identifier state)
+                       (list :derived   (node-derived-p node)
+                             :conflicts (sort (copy-list (node-conflicts node)) #'string<)))))
+             (view-nodes view))
+    state))
+
+(-> fact-knowledge--write-feedback (hash-table knowledge-view) (option string))
+(defun fact-knowledge--write-feedback (before view)
+  "Summarize new derivations and conflicts in VIEW, with at most eight bounded entries."
+  (let ((derived    nil)
+        (conflicted nil))
+    (maphash
+     (lambda (identifier node)
+       (when (node-supported-p node)
+         (let ((old (gethash identifier before)))
+           (when (and (node-derived-p node) (not (getf old :derived)))
+             (push node derived))
+           (when (and (node-conflicts node)
+                      (not (equal (getf old :conflicts)
+                                  (sort (copy-list (node-conflicts node)) #'string<))))
+             (push node conflicted)))))
+     (view-nodes view))
+    (when (or derived conflicted (view-incomplete view) (view-errors view))
+      (let ((entries (append (mapcar (lambda (node) (cons "Conflict" node))
+                                    (sort conflicted #'string< :key #'node-identifier))
+                             (mapcar (lambda (node) (cons "Derived" node))
+                                     (sort derived #'string< :key #'node-identifier)))))
+        (with-output-to-string (stream)
+          (format stream "Symbolic feedback: ~D new conclusion~:P, ~D conflict update~:P."
+                  (length derived) (length conflicted))
+          (loop for (label . node) in entries
+                for text = (format nil "fact:id/~A ~A" (node-identifier node) (fact-text node))
+                repeat 8
+                do (format stream "~%~A: ~A" label
+                           (if (> (length text) 240)
+                               (concatenate 'string (subseq text 0 237) "...")
+                               text)))
+          (when (> (length entries) 8)
+            (format stream "~%~D more entries omitted." (- (length entries) 8)))
+          (when (or (view-incomplete view) (view-errors view))
+            (format stream "~%Evaluation is incomplete; read fact:relevant for details.")))))))
+
 (defmethod resource-tool-edit
     ((resource fact-resource) (tool resource-edit-tool) (context tool-context) (arguments hash-table))
   "Apply one revision-guarded item operation or a batch of collection operations."
@@ -943,10 +991,38 @@ never the time a later assertion cites it."
         (fact-resource--fail "Fact edit operations must be a non-empty JSON array."))
       (when (and item-p (not (and (= (length operations) 1) (hash-table-p (aref operations 0)))))
         (fact-resource--fail "An exact fact accepts exactly one operation object per edit."))
-      (let ((observation (when supplied-p (fact-resource--edit-observation resource context revision))))
+      (let* ((observation (when supplied-p (fact-resource--edit-observation resource context revision)))
+             (feedback-p  (and (fact-resource-knowledge-p resource)
+                               (some (lambda (operation)
+                                       (and (hash-table-p operation)
+                                            (member (gethash "op" operation)
+                                                    '("fact-assert" "fact-replace" "rule-define")
+                                                    :test #'equal)))
+                                     operations)))
+             (before      (when feedback-p
+                            (handler-case
+                                (fact-knowledge--write-state
+                                 (knowledge-view-current (tool-context-configuration context)))
+                              ((or knowledge-error fact-error file-error) ()
+                                nil)))))
         (handler-case
-            (if item-p
-                (tool-success (fact-resource--apply-item resource context (aref operations 0) :observation observation))
-                (fact-resource--edit-collection resource context operations))
+            (let* ((result (if item-p
+                               (tool-success (fact-resource--apply-item resource context (aref operations 0)
+                                                                       :observation observation))
+                               (fact-resource--edit-collection resource context operations)))
+                   (feedback
+                     (when (and feedback-p (tool-result-success-p result))
+                       (if before
+                           (handler-case
+                               (fact-knowledge--write-feedback
+                                before (knowledge-view-current (tool-context-configuration context)))
+                             ((or knowledge-error fact-error file-error) (condition)
+                               (let ((message (princ-to-string condition)))
+                                 (format nil "Write succeeded; symbolic feedback unavailable: ~A"
+                                         (subseq message 0 (min 240 (length message)))))))
+                           "Write succeeded; symbolic feedback unavailable."))))
+              (if feedback
+                  (tool-success (format nil "~A~%~A" (tool-result-content result) feedback))
+                  result))
           ((or knowledge-error fact-error) (condition)
             (fact-resource--fail "~A" (autolith-error-message condition))))))))

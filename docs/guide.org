@@ -513,6 +513,10 @@ calendar file. The two sources are kept separately. A derived fact keeps
 the basis of its premises: a calculation based on an assumption is still an
 assumption.
 
+After a typed fact assertion or replacement, or a rule definition, read the
+write result for new conclusions and conflict updates. A collection batch
+gets one bounded summary after its operations.
+
 Define a workspace rule with =rule-define= on =fact:relevant=. Supply =id=,
 =premises= and =conclusion=, with optional =guards=, =bindings= and =description=.
 Include missing predicate schemas in =predicates=, using predicate-definition

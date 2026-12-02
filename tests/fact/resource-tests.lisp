@@ -36,8 +36,9 @@
 (-> fact-resource-tests--receipt-uri (tool-result string) non-empty-string)
 (defun fact-resource-tests--receipt-uri (result verb)
   "Return the exact item URI named by an assertion or replacement receipt."
-  (let ((text   (tool-result-content result))
-        (prefix (concatenate 'string verb " fact:id/")))
+  (let* ((content (tool-result-content result))
+         (text    (subseq content 0 (position #\Newline content)))
+         (prefix  (concatenate 'string verb " fact:id/")))
     (unless (and (tool-result-success-p result) (uiop:string-prefix-p prefix text))
       (error "Expected a ~A receipt, got ~A." verb text))
     (let ((end (or (search ". " text) (1- (length text)))))
@@ -1568,6 +1569,10 @@
                             (search "workspace send-report v1" facts)
                             (search "report.sent" facts))
                        "the rule and its missing schema persist and the conclusion is derived")
+          (test-assert (and (search "Derived:" (tool-result-content result))
+                            (search "report.sent" (tool-result-content result))
+                            (search "review" (tool-result-content result)))
+                       "the rule definition reports its new conclusion in the same response")
           (let ((repeat (edit define)))
             (test-assert (and (tool-result-success-p repeat)
                               (= revision (knowledge-base-revision (knowledge-tests--reread configuration))))
@@ -1591,5 +1596,38 @@
                                   (not (knowledge-base-rule after (gethash "id" operation) :workspace workspace))
                                   (not (knowledge-base-schema after "report.rollback" :workspace workspace)))
                              (format nil "~A is rejected without persisting changes: ~A"
-                                     (gethash "id" operation) (tool-result-content rejected))))))))))
+                                      (gethash "id" operation) (tool-result-content rejected))))))
+          (let* ((created  (edit (json-object "op" "fact-assert" "predicate" "report.draft"
+                                              "arguments" #("second")
+                                              "sources" (vector (json-object "user" statement)))))
+                 (uri      (fact-resource-tests--receipt-uri created "Asserted"))
+                 (observed (read-resource uri))
+                 (replaced (fact-resource-tests--edit
+                            registry context :uri uri
+                            :revision             (test-resource-field (tool-result-content observed) "Revision: ")
+                            :operation            (json-object "op" "fact-replace" "predicate" "report.draft"
+                                                               "arguments" #("third")
+                                                               "sources" (vector (json-object "user" statement)))))
+                 (batch    (test-resource-call
+                            registry context :namespace "resource" :name "edit"
+                            :arguments (list "uri" "fact:relevant"
+                                             "operations" (vector (json-object "op" "fact-retract")
+                                                                  (json-object "op" "fact-assert" "predicate" "report.draft"
+                                                                               "arguments" #("fourth")
+                                                                               "sources" (vector (json-object "user" statement)))))))
+                 (conflict (edit (json-object "op" "fact-assert" "predicate" "report.phase"
+                                              "arguments" #("review" "approved")
+                                              "sources" (vector (json-object "user" statement))))))
+            (dolist (case (list (list created "second") (list replaced "third") (list batch "fourth")))
+              (test-assert (and (tool-result-success-p (first case))
+                                (search "Derived:" (tool-result-content (first case)))
+                                (search "report.sent" (tool-result-content (first case)))
+                                (search (second case) (tool-result-content (first case))))
+                           "a typed write reports its new conclusion immediately"))
+            (test-assert (search "Failed:" (tool-result-content batch))
+                         "partial success retains the failed operation alongside feedback")
+            (test-assert (and (tool-result-success-p conflict)
+                              (search "Conflict:" (tool-result-content conflict))
+                              (search "report.phase" (tool-result-content conflict)))
+                         "a conflicting typed assertion reports the conflict immediately"))))))
   nil)
