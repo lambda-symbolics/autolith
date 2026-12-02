@@ -76,6 +76,126 @@
                                                    (fact-manager-item-key item) (fact-manager-item-scope item)
                                                    (fact-manager-item-status item)))))))))
 
+(-> application-fact--status-style (keyword) terminal-style)
+(defun application-fact--status-style (status)
+  "Return the semantic terminal style for fact or evidence STATUS."
+  (case status
+    ((:current :supported :holds)
+     ':success)
+    (:conflicted
+     ':failure)
+    ((:stale :expired :changed :missing :failed)
+     ':notice)
+    ((:pending :unverified)
+     ':hint)
+    (otherwise
+     ':dim)))
+
+(-> application-fact--link (string) termdown:widget)
+(defun application-fact--link (identifier)
+  "Return a colored exact fact reference that inserts its lookup when clicked."
+  (termdown:make-widget ':link (resource-item-uri "fact" identifier)
+                        (list ':insert (format nil "(fact ~S)" identifier))))
+
+(-> application-fact--field (string list) list)
+(defun application-fact--field (label spans)
+  "Return an aligned metadata row with LABEL and styled value SPANS."
+  (append (list (terminal-span ':dim (format nil "  ~12A  " label)))
+          spans (list (terminal-span ':plain (string #\Newline)))))
+
+(-> application-fact--timestamp (string timestamp) list)
+(defun application-fact--timestamp (label time)
+  "Return a local timestamp row with distinct colors for its date and time."
+  (when (plusp time)
+    (let ((text (application--timestamp-text time)))
+      (application-fact--field
+       label (list (terminal-span ':syntax-number (subseq text 0 10))
+                   (terminal-span ':dim "  ")
+                   (terminal-span ':timestamp-time (subseq text 11))
+                   (terminal-span ':dim " local"))))))
+
+(-> application-fact--details (fact) list)
+(defun application-fact--details (fact)
+  "Return the scope, dates, conversation and tags of FACT as styled metadata."
+  (append
+   (list (terminal-span ':brand (format nil "~%Details~%")))
+   (application-fact--field
+    "scope" (list (terminal-span ':code (sanitize-text (fact-resource--scope-label fact)
+                                                     :single-line-p t))))
+   (application-fact--timestamp "created" (fact-created-at fact))
+   (application-fact--timestamp "updated" (fact-updated-at fact))
+   (when (fact-source-conversation fact)
+     (application-fact--field
+      "conversation" (list (terminal-span ':code
+                                         (sanitize-text
+                                          (conversation-identifier-display (fact-source-conversation fact))
+                                          :single-line-p t)))))
+   (when (fact-tags fact)
+     (application-fact--field
+      "tags" (list (terminal-span ':syntax-keyword
+                                 (sanitize-text (format nil "~{~A~^, ~}" (fact-tags fact))
+                                                :single-line-p t)))))))
+
+(-> application-fact--proof (list &key (:indent integer) (:root-p boolean)) list)
+(defun application-fact--proof (tree &key (indent 2) root-p)
+  "Return a styled explanation TREE with linked premises and colored evidence states."
+  (let ((padding (make-string indent :initial-element #\Space)))
+    (append
+     (unless root-p
+       (list (terminal-span ':dim padding)
+             (application-fact--link (getf tree :claim))
+             (terminal-span ':plain
+                            (format nil " ~A~%"
+                                    (sanitize-text (or (getf tree :text) "") :single-line-p t)))))
+     (cond
+       ((or (getf tree :repeated) (getf tree :more))
+        (list (terminal-span ':hint
+                             (format nil "~A  ~A~%" padding
+                                     (if (getf tree :repeated) "shown above" "open the fact to continue")))))
+       (t
+        (append
+         (unless root-p
+           (list (terminal-span (application-fact--status-style (getf tree :status))
+                                (format nil "~A  ~(~A~) · ~(~A~)~%" padding
+                                        (getf tree :status) (getf tree :applicability)))))
+         (loop for support in (getf tree :supports)
+               for state = (getf support :state)
+               append
+               (list (terminal-span ':dim (format nil "~A• " padding))
+                     (terminal-span ':syntax-keyword (format nil "~(~A~)" (getf support :basis)))
+                     (terminal-span ':dim " · ")
+                     (terminal-span (application-fact--status-style state)
+                                    (knowledge-applicability-text state (getf support :reason)))
+                     (terminal-span ':dim (format nil " · ~A~%" (sanitize-text (getf support :support) :single-line-p t)))
+                     (terminal-span (if (eq state ':current) ':emphasis ':dim)
+                                    (format nil "~A  ~A~%" padding (sanitize-text (getf support :text))))))
+         (loop for justification in (getf tree :justifications)
+               append
+               (append
+                (list (terminal-span ':dim (format nil "~Aderived by " padding))
+                      (terminal-span ':code (sanitize-text (knowledge-justification-label justification)
+                                                           :single-line-p t))
+                      (terminal-span ':dim
+                                     (format nil "~@[ with ~{~A~^, ~}~]~%"
+                                             (mapcar (lambda (binding)
+                                                       (sanitize-text
+                                                        (format nil "~A = ~A" (first binding)
+                                                                (term-display (rest binding)))
+                                                        :single-line-p t))
+                                                     (getf justification :bindings)))))
+                (loop for premise in (getf justification :premises)
+                      append (application-fact--proof premise :indent (+ indent 2)))))
+         (when (getf tree :conflicts)
+           (append (list (terminal-span ':failure (format nil "~Aconflicts with~%" padding)))
+                   (loop for id in (getf tree :conflicts)
+                         append (list (terminal-span ':dim (format nil "~A  " padding))
+                                      (application-fact--link id)
+                                      (terminal-span ':plain (string #\Newline))))))
+         (when (plusp (getf tree :archived-supports 0))
+           (list (terminal-span ':dim
+                                (format nil "~A~D archived support~:P~%"
+                                        padding (getf tree :archived-supports)))))))))))
+
 (-> application-fact-entry (application string) list)
 (defun application-fact-entry (application reference)
   "Inspect one fact, including its provenance, proofs, conflicts and dependents."
@@ -88,20 +208,50 @@
                 (view       (fact-assessor-view assessor))
                 (id         (node-identifier fact))
                 (assessment (fact-assess assessor fact))
+                (state      (application-fact-manager--status fact assessor :evaluated (view-node view id)))
                 (dependents (fact-assessor-dependents assessor id))
                 (proof      (when (node-proposition fact) (first (knowledge-explain view id)))))
-           (list (terminal-span ':brand (format nil "# fact  ~A~%" (application-fact--title fact)))
-                 (terminal-span ':plain
-                                (sanitize-text
-                                 (with-output-to-string (stream)
-                                   (write-string (fact-resource--render-item fact assessment dependents) stream)
-                                   (cond
-                                     ((getf proof :text)
-                                      (format stream "~%Proposition and evidence:~%")
-                                      (fact-resource--render-tree proof stream 0))
-                                     ((node-proposition fact)
-                                      (format stream "~%Proposition: ~A~%"
-                                              (proposition-display (node-proposition fact) (node-schema fact)))))))))))
+           (append
+            (list (terminal-span ':brand (format nil "# fact  ~A~%" (application-fact--title fact)))
+                  (terminal-span ':dim "  ")
+                  (application-fact--link id)
+                  (terminal-span ':dim (format nil " · ~(~A~)~%  status: " (fact-scope fact)))
+                  (terminal-span (application-fact--status-style state) (string-downcase (symbol-name state)))
+                  (terminal-span ':dim
+                                 (if (eq (fact-assessment-status assessment) ':current)
+                                     (string #\Newline)
+                                     (format nil " (~A)~%" (sanitize-text (fact-assessment-summary assessment))))))
+            (when (fact-content fact)
+              (list (terminal-span ':plain (format nil "~%~A~%" (sanitize-text (fact-content fact))))))
+            (when (node-proposition fact)
+              (list (terminal-span ':brand (format nil "~%Proposition~%"))
+                    (terminal-span ':code
+                                   (format nil "  ~A~%"
+                                           (sanitize-text (proposition-display (node-proposition fact)
+                                                                               (node-schema fact)))))))
+            (when (fact-assessment-source-outcomes assessment)
+              (cons (terminal-span ':brand (format nil "~%Sources~%"))
+                    (loop for outcome in (fact-assessment-source-outcomes assessment)
+                          collect (terminal-span (application-fact--status-style (getf outcome :outcome))
+                                                 (sanitize-text (fact-resource--source-line outcome))))))
+            (when (fact-assessment-premise-outcomes assessment)
+              (cons (terminal-span ':brand (format nil "~%Premises~%"))
+                    (loop for outcome in (fact-assessment-premise-outcomes assessment)
+                          collect (termdown:make-widget
+                                   (application-fact--status-style (getf outcome :outcome))
+                                   (sanitize-text (fact-resource--premise-line outcome))
+                                   (list ':insert (format nil "(fact ~S)" (getf outcome :id)))))))
+            (when dependents
+              (cons (terminal-span ':brand (format nil "~%Relied on by~%"))
+                    (loop for dependent in dependents
+                          append (list (terminal-span ':dim "  ")
+                                       (application-fact--link (node-identifier dependent))
+                                       (terminal-span ':plain
+                                                      (format nil "  ~A~%" (application-fact--title dependent)))))))
+            (when (getf proof :text)
+              (cons (terminal-span ':brand (format nil "~%Proof~%"))
+                    (application-fact--proof proof :root-p t)))
+            (application-fact--details fact))))
         (:ambiguous
          (application-fact--ambiguous reference matches))
         (otherwise
