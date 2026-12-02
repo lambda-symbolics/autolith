@@ -8,8 +8,13 @@
   (with-test-configuration (configuration root)
     (declare (ignore root))
     (configuration-ensure-directories configuration)
-    ;; Keep the generated inbox ID outside the tested prefixes.
-    (world-ensure-inbox configuration :now 3994000000)
+    ;; The inbox must not match any of the selector fragments below.
+    (test-call-with-function-replacements
+     (list (list 'conversation-identifier-generate
+                 (lambda (root &key timestamp reserved-identifiers)
+                   (declare (ignore root timestamp reserved-identifiers))
+                   "q444444")))
+     (lambda () (world-ensure-inbox configuration)))
     (let ((statuses nil))
       (labels ((save (identifier title)
                  "Persist a selectable conversation with a distinguishing title."
