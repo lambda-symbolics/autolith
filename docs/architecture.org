@@ -139,6 +139,7 @@ a partially live identity set, or resumes cleanup for a published deletion.
 | setinka | Typed settings, layered sources, durable stores, listeners and dependent reconciliation | Setting definitions, provider-aware model checks, the preferences file and runtime side effects |
 | argo | JSON value model, strict RFC 8259 decoding, validated encoding and limits | Provider wire items, tool arguments and conversation replay |
 | sexp-store | Validated transactions, segmented logs and sidecars | Record schemas, scope, lifecycle and corruption policy |
+| datalisp | Typed terms, predicate schemas, bounded rules, joins, explicit negation, proof alternatives, conflicts and queries | Stored identities, evidence, visibility, prose, trust, contracts and annealing |
 | clinker-transcript | Ordered projection and reconciliation | Conversation meaning and durable repair decisions |
 | image-daemon/runtime | Service registry, attachment queues and shutdown | Conversation leases, steering, handoff and input-reader coordination |
 | clinedi | Modal sessions, editor/history state and terminal transports | Completion, submission, paste and interruption policy |
