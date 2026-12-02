@@ -1110,50 +1110,81 @@ not steer the active primary message."
         (append (list (failure "! this channel has no agent; try "))
                 (application-lisp-code-spans "(open \"ID\")")))))
 
+(-> application-input-controller--has-message-receipt-p
+    (application-input-controller non-empty-string) boolean)
+(defun application-input-controller--has-message-receipt-p (controller identifier)
+  "Return true if CONTROLLER holds the human message receipt IDENTIFIER."
+  (some (lambda (input)
+          (and (typep input '(or string user-message-input))
+               (equal identifier (user-message-input-pending-input-identifier input))))
+        (append (when (application-input-controller-active-work controller)
+                  (list (second (application-input-controller-active-work controller))))
+                (mapcar #'second (application-input-controller--virtual-work-items controller))
+                (deque->list (application-input-controller-steering-items controller))
+                (mapcar #'agent-steering-input-content
+                        (deque->list (application-input-controller-steering-in-flight-items controller))))))
+
+(-> application-input-controller-admit-world-message
+    (application-input-controller (or string user-message-input) non-empty-string
+     &key (:prefer-steering-p boolean) (:acknowledge-function function) (:pending-p function)) boolean)
+(defun application-input-controller-admit-world-message
+    (controller input identifier &key (prefer-steering-p t)
+                                      (acknowledge-function (constantly nil))
+                                      (pending-p (constantly t)))
+  "Durably admit a human channel message and acknowledge its inbox handoff.
+
+Serialize pending publication and acknowledgement so edited or discarded input
+cannot be restored from a stale inbox delivery. PENDING-P rejects settled deliveries."
+  (let ((application (application-input-controller-application controller)))
+    (with-lock-held ((application-input-controller-publication-lock controller))
+      (unless (funcall pending-p)
+        (return-from application-input-controller-admit-world-message t))
+      (unless (conversation-pending-input-identifier-p (application-conversation application) identifier)
+        (let ((publication nil))
+          (with-lock-held ((application-input-controller-lock controller))
+            (when (or (application-input-controller-stopping-p controller)
+                      (not (application-input-controller-pending-persistence-enabled-p controller)))
+              (return-from application-input-controller-admit-world-message nil))
+            (unless (application-input-controller--has-message-receipt-p controller identifier)
+              (application-input-controller--admit-primary-prompt-locked
+               controller
+               (user-message-input-create
+                :text                     (user-message-input-text input)
+                :image-pathnames          (user-message-input-image-pathnames input)
+                :submission               (user-message-input-submission input)
+                :pending-input-identifier identifier)
+               :prefer-steering-p prefer-steering-p))
+            (setf (application-input-controller-queued-work-paused-p controller) nil
+                  (application-input-controller-live-vault-sync-p controller) t
+                  publication
+                  (application-input-controller--capture-pending-publication-locked
+                   controller (application-input-controller--next-publication-generation-locked controller) t)))
+          (application-input-controller--publish-pending-publication-locked controller publication t)))
+      (funcall acknowledge-function))
+    (with-lock-held ((application-input-controller-lock controller))
+      (sb-thread:condition-broadcast (application-input-controller-condition-variable controller)))
+    (application-input-controller--publish-counts controller)
+    t))
+
 (-> application-input-controller-submit-primary-prompt
     (application-input-controller (or string user-message-input)
      &key (:prefer-steering-p boolean))
     (values boolean (member :queued :rejected :steering :no-agent)))
 (defun application-input-controller-submit-primary-prompt
     (controller input &key (prefer-steering-p t))
-  "Submit INPUT to the primary agent and report acceptance and delivery mode.
-
-When steering is preferred, an active message receives INPUT through its
-steering mailbox. Input submitted after that message ended runs before older
-follow-ups. Input submitted during local Lisp or other non-message work joins
-the ordinary FIFO queue."
+  "Send INPUT as a human channel message and report acceptance and delivery intent."
   (unless (application-input-controller--prompt-storage-ready-p controller)
-    (return-from application-input-controller-submit-primary-prompt
-      (values nil ':rejected)))
+    (return-from application-input-controller-submit-primary-prompt (values nil ':rejected)))
   (let ((application (application-input-controller-application controller)))
     (unless (application-world-agent-present-p application)
       (application-present application (application-input-controller--agentless-refusal application))
-      (return-from application-input-controller-submit-primary-prompt
-        (values nil ':no-agent))))
-  (let ((delivery  nil)
-        (resumed-p nil))
+      (return-from application-input-controller-submit-primary-prompt (values nil ':no-agent)))
+    (application-world-send application :input input :prefer-steering-p prefer-steering-p)
     (with-lock-held ((application-input-controller-lock controller))
-      (setf delivery
-            (application-input-controller--admit-primary-prompt-locked
-             controller input :prefer-steering-p prefer-steering-p))
-      (when delivery
-        (setf resumed-p
-              (application-input-controller-queued-work-paused-p controller)
-              (application-input-controller-queued-work-paused-p controller) nil
-              (application-input-controller-live-vault-sync-p controller) t)
-       (sb-thread:condition-broadcast
-        (application-input-controller-condition-variable controller))))
-    (when resumed-p
-      (when-let ((ui (application-ui
-                      (application-input-controller-application controller))))
-        (terminal-ui-set-notice ui nil)))
-    (application-input-controller--publish-counts controller)
-    ;; The person's own submission, and only that, is shared with the
-    ;; participants elsewhere it reaches: a replayed or relayed message
-    ;; never enters here.
-    (when delivery
-      (application-world-share (application-input-controller-application controller) input))
-    (values (not (null delivery)) (or delivery ':rejected))))
+      (values t (if (and prefer-steering-p
+                         (or (eq (application-input-controller-active-work-kind controller) ':message)
+                             (application-input-controller-primary-steering-p controller)))
+                    ':steering ':queued)))))
 
 (-> application-input-controller--take-steering
     (application-input-controller)
@@ -1208,7 +1239,8 @@ the ordinary FIFO queue."
 
 (-> application-input-controller--take-primary-steering (application-input-controller) list)
 (defun application-input-controller--take-primary-steering (controller)
-  "Take durable terminal steering before the channel's world deliveries."
+  "Take admitted human steering and other channel deliveries."
+  (application-world-deliver (application-input-controller-application controller))
   (append (application-input-controller--take-steering controller)
           (application-world-steering-take (application-input-controller-application controller))))
 
@@ -1216,9 +1248,9 @@ the ordinary FIFO queue."
     (application-input-controller non-empty-string)
     boolean)
 (defun application-input-controller--acknowledge-primary-steering (controller identifier)
-  "Settle a durable world receipt, or retire the terminal entry it does not name."
-  (or (application-world-steering-ack (application-input-controller-application controller) identifier)
-      (application-input-controller--acknowledge-steering controller identifier)))
+  "Retire admitted human steering or settle a relayed world receipt."
+  (or (application-input-controller--acknowledge-steering controller identifier)
+      (application-world-steering-ack (application-input-controller-application controller) identifier)))
 
 (-> application-input-controller-call-with-primary-steering
     (application-input-controller function)
@@ -1400,7 +1432,9 @@ resumes them. Unconsumed steering is promoted in FIFO order after the turn."
     ((or string user-message-input)) agent-steering-input)
 (defun application-input-controller--steering-entry (input)
   "Assign an identifier to steering INPUT before delivery."
-  (agent-steering-input-create :identifier (make-identifier) :content input))
+  (agent-steering-input-create :identifier (or (user-message-input-pending-input-identifier input)
+                                            (make-identifier))
+                               :content input))
 
 (-> application-input-controller--enqueue-apply
     (application-input-controller list) boolean)
@@ -1810,8 +1844,8 @@ may execute immediately; other Lisp waits for the idle boundary."
                   (application-input-controller-follow-up-edit-work controller)
                   work
                   steering-inputs
-                  (deque->list
-                   (application-input-controller-steering-items controller))
+                  (mapcar #'user-message-input-text
+                          (deque->list (application-input-controller-steering-items controller)))
                   queued-inputs
                   (loop for queued-work across (deque->vector work-items)
                         for input = (second queued-work)
@@ -1874,8 +1908,8 @@ may execute immediately; other Lisp waits for the idle boundary."
                      (application-input-controller-follow-up-edit-work controller)
                      selected-work
                      steering-inputs
-                     (deque->list
-                      (application-input-controller-steering-items controller))
+                     (mapcar #'user-message-input-text
+                             (deque->list (application-input-controller-steering-items controller)))
                      queued-inputs
                      (loop for queued-work across (deque->vector work-items)
                            for queued-input = (second queued-work)
@@ -2559,7 +2593,8 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
                 (application-input-controller-active-work-interactive-p controller) t)
           (if (eq (first work) ':message)
               (setf (application-input-controller-active-work controller) work
-                    (application-input-controller-active-work-identifier controller) (make-identifier))
+                    (application-input-controller-active-work-identifier controller)
+                    (or (user-message-input-pending-input-identifier (second work)) (make-identifier)))
               (setf (application-input-controller-active-work controller) nil
                     (application-input-controller-active-work-identifier controller) nil))
           (when (application-input-controller-follow-up-edit-index controller)
@@ -3030,11 +3065,7 @@ user model turn, while retaining cancellation and error presentation."
           pending-input-identifier (tools-p t)
           tool-allowlist (tool-restriction-p nil) (goal-continuations-p t)
           (fatal-agent-loop-errors-p t))
-  "Run model INPUT with established expected, cancellation, and fatal handling.
-
-Sharing is requested when a primary prompt is accepted and may wait until
-its user message is durable. Replaying the turn does not repeat the
-submission-time sharing request."
+  "Run model INPUT with established expected, cancellation, and fatal handling."
   (application--call-with-model-error-handling
    application
    (lambda ()
@@ -3193,12 +3224,7 @@ however it ended."
                          (application-input-controller--acknowledge-primary-steering controller identifier))
                        :user-message-persisted-function
                        (lambda (identifier)
-                         (application-input-controller--acknowledge-active-work
-                          controller identifier)
-                         ;; The first durable message gives a fresh channel
-                         ;; its place in the world; a share that waited for
-                         ;; it goes out now.
-                         (application-world-share-pending application))
+                         (application-input-controller--acknowledge-active-work controller identifier))
                        :pending-operations-function
                        (lambda (agent)
                          (application-input-controller--apply-pending-commands

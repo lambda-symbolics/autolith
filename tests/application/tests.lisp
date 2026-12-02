@@ -4709,10 +4709,12 @@
 (-> test-command-turn-steering () null)
 (defun test-command-turn-steering ()
   "Test prose steering command-hosted turns such as goal work."
-  (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
-         (ui          (terminal-ui-create :terminal terminal))
-         (application (make-instance 'application :ui ui))
-         (controller  nil))
+  (let* ((configuration (test-configuration))
+         (terminal      (make-instance 'waiting-recording-terminal :columns 60))
+         (ui            (terminal-ui-create :terminal terminal))
+         (application   (make-instance 'application :ui ui :configuration configuration
+                                       :conversation (conversation-create configuration)))
+         (controller    nil))
     (with-terminal-ui (active-ui ui)
       (setf controller
             (application-input-controller-create
@@ -4762,7 +4764,9 @@
                (test-assert
                 (and accepted-p (eq delivery ':queued))
                 "prose queues again once the steering consumer ends")))
-        (application-input-controller-stop controller))))
+        (application-input-controller-stop controller)))
+    (platform-delete-directory-tree *platform* (test-configuration-root configuration)
+                                    :validate t :if-does-not-exist ':ignore))
   nil)
 
 (-> test-project-adaptation-offer-lifecycle () null)
@@ -4841,20 +4845,16 @@
 (defun test-primary-prompt-admission ()
   "Test primary prompts share message steering and FIFO queue admission."
   (labels ((call-with-controller (function)
-             (let* ((terminal
-                      (make-instance 'waiting-recording-terminal :columns 60))
-                    (ui          (terminal-ui-create :terminal terminal))
-                    (application (make-instance 'application :ui ui))
-                    (controller  nil))
-               (with-terminal-ui (active-ui ui)
-                 (setf controller
-                       (application-input-controller-create
-                        application
-                        :load-pending-p nil
-                        :start-reader-p nil))
-                 (unwind-protect
-                      (funcall function controller)
-                   (application-input-controller-stop controller))))))
+             (with-test-configuration (configuration)
+               (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
+                      (ui          (terminal-ui-create :terminal terminal))
+                      (application (make-instance 'application :ui ui :configuration configuration
+                                                  :conversation (conversation-create configuration))))
+                 (with-terminal-ui (active-ui ui)
+                   (let ((controller (application-input-controller-create
+                                      application :load-pending-p nil :start-reader-p nil)))
+                     (unwind-protect (funcall function controller)
+                       (application-input-controller-stop controller))))))))
     (call-with-controller
      (lambda (controller)
        (application-input-controller--enqueue
@@ -4908,12 +4908,10 @@
                         (equal (user-message-input-image-pathnames observed-input)
                                (list (truename image)))
                         (getf (nthcdr 2 observed) :prefer-steering-p)
-                      (string=
-                       (user-message-input-text steering-input)
-                       "[Image #1] steer active message")
-                      (equal
-                       (user-message-input-image-pathnames steering-input)
-                       (list (truename image))))
+                        (string= (user-message-input-text steering-input)
+                                 "[Image #1] steer active message")
+                        (let ((paths (user-message-input-image-pathnames steering-input)))
+                          (and (= (length paths) 1) (probe-file (first paths)))))
                    "terminal image prose invokes the primary composer admission with steering")))
            (ignore-errors (delete-file image))))))
     (call-with-controller
@@ -4938,14 +4936,14 @@
           (lambda ()
             (terminal-ui-set-input ui "ordinary during local Lisp")
             (application-input-controller--process-event controller ':complete)))
-         (test-assert
+          (test-assert
            (and (equal (second observed) "ordinary during local Lisp")
                 (null (getf (nthcdr 2 observed) :prefer-steering-p))
-               (null (application-input-controller--state
-                      controller :steering-items))
-               (equal (application-input-controller--state controller :work-items)
-                      '((:message "ordinary during local Lisp"))))
-          "terminal prose invokes the primary composer admission without message steering"))))
+                (null (application-input-controller--state controller :steering-items))
+                (equal (mapcar (lambda (work) (user-message-input-text (second work)))
+                               (application-input-controller--state controller :work-items))
+                       '("ordinary during local Lisp")))
+           "terminal prose invokes the primary composer admission without message steering"))))
     (call-with-controller
      (lambda (controller)
        (application-input-controller--enqueue
@@ -4956,12 +4954,11 @@
            (test-assert
             (and accepted-p (eq delivery ':queued))
             "late steering intent is accepted as queued work")))
-       (test-assert
-        (equal (application-input-controller--state controller :work-items)
-               '((:message "first late steer")
-                 (:message "second late steer")
-                 (:message "older follow-up")))
-        "late steering intent precedes older follow-ups without reversing FIFO")
+        (test-assert
+         (equal (mapcar (lambda (work) (user-message-input-text (second work)))
+                        (application-input-controller--state controller :work-items))
+                '("first late steer" "second late steer" "older follow-up"))
+         "late steering intent precedes older follow-ups without reversing FIFO")
        (test-assert
         (= (application-input-controller-steering-promotion-prefix-count controller)
            2)
@@ -5002,14 +4999,13 @@
        (multiple-value-bind (accepted-p delivery)
            (application-input-controller-submit-primary-prompt
             controller "late accepted steer")
-          (test-assert
-           (and accepted-p
-                (eq delivery ':queued)
-                (equal (application-input-controller--state controller :work-items)
-                       '((:message "older accepted steer")
-                         (:message "late accepted steer")
-                         (:message "older follow-up"))))
-           "completion race keeps earlier steering ahead of a late prompt"))))
+           (test-assert
+            (and accepted-p
+                 (eq delivery ':queued)
+                 (equal (mapcar (lambda (work) (user-message-input-text (second work)))
+                                (application-input-controller--state controller :work-items))
+                        '("older accepted steer" "late accepted steer" "older follow-up")))
+            "completion race keeps earlier steering ahead of a late prompt"))))
     (call-with-controller
      (lambda (controller)
        (setf (application-input-controller-pending-persistence-enabled-p controller)
@@ -5029,36 +5025,36 @@
 (-> test-late-steering-promotion () null)
 (defun test-late-steering-promotion ()
   "Test steering with no later tool runs before already queued follow-up input."
-  (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
-         (ui          (terminal-ui-create :terminal terminal))
-         (application (make-instance 'application :ui ui))
-         (controller  nil))
-    (with-terminal-ui (active-ui ui)
-      (setf controller (application-input-controller-create application))
-      (unwind-protect
-           (progn
-             (application-input-controller--enqueue
-              controller ':message "active turn")
-             (test-assert
-              (equal (application-input-controller--next-work controller)
-                     '(:message "active turn"))
-              "the initial submission becomes active work")
-             (application-input-controller--enqueue
-              controller ':message "tab follow-up")
-             (application-input-controller-submit-primary-prompt
-              controller "late enter")
-             (application-input-controller--finish-work controller)
-             (test-assert
-              (equal (application-input-controller--next-work controller)
-                     '(:message "late enter"))
-              "unconsumed Enter input moves ahead of Tab follow-ups")
-             (application-input-controller--finish-work controller)
-             (test-assert
-              (equal (application-input-controller--next-work controller)
-                     '(:message "tab follow-up"))
-              "Tab input remains queued after promoted steering"))
-        (when controller
-          (application-input-controller-stop controller)))))
+  (with-test-configuration (configuration)
+    (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
+           (ui          (terminal-ui-create :terminal terminal))
+           (application (make-instance 'application :ui ui :configuration configuration
+                                       :conversation (conversation-create configuration))))
+      (with-terminal-ui (active-ui ui)
+        (let ((controller (application-input-controller-create application)))
+          (unwind-protect
+               (progn
+                 (application-input-controller--enqueue
+                  controller ':message "active turn")
+                 (test-assert
+                  (equal (application-input-controller--next-work controller)
+                         '(:message "active turn"))
+                  "the initial submission becomes active work")
+                 (application-input-controller--enqueue
+                  controller ':message "tab follow-up")
+                 (application-input-controller-submit-primary-prompt controller "late enter")
+                 (application-input-controller--finish-work controller)
+                 (test-assert
+                  (let ((work (application-input-controller--next-work controller)))
+                    (and (eq (first work) ':message)
+                         (string= (user-message-input-text (second work)) "late enter")))
+                  "unconsumed Enter input moves ahead of Tab follow-ups")
+                 (application-input-controller--finish-work controller)
+                 (test-assert
+                  (equal (application-input-controller--next-work controller)
+                         '(:message "tab follow-up"))
+                  "Tab input remains queued after promoted steering"))
+            (application-input-controller-stop controller))))))
   (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
          (ui          (terminal-ui-create :terminal terminal))
          (application (make-instance 'application :ui ui))
@@ -8175,8 +8171,8 @@
             controller "first steering")
            (application-input-controller-submit-primary-prompt
             controller "second steering")
-           (application-input-controller--enqueue
-            controller ':message "follow later")
+            (application-input-controller--enqueue
+             controller ':message "follow later")
            (test-assert
             (application-input-controller--recall-follow-up controller)
             "pending persistence can hold one recalled follow-up")
@@ -8189,7 +8185,9 @@
                     (application-input-controller--take-steering controller))
                   (first-entry (first entries)))
               (test-assert
-               (and (equal (mapcar #'agent-steering-input-content entries)
+               (and (equal (mapcar (lambda (entry)
+                                    (user-message-input-text (agent-steering-input-content entry)))
+                                  entries)
                            '("first steering" "second steering"))
                     (= (length (application-input-controller--state
                                 controller :steering-in-flight-items))
@@ -8217,10 +8215,11 @@
                    '((:message "active turn")
                      (:message "edited follow later")))
             "active and recalled work restore in original FIFO order")
-           (test-assert
-            (equal (application-input-controller--state restored :steering-items)
-                   '("second steering"))
-            "already appended steering is filtered while later steering survives")
+            (test-assert
+             (equal (mapcar #'user-message-input-text
+                            (application-input-controller--state restored :steering-items))
+                    '("second steering"))
+             "already appended steering is filtered while later steering survives")
            (test-assert
             (equal (application-input-controller--next-work restored)
                    '(:message "active turn"))
@@ -8236,12 +8235,11 @@
                  restored-after-append
                  (application-input-controller-create application))
            (test-assert
-            (equal (application-input-controller--state
-                    restored-after-append :work-items)
-                   '((:message "second steering")
-                     (:message "edited follow later")))
-            "a durably appended active message is not restored twice")
-           (test-assert
+             (equal (mapcar (lambda (work) (user-message-input-text (second work)))
+                            (application-input-controller--state restored-after-append :work-items))
+                    '("second steering" "edited follow later"))
+             "a durably appended active message is not restored twice")
+            (test-assert
             (null (application-input-controller--state
                    restored-after-append :steering-items))
             "steering becomes ordinary ordered work when its old turn is durable")
@@ -8252,12 +8250,11 @@
            (setf restored-after-append nil
                  restored-after-shutdown
                  (application-input-controller-create application))
-           (test-assert
-            (equal (application-input-controller--state
-                    restored-after-shutdown :work-items)
-                   '((:message "second steering")
-                     (:message "edited follow later")))
-            "a delayed publisher cannot erase shutdown pending input")
+            (test-assert
+             (equal (mapcar (lambda (work) (user-message-input-text (second work)))
+                            (application-input-controller--state restored-after-shutdown :work-items))
+                    '("second steering" "edited follow later"))
+             "a delayed publisher cannot erase shutdown pending input")
            (let* ((legacy-conversation
                     (conversation-create configuration
                                          :identifier "pending-legacy"))

@@ -896,33 +896,21 @@ REASON, when given, is what each attached terminal is told before it lets go."
 
 (-> world-server-tell (world-server t t) list)
 (defun world-server-tell (server channel text)
-  "Deliver prose TEXT as the person, or submit Lisp to CHANNEL's input controller.
-
-Lisp uses canonical channel admission without terminal pickers or restart selection.
-An unhosted target is served before admitting Lisp; prose keeps durable message delivery."
+  "Send prose as the person, or submit Lisp to CHANNEL's input controller."
   (unless (and (stringp channel) (stringp text))
-    (error 'world-error
-           :message   "A tell names the channel and the message."
-           :operation ':tell))
+    (error 'world-error :message "A tell names the channel and the message." :operation ':tell))
   (let* ((configuration (world-server-configuration server))
-         (world         (world-load configuration))
-         (person        (or (world-human-participant world)
-                            (error 'world-error
-                                   :message   "No person is in the world yet."
-                                   :operation ':tell)))
-         (target        (world-channel-designated world channel))
+         (target        (world-channel-designated (world-load configuration) channel))
          (identifier    (channel-identifier target)))
     (if (input-lisp-p text)
         (let* ((host        (world-server--start-host
                              server :conversation-id identifier
                                     :directory       (channel-workspace target)
-                                     :arguments      (list :switch-p t)))
+                                    :arguments       (list :switch-p t)))
                (application (world-host-application (world-server--wait-ready server host))))
           (application-input-controller--handle-submission
            (application-input-controller application) text :interactive-p nil))
-        (world-message-send configuration :sender  (participant-identifier person)
-                                          :channel identifier
-                                          :text    text))
+        (world-message-send-human configuration :channel identifier :input text))
     (list :ok :operation ':tell :channel identifier)))
 
 (-> world-server-status (world-server) list)

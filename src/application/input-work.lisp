@@ -157,13 +157,13 @@
     (string
      (copy-seq input))
     (user-message-input
-     (list :user-message-input
-           :version 1
-           :text       (copy-seq (user-message-input-text input))
-           :image-pathnames
-           (mapcar #'namestring
-                    (user-message-input-image-pathnames input))
-           :submission (copy-tree (user-message-input-submission input))))))
+     (append (list :user-message-input
+                   :version 1
+                   :text (copy-seq (user-message-input-text input))
+                   :image-pathnames (mapcar #'namestring (user-message-input-image-pathnames input))
+                   :submission (copy-tree (user-message-input-submission input)))
+             (when (user-message-input-pending-input-identifier input)
+               (list :pending-input-identifier (user-message-input-pending-input-identifier input)))))))
 
 (-> input-value-from-form
     (t)
@@ -184,10 +184,11 @@
          (handler-case
              (let ((image-pathnames (mapcar #'pathname image-names)))
                (when (every #'uiop:absolute-pathname-p image-pathnames)
-                 (user-message-input-create
-                  :text             (copy-seq text)
-                   :image-pathnames image-pathnames
-                   :submission      (getf (rest form) :submission))))
+                  (user-message-input-create
+                   :text                     (copy-seq text)
+                   :image-pathnames          image-pathnames
+                   :submission               (getf (rest form) :submission)
+                   :pending-input-identifier (getf (rest form) :pending-input-identifier))))
            (error ()
              nil)))))
     (t
@@ -394,46 +395,36 @@
 (-> input-state-filter-persisted
     (list conversation)
     list)
-(defun input-state-filter-persisted
-    (state conversation)
+(defun input-state-filter-persisted (state conversation)
   "Return STATE after removing input already durable in CONVERSATION."
-  (let* ((persisted-identifiers
-           (conversation-pending-input-identifiers conversation))
-         (active-work            (getf state :active-work))
-         (active-work-identifier (getf state :active-work-identifier))
-         (active-survives-p
-           (and active-work
-                 (not (member active-work-identifier persisted-identifiers :test #'string=))))
-         (in-flight
-           (remove-if
-            (lambda (entry)
-               (member (agent-steering-input-identifier entry) persisted-identifiers :test #'string=))
-            (getf state :steering-in-flight-items)))
-         (steering               (getf state :steering-items))
-         (work                   (getf state :work-items))
-         (steering-promotion-prefix-count
-           (min (getf state :steering-promotion-prefix-count)
-                (length work)))
-         (promoted-work
-           (mapcar (lambda (input) (list ':message input))
-                   (append (mapcar #'agent-steering-input-content in-flight) steering))))
-    (list :snapshot-identifier      (getf state :snapshot-identifier)
-          :active-work              (and active-survives-p active-work)
-          :active-work-identifier
-          (and active-survives-p active-work-identifier)
-          :steering-in-flight-items (and active-survives-p in-flight)
-          :steering-items           (and active-survives-p steering)
-          :work-items
-          (if active-survives-p
-              work
-              (append (subseq work 0 steering-promotion-prefix-count)
-                      promoted-work
-                      (nthcdr steering-promotion-prefix-count work)))
-          :vault-capture-identifiers
-          (getf state :vault-capture-identifiers)
-          :steering-promotion-prefix-count
-          (if active-survives-p steering-promotion-prefix-count 0)
-          :legacy-p                 (getf state :legacy-p))))
+  (let* ((persisted (conversation-pending-input-identifiers conversation))
+         (active-work (getf state :active-work))
+         (active-identifier (getf state :active-work-identifier))
+         (active-survives-p (and active-work (not (member active-identifier persisted :test #'string=)))))
+    (labels ((received-p (input)
+               (member (user-message-input-pending-input-identifier input) persisted :test #'equal))
+
+             (pending-work (items)
+               (remove-if (lambda (work) (received-p (second work))) items)))
+      (let* ((in-flight (remove-if (lambda (entry)
+                                    (member (agent-steering-input-identifier entry) persisted :test #'string=))
+                                  (getf state :steering-in-flight-items)))
+             (steering (remove-if #'received-p (getf state :steering-items)))
+             (work (getf state :work-items))
+             (prefix-count (min (getf state :steering-promotion-prefix-count) (length work)))
+             (prefix (pending-work (subseq work 0 prefix-count)))
+             (suffix (pending-work (nthcdr prefix-count work)))
+             (promoted (mapcar (lambda (input) (list ':message input))
+                               (append (mapcar #'agent-steering-input-content in-flight) steering))))
+        (list :snapshot-identifier (getf state :snapshot-identifier)
+              :active-work (and active-survives-p active-work)
+              :active-work-identifier (and active-survives-p active-identifier)
+              :steering-in-flight-items (and active-survives-p in-flight)
+              :steering-items (and active-survives-p steering)
+              :work-items (append prefix (unless active-survives-p promoted) suffix)
+              :vault-capture-identifiers (getf state :vault-capture-identifiers)
+              :steering-promotion-prefix-count (if active-survives-p (length prefix) 0)
+              :legacy-p (getf state :legacy-p))))))
 
 (-> input-state->payload (list) list)
 (defun input-state->payload (state)

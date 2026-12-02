@@ -76,47 +76,53 @@ inbox made room."
 
 (-> application-world-deliver (application) (integer 0))
 (defun application-world-deliver (application)
-  "Queue every unread message of APPLICATION's channel as an automatic turn and return the count.
+  "Admit waiting channel messages, leaving unaccepted copies in the inbox.
 
-In the person's inbox every message is for the person: no agent takes it,
-and it is recorded in the inbox's history once a terminal shows the inbox;
-until then it waits, unread. A message queued while a turn runs is taken as
-steering first; the queued turn then finds its receipt and is skipped.
-Without an input controller, as in a headless job, or without a resident
-agent to read them, messages wait in the inbox. Settling received messages
-makes room in the inbox, so a send that found it full is resumed right
-after, rather than waiting for the next send to come by."
+The person's own posts move to the controller's durable pending input. Other
+messages remain in the inbox until their operation request is recorded. Notices
+are recorded only when a terminal shows the person's inbox."
   (let ((channel       (application-world--served-channel application))
         (controller    (application-input-controller application))
         (configuration (application-configuration application))
         (queued        0))
     (when channel
-      (world-message-resume configuration)
-      (let ((pending (multiple-value-bind (pending settled)
-                         (application-world--unsettled application channel)
-                       (if settled
-                           (progn
-                             (world-message-resume configuration)
-                             (values (application-world--unsettled application channel)))
-                           pending))))
-        (when (and pending
-                   (application-world-inbox-p application)
-                   (application-terminal-attached-p application))
-          (application-world--record-notices application channel pending))
-        (when (and controller
-                   (not (application-world-inbox-p application))
-                   (application-world-agent-present-p application))
-          (dolist (delivery pending)
-            (let ((identifier (world-delivery-pending-identifier delivery))
-                  (table      (application-world-deliveries application)))
-              (unless (gethash identifier table)
-                (when (application-input-controller-enqueue-operation-request
-                       controller
-                       (world-delivery-input delivery)
-                       (world-delivery-request delivery)
-                       :pending-input-identifier identifier)
-                  (setf (gethash identifier table) ':queued)
-                  (incf queued))))))))
+      (loop
+        (world-message-resume configuration :local-channel channel)
+        (multiple-value-bind (pending settled) (application-world--unsettled application channel)
+          (when (and pending
+                     (application-world-inbox-p application)
+                     (application-terminal-attached-p application))
+            (application-world--record-notices application channel pending))
+          (when (and controller
+                     (not (application-world-inbox-p application))
+                     (application-world-agent-present-p application))
+            (dolist (delivery pending)
+              (let ((identifier (world-delivery-pending-identifier delivery))
+                    (table      (application-world-deliveries application)))
+                (cond
+                  ((world-delivery-human-post-p delivery)
+                   (let ((id (world-delivery-identifier delivery)))
+                     (application-input-controller-admit-world-message
+                      controller (world-delivery-input delivery) identifier
+                      :prefer-steering-p (not (eq (world-delivery-intent delivery) ':queue))
+                      :pending-p (lambda ()
+                                   ;; A sender interrupted after the inbox write may still retry it.
+                                   (and (not (assoc channel (world-outbox-pending configuration id) :test #'string=))
+                                        (not (null (find id (world-inbox-deliveries configuration channel)
+                                                        :key #'world-delivery-identifier :test #'string=)))))
+                      :acknowledge-function (lambda ()
+                                              (world-inbox-settle configuration channel (list id))
+                                              (push id settled)
+                                              (incf queued)))))
+                  ((and (not (gethash identifier table))
+                        (application-input-controller-enqueue-operation-request
+                         controller (world-delivery-input delivery) (world-delivery-request delivery)
+                         :pending-input-identifier identifier))
+                   (setf (gethash identifier table) ':queued)
+                   (incf queued))))))
+          ;; A settlement may free room for another outbox copy.
+          (unless settled
+            (return)))))
     queued))
 
 (-> application-world--record-notices (application string list) null)
@@ -359,64 +365,6 @@ uses the sender's residence. The local turn already records the message."
                    (when source (list :source source)))
             :channels))))
 
-(-> application-world-share (application t) list)
-(defun application-world-share (application input)
-  "Share INPUT, the person's message to this channel, with the participants elsewhere it reaches, and return the channels told.
-
-The message itself goes to this channel's agent as the person's turn. A
-participant residing elsewhere gets a copy if the person names it as @name or
-@id. The share runs once, when the person submits, so a replay of the turn after
-a restart never sends a second copy. A delivery failure does not stop the turn."
-  (let ((text (cond
-                ((stringp input)
-                 input)
-                ((typep input 'user-message-input)
-                 (user-message-input-text input))
-                (t
-                 nil))))
-    (when (and (non-empty-string-p text)
-               (slot-boundp application 'configuration))
-      ;; A conversation with nothing durable yet has no channel to share
-      ;; from; the share waits for the message to persist.
-      (when (and (null (application-world--served-channel application))
-                 (slot-boundp application 'conversation)
-                 (application-conversation application))
-        (setf (application-world-pending-share application)
-              (append (application-world-pending-share application) (list text)))
-        (return-from application-world-share nil))
-      (handler-case
-          (let* ((configuration (application-configuration application))
-                 (channel       (application-world--served-channel application))
-                 (world         (and channel (world-load configuration)))
-                 (person        (and world (world-human-participant world))))
-            (when person
-              (application-world--share-elsewhere configuration world
-                                                   :sender person :channel channel
-                                                   :text text :source channel)))
-        (autolith-error (condition)
-          (application-present application
-                               (application-failure-line
-                                (format nil "the message was not shared: ~A"
-                                        (bounded-string (princ-to-string condition) :limit 300))))
-          nil)))))
-
-(-> application-world-share-pending (application) list)
-(defun application-world-share-pending (application)
-  "Share the messages the person submitted before the conversation persisted, in order, now that it has.
-
-The conversation's first durable message is what gives its channel a place
-in the world, so it is brought in first. Returns the channels told, or NIL
-when nothing waited or the conversation is still not durable. Each pending
-message is taken once, so a replay of a turn shares nothing again."
-  (let ((texts (application-world-pending-share application)))
-    (when texts
-      (application-world-sync application))
-    (when (and texts (application-world--served-channel application))
-      (setf (application-world-pending-share application) nil)
-      (remove-duplicates (loop for text in texts
-                               append (application-world-share application text))
-                         :test #'string= :from-end t))))
-
 (-> application-world-share-reply (application t) list)
 (defun application-world-share-reply (application text)
   "Share the agent's reply with the participants it mentions elsewhere, and return the channels told.
@@ -591,29 +539,34 @@ cannot be read counts as present: the world never blocks a session."
                                designator))))
 
 (-> application-world-send
-    (application &key (:channel string) (:text string) (:mentions list))
+    (application &key (:channel (option string)) (:text (option string)) (:mentions list)
+                 (:input (or null string user-message-input)) (:prefer-steering-p boolean))
     list)
-(defun application-world-send (application &key channel text mentions)
-  "Send TEXT to CHANNEL as the human participant and deliver it locally when this process serves it."
-  (let* ((configuration (application-configuration application))
-         (person        (world-human-participant
-                         (world-load configuration)))
-         (served        (application-world--served-channel application))
-         (result        (progn
-                          (unless person
-                            (error 'world-error
-                                   :message   "No human participant exists yet; a channel appears with the first durable conversation."
-                                   :pathname  nil
-                                   :operation ':send))
-                          (world-message-send configuration
-                                              :sender   (participant-identifier person)
-                                              :channel  channel
-                                              :text     text
-                                              :mentions mentions
-                                              :source   served))))
-    (when (and served (member served (getf result :channels) :test #'string=))
-      (application-world-deliver application))
-    result))
+(defun application-world-send (application &key channel text input mentions (prefer-steering-p t))
+  "Send the person's INPUT, or TEXT from Lisp tell, to CHANNEL or the local channel."
+  (let ((configuration (application-configuration application)))
+    (unless (or channel (application-world--served-channel application))
+      (let ((conversation (application-conversation application)))
+        (with-recursive-lock-held ((conversation-append-lock conversation))
+          (unless (conversation-persisted-p conversation)
+            (conversation-append-record
+             conversation
+             (list :configuration
+                   :model            (conversation-model conversation)
+                   :model-provider   (conversation-model-provider conversation)
+                   :reasoning-effort (conversation-reasoning-effort conversation)))))))
+    (let ((served (application-world--served-channel application)))
+      (unless channel
+        (setf (participant-state-identity (application-participant-state application))
+              (world-register-conversation configuration (application-conversation application))))
+      (prog1 (world-message-send-human configuration :channel           (or channel served)
+                                                    :input             (or input text)
+                                                    :mentions          mentions
+                                                    :source            served
+                                                    :prefer-steering-p prefer-steering-p
+                                                    :local-channel     served)
+        (when served
+          (application-world-deliver application))))))
 
 (-> application--channel-message-entry (application list (option timestamp)) (values list &optional list))
 (defun application--channel-message-entry (application request timestamp)

@@ -212,6 +212,9 @@ or set =AUTOLITH_BOOT_LINGER= to =off= for one launch.
 
 Type a request in plain text to send it to the current channel. For example,
 ask Autolith to review a change and name the file or test you want it to check.
+Terminal prose and prose sent with =(tell "CHANNEL" "TEXT")= use the same
+channel delivery path. Direct human messages are ordinary user input, with
+editable pending input and recovery under the channel message's receipt.
 Type =@= to complete a workspace path or a participant handle. A token that
 contains a slash is treated as a path.
 

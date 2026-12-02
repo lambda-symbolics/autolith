@@ -71,7 +71,7 @@ The world server sets it while it runs, so a message wakes the agent it is for."
    (text
     :initarg       :text
     :reader        world-delivery-text
-    :type          non-empty-string
+    :type          string
     :documentation "The message text.")
    (images
     :initarg       :images
@@ -85,6 +85,18 @@ The world server sets it while it runs, so a message wakes the agent it is for."
     :reader        world-delivery-mentions
     :type          list
     :documentation "The identifiers of the participants the message mentions.")
+   (intent
+    :initarg       :intent
+    :initform      nil
+    :reader        world-delivery-intent
+    :type          (member nil :queue :steering)
+    :documentation "Whether the person queued this post or preferred steering; NIL uses the default.")
+   (submission
+    :initarg       :submission
+    :initform      nil
+    :reader        world-delivery-submission
+    :type          list
+    :documentation "Portable client submission provenance for the addressed human post only.")
    (kind
     :initarg       :kind
     :reader        world-delivery-kind
@@ -100,6 +112,14 @@ The world server sets it while it runs, so a message wakes the agent it is for."
   "Return the inbox snapshot of channel CHANNEL-IDENTIFIER."
   (merge-pathnames (make-pathname :name channel-identifier :type "sexp")
                    (merge-pathnames "world/inbox/" (config :data-root configuration))))
+
+(-> world-delivery--copy-submission (list) list)
+(defun world-delivery--copy-submission (submission)
+  "Return a detached portable copy of SUBMISSION, or NIL."
+  (when submission
+    (list :id     (world-portable-string (getf submission :id))
+          :client (world-portable-string (getf submission :client))
+          :source (user-message-submission-source submission))))
 
 (defparameter *world-delivery-fields*
   (flet ((field (indicator reader validate &key (required t) (initarg indicator)
@@ -119,15 +139,19 @@ The world server sets it while it runs, so a message wakes the agent it is for."
      (field ':source 'world-delivery-source 'non-empty-string-p :encode 'world-portable-string)
      (field ':target 'world-delivery-target 'non-empty-string-p :encode 'world-portable-string)
      (field ':text 'world-delivery-text
-            (lambda (value)
-              (and (non-empty-string-p value) (<= (length value) *world-message-text-limit*)))
+            (lambda (value) (and (stringp value) (<= (length value) *world-message-text-limit*)))
             :encode 'world-portable-string)
      (field ':images 'world-delivery-images
             (lambda (value) (and (proper-list-p value) (every #'stringp value)))
             :required nil :encode 'copy-list :decode 'copy-list)
      (field ':mentions 'world-delivery-mentions 'world--identifier-list-p
             :encode (lambda (value) (mapcar #'world-portable-string value)) :decode 'copy-list)
-     (field ':kind 'world-delivery-kind (lambda (value) (typep value 'world-delivery-kind)))))
+     (field ':kind 'world-delivery-kind (lambda (value) (typep value 'world-delivery-kind)))
+     (field ':intent 'world-delivery-intent
+            (lambda (value) (typep value '(member nil :queue :steering))) :required nil)
+     (field ':submission 'world-delivery-submission
+            (lambda (value) (or (null value) (user-message-submission-p value))) :required nil
+            :encode 'world-delivery--copy-submission :decode 'world-delivery--copy-submission)))
   "Ordered delivery field schema and explicit wire codecs; the class defines the domain object.")
 
 (-> world-delivery--record (world-delivery) list)
@@ -135,15 +159,20 @@ The world server sets it while it runs, so a message wakes the agent it is for."
   "Return DELIVERY as one portable readable record."
   (cons ':delivery
         (loop for field in *world-delivery-fields*
-              append (list (getf field :indicator)
-                           (funcall (getf field :encode)
-                                    (funcall (getf field :reader) delivery))))))
+              for indicator = (getf field :indicator)
+              for value = (funcall (getf field :reader) delivery)
+              unless (and (null value) (member indicator '(:intent :submission)))
+                append (list indicator (funcall (getf field :encode) value)))))
 
 (-> world-delivery--record-p (t) boolean)
 (defun world-delivery--record-p (form)
   "Return true when FORM is one valid delivery record."
-  (nth-value 0 (sexp-store:record-check form :tag ':delivery :fields *world-delivery-fields*
-                                          :allow-other-keys nil :keyword-keys-p t)))
+  (and (sexp-store:record-check form :tag ':delivery :fields *world-delivery-fields*
+                                     :allow-other-keys nil :keyword-keys-p t)
+       (let ((fields (rest form)))
+         (and (or (non-empty-string-p (getf fields :text)) (not (null (getf fields :images))))
+              (or (and (not (getf fields :intent)) (not (getf fields :submission)))
+                  (and (eq (getf fields :kind) ':post) (eq (getf fields :sender-kind) ':human)))))))
 
 (-> world-delivery--record->delivery (list) world-delivery)
 (defun world-delivery--record->delivery (record)
@@ -430,15 +459,15 @@ lock before resuming sends."
                     (uiop:delete-file-if-exists (world-outbox-pathname configuration identifier)))))
     (values delivered refused)))
 
-(-> world-message-resume (configuration &key (:notify-p boolean)) list)
-(defun world-message-resume (configuration &key (notify-p t))
+(-> world-message-resume (configuration &key (:notify-p boolean) (:local-channel (option string))) list)
+(defun world-message-resume (configuration &key (notify-p t) local-channel)
   "Deliver the copies earlier sends left in the outbox and return the channels that received one.
 
-With NOTIFY-P, the process serving each of those channels is told to read."
+With NOTIFY-P, notify their hosts except LOCAL-CHANNEL, which the caller serves."
   (let ((reached (loop for identifier in (world-outbox-identifiers configuration)
                        append (world-message--deliver configuration identifier))))
     (when (and notify-p reached)
-      (world-message-notify configuration reached))
+      (world-message-notify configuration (remove local-channel reached :test #'equal)))
     reached))
 
 
@@ -469,14 +498,25 @@ writes can pass for that header."
                (format nil "to channel ~A, for the person" target))))
           (uiop:split-string (world-delivery-text delivery) :separator '(#\Newline))))
 
+(-> world-delivery-human-post-p (world-delivery) boolean)
+(defun world-delivery-human-post-p (delivery)
+  "Return true for a post addressed directly to its channel by the person."
+  (and (eq (world-delivery-kind delivery) ':post)
+       (eq (world-delivery-sender-kind delivery) ':human)))
+
 (-> world-delivery-input (world-delivery) (or string user-message-input))
 (defun world-delivery-input (delivery)
-  "Return DELIVERY's labeled text and image attachments for admission."
-  (if (world-delivery-images delivery)
-      (user-message-input-create
-       :text            (world-delivery-label delivery)
-       :image-pathnames (mapcar #'pathname (world-delivery-images delivery)))
-      (world-delivery-label delivery)))
+  "Return the person's direct input or labeled relayed text, with any attachments."
+  (let ((text       (if (world-delivery-human-post-p delivery)
+                        (world-delivery-text delivery)
+                        (world-delivery-label delivery)))
+        (images     (world-delivery-images delivery))
+        (submission (world-delivery-submission delivery)))
+    (if (or images submission)
+        (user-message-input-create :text            text
+                                   :image-pathnames (mapcar #'pathname images)
+                                   :submission      submission)
+        text)))
 
 (-> world-delivery-steering-input (world-delivery) (values agent-steering-input &optional))
 (defun world-delivery-steering-input (delivery)
@@ -595,12 +635,13 @@ to report to @parent, so it must not reach SENDER's parent or the person."
 
 ;;;; -- Sending --
 
-(-> world-message--text (t) string)
-(defun world-message--text (text)
-  "Return TEXT when it is a bounded message."
-  (unless (and (non-empty-string-p text) (<= (length text) *world-message-text-limit*))
+(-> world-message--text (t &key (:images-p boolean)) string)
+(defun world-message--text (text &key images-p)
+  "Return bounded TEXT, allowing an empty body when the message has images."
+  (unless (and (stringp text) (<= (length text) *world-message-text-limit*)
+               (or images-p (non-empty-string-p text)))
     (error 'world-error
-           :message   (format nil "A channel message is 1 to ~D characters of text."
+           :message   (format nil "A channel message requires text (up to ~D characters) or an image."
                               *world-message-text-limit*)
            :pathname  nil
            :operation ':send))
@@ -609,10 +650,11 @@ to report to @parent, so it must not reach SENDER's parent or the person."
 (-> world-message-plan
     (world &key (:sender participant) (:channel channel) (:text string) (:mentions list)
                 (:identifier string) (:now timestamp) (:post-p boolean)
-                (:source (option string)) (:images list))
+                (:source (option string)) (:images list) (:submission list)
+                (:intent (member nil :queue :steering)))
     list)
 (defun world-message-plan (world &key sender channel text mentions identifier
-                                       (now (get-universal-time)) (post-p t) source images)
+                                      (now (get-universal-time)) (post-p t) source images submission intent)
   "Return the deliveries one message from SENDER to CHANNEL produces, as (CHANNEL-ID . DELIVERY) pairs.
 
 The channel itself gets a post for its residents. Except for the sender, each
@@ -620,32 +662,33 @@ mentioned participant residing elsewhere gets a copy in its residence channel,
 one per channel. Without POST-P the channel gets nothing because the message
 was said there already. SOURCE is the channel the message was said from, the
 sender's residence unless given: the person resides in the inbox but speaks
-in the channel on screen."
+in the channel on screen. Only the addressed human post carries submission
+provenance and steering intent."
   (let ((target  (channel-identifier channel))
         (pairs   nil)
-        (covered (if post-p nil (list (channel-identifier channel)))))
-    (labels ((delivery (kind)
-               "Return one copy of the message of KIND."
-               (make-instance 'world-delivery
-                              :identifier  identifier
-                              :time        now
-                              :sender      (participant-identifier sender)
-                              :sender-name (participant-name sender)
-                              :sender-kind (participant-kind sender)
-                              :source      (or source (participant-residence sender))
-                              :target      target
-                              :text        text
-                              :images      images
-                              :mentions    mentions
-                              :kind        kind))
-
-             (deliver (channel-identifier kind)
-               "Plan one copy of KIND for CHANNEL-IDENTIFIER unless it has one already."
-               (unless (member channel-identifier covered :test #'string=)
-                 (push channel-identifier covered)
-                 (push (cons channel-identifier (delivery kind)) pairs))))
-      ;; A participant speaking in its own residence is the one saying it
-      ;; there, so that channel gets no copy to read back.
+        (covered (unless post-p (list (channel-identifier channel)))))
+    (labels ((deliver (destination kind)
+               "Plan one copy of KIND for DESTINATION unless it has one already."
+               (unless (member destination covered :test #'string=)
+                 (push destination covered)
+                 (let ((human-post-p (and (eq kind ':post) (eq (participant-kind sender) ':human))))
+                   (push (cons destination
+                               (make-instance 'world-delivery
+                                              :identifier  identifier
+                                              :time        now
+                                              :sender      (participant-identifier sender)
+                                              :sender-name (participant-name sender)
+                                              :sender-kind (participant-kind sender)
+                                              :source      (or source (participant-residence sender))
+                                              :target      target
+                                              :text        text
+                                              :images      images
+                                              :mentions    mentions
+                                              :kind        kind
+                                              :submission  (and human-post-p submission)
+                                              :intent      (and human-post-p intent)))
+                         pairs)))))
+      ;; A participant speaking in its own residence does not read it back.
       (when (and post-p (not (equal target (participant-residence sender))))
         (deliver target ':post))
       (dolist (mention mentions)
@@ -653,8 +696,7 @@ in the channel on screen."
           (when (and mentioned
                      (participant-residence mentioned)
                      (not (string= mention (participant-identifier sender))))
-            ;; A message for the person is shown to the person, not to the
-            ;; agent of the channel the person happens to be in.
+            ;; Deliver a copy for the person to the inbox, not to an agent.
             (deliver (participant-residence mentioned)
                      (if (eq (participant-kind mentioned) ':human) ':notice ':mention))))))
     (nreverse pairs)))
@@ -709,29 +751,28 @@ count."
 (-> world-message-send
     (configuration &key (:sender string) (:channel string) (:text string) (:mentions list)
                         (:notify-p boolean) (:now timestamp) (:post-p boolean)
-                        (:source (option string)) (:images list))
+                        (:source (option string)) (:images list) (:submission list)
+                        (:intent (member nil :queue :steering)) (:local-channel (option string)))
     list)
 (defun world-message-send (configuration &key sender channel text mentions (notify-p t)
-                                              (now (get-universal-time)) (post-p t) source images)
-  "Send TEXT from participant SENDER to channel CHANNEL and return what happened.
+                                             (now (get-universal-time)) (post-p t) source images
+                                             submission intent local-channel)
+  "Send TEXT from participant SENDER to CHANNEL and return :ID, :CHANNELS, :PENDING and :NOTIFIED.
 
-MENTIONS are explicit participant designators added to the @mentions found in
-TEXT. Without POST-P the channel itself gets no copy. SOURCE names the channel
-it was said from, as in `world-message-plan'. The send is recorded before any
-inbox is written, so a copy an inbox refuses, or one a crash skips, is delivered
-later under the same identifier.
-The result is a plist of :id, :channels (channels whose delivery attempt completed),
-  :pending (channels whose attempt raised WORLD-ERROR) and :notified (the channels
-  whose serving process was reached)."
-  (world-message-resume configuration :notify-p notify-p)
+The outbox records each send before delivery. A copy an inbox refuses, or a
+crash skips, resumes under the same ID. MENTIONS adds to the @mentions in TEXT.
+Without POST-P the target gets no post. LOCAL-CHANNEL is serviced by the caller
+and needs no notification."
+  (world-message-resume configuration :notify-p notify-p :local-channel local-channel)
   (let* ((world       (world-load configuration))
          (participant (world--require-active-participant world sender ':send))
          (target      (world-channel-designated world channel))
          (text        (world-message--text
-                       (if images
+                       (if (and images (not (eq (participant-kind participant) ':human)))
                            (format nil "~{[Image #~D] ~}~A"
                                    (loop for n from 1 to (length images) collect n) text)
-                           text)))
+                           text)
+                       :images-p (not (null images))))
          (paths       (mapcar #'image-input-validate-pathname images))
          (identifier  (make-identifier))
          (mentioned   (append (world-message-mentions world text
@@ -767,7 +808,9 @@ The result is a plist of :id, :channels (channels whose delivery attempt complet
                               :identifier identifier
                               :now        now
                               :post-p     post-p
-                              :source     source)))
+                              :source     source
+                              :submission submission
+                              :intent     intent)))
              (world-outbox-write configuration identifier pairs)
              (setf published-p t))
            (multiple-value-bind (delivered refused)
@@ -775,9 +818,29 @@ The result is a plist of :id, :channels (channels whose delivery attempt complet
              (list :id       identifier
                    :channels delivered
                    :pending  (mapcar #'first refused)
-                   :notified (and notify-p (world-message-notify configuration delivered)))))
+                   :notified (and notify-p (world-message-notify
+                                            configuration (remove local-channel delivered :test #'equal))))))
       (unless published-p
         (conversation--delete-image-attachments attachments)))))
+
+(-> world-message-send-human
+    (configuration &key (:channel string) (:input (or string user-message-input)) (:mentions list)
+                        (:source (option string)) (:prefer-steering-p boolean) (:local-channel (option string)))
+    list)
+(defun world-message-send-human (configuration &key channel input mentions source (prefer-steering-p t) local-channel)
+  "Send the person's INPUT through the channel outbox, preserving its attachments and submission."
+  (let ((person (world-human-participant (world-load configuration))))
+    (unless person
+      (error 'world-error :message "No person is in the world yet." :operation ':send))
+    (world-message-send configuration :sender        (participant-identifier person)
+                                      :channel       channel
+                                      :text          (user-message-input-text input)
+                                      :images        (user-message-input-image-pathnames input)
+                                      :submission    (user-message-input-submission input)
+                                      :intent        (if prefer-steering-p ':steering ':queue)
+                                      :mentions      mentions
+                                      :source        source
+                                      :local-channel local-channel)))
 
 (-> world-message-idle-wakeups (configuration string) null)
 (defun world-message-idle-wakeups (configuration channel)
@@ -820,10 +883,11 @@ The result is a plist of :id, :channels (channels whose delivery attempt complet
     (configuration &key (:channel string) (:conversation conversation) (:taken hash-table))
     list)
 (defun world-inbox-steering-take (configuration &key channel conversation taken)
-  "Return CHANNEL's unread messages, except :NOTICE deliveries, for CONVERSATION as labeled steering input.
+  "Return unread relay messages as labeled steering input for CONVERSATION.
 
 TAKEN remembers what this process took, so each message is taken once.
-Deliveries CONVERSATION already recorded are settled on the way."
+Deliveries CONVERSATION already recorded are settled on the way. Direct human
+posts use the controller's steering lane instead; notices never steer."
   (multiple-value-bind (pending settled)
       (world-inbox-unsettled configuration channel conversation)
     (when settled
@@ -833,7 +897,8 @@ Deliveries CONVERSATION already recorded are settled on the way."
     (loop for delivery in pending
           for identifier = (world-delivery-pending-identifier delivery)
           unless (or (eq (gethash identifier taken) ':taken)
-                     (eq (world-delivery-kind delivery) ':notice))
+                     (eq (world-delivery-kind delivery) ':notice)
+                     (world-delivery-human-post-p delivery))
             collect (progn
                       (setf (gethash identifier taken) ':taken)
                       (world-delivery-steering-input delivery)))))

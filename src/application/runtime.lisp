@@ -41,11 +41,6 @@ Clicking the rendered call's header inserts it into the composer.")
     :reader        application-world-deliveries
     :type          hash-table
     :documentation "Channel delivery receipts this process has queued or taken as steering.")
-   (world-pending-share
-    :initform      nil
-    :accessor      application-world-pending-share
-    :type          list
-    :documentation "The messages the person submitted before this conversation persisted, oldest first, shared in that order once it does.")
    (world-inbox-unread
     :initform      0
     :accessor      application-world-inbox-unread

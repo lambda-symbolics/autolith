@@ -33,7 +33,13 @@
     :initform      nil
     :reader        user-message-input-submission
     :type          list
-    :documentation "Portable submission identifier, client identity, and source."))
+    :documentation "Portable submission identifier, client identity, and source.")
+   (pending-input-identifier
+    :initarg       :pending-input-identifier
+    :initform      nil
+    :reader        user-message-input-pending-input-identifier
+    :type          (option non-empty-string)
+    :documentation "The durable receipt of the human channel message."))
   (:documentation "One user submission containing text and local image attachments."))
 
 (defmethod user-message-input-text ((input string))
@@ -42,6 +48,10 @@
 
 (defmethod user-message-input-image-pathnames ((input string))
   "Plain string INPUT carries no image attachments."
+  (declare (ignore input)))
+
+(defmethod user-message-input-pending-input-identifier ((input string))
+  "Plain string INPUT has no durable delivery receipt."
   (declare (ignore input)))
 
 (deftype user-message-submission-source ()
@@ -73,10 +83,11 @@ spelling is read until 0.69.0."
        (not (null (user-message-submission-source submission)))))
 
 (-> user-message-input-create
-    (&key (:text string) (:image-pathnames list) (:submission list))
+    (&key (:text string) (:image-pathnames list) (:submission list)
+          (:pending-input-identifier (option non-empty-string)))
     user-message-input)
-(defun user-message-input-create (&key (text "") image-pathnames submission)
-  "Create validated user input with optional portable SUBMISSION provenance."
+(defun user-message-input-create (&key (text "") image-pathnames submission pending-input-identifier)
+  "Create validated user input with optional submission provenance and delivery receipt."
   (unless (or (non-empty-string-p text) image-pathnames)
     (error 'configuration-error
            :message "A user submission requires text or an image."))
@@ -88,13 +99,16 @@ spelling is read until 0.69.0."
            :message "Every attached image pathname must be absolute."))
   (when (and submission (not (user-message-submission-p submission)))
     (error 'configuration-error :message "Invalid user submission provenance."))
+  (unless (typep pending-input-identifier '(option non-empty-string))
+    (error 'configuration-error :message "Invalid human message delivery receipt."))
   (make-instance 'user-message-input
-                 :text            text
-                 :image-pathnames (copy-list image-pathnames)
-                 :submission      (and submission
-                                       (list :id     (getf submission :id)
-                                             :client (getf submission :client)
-                                             :source (user-message-submission-source submission)))))
+                 :text                     text
+                 :image-pathnames          (copy-list image-pathnames)
+                 :pending-input-identifier (and pending-input-identifier (copy-seq pending-input-identifier))
+                 :submission               (and submission
+                                                (list :id     (getf submission :id)
+                                                      :client (getf submission :client)
+                                                      :source (user-message-submission-source submission)))))
 
 (defgeneric user-message-input-copy (input)
   (:documentation "Return a detached copy of user INPUT."))
@@ -104,12 +118,12 @@ spelling is read until 0.69.0."
   (copy-seq input))
 
 (defmethod user-message-input-copy ((input user-message-input))
-  "Return a submission with copies of INPUT's text and image pathname list."
-  (make-instance 'user-message-input
-                 :text       (copy-seq (user-message-input-text input))
-                 :image-pathnames
-                 (copy-list (user-message-input-image-pathnames input))
-                 :submission (copy-tree (user-message-input-submission input))))
+  "Return a detached copy of INPUT and its provenance."
+  (user-message-input-create
+   :text                     (copy-seq (user-message-input-text input))
+   :image-pathnames          (copy-list (user-message-input-image-pathnames input))
+   :submission               (copy-tree (user-message-input-submission input))
+   :pending-input-identifier (user-message-input-pending-input-identifier input)))
 
 
 ;;;; -- Prepared Attachments --
