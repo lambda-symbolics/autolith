@@ -12,8 +12,9 @@ Annealing is a background review for improving *workspace procedures and rules*.
    corrections and outcomes, with references to the conversation.
 2. *Select a batch.* At a request boundary, start a review if there are
    *15 pending traces* or *a due procedure or rule*. Use *five traces* if the
-   workspace has no active procedures or rules. Select up to *21 traces*
-   and *eight due objects*.
+   workspace has no active procedures or rules. Without pending traces, also
+   start discovery after *21 unreviewed ordinary model turns* in the current
+   uncompacted conversation. Select up to *21 traces* and *eight due objects*.
 3. *Investigate.* A background reviewer retrieves supporting passages using
    read-only tools. Ordinary channel work continues.
 4. *Decide.* Submit one =annealing.submit= call:
@@ -26,14 +27,20 @@ Annealing is a background review for improving *workspace procedures and rules*.
 6. *Publish atomically.* Recheck the snapshot, then write definitions and
    review metadata in one knowledge-log transaction.
    - *Process every selected trace*, including uncited traces and no-change reviews.
-   - *Consume no traces* if review fails, conflicts or is disabled.
-7. *Reuse.* During requests, the agent receives ranked catalogs of procedures,
-   active rules, predicates and saved diagnoses.
+   - Save the reviewed conversation cursor in the same transaction for range reviews.
+   - Consume no evidence if review fails, conflicts or is disabled.
+7. *Reuse.* During requests, the agent receives alphabetical catalogs of
+   procedures, active rules, predicates, admitted requirement contracts and
+   saved diagnoses.
 
 * Scheduling
 
 - Select traces oldest first, with ID as the tie-breaker. Select urgent
   objects before those due by turn count.
+- Pending traces take precedence over conversation ranges. Without pending
+  traces, use the conversation since the last compaction or successful range
+  review. Due objects can use this evidence before the 21-turn discovery threshold.
+  Successful publication saves the cursor durably. Failed reviews can be retried.
 - Allow *one active review per workspace* in the process.
 - Retry failures and conflicts after at least *300 seconds*, at request
   boundaries. Successful publication has no retry delay.
@@ -42,13 +49,13 @@ Annealing is a background review for improving *workspace procedures and rules*.
 
 * When a procedure or rule becomes due
 
-- An object is due after =342 × age= compacted model turns. This baseline is
+- An object is due after =342 × age= credited model turns. This baseline is
   three times the measured mean of about 113.69 model turns per compaction,
   rounded up (1,096 complete intervals across 15 root conversations).
-- A model turn is one completed ordinary provider request and response. Count
-  only turns since the previous durable compaction, excluding compaction
-  requests. Turn credit is independent of experience traces and replay does
-  not count the same compaction twice.
+- A model turn is one completed ordinary provider request and response. Credit
+  it after the response has been persisted, independently of compaction and
+  experience traces. Recover credit from durable provider metadata after restart.
+  Deduplicate by conversation and sequence. Compaction requests receive no credit.
 - A new or revised definition starts at age one. Supported retention adds
   one to age. Passive retention does not.
 - Definition or dependency revision mismatches make a tracked object urgent.
@@ -59,23 +66,31 @@ Annealing is a background review for improving *workspace procedures and rules*.
 * Verification and publication
 
 - *Procedures:* compilation must succeed and the exercise must return non-NIL.
-  The observer must currently have full-access Lisp authority. Running calls
-  use their captured source; later calls use the published definition.
+  Review context includes =:procedure-verification-p=. The observer must have
+  full-access Lisp authority when verification starts. If authority is unavailable
+  or revoked before verification, passively retain due revisions with a reason
+  and omit new proposals. Independent rules can publish and reviewed evidence
+  is consumed. Running procedure calls use their captured source. Later calls
+  use the published definition.
 - *Rules:* new or revised definitions and supported retentions need positive
   and negative cases, using observed fact IDs or isolated ground propositions.
   - Check the exact version and premises. Negative cases exclude a candidate
-    conclusion using an opposed observation, a keyed rival value, or a
-    self-contained boundary case.
+    conclusion using an opposed observation, a keyed rival value, a different
+    literal premise value or a guard boundary. Preserve shared variable bindings
+    and grounded conclusion inputs. Evaluate observed and self-contained cases
+    in isolation. Expired established observations are available as historical cases.
   - Stage missing predicate schemas with the rule. Existing schemas cannot be
     replaced by a proposal.
   - Reject evaluation errors, incomplete results, conflicts in the affected
     live graph and cycles in the staged active-rule graph.
-- *Review context:* include visible predicate schemas and up to 96 recent,
-  directly established facts, with an omitted count.
+- *Review context:* include all visible predicate schemas and up to 96 recent,
+  directly established facts. Prioritize facts cited by selected traces, then
+  facts used by active rules. Order each group newest first and report omissions.
 - *Snapshot freshness:* check workspace identity, enablement, review and
-  setting counters, selected traces and object revisions. For rules, compare
-  schemas, active rules and established facts in the connected predicate graph.
-  Unrelated writes and expirations do not invalidate publication.
+  setting counters, selected evidence and object revisions. For rules, compare
+  the relevant active-rule graph, schemas and exact observed case revisions.
+  Stage against the locked current base and check live conflicts against current
+  facts before writing. Unrelated writes and expirations do not invalidate publication.
 - The reviewer has no provider-call, token or tool-round budget.
   See [[file:annealing-prompt.org][the review prompt]].
 
@@ -96,10 +111,10 @@ Annealing is a background review for improving *workspace procedures and rules*.
 
 * Reuse
 
-- Read =fact:procedures=, =fact:rules=, =fact:predicates= and =fact:diagnoses=
-  for full definitions. Each request-local catalog has up to *32 entries* of
-  *512 characters* each, ranked using the latest user text, goal and current
-  plan step.
+- Read =fact:procedures=, =fact:rules=, =fact:predicates=, =fact:contracts= and
+  =fact:diagnoses= for full definitions. Each anchored request-local catalog
+  contains the alphabetically first *32 entries* of up to *512 characters* each.
+  Selection is independent of request text, goals and plans.
 - Define known workspace relationships directly with =rule-define= on
   =fact:relevant=. These definitions receive schema, cycle and live-graph checks
   without annealing exercises.
@@ -107,9 +122,8 @@ Annealing is a background review for improving *workspace procedures and rules*.
 * Controls
 
 - *Run now:* =(anneal)=.
-- *Disable:* =(settings :annealing-p nil)=. Stop capture and review and request
-  cancellation of an active review. Compactions while disabled do not credit
-  model turns.
+- *Disable:* =(settings :annealing-p nil)=. Stop capture, maturity credit and
+  review and request cancellation of an active review.
 - *Enable:* =(settings :annealing-p t)=. Annealing is enabled by default.
 - *Disable at startup:* set =AUTOLITH_ANNEALING= to =off=.
 - *See progress:* read the modeline. The colored =◈ annealing= completion
