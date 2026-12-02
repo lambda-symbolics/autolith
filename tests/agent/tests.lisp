@@ -1299,6 +1299,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
 (defun test-agent-refused-item-keeps-usage ()
   "Test that refused responses are billed and that only accepted ordinary responses earn credit."
   (with-test-configuration (configuration)
+    (setf (config :annealing-p configuration) t)
     (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 1)")
     (let ((workspace (knowledge--workspace configuration)))
       (dolist (scenario '(:duplicate :arguments :missing-identifier :accepted))
