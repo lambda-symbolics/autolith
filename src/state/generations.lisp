@@ -232,22 +232,15 @@ structured type and message survive the round trip."
       (generation-compatible-p generation)
     (list :compatible compatible :reason reason :reason-code reason-code)))
 
-(-> generation--foreign-sbcl-version-p (generation) boolean)
-(defun generation--foreign-sbcl-version-p (generation)
-  "Return true if GENERATION was saved by another SBCL version."
-  (let ((saved-version (getf (generation-metadata generation) :sbcl-version)))
-    (and (non-empty-string-p saved-version)
-         (not (string= saved-version (lisp-implementation-version))))))
-
 (-> generation-health-summary (configuration) list)
 (defun generation-health-summary (configuration)
   "Return checkpoint health without generations saved by other SBCL versions."
   (let* ((retained           (generation-list configuration))
-         (generations        (remove-if #'generation--foreign-sbcl-version-p retained))
+         (generations        (remove-if #'sbcl-generations:generation-foreign-sbcl-version-p retained))
          (compatible         (remove-if-not #'generation-compatible-p generations))
          (recorded-selection (generation-selected configuration))
          (selected           (unless (and recorded-selection
-                                          (generation--foreign-sbcl-version-p recorded-selection))
+                                          (sbcl-generations:generation-foreign-sbcl-version-p recorded-selection))
                                recorded-selection))
          (selected-health    (and selected (generation-health selected))))
     (list :generations          generations

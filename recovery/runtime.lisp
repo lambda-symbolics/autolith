@@ -459,11 +459,9 @@ The validator applies recovery's stricter checks to each manifest."
                       (recovery-sanitize-text condition))
               nil))))
     (when selected
-      (let ((saved-version (recovery-generation-sbcl-version selected)))
-        (when (and (plusp (length saved-version))
-                   (not (string= saved-version (lisp-implementation-version))))
-          (return-from recovery-selected-generation-or-fallback
-            (recovery-newest-compatible-generation context :source-commit source-commit))))
+      (when (sbcl-generations:generation-foreign-sbcl-version-p selected)
+        (return-from recovery-selected-generation-or-fallback
+          (recovery-newest-compatible-generation context :source-commit source-commit)))
       (recovery-require-generation-world-entry selected))
     (if (and selected
              (recovery-generation-bootable-p
