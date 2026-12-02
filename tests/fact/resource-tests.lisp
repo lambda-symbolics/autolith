@@ -115,9 +115,9 @@
                        "child agents may create their own personal facts")
           (test-assert (tool-result-success-p (remember top-context "fact:personal" "primary personal"))
                        "top-level agents also have personal facts")
-          (let* ((*fact-owner*  (participant-identifier child))
+          (let* ((*fact-owner*    (participant-identifier child))
                  (personal        (first (fact-list configuration :visibility ':personal)))
-                 (identifier      (fact-identifier personal))
+                 (identifier      (node-identifier personal))
                  (uri             (resource-item-uri "fact" identifier))
                  (moved-directory (merge-pathnames "moved/" root)))
             (test-assert (equal (fact-owner personal) (participant-identifier child))
@@ -145,7 +145,7 @@
                 (test-assert (not (tool-result-success-p promotion))
                              "replacement cannot publish personal facts into a shared scope")))
             (let* ((global     (first (fact-list configuration :visibility ':global)))
-                   (shared-uri (resource-item-uri "fact" (fact-identifier global))))
+                   (shared-uri (resource-item-uri "fact" (node-identifier global))))
               (test-assert
                (handler-case
                    (progn (fact-remember configuration :title "shared derivation" :content "shared"
@@ -155,12 +155,12 @@
                "shared records cannot depend on personal premises")
               (let ((dependent (fact-remember configuration :title "personal derivation" :content "derived"
                                                               :scope    ':personal
-                                                              :premises (list (fact-identifier global)))))
+                                                              :premises (list (node-identifier global)))))
                 (test-assert (eq (fact-assessment-status
                                   (fact-assess (fact-assessor-create configuration) dependent)) ':current)
                              "personal records may cite shared global premises"))
               (test-assert (tool-result-success-p
-                           (edit-resource child-context shared-uri (json-object "op" "fact-retract")))
+                            (edit-resource child-context shared-uri (json-object "op" "fact-retract")))
                            "the nested agent may forget an exact shared item"))
             (let ((defined (edit-resource child-context "fact:relevant"
                                           (json-object "op" "predicate-define" "predicate" "example.shared"
@@ -306,22 +306,22 @@
                                  (tool-result-success-p global))
                             "every reserved fact collection is readable")
                (test-assert
-                (and (search (fact-identifier workspace-fact) relevant-content)
-                     (search (fact-identifier global-fact) relevant-content)
-                     (not (search (fact-identifier other-fact) relevant-content)))
+                (and (search (node-identifier workspace-fact) relevant-content)
+                     (search (node-identifier global-fact) relevant-content)
+                     (not (search (node-identifier other-fact) relevant-content)))
                 "fact:relevant contains global and current-workspace facts only")
                (test-assert
-                (and (search (fact-identifier workspace-fact) workspace-content)
-                     (not (search (fact-identifier global-fact) workspace-content))
-                     (not (search (fact-identifier other-fact) workspace-content)))
+                (and (search (node-identifier workspace-fact) workspace-content)
+                     (not (search (node-identifier global-fact) workspace-content))
+                     (not (search (node-identifier other-fact) workspace-content)))
                 "fact:workspace is confined to the current workspace")
                (test-assert
-                (and (search (fact-identifier global-fact) global-content)
-                     (not (search (fact-identifier workspace-fact) global-content))
-                     (not (search (fact-identifier other-fact) global-content)))
+                (and (search (node-identifier global-fact) global-content)
+                     (not (search (node-identifier workspace-fact) global-content))
+                     (not (search (node-identifier other-fact) global-content)))
                 "fact:global contains global facts only")
                (test-assert
-                 (and (search (resource-item-uri "fact" (fact-identifier workspace-fact)) relevant-content)
+                 (and (search (resource-item-uri "fact" (node-identifier workspace-fact)) relevant-content)
                       (search "\"tags\"" relevant-content)
                       (search "\"excerpt\"" relevant-content))
                  "collection entries include exact item URIs, tags, and excerpts"))
@@ -329,10 +329,10 @@
                       (read-resource other-workspace-context "fact:workspace"))
                     (content (tool-result-content other-workspace)))
                (test-assert
-                (and (search (fact-identifier other-fact) content)
-                     (not (search (fact-identifier workspace-fact) content)))
+                (and (search (node-identifier other-fact) content)
+                     (not (search (node-identifier workspace-fact) content)))
                 "fact:workspace follows the calling configuration"))
-             (let* ((uri     (resource-item-uri "fact" (fact-identifier other-fact)))
+             (let* ((uri     (resource-item-uri "fact" (node-identifier other-fact)))
                     (exact   (read-resource first-context uri))
                     (content (tool-result-content exact))
                     (alias   (revision exact))
@@ -347,17 +347,17 @@
                      (search "source conversation:" content))
                 "exact fact reads return full content and metadata")
                (test-assert (and (typep observation 'fact-observation)
-                                  (eq (getf (resource-observation-metadata observation) :kind) ':item)
+                                 (eq (getf (resource-observation-metadata observation) :kind) ':item)
                                  (string=
                                   (resource-observation-uri observation)
                                   (resource-item-uri
-                                   "fact"                                   (fact-identifier other-fact)))
+                                   "fact"                                   (node-identifier other-fact)))
                                  (search
                                   (format nil "URI: ~A"
                                           (resource-item-uri
-                                           "fact"                                           (fact-identifier other-fact)))
+                                           "fact"                                           (node-identifier other-fact)))
                                   content))
-                             "exact item reads retain the canonical URI in the observation")
+                            "exact item reads retain the canonical URI in the observation")
                (let ((edit
                        (edit-resource
                         first-context uri alias
@@ -369,11 +369,11 @@
                   (and (not (tool-result-success-p edit))
                        (string= (fact-content
                                  (fact-find configuration
-                                              (fact-identifier other-fact)))
+                                              (node-identifier other-fact)))
                                 (fact-content other-fact)))
                   "exact fact resources reject non-fact operations")))
              (dolist (fact reserved-facts)
-               (let* ((identifier (fact-identifier fact))
+               (let* ((identifier (node-identifier fact))
                       (uri        (resource-item-uri "fact"identifier))
                       (exact      (read-resource first-context uri))
                       (collection (read-resource
@@ -389,7 +389,7 @@
                        (search (format nil "collection: ~A" identifier)
                                (tool-result-content collection)))
                   "canonical item URIs prevent reserved collection names from shadowing exact facts")))
-             (let* ((identifier (fact-identifier encoded-fact))
+             (let* ((identifier (node-identifier encoded-fact))
                     (uri        (resource-item-uri "fact"identifier))
                     (exact      (read-resource first-context uri)))
                (test-assert
@@ -408,7 +408,7 @@
                        :title   "Revision fixture"
                        :content "First exact snapshot."
                        :tags    '("revision")))
-                    (uri          (resource-item-uri "fact" (fact-identifier revision-fact)))
+                    (uri          (resource-item-uri "fact" (node-identifier revision-fact)))
                     (before-read  (read-resource first-context uri))
                     (before-alias (revision before-read))
                     (before-observation
@@ -416,7 +416,7 @@
                        first-conversation before-alias)))
                (fact-remember
                 configuration
-                :identifier (fact-identifier revision-fact)
+                :identifier (node-identifier revision-fact)
                 :title      "Revision fixture"
                 :content    "Second exact snapshot."
                 :tags       '("revision"))
@@ -438,7 +438,7 @@
                     (observation
                       (fact-resource-tests--observation empty-conversation alias)))
                (test-assert (and (tool-result-success-p empty)
-                                  (search "count: 0" (tool-result-content empty)))
+                                 (search "count: 0" (tool-result-content empty)))
                             "empty fact collections return a complete readable snapshot")
                (test-assert (string= alias again-alias)
                             "an unchanged empty collection reuses its exact snapshot alias")
@@ -471,7 +471,7 @@
                      (read-resource first-context "fact:relevant"                                    "start-line" 1)))
                (test-assert
                 (and (not (tool-result-success-p line-window))
-                      (search "line windows" (tool-result-content line-window)))
+                     (search "line windows" (tool-result-content line-window)))
                 "fact resources reject workspace line-window arguments"))
              (let* ((forgotten
                       (fact-remember
@@ -479,19 +479,19 @@
                        :title   "Temporary fact"                       :content "Forget this exact test fixture."
                        :tags    nil))
                     (forgotten-uri
-                       (resource-item-uri "fact" (fact-identifier forgotten))))
-               (fact-forget configuration (fact-identifier forgotten))
+                       (resource-item-uri "fact" (node-identifier forgotten))))
+               (fact-forget configuration (node-identifier forgotten))
                (let ((forgotten-read
                        (read-resource first-context forgotten-uri))
                      (missing-read
                         (read-resource first-context "fact:id/missing-stable-id")))
                  (test-assert
                   (and (not (tool-result-success-p forgotten-read))
-                        (search "No accessible fact" (tool-result-content forgotten-read)))
+                       (search "No accessible fact" (tool-result-content forgotten-read)))
                   "forgotten exact facts no longer resolve")
                  (test-assert
                   (and (not (tool-result-success-p missing-read))
-                        (search "No accessible fact" (tool-result-content missing-read)))
+                       (search "No accessible fact" (tool-result-content missing-read)))
                   "missing exact fact identifiers fail clearly")))
              (let ((sample (merge-pathnames "sample.lisp" first-workspace)))
                (with-open-file (stream sample
@@ -544,21 +544,21 @@
                       (read-resource first-context "fact:all"                                     "max-results" 1)))
                (test-assert
                 (and (tool-result-success-p all-read)
-                     (search (fact-identifier workspace-fact)
+                     (search (node-identifier workspace-fact)
                              (tool-result-content all-read))
-                     (search (fact-identifier other-fact)
+                     (search (node-identifier other-fact)
                              (tool-result-content all-read)))
                 "fact:all crosses workspace scopes")
                (test-assert
                 (and (tool-result-success-p search-read)
-                     (search (fact-identifier global-fact)
+                     (search (node-identifier global-fact)
                              (tool-result-content search-read))
-                     (not (search (fact-identifier workspace-fact)
+                     (not (search (node-identifier workspace-fact)
                                   (tool-result-content search-read))))
                 "fact collection query preserves weighted lexical search")
                (test-assert
                 (and (tool-result-success-p limited-read)
-                      (search "showing 1;" (tool-result-content limited-read)))
+                     (search "showing 1;" (tool-result-content limited-read)))
                 "fact collection max-results bounds returned entries"))))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)
       (platform-delete-directory-tree *platform* empty-root
@@ -674,7 +674,7 @@
                        :title   "Reserved mutation fixture"
                        :content "Canonical exact item operations must reach this fact."))
                     (uri      (resource-item-uri
-                               "fact"                               (fact-identifier fixture)))
+                               "fact"                               (node-identifier fixture)))
                     (observed (read-resource context uri))
                     (replaced
                       (edit-resource
@@ -702,8 +702,8 @@
                          "op" "fact-assert" "title" "Resource workspace fact"
                          "content" "Created through the guarded resource protocol."
                         "tags" (json-array "resource" "workspace"))))
-                    (uri    (and (tool-result-success-p created)
-                                 (exact-uri created)))
+                    (uri  (and (tool-result-success-p created)
+                               (exact-uri created)))
                     (identifier
                       (and uri (fact-resource-tests--uri-identifier uri)))
                     (fact (and identifier
@@ -714,8 +714,8 @@
                      fact
                      (uiop:string-prefix-p "fact:id/"uri)
                      (string= (fact-resource-tests--uri-identifier uri)
-                              (fact-identifier fact))
-                      (eq (fact-scope fact) ':workspace)
+                              (node-identifier fact))
+                     (eq (fact-scope fact) ':workspace)
                      (string= (fact-workspace fact)
                               (namestring workspace))
                      (equal (fact-tags fact) '("resource" "workspace"))
@@ -728,13 +728,13 @@
                           (json-object "op" "fact-replace" "title" "Resource replacement"
                                        "content" "The stable fact moved to global scope."
                                        "tags" (json-array "replacement")
-                          "scope" "global")))
+                           "scope" "global")))
                       (replacement (fact-find configuration identifier)))
                  (test-assert
                   (and (tool-result-success-p replaced)
                        replacement
-                       (string= (fact-identifier replacement) identifier)
-                        (eq (fact-scope replacement) ':global)
+                       (string= (node-identifier replacement) identifier)
+                       (eq (fact-scope replacement) ':global)
                        (null (fact-workspace replacement))
                        (string= (fact-source-conversation replacement)
                                 "fact-resource-mutations"))
@@ -743,7 +743,7 @@
                           (edit-resource
                             context uri (revision (read-resource context uri))
                             (json-object "op" "fact-retract")))
-                         (history (knowledge-base-claim-history (knowledge-base-read configuration) identifier)))
+                        (history (knowledge-base-claim-history (knowledge-base-read configuration) identifier)))
                     (test-assert
                      (and (tool-result-success-p forgotten)
                           (null (fact-find configuration identifier))
@@ -766,22 +766,22 @@
                (test-assert
                 (and (tool-result-success-p created)
                      fact
-                      (eq (fact-scope fact) ':global)
+                     (eq (fact-scope fact) ':global)
                      (null (fact-workspace fact)))
                 "fact:global creates a global fact from collection scope"))
-             (let* ((now 1000)
+             (let* ((now               1000)
                     (*knowledge-clock* (lambda () now))
-                    (fixture (fact-remember configuration :title "Stale fact fixture"
-                                            :content "Snapshot A." :source-conversation "writer-a"))
-                    (identifier (fact-identifier fixture))
-                    (uri (resource-item-uri "fact" identifier))
-                    (alias (revision (read-resource context uri))))
+                    (fixture           (fact-remember configuration :title "Stale fact fixture"
+                                                      :content "Snapshot A." :source-conversation "writer-a"))
+                    (identifier        (node-identifier fixture))
+                    (uri               (resource-item-uri "fact" identifier))
+                    (alias             (revision (read-resource context uri))))
                (incf now)
                (fact-remember configuration :identifier identifier :content "Snapshot B."
                               :source-conversation "writer-b")
                (let* ((before (store-revision))
-                      (stale (edit-resource context uri alias
-                                            (json-object "op" "fact-replace" "content" "Rejected."))))
+                      (stale  (edit-resource context uri alias
+                                             (json-object "op" "fact-replace" "content" "Rejected."))))
                  (test-assert (and (not (tool-result-success-p stale))
                                    (search "changed since" (tool-result-content stale))
                                    (= before (store-revision)))
@@ -797,7 +797,7 @@
                       (read-resource context "fact:workspace"))
                     (global-read (read-resource context "fact:global"))
                     (item        (first (fact-list configuration :visibility ':all)))
-                    (item-uri    (resource-item-uri "fact" (fact-identifier item)))
+                    (item-uri    (resource-item-uri "fact" (node-identifier item)))
                     (item-read   (read-resource context item-uri))
                     (before      (store-revision))
                     (results
@@ -827,7 +827,7 @@
                 (and (every (lambda (result)
                               (not (tool-result-success-p result)))
                             results)
-                      (= before (store-revision)))
+                     (= before (store-revision)))
                 "invalid fact URI-operation combinations and content append nothing"))
              (let* ((expiring
                       (fact-remember
@@ -835,7 +835,7 @@
                        :title   "Expiring item"
                        :content "Its resource alias will expire."
                        :tags    nil))
-                    (uri      (resource-item-uri "fact" (fact-identifier expiring)))
+                    (uri      (resource-item-uri "fact" (node-identifier expiring)))
                     (observed (read-resource other-context uri))
                     (alias    (revision observed)))
                (let ((*fact-resource-maximum-observations* 1))
@@ -846,7 +846,7 @@
                            :content "Force another fact observation." :tags nil)))
                    (read-resource
                     other-context
-                    (resource-item-uri "fact" (fact-identifier other))))
+                    (resource-item-uri "fact" (node-identifier other))))
                  (test-assert
                   (not
                    (tool-result-success-p
@@ -954,25 +954,25 @@
                                "content" "A filtered collection observation permits a guarded write."))))
            (test-assert
             (and (tool-result-success-p read-result)
-                 (search (fact-identifier matching-fact)
+                 (search (node-identifier matching-fact)
                          (tool-result-content read-result))
-                 (not (search (fact-identifier unmatched-fact)
+                 (not (search (node-identifier unmatched-fact)
                               (tool-result-content read-result))))
             "filtered fact collection reads expose only matching facts")
            (test-assert
             (and (tool-result-success-p unfiltered-result)
-                 (search (fact-identifier unmatched-fact)
+                 (search (node-identifier unmatched-fact)
                          (tool-result-content unfiltered-result)))
             "unfiltered fact collection reads expose hidden facts")
            (test-assert
             (and (tool-result-success-p filtered-again-result)
-                 (search (fact-identifier matching-fact)
+                 (search (node-identifier matching-fact)
                          (tool-result-content filtered-again-result))
-                 (not (search (fact-identifier unmatched-fact)
+                 (not (search (node-identifier unmatched-fact)
                               (tool-result-content filtered-again-result))))
             "repeated filtered reads retain their requested presentation")
            (test-assert (tool-result-success-p write-result)
-                         "a filtered fact collection revision permits an assertion"))
+                        "a filtered fact collection revision permits an assertion"))
       (platform-delete-directory-tree *platform* root
                                       :validate          t
                                       :if-does-not-exist ':ignore)))
@@ -1047,7 +1047,7 @@
           (test-assert (and (tool-result-success-p deploy)
                             (= 2 (length (fact-sources
                                           (fact-find configuration deploy-identifier)))))
-                        "fact-assert records a verified file quote and user statement")
+                       "fact-assert records a verified file quote and user statement")
           (test-assert (search "sources:" (tool-result-content (read-resource deploy-uri)))
                        "an exact fact read lists its sources")
           (test-assert (and (tool-result-success-p derived)
@@ -1086,7 +1086,7 @@
           (test-write-text notes (format nil "Deploy with make ship.~%"))
           (test-assert (search deploy-uri (tool-result-content (read-resource derived-uri)))
                        "a derived fact links to the cited premise")
-          (let* ((sources (fact-sources (fact-find configuration deploy-identifier)))
+          (let* ((sources  (fact-sources (fact-find configuration deploy-identifier)))
                  (restated (edit deploy-uri (json-object "op" "fact-replace" "tags" (vector "deploy")))))
             (test-assert (and (tool-result-success-p restated)
                               (equal sources (fact-sources (fact-find configuration deploy-identifier))))
@@ -1100,7 +1100,7 @@
             (test-assert (and (tool-result-success-p replaced)
                               (equal "with make ship"
                                      (getf (rest (first (fact-sources
-                                                        (fact-find configuration deploy-identifier)))) :quote)))
+                                                         (fact-find configuration deploy-identifier)))) :quote)))
                          "replacement selects the current evidence snapshot"))
           (let ((forgotten (edit deploy-uri (json-object "op" "fact-retract"))))
             (test-assert (and (tool-result-success-p forgotten)
@@ -1138,11 +1138,11 @@
                  "Return RESULT's text."
                  (tool-result-content result))
 
-              (edit (operation)
-                "Apply one operation to fact:relevant against a fresh revision."
-                (fact-resource-tests--edit
-                 registry context :uri "fact:relevant" :operation operation
-                 :revision (test-resource-field (content (read-resource "fact:relevant")) "Revision: ")))
+               (edit (operation)
+                 "Apply one operation to fact:relevant against a fresh revision."
+                 (fact-resource-tests--edit
+                  registry context :uri "fact:relevant" :operation operation
+                  :revision (test-resource-field (content (read-resource "fact:relevant")) "Revision: ")))
 
                (define (predicate arguments &optional key template)
                  "Return a predicate-define operation."
@@ -1224,12 +1224,12 @@
         (dolist (case (list (list "an undefined predicate"
                                   (edit (json-object "op" "fact-assert" "predicate" "room.size"
                                                      "arguments" (vector "a" 1)))
-                                   "Define predicate \"room.size\"")
+                                  "Define predicate \"room.size\"")
                             (list "an unknown basis"
                                   (edit (json-object "op" "fact-assert" "predicate" "event.buffer"
                                                      "arguments" (vector "review" "PT5M")
                                                      "basis" "rumor"))
-                                   "basis must be")))
+                                  "basis must be")))
           (destructuring-bind (label result text) case
             (test-assert (and (not (tool-result-success-p result))
                               (search text (content result)))
@@ -1287,13 +1287,13 @@
                                       (content raised))
                               (equal (asserted-bases raised) '(:user-assertion)))
                          "a requested basis never exceeds what its source establishes")))
-        (let* ((before (knowledge-base-revision (knowledge-base-read configuration)))
+        (let* ((before   (knowledge-base-revision (knowledge-base-read configuration)))
                (revision (test-resource-field (content (read-resource "fact:relevant")) "Revision: "))
-               (result (test-resource-call
-                        registry context :namespace "resource" :name "edit"
-                        :arguments (list "uri" "fact:relevant" "base-revision" revision
-                                         "operations" (vector (json-object "op" "fact-assert" "content" "One")
-                                                              (json-object "op" "fact-assert" "content" "Two"))))))
+               (result   (test-resource-call
+                          registry context :namespace "resource" :name "edit"
+                          :arguments (list "uri" "fact:relevant" "base-revision" revision
+                                           "operations" (vector (json-object "op" "fact-assert" "content" "One")
+                                                                (json-object "op" "fact-assert" "content" "Two"))))))
           (test-assert (and (not (tool-result-success-p result))
                             (= before (knowledge-base-revision (knowledge-base-read configuration))))
                        "a multi-operation edit writes nothing")))))
@@ -1329,24 +1329,24 @@
       (labels ((assert-fact (&optional quote (page "page"))
                  "Assert from URL through a fresh resource revision and return its evaluated node."
                  (let* ((read   (test-resource-call registry context
-                                                             :namespace "resource"
-                                                             :name      "read"
+                                                             :namespace  "resource"
+                                                             :name       "read"
                                                               :arguments (list "uri" "fact:relevant")))
                         (source (if quote (json-object "url" url "quote" quote)
                                     (json-object "url" url)))
                         (result (test-resource-call
                                  registry context
-                                 :namespace "resource"
-                                 :name      "edit"
+                                 :namespace  "resource"
+                                 :name       "edit"
                                   :arguments (list "uri" "fact:relevant"
                                                    "base-revision" (test-resource-field
-                                                                   (tool-result-content read) "Revision: ")
+                                                                    (tool-result-content read) "Revision: ")
                                                   "operations" (vector (json-object
                                                                         "op" "fact-assert" "predicate" "site.ready"
                                                                         "arguments" (vector page)
                                                                         "sources" (vector source)))))))
                    (test-assert (tool-result-success-p result) "the sourced assertion is recorded")
-                   (knowledge-view-node
+                   (view-node
                     (knowledge-view-current configuration)
                     (knowledge-claim-identifier (list "site.ready" page) :scope ':workspace
                                                 :workspace                      (knowledge--workspace configuration)))))
@@ -1472,8 +1472,8 @@
                           (not (search "other-report" text)))
                      "the read includes the saved definition and excludes another workspace")
         (let ((edit (fact-resource-tests--edit
-                     registry context :uri "fact:diagnoses"
-                                      :revision (test-resource-field text "Revision: ")
+                     registry context :uri       "fact:diagnoses"
+                                      :revision  (test-resource-field text "Revision: ")
                                       :operation (json-object "op" "fact-assert" "content" "unwritable"))))
           (test-assert (eq (tool-result-error-code edit) ':access-denied)
                        "the view does not grant fact write authority")))))
@@ -1517,9 +1517,9 @@
                                  (knowledge-make-schema :predicate "report.phase"
                                                         :arguments '((:name "report" :type :entity)
                                                                      (:name "phase" :type :string))
-                                                        :key '("report")))
+                                                        :key       '("report")))
         (loop for (predicate arguments) in '(("report.draft" #("review"))
-                                            ("report.phase" #("review" "pending")))
+                                             ("report.phase" #("review" "pending")))
               for result = (edit (json-object "op" "fact-assert" "predicate" predicate "arguments" arguments
                                              "sources" (vector (json-object "user" statement))))
               do (test-assert (tool-result-success-p result) (tool-result-content result)))

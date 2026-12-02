@@ -71,6 +71,7 @@
   (declare (ignore state))
   *fact-resource-maximum-observations*)
 
+
 ;;;; -- Participant Authority --
 
 (-> fact-resource--principal (tool-context) (values (option string) boolean))
@@ -194,16 +195,24 @@ are not substitutes for a registered identity."
          (properties (rest source)))
     (format nil "  - ~A~@[ \"~A\"~]~A~%"
             (case (first source)
-              (:file (format nil "file ~A" (fact-source-file-display source)))
-              (:url (format nil "url ~A" (getf properties :url)))
-              (:user "user said")
-              (otherwise (string-downcase (symbol-name (first source)))))
+              (:file
+               (format nil "file ~A" (fact-source-file-display source)))
+              (:url
+               (format nil "url ~A" (getf properties :url)))
+              (:user
+               "user said")
+              (otherwise
+               (string-downcase (symbol-name (first source)))))
             (getf properties :quote)
             (case (getf (getf outcome :reason) :kind)
-              ((nil) "")
-              (:file-changed " (changed)")
-              (:file-missing " (missing)")
-              (otherwise " (could not be checked)")))))
+              ((nil)
+               "")
+              (:file-changed
+               " (changed)")
+              (:file-missing
+               " (missing)")
+              (otherwise
+               " (could not be checked)")))))
 
 (-> fact-resource--premise-line (list) string)
 (defun fact-resource--premise-line (outcome)
@@ -213,14 +222,16 @@ are not substitutes for a registered identity."
             (resource-item-uri "fact" (getf outcome :id))
             (when reason
               (case (getf reason :kind)
-                (:premise-claim (format nil "~(~A~)" (getf reason :applicability)))
-                (otherwise (format nil "~(~A~)" (getf reason :kind))))))))
+                (:premise-claim
+                 (format nil "~(~A~)" (getf reason :applicability)))
+                (otherwise
+                 (format nil "~(~A~)" (getf reason :kind))))))))
 
 (-> fact-resource--render-item (fact (option fact-assessment) list) string)
 (defun fact-resource--render-item (fact assessment dependents)
   "Return the prose metadata, evidence and text associated with FACT."
   (with-output-to-string (stream)
-    (format stream "id: ~A~%scope: ~A~%" (fact-identifier fact) (fact-resource--scope-label fact))
+    (format stream "id: ~A~%scope: ~A~%" (node-identifier fact) (fact-resource--scope-label fact))
     (when (plusp (fact-created-at fact))
       (format stream "created: ~A~%" (format-utc-timestamp (fact-created-at fact))))
     (when (plusp (fact-updated-at fact))
@@ -237,7 +248,7 @@ are not substitutes for a registered identity."
               (mapcar #'fact-resource--source-line (fact-assessment-source-outcomes assessment))
               (mapcar #'fact-resource--premise-line (fact-assessment-premise-outcomes assessment))))
     (format stream "~@[relied on by: ~{~A~^, ~}~%~]~@[~%~A~%~]"
-            (mapcar (lambda (item) (resource-item-uri "fact" (fact-identifier item))) dependents)
+            (mapcar (lambda (item) (resource-item-uri "fact" (node-identifier item))) dependents)
             (fact-content fact))))
 
 

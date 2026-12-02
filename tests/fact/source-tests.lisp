@@ -46,7 +46,7 @@
                             (eq (getf (rest source) :relative) t))
                        "a workspace fact records files inside it relatively")
           (test-assert (equal (fact-sources
-                               (fact-find configuration (fact-identifier sourced)))
+                               (fact-find configuration (node-identifier sourced)))
                               (fact-sources sourced))
                        "sources survive a fresh read of the fact store")
           (test-assert (equal (fact-source-file-pathname
@@ -54,13 +54,13 @@
                               notes)
                        "a relative source resolves against its fact's workspace"))
         (let ((kept (fact-remember configuration
-                                     :identifier (fact-identifier sourced)
+                                     :identifier (node-identifier sourced)
                                      :title      "Deploy command"
                                      :content    "Deploy with make release-prod after tagging.")))
           (test-assert (equal (fact-sources kept) (fact-sources sourced))
                        "a replacement that omits sources keeps them"))
         (let ((global (fact-remember configuration
-                                       :identifier (fact-identifier sourced)
+                                       :identifier (node-identifier sourced)
                                        :scope      ':global
                                        :title      "Deploy command"
                                        :content    "Deploy with make release-prod."
@@ -71,7 +71,7 @@
                               (null (getf (rest source) :relative))))
                        "moving a fact to global scope records its files absolutely"))
         (let ((dropped (fact-remember configuration
-                                        :identifier (fact-identifier sourced)
+                                        :identifier (node-identifier sourced)
                                         :title      "Deploy command"
                                         :content    "Deploy with make release-prod."
                                         :sources    nil)))
@@ -116,8 +116,8 @@
              (departure (fact-remember configuration
                                          :title    "Departure"
                                          :content  "Leave at 12:20."
-                                         :premises (list (fact-identifier meeting)
-                                                         (fact-identifier travel))))
+                                         :premises (list (node-identifier meeting)
+                                                         (node-identifier travel))))
              (foreign   (fact-remember other
                                          :title   "Elsewhere"
                                          :content "Another workspace fact.")))
@@ -126,18 +126,18 @@
                             (list (fact-revision-digest meeting) (fact-revision-digest travel)))
                      "premises record the exact revisions they were derived from")
         (fact-remember configuration
-                         :identifier (fact-identifier meeting)
+                         :identifier (node-identifier meeting)
                          :title      "Meeting time"
                          :content    "The review meets at 14:00.")
         (test-assert (equal (getf (first (fact-premises
                                           (fact-find configuration
-                                                       (fact-identifier departure))))
+                                                       (node-identifier departure))))
                                   :digest)
                             (fact-content-digest "Meeting time"
                                                    "The review meets at 13:00."))
                      "replacing a premise leaves the derived fact's record unchanged")
         (let ((restated (fact-remember configuration
-                                         :identifier (fact-identifier departure)
+                                         :identifier (node-identifier departure)
                                          :title      "Departure"
                                          :content    "Leave at 13:20.")))
           (test-assert (equal (getf (first (fact-premises restated)) :digest)
@@ -145,11 +145,11 @@
                                                      "The review meets at 13:00."))
                        "a replacement that omits premises keeps the recorded versions"))
         (let ((rebound (fact-remember configuration
-                                        :identifier (fact-identifier departure)
+                                        :identifier (node-identifier departure)
                                         :title      "Departure"
                                         :content    "Leave at 13:20."
-                                        :premises   (list (fact-identifier meeting)
-                                                          (fact-identifier travel)))))
+                                        :premises   (list (node-identifier meeting)
+                                                          (node-identifier travel)))))
           (test-assert (equal (getf (first (fact-premises rebound)) :digest)
                               (fact-content-digest "Meeting time"
                                                      "The review meets at 14:00."))
@@ -161,31 +161,31 @@
                           (fact-remember configuration
                                            :title "Orphan" :content "Derived from nothing."
                                            :premises (list "no-such-fact"))))
-                   (list "a fact as its own premise"
-                         (lambda ()
-                          (fact-remember configuration
-                                           :identifier (fact-identifier meeting)
-                                           :title      "Meeting time"
-                                           :content    "Circular."
-                                           :premises   (list (fact-identifier meeting)))))
+                  (list "a fact as its own premise"
+                        (lambda ()
+                         (fact-remember configuration
+                                          :identifier (node-identifier meeting)
+                                          :title      "Meeting time"
+                                          :content    "Circular."
+                                          :premises   (list (node-identifier meeting)))))
                   (list "a premise cycle"
                         (lambda ()
                           (fact-remember configuration
-                                           :identifier (fact-identifier meeting)
+                                           :identifier (node-identifier meeting)
                                            :title      "Meeting time"
                                            :content    "Circular."
-                                           :premises   (list (fact-identifier departure)))))
-                   (list "a global fact relying on a workspace fact"
-                         (lambda ()
-                          (fact-remember configuration
-                                           :scope    ':global
-                                           :title "Global" :content "Too broad."
-                                           :premises (list (fact-identifier meeting)))))
+                                           :premises   (list (node-identifier departure)))))
+                  (list "a global fact relying on a workspace fact"
+                        (lambda ()
+                         (fact-remember configuration
+                                          :scope    ':global
+                                          :title "Global" :content "Too broad."
+                                          :premises (list (node-identifier meeting)))))
                   (list "a premise from another workspace"
                         (lambda ()
                           (fact-remember configuration
                                            :title "Mixed" :content "Wrong workspace."
-                                           :premises (list (fact-identifier foreign)))))))
+                                           :premises (list (node-identifier foreign)))))))
           (destructuring-bind (label function) case
             (test-assert (fact-source-tests--error-p function)
                          (format nil "~A is rejected" label)))))))
@@ -195,8 +195,8 @@
 (defun fact-source-tests--status (configuration fact)
   "Return FACT's status and evidence states from a fresh assessment pass."
   (let ((assessment (fact-assess (fact-assessor-create configuration)
-                                   (fact-find configuration
-                                                (fact-identifier fact)))))
+                                 (fact-find configuration
+                                              (node-identifier fact)))))
     (values (fact-assessment-status assessment)
             (mapcar (lambda (reason)
                       (getf reason :state))
@@ -223,8 +223,8 @@
       (let* ((path     (test-write-text
                         (merge-pathnames "shared.txt" workspace) "The server listens on port 8080."))
              (source   (fact-source-observe-file path :quote "listens on port 8080" :time 1))
-             (fact   (fact-remember configuration :title "Port" :content "Port 8080."
-                                                     :sources (list source)))
+             (fact     (fact-remember configuration :title "Port" :content "Port 8080."
+                                                       :sources (list source)))
              (evidence (knowledge-observe-file path :quote    "listens on port 8080"
                                                    :workspace (namestring workspace)))
              (reader   (symbol-function 'fact-source-read-file))
@@ -246,14 +246,14 @@
              (let ((assessor (fact-assessor-create configuration)))
                (when (zerop pass)
                  (test-write-text path "Changed surrounding prose; listens on port 8080."))
-                (test-assert (eq (fact-assessment-status (fact-assess assessor fact))
-                                 (if (zerop pass) ':current ':stale))
-                             "a fresh evidence pass detects a changed file digest")
-                (test-assert (= reads 1) "each evidence pass shares one file read")
-                (test-assert (if (zerop pass)
-                                 (knowledge-view-holds (fact-assessor-view assessor) '("server.port" "8080"))
-                                 (null (knowledge-view-holds (fact-assessor-view assessor) '("server.port" "8080"))))
-                             "typed and prose facts use the same observed file revision")))
+               (test-assert (eq (fact-assessment-status (fact-assess assessor fact))
+                                (if (zerop pass) ':current ':stale))
+                            "a fresh evidence pass detects a changed file digest")
+               (test-assert (= reads 1) "each evidence pass shares one file read")
+               (test-assert (if (zerop pass)
+                                (view-holds (fact-assessor-view assessor) '("server.port" "8080"))
+                                (null (view-holds (fact-assessor-view assessor) '("server.port" "8080"))))
+                            "typed and prose facts use the same observed file revision")))
            (setf reads 0)
            (let ((assessor (fact-assessor-create configuration)))
              (fact-assess assessor fact)
@@ -356,7 +356,7 @@
         (dolist (fact (list quoted whole))
           (test-assert (eq (fact-source-tests--status configuration fact) ':stale)
                        "a file digest change makes both whole-file and quoted evidence stale"))
-        (fact-remember configuration :identifier (fact-identifier whole) :tags '("config"))
+        (fact-remember configuration :identifier (node-identifier whole) :tags '("config"))
         (test-assert (eq (fact-source-tests--status configuration whole) ':stale)
                      "retagging does not reobserve a changed source")
         (test-assert (eq (fact-source-tests--status configuration mixed) ':current)
@@ -392,11 +392,11 @@
                                          :title "Travel" :content "30 minutes to the office."))
              (departure (fact-remember configuration
                                          :title "Departure" :content "Leave at 12:20."
-                                         :premises (list (fact-identifier meeting)
-                                                         (fact-identifier travel))))
+                                         :premises (list (node-identifier meeting)
+                                                         (node-identifier travel))))
              (reminder  (fact-remember configuration
                                          :title "Reminder" :content "Set an alarm for 12:10."
-                                         :premises (list (fact-identifier departure)))))
+                                         :premises (list (node-identifier departure)))))
         (test-assert (eq (fact-source-tests--status configuration reminder) ':current)
                      "a chain of derived facts starts current")
         (test-write-text schedule (format nil "Review at 14:00 in room 4.~%"))
@@ -407,37 +407,37 @@
         (test-assert (eq (fact-source-tests--status configuration reminder) ':current)
                      "restoring the cited file revision restores the chain")
         (fact-remember configuration
-                         :identifier (fact-identifier travel)
+                         :identifier (node-identifier travel)
                          :title "Travel" :content "45 minutes to the office.")
         (test-assert (equal (multiple-value-list
                              (fact-source-tests--status configuration departure))
-                             '(:stale (:changed)))
+                            '(:stale (:changed)))
                      "a replaced premise makes the derived fact stale")
         (fact-remember configuration
-                         :identifier (fact-identifier departure)
+                         :identifier (node-identifier departure)
                          :title "Departure" :content "Leave at 12:20."
                          :tags       '("travel"))
         (test-assert (equal (multiple-value-list
                              (fact-source-tests--status configuration departure))
-                             '(:stale (:changed)))
+                            '(:stale (:changed)))
                      "retagging a stale derived fact does not make it current")
         (fact-remember configuration
-                         :identifier (fact-identifier departure)
+                         :identifier (node-identifier departure)
                          :title "Departure" :content "Leave at 12:05."
-                         :premises   (list (fact-identifier meeting)
-                                           (fact-identifier travel)))
+                         :premises   (list (node-identifier meeting)
+                                           (node-identifier travel)))
         (test-assert (eq (fact-source-tests--status configuration departure) ':current)
                      "rebinding the premises after recomputing makes it current")
-        (fact-forget configuration (fact-identifier meeting))
+        (fact-forget configuration (node-identifier meeting))
         (test-assert (equal (multiple-value-list
                              (fact-source-tests--status configuration departure))
-                             '(:stale (:missing)))
+                            '(:stale (:missing)))
                      "a forgotten premise makes the derived fact stale")
         (let ((assessor (fact-assessor-create configuration)))
-          (test-assert (equal (mapcar #'fact-identifier
+          (test-assert (equal (mapcar #'node-identifier
                                       (fact-assessor-dependents
-                                       assessor (fact-identifier departure)))
-                              (list (fact-identifier reminder)))
+                                       assessor (node-identifier departure)))
+                              (list (node-identifier reminder)))
                        "dependents are the facts derived directly from a fact")))))
   nil)
 
@@ -553,12 +553,12 @@
         (test-assert (search "no facts are recorded"
                              (fact-source-tests--text (application-facts-entry application)))
                      "the terminal lists an empty inventory")
-        (let* ((notes (test-write-text (merge-pathnames "NOTES.md" workspace)
-                                       (format nil "Deploy with make release-prod after tagging.~%")))
+        (let* ((notes       (test-write-text (merge-pathnames "NOTES.md" workspace)
+                                             (format nil "Deploy with make release-prod after tagging.~%")))
                (identifiers (list "abcd1111-0000-4000-8000-000000000000"
                                   "abcd2222-0000-4000-8000-000000000000"))
-               (deploy nil)
-               (style nil))
+               (deploy      nil)
+               (style       nil))
           (test-call-with-function-replacements
            (list (list 'fact--generate-identifier
                        (lambda (configuration active)
@@ -566,25 +566,25 @@
                          (pop identifiers))))
            (lambda ()
              (setf deploy (fact-remember configuration :title "Deploy command"
-                                         :content "Deploy with make release-prod."
-                                         :sources (list (fact-source-observe-file
-                                                         notes :quote "make release-prod" :time 1)))
+                                         :content             "Deploy with make release-prod."
+                                         :sources             (list (fact-source-observe-file
+                                                                     notes :quote "make release-prod" :time 1)))
                    style  (fact-remember configuration :title "Indentation" :content "Use tabs."))))
-          (let* ((release (fact-remember configuration :title "Release day"
-                                         :content "Tag, then make release-prod."
-                                         :premises (list (fact-identifier deploy))))
-                 (deploy-uri (resource-item-uri "fact" (fact-identifier deploy)))
-                 (style-uri  (resource-item-uri "fact" (fact-identifier style)))
-                 (release-uri (resource-item-uri "fact" (fact-identifier release)))
-                 (ambiguity (fact-source-tests--text (application-fact-entry application "abcd"))))
+          (let* ((release     (fact-remember configuration :title "Release day"
+                                             :content             "Tag, then make release-prod."
+                                             :premises            (list (node-identifier deploy))))
+                 (deploy-uri  (resource-item-uri "fact" (node-identifier deploy)))
+                 (style-uri   (resource-item-uri "fact" (node-identifier style)))
+                 (release-uri (resource-item-uri "fact" (node-identifier release)))
+                 (ambiguity   (fact-source-tests--text (application-fact-entry application "abcd"))))
             (test-assert (and (search "ambiguous" ambiguity)
                               (search deploy-uri ambiguity) (search style-uri ambiguity))
                          "an ambiguous prefix offers canonical exact links")
             (test-write-text notes (format nil "Deploy with make ship.~%"))
-            (let ((listing (fact-source-tests--text (application-facts-entry application)))
-                  (filtered (fact-source-tests--text (application-facts-entry application :query "tabs?")))
+            (let ((listing   (fact-source-tests--text (application-facts-entry application)))
+                  (filtered  (fact-source-tests--text (application-facts-entry application :query "tabs?")))
                   (explained (fact-source-tests--text (application-fact-entry application deploy-uri)))
-                  (derived (fact-source-tests--text (application-fact-entry application release-uri))))
+                  (derived   (fact-source-tests--text (application-fact-entry application release-uri))))
               (test-assert (and (search "Deploy command" listing) (search "Release day" listing)
                                 (search "Indentation" filtered) (not (search "Deploy command" filtered)))
                            "terminal inventory can be narrowed by query")
@@ -596,7 +596,7 @@
                            "exact terminal inspection shows evidence in both directions"))
             (let ((forgotten (fact-source-tests--text (application-fact-forget-entry application deploy-uri))))
               (test-assert (and (search "forgot" forgotten) (search release-uri forgotten)
-                                (null (fact-find configuration (fact-identifier deploy))))
+                                (null (fact-find configuration (node-identifier deploy))))
                            "forgetting an exact fact identifies its dependent")))))))
   nil)
 
@@ -611,18 +611,18 @@
                            (merge-pathnames "project/NOTES.md" root)
                            (format nil "Deploy with make release-prod after tagging.~%")))
              (policy      (fact-remember source :scope ':global
-                                           :title        "Release policy"
-                                           :content      "Releases happen on Tuesdays."))
+                                           :title      "Release policy"
+                                           :content    "Releases happen on Tuesdays."))
              (calendar    (fact-remember source :scope ':global
-                                           :title        "Release calendar"
-                                           :content      "Next release is on Tuesday."
-                                           :premises     (list (fact-identifier policy))))
+                                           :title      "Release calendar"
+                                           :content    "Next release is on Tuesday."
+                                           :premises   (list (node-identifier policy))))
              (plan        (fact-remember source
                                            :title    "Release plan"
                                            :content  "Tag on Monday with make release-prod."
                                            :sources  (list (fact-source-observe-file
                                                             notes :quote "make release-prod" :time 1))
-                                           :premises (list (fact-identifier calendar))))
+                                           :premises (list (node-identifier calendar))))
              (path        (merge-pathnames "workspace.sexp" root))
              (destination (merge-pathnames "moved/" target-root)))
         (fact-remember source :scope ':global

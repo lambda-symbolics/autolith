@@ -28,7 +28,7 @@
            ((member (first record) '(:transaction :sexp-store-batch))
             (let ((properties (rest record)))
               (unless (and (plist-schema-p properties :required-keys '(:version :records)
-                                                     :allowed-keys '(:version :records))
+                                                     :allowed-keys   '(:version :records))
                            (eql (getf properties :version) 1)
                            (proper-list-p (getf properties :records)))
                 (knowledge--fail ':upgrade-corrupt pathname "Malformed retired journal transaction."))
@@ -58,7 +58,7 @@
   "Use a recorded prose source snapshot verbatim, without opening the cited source."
   (unless (and (consp source) (plist-schema-p (rest source)))
     (knowledge--fail ':upgrade-corrupt source "Malformed retired prose source."))
-  (let* ((properties (copy-list (rest source)))
+  (let* ((properties  (copy-list (rest source)))
          (observed-at (getf properties :observed-at))
          (digest      (getf properties :digest))
          (valid-until (getf properties :valid-until)))
@@ -66,7 +66,7 @@
     (remf properties :digest)
     (remf properties :valid-until)
     ;; Each recorded time is a historical snapshot, not a renewal of earlier evidence.
-    (knowledge-make-evidence :source (cons (first source) properties)
+    (knowledge-make-evidence :source  (cons (first source) properties)
                              :workspace workspace :digest digest
                              :observed-at observed-at :valid-until valid-until
                              :excerpt (getf properties :quote)
@@ -87,11 +87,11 @@
 (-> fact-upgrade--merge (pathname (option pathname) (option pathname)) list)
 (defun fact-upgrade--merge (destination knowledge-path prose-path)
   "Translate both retired journals in order and validate the resulting ledger fold."
-  (let ((base                (make-instance 'knowledge-base))
-        (structured-facts    (make-hash-table :test #'equal))
-        (immutable-events    (make-hash-table :test #'equal))
-        (prose-supports      (make-hash-table :test #'equal))
-        (records             nil))
+  (let ((base             (make-instance 'knowledge-base))
+        (structured-facts (make-hash-table :test #'equal))
+        (immutable-events (make-hash-table :test #'equal))
+        (prose-supports   (make-hash-table :test #'equal))
+        (records          nil))
     (labels ((emit (record)
                (unless (knowledge--record-valid-p record)
                  (knowledge--fail ':upgrade-corrupt destination "An upgraded ~S record is malformed." (first record)))
@@ -142,7 +142,7 @@
                       (retract-previous id time conversation)
                       (emit (cons ':fact-updated
                                   (loop for key in '(:id :created-at :updated-at :scope :workspace :owner
-                                                    :title :content :tags :source-conversation)
+                                                     :title :content :tags :source-conversation)
                                         append (list key (getf properties key)))))
                       (let ((requirements (mapcar (lambda (premise)
                                                     (retain-evidence (fact-upgrade--premise-evidence premise time)))
@@ -158,9 +158,12 @@
                                              :owner (getf properties :owner) :evidence observation
                                              :requirements requirements :time time :source-conversation conversation
                                              :basis (cond
-                                                      ((eq (first source) ':user) ':user-assertion)
-                                                      ((or observation requirements) ':observation)
-                                                      (t ':model-proposal))))
+                                                      ((eq (first source) ':user)
+                                                       ':user-assertion)
+                                                      ((or observation requirements)
+                                                       ':observation)
+                                                      (t
+                                                       ':model-proposal))))
                                  (push support (gethash id prose-supports))))))
                    (:memory-forgotten
                     (let ((time (getf properties :time)))
@@ -251,13 +254,14 @@
       (unless (and complete-p (sexp-store:record-finite-p form)
                    (sexp-store:record-check form :tag ':fact-upgrade :versions '(1))
                    (plist-schema-p (rest form) :required-keys '(:version :inputs :phase :ledger-digest)
-                                              :allowed-keys '(:version :inputs :phase :ledger-digest))
+                                              :allowed-keys   '(:version :inputs :phase :ledger-digest))
                    (member (getf (rest form) :phase) '(:prepared :published :complete))
                    (let ((inputs (getf (rest form) :inputs))
                          (digest (getf (rest form) :ledger-digest)))
                      (and (plist-schema-p inputs :allowed-keys '(:knowledge :memories))
-                          (loop for (nil hash) on inputs by #'cddr always (fact-source-digest-p hash))
-                          (if inputs (fact-source-digest-p digest) (null digest)))))
+                         (loop for (nil hash) on inputs by (lambda (tail) (rest (rest tail)))
+                               always (fact-source-digest-p hash))
+                         (if inputs (fact-source-digest-p digest) (null digest)))))
         (knowledge--fail ':upgrade-corrupt pathname "Malformed fact upgrade manifest."))
       form)))
 

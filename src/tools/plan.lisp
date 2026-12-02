@@ -100,11 +100,11 @@ Later changes to those facts can be reported without rerunning the step."
          ((and old (eq (plan-step-status old) ':done) (plan-step-receipt old))
           (append step (list :receipt (plan-step-receipt old))))
          (t
-          (let ((solution (first (knowledge-view-solve view (getf step :requires) :limit 1))))
+          (let ((solution (first (view-solve view (getf step :requires) :limit 1))))
             (append step
                     (list :receipt (list :time     (knowledge-now)
                                          :bindings (first solution)
-                                         :facts    (mapcar #'fact-identifier
+                                         :facts    (mapcar #'node-identifier
                                                            (rest solution))
                                          :texts    (mapcar #'fact-text
                                                            (rest solution))))))))))

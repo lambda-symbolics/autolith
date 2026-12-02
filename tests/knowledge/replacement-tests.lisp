@@ -24,7 +24,7 @@
                                      :adapter "test/1")))
 
                (node (claim)
-                 (knowledge-view-node (knowledge-view-current configuration) claim)))
+                 (view-node (knowledge-view-current configuration) claim)))
         (let* ((claim       (observe))
                (before      (knowledge-base-read configuration))
                (supports    (copy-list (getf (knowledge-base-claim before claim) :supports)))

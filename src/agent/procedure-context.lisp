@@ -79,8 +79,8 @@ Run an existing procedure with procedure.run instead of reconstructing its workf
               collect (sanitize-text
                        (format nil "~A v~D (~(~A~)): ~A from ~{~A~^ and ~}~:[~; (see guards and bindings in the definition)~]~@[. ~A~]"
                                (getf entry :id) version (getf entry :scope)
-                               (knowledge-pattern-text (getf properties :conclusion))
-                               (mapcar #'knowledge-pattern-text (getf properties :premises))
+                               (pattern-display (getf properties :conclusion))
+                               (mapcar #'pattern-display (getf properties :premises))
                                (or (getf properties :guards) (getf properties :bindings))
                                (getf properties :description))
                        :single-line-p t))
@@ -97,7 +97,7 @@ Run an existing procedure with procedure.run instead of reconstructing its workf
                 collect (sanitize-text
                          (format nil "~A(~{~A~^, ~}) (~(~A~))~@[: ~A~]"
                                  predicate
-                                 (loop for argument in (knowledge-schema-arguments schema)
+                                 (loop for argument in (schema-arguments schema)
                                        collect (format nil "~A: ~(~A~)~@[ in ~A~]"
                                                        (getf argument :name) (getf argument :type)
                                                        (getf argument :unit)))
@@ -120,7 +120,6 @@ Run an existing procedure with procedure.run instead of reconstructing its workf
                    :single-line-p t)))
 
 (-> knowledge-catalog--contract-rows (knowledge-base (option string)) list)
-
 (defun knowledge-catalog--contract-rows (base workspace)
   "Return summaries of admitted preconditions visible from WORKSPACE."
   (sort (loop for entry being the hash-values of (knowledge-base-contracts-table base)
@@ -134,7 +133,7 @@ Run an existing procedure with procedure.run instead of reconstructing its workf
                                  (getf contract :tool)
                                  (mapcar (lambda (condition) (format nil "~A = ~A" (first condition) (rest condition)))
                                          (getf contract :when))
-                                 (mapcar #'knowledge-pattern-text (getf contract :requires))
+                                 (mapcar #'pattern-display (getf contract :requires))
                                  (getf contract :description))
                          :single-line-p t))
         #'string<))
@@ -154,10 +153,10 @@ Run an existing procedure with procedure.run instead of reconstructing its workf
                   (list "contract-catalog" "## Admitted tool preconditions" "fact:contracts"
                         (knowledge-catalog--contract-rows base workspace)))
             when rows
-              collect (knowledge-catalog--contribution
-                       :identifier   identifier
-                       :introduction introduction
-                       :resource     resource
-                       :rows         rows)))))
+            collect (knowledge-catalog--contribution
+                     :identifier   identifier
+                     :introduction introduction
+                     :resource     resource
+                     :rows         rows)))))
 
 (register-context-contributor "symbolic-knowledge-catalog" 'symbolic-knowledge-catalog-context :source ':built-in)

@@ -12,7 +12,7 @@
 (defun fact-resource--matches-p (fact evaluated terms)
   "Return true if each query term appears in FACT or its EVALUATED proposition."
   (let ((text (string-downcase (format nil "~A ~@[~A~] ~@[~A~] ~{~A~^ ~}"
-                                      (fact-identifier fact) (fact-title fact)
+                                      (node-identifier fact) (fact-title fact)
                                       (fact-content fact) (fact-tags fact)))))
     (every (lambda (term)
              (or (search term text)
@@ -20,18 +20,18 @@
            terms)))
 
 (-> fact-resource--collection-line (fact &key (:evaluated (option fact)) (:view (option knowledge-view))
-                                   (:assessor fact-assessor))
+                                    (:assessor fact-assessor))
     string)
 (defun fact-resource--collection-line (fact &key evaluated view assessor)
   "Return a bounded summary of FACT and, when available, its evaluated proposition."
   (let* ((object  (if evaluated (fact-json view evaluated) (json-object)))
          (content (fact-content fact))
          (title   (fact-title fact)))
-    (when (and view (not evaluated) (fact-proposition fact))
-      (setf (gethash "fact" object) (knowledge-proposition-display (fact-proposition fact) nil)
+    (when (and view (not evaluated) (node-proposition fact))
+      (setf (gethash "fact" object) (proposition-display (node-proposition fact) nil)
             (gethash "status" object) "not evaluated in this workspace"))
-    (setf (gethash "id" object)    (fact-identifier fact)
-          (gethash "uri" object)   (resource-item-uri "fact" (fact-identifier fact))
+    (setf (gethash "id" object)    (node-identifier fact)
+          (gethash "uri" object)   (resource-item-uri "fact" (node-identifier fact))
           (gethash "scope" object) (fact-resource--scope-label fact))
     (when title
       (setf (gethash "title" object) title))
@@ -59,27 +59,27 @@
                         (fact-list configuration :visibility kind :base base)))
          (delivered nil))
     (let* ((matches (sort (loop for fact in inventory
-                               for evaluated = (and view (knowledge-view-node view (fact-identifier fact)))
+                               for evaluated = (and view (view-node view (node-identifier fact)))
                                when (fact-resource--matches-p fact evaluated terms)
                                  collect (cons fact evaluated))
                           (lambda (left right)
                             (let ((a (fact-updated-at (first left)))
                                   (b (fact-updated-at (first right))))
                               (if (= a b)
-                                  (string< (fact-identifier (first left)) (fact-identifier (first right)))
+                                  (string< (node-identifier (first left)) (node-identifier (first right)))
                                   (> a b))))))
            (shown   (subseq matches 0 (min maximum-results (length matches)))))
       (values
        (with-output-to-string (stream)
          (format stream "collection: ~(~A~)~@[ matching ~S~]~%count: ~D~:[~; (showing ~D; narrow with query or raise max-results)~]~%"
                  kind query (length matches) (> (length matches) (length shown)) (length shown))
-         (when (and view (knowledge-view-incomplete view))
+         (when (and view (view-incomplete view))
            (format stream "incomplete: rules ~{~A~^, ~} reached a work limit; missing conclusions are unknown, not false~%"
-                   (knowledge-view-incomplete view)))
+                   (view-incomplete view)))
          (dolist (entry shown)
            (let ((fact (first entry)) (evaluated (rest entry)))
              (when evaluated
-               (push (fact-identifier evaluated) delivered))
+               (push (node-identifier evaluated) delivered))
              (write-line (fact-resource--collection-line fact :evaluated evaluated :view view :assessor assessor)
                          stream))))
        (nreverse delivered)))))
@@ -115,7 +115,7 @@
          (format stream "~vTderived by ~A~@[ with ~{~A~^, ~}~] from:~%"
                  (+ indent 2) (knowledge-justification-label justification)
                  (mapcar (lambda (binding)
-                           (format nil "~A = ~A" (first binding) (knowledge-term-display (rest binding))))
+                           (format nil "~A = ~A" (first binding) (term-display (rest binding))))
                          (getf justification :bindings)))
          (dolist (premise (getf justification :premises))
            (fact-resource--render-tree premise stream (+ indent 4))))
@@ -147,9 +147,9 @@
                   (getf contract :tool)
                   (mapcar (lambda (condition) (format nil "~A = ~A" (first condition) (rest condition)))
                           (getf contract :when))
-                  (mapcar #'knowledge-pattern-text (getf contract :requires))
+                  (mapcar #'pattern-display (getf contract :requires))
                   (getf contract :accepts)
-                  (mapcar #'knowledge-pattern-text (getf contract :effects))
+                  (mapcar #'pattern-display (getf contract :effects))
                   (mapcar (lambda (observation)
                             (format nil "~A(~{~A~^, ~})" (getf observation :predicate)
                                     (getf observation :arguments)))
@@ -186,7 +186,7 @@
           (dolist (hypothesis (getf properties :hypotheses))
             (format stream "  hypothesis ~A~@[: ~A~]~%    predicts ~{~A~^ and ~}~%~@[    repair: ~A~%~]"
                     (getf hypothesis :id) (getf hypothesis :description)
-                    (mapcar #'knowledge-pattern-text (getf hypothesis :predicts))
+                    (mapcar #'pattern-display (getf hypothesis :predicts))
                     (getf hypothesis :repair)))
           (dolist (probe (getf properties :probes))
             (format stream "  probe ~A(~{~{~A=~S~}~^, ~}) (cost ~A)~%"
@@ -228,11 +228,11 @@
                             (format nil "~A ~(~A~)~@[ in ~A~]"
                                     (getf argument :name) (getf argument :type)
                                     (getf argument :unit)))
-                          (knowledge-schema-arguments schema))
+                          (schema-arguments schema))
                   version scope
                   (mapcar (lambda (position)
-                            (getf (nth position (knowledge-schema-arguments schema)) :name))
-                          (knowledge-schema-key schema))
+                            (getf (nth position (schema-arguments schema)) :name))
+                          (schema-key schema))
                   (getf (rest schema) :template)
                   (getf (rest schema) :description))))
       (unless entries
@@ -251,10 +251,10 @@
           (format stream "~%~A v~D ~(~A~): ~:[inactive~;~:*active version ~D~]~%  ~{~A~^ and ~}~@[ where ~{~A~^, ~}~]~@[ with ~{~A~^, ~}~] => ~A~@[~%  ~A~]~%"
                   (getf entry :id) (getf latest :version) (getf entry :scope)
                   (getf entry :active)
-                  (mapcar #'knowledge-pattern-text (getf (rest rule) :premises))
+                  (mapcar #'pattern-display (getf (rest rule) :premises))
                   (fact-knowledge--guard-texts rule)
                   (fact-knowledge--binding-texts rule)
-                  (knowledge-pattern-text (getf (rest rule) :conclusion))
+                  (pattern-display (getf (rest rule) :conclusion))
                   (getf (rest rule) :description))))
       (unless entries
         (format stream "~%No rules are defined.")))))
@@ -274,13 +274,13 @@
   "Return the rendered exact item, delivered proof IDs and direct record snapshot."
   (let* ((id        (fact-resource-identifier resource))
          (stored    (fact-find configuration id :base base))
-         (evaluated (and view (knowledge-view-node view id)))
-         (tree      (when (and view (or (null stored) evaluated (fact-proposition stored)))
+         (evaluated (and view (view-node view id)))
+         (tree      (when (and view (or (null stored) evaluated (node-proposition stored)))
                       (first (knowledge-explain view id))))
          (proof     (and (getf tree :text) tree)))
     (unless (and (not (getf (knowledge-base-claim base id) :forgotten-at))
                  (or stored evaluated proof))
-      (error 'tool-error :message (format nil "No accessible fact at ~A." (resource-uri resource))
+      (error 'tool-error :message   (format nil "No accessible fact at ~A." (resource-uri resource))
                          :tool-name "resource.read"))
     (values
      (with-output-to-string (stream)
@@ -296,9 +296,9 @@
          (proof
           (format stream "~%Proposition and evidence:~%")
           (fact-resource--render-tree proof stream 0))
-         ((and view stored (fact-proposition stored))
+         ((and view stored (node-proposition stored))
           (format stream "~%Proposition: ~A (not evaluated in this workspace)~%"
-                  (knowledge-proposition-display (fact-proposition stored) nil)))))
+                  (proposition-display (node-proposition stored) nil)))))
      (and evaluated proof (list id))
      (fact-resource--record-snapshot stored))))
 
@@ -307,17 +307,17 @@
     (values fact-observation list (option knowledge-view)))
 (defun fact-resource--observe (resource context &key query maximum-results)
   "Observe RESOURCE, returning the proof IDs and view actually presented to the caller."
-  (let* ((configuration (tool-context-configuration context))
-         (workspace     (knowledge--workspace configuration))
-         (kind          (fact-resource-kind resource))
-         (items-p       (or (fact-resource--collection-p resource) (eq kind ':item)))
-         (assessor      (when items-p (fact-assessor-create configuration)))
+  (let* ((configuration   (tool-context-configuration context))
+         (workspace       (knowledge--workspace configuration))
+         (kind            (fact-resource-kind resource))
+         (items-p         (or (fact-resource--collection-p resource) (eq kind ':item)))
+         (assessor        (when items-p (fact-assessor-create configuration)))
          (assessment-view (when assessor (fact-assessor-view assessor)))
-         (view          (when (fact-resource-knowledge-p resource)
-                          (or assessment-view (when (eq kind ':changes) (knowledge-view-current configuration)))))
-         (base          (if (or view assessment-view)
-                            (knowledge-view-base (or view assessment-view))
-                            (knowledge-base-read configuration))))
+         (view            (when (fact-resource-knowledge-p resource)
+                            (or assessment-view (when (eq kind ':changes) (knowledge-view-current configuration)))))
+         (base            (if (or view assessment-view)
+                              (knowledge-view-base (or view assessment-view))
+                              (knowledge-base-read configuration))))
     (multiple-value-bind (content delivered record)
         (if (fact-resource--collection-p resource)
             (fact-resource--render-collection resource configuration assessor :base base :view view :query query
@@ -431,12 +431,12 @@
 (defun fact-knowledge--define (configuration operation)
   "Apply one predicate-define OPERATION and describe the result."
   (fact-knowledge--fields operation "predicate-define"
-                          :allowed '("op" "predicate" "arguments" "key" "template" "description" "scope")
+                          :allowed  '("op" "predicate" "arguments" "key" "template" "description" "scope")
                           :required '("predicate" "arguments"))
   (multiple-value-bind (schema version)
       (knowledge-define-schema configuration (knowledge-schema-from-json operation)
                                :scope (fact-knowledge--scope operation))
-    (format nil "Defined ~A version ~D." (knowledge-schema-predicate schema) version)))
+    (format nil "Defined ~A version ~D." (schema-predicate schema) version)))
 
 (-> fact-knowledge--evidence (tool-context list) list)
 (defun fact-knowledge--evidence (context source)
@@ -483,7 +483,7 @@
   "Return OPERATION's optional instant FIELD as a universal time."
   (multiple-value-bind (value supplied-p) (gethash field operation)
     (when supplied-p
-      (or (and (stringp value) (knowledge-parse-instant value))
+      (or (and (stringp value) (parse-instant value))
           (fact-resource--fail "~A must be an ISO-8601 instant with a zone." field)))))
 
 (-> fact-resource--proposition (fact-resource configuration hash-table) (values list boolean))
@@ -529,9 +529,12 @@
          (explicit (fact-resource--operation-scope operation))
          (scope    (or explicit existing-scope (if (eq kind ':relevant) ':workspace kind))))
     (unless (case kind
-              (:relevant (member scope '(:global :workspace)))
-              (:item (and existing-scope (eq (eq scope ':personal) (eq existing-scope ':personal))))
-              (otherwise (eq kind scope)))
+              (:relevant
+               (member scope '(:global :workspace)))
+              (:item
+               (and existing-scope (eq (eq scope ':personal) (eq existing-scope ':personal))))
+              (otherwise
+               (eq kind scope)))
       (fact-resource--fail "Scope ~A is not accepted at ~A." scope (resource-uri resource)))
     scope))
 
@@ -551,18 +554,18 @@
       (multiple-value-bind (requests sources-p) (fact-resource--operation-sources operation)
         (multiple-value-bind (premises premises-p) (fact-resource--operation-premises operation)
           (multiple-value-bind (tags tags-p) (fact-resource--operation-tags operation)
-            (let* ((scope      (fact-resource--write-scope resource operation (getf existing :scope)))
-                   (typed-p    (or proposition-p (and (fact-resource-knowledge-p resource)
-                                                      (getf existing :proposition))))
-                   (now        (knowledge-now))
-                   (sources    (mapcar (lambda (request) (fact-resource--observe-source context request now)) requests))
-                   (requested  (fact-knowledge--requested-basis operation))
-                   (valid-from (fact-knowledge--time operation "valid-from"))
+            (let* ((scope       (fact-resource--write-scope resource operation (getf existing :scope)))
+                   (typed-p     (or proposition-p (and (fact-resource-knowledge-p resource)
+                                                       (getf existing :proposition))))
+                   (now         (knowledge-now))
+                   (sources     (mapcar (lambda (request) (fact-resource--observe-source context request now)) requests))
+                   (requested   (fact-knowledge--requested-basis operation))
+                   (valid-from  (fact-knowledge--time operation "valid-from"))
                    (valid-until (fact-knowledge--time operation "valid-until"))
-                   (evidence   nil)
-                   (bases      nil)
-                   (notes      nil)
-                   (options    (list :source-conversation (conversation-identifier conversation))))
+                   (evidence    nil)
+                   (bases       nil)
+                   (notes       nil)
+                   (options     (list :source-conversation (conversation-identifier conversation))))
               (when (or (not replacement-p) (nth-value 1 (gethash "scope" operation)))
                 (setf (getf options :scope) scope))
               (when (and (or requested valid-from valid-until) (not (or proposition-p (and typed-p sources-p))))
@@ -600,7 +603,7 @@
                 (when sources-p
                   (setf (getf options :evidence) (nreverse evidence))))
               (let* ((fact (apply #'fact-remember configuration options))
-                     (uri  (resource-item-uri "fact" (fact-identifier fact))))
+                     (uri  (resource-item-uri "fact" (node-identifier fact))))
                 (format nil "~A ~A.~{ ~A~}" (if replacement-p "Replaced" "Asserted") uri (nreverse notes))))))))))
 
 (-> fact-knowledge--basis (list (option keyword)) (values keyword (option string)))
@@ -730,10 +733,10 @@ never the time a later assertion cites it."
 (defun fact-knowledge--rule-text (rule)
   "Return RULE's premises, guards, bindings and conclusion as text."
   (format nil "~{~A~^ and ~}~@[ where ~{~A~^, ~}~]~@[ with ~{~A~^, ~}~] => ~A"
-          (mapcar #'knowledge-pattern-text (getf (rest rule) :premises))
+          (mapcar #'pattern-display (getf (rest rule) :premises))
           (fact-knowledge--guard-texts rule)
           (fact-knowledge--binding-texts rule)
-          (knowledge-pattern-text (getf (rest rule) :conclusion))))
+          (pattern-display (getf (rest rule) :conclusion))))
 
 (-> fact-knowledge--guard-texts (list) list)
 (defun fact-knowledge--guard-texts (rule)
@@ -757,20 +760,20 @@ never the time a later assertion cites it."
 (defun fact-knowledge--expression-text (expression)
   "Return a rule EXPRESSION in infix-style text people read."
   (cond
-    ((knowledge-variable-p expression)
+    ((variable-p expression)
      expression)
-    ((and (knowledge-expression-call-p expression)
+    ((and (expression-call-p expression)
           (= (length expression) 3)
           (member (first expression) '("+" "-" "*" "/") :test #'string=))
      (format nil "(~A ~A ~A)"
              (fact-knowledge--expression-text (second expression))
              (first expression)
              (fact-knowledge--expression-text (third expression))))
-    ((knowledge-expression-call-p expression)
+    ((expression-call-p expression)
      (format nil "~A(~{~A~^, ~})" (first expression)
              (mapcar #'fact-knowledge--expression-text (rest expression))))
     (t
-     (knowledge-term-display expression))))
+     (term-display expression))))
 
 (-> fact-knowledge--define-contract (tool-context hash-table) string)
 (defun fact-knowledge--define-contract (context operation)
@@ -823,26 +826,26 @@ never the time a later assertion cites it."
 (defun fact-knowledge--define-rule (context operation)
   "Define a validated workspace rule from OPERATION and describe its version."
   (fact-knowledge--fields operation "rule-define"
-                          :allowed '("op" "id" "premises" "guards" "bindings" "conclusion" "description" "predicates")
+                          :allowed  '("op" "id" "premises" "guards" "bindings" "conclusion" "description" "predicates")
                           :required '("id" "premises" "conclusion"))
   (multiple-value-bind (id version)
       (knowledge-define-rule
        (tool-context-configuration context)
-       (list :id (gethash "id" operation)
-             :premises (fact-knowledge--list (gethash "premises" operation) "premises")
-             :guards (fact-knowledge--list (gethash "guards" operation #()) "guards")
-             :bindings (fact-knowledge--list (gethash "bindings" operation #()) "bindings")
-             :conclusion (fact-knowledge--list (gethash "conclusion" operation) "conclusion")
+       (list :id          (gethash "id" operation)
+             :premises    (fact-knowledge--list (gethash "premises" operation) "premises")
+             :guards      (fact-knowledge--list (gethash "guards" operation #()) "guards")
+             :bindings    (fact-knowledge--list (gethash "bindings" operation #()) "bindings")
+             :conclusion  (fact-knowledge--list (gethash "conclusion" operation) "conclusion")
              :description (gethash "description" operation)
-             :schemas (mapcar #'knowledge-schema-from-json
-                              (fact-knowledge--list (gethash "predicates" operation #()) "predicates")))
+             :schemas     (mapcar #'knowledge-schema-from-json
+                                  (fact-knowledge--list (gethash "predicates" operation #()) "predicates")))
        :source-conversation (conversation-identifier (tool-context-conversation context)))
     (format nil "Defined rule ~A version ~D." id version)))
 
 (-> fact-resource--apply-collection (fact-resource tool-context hash-table) string)
 (defun fact-resource--apply-collection (resource context operation)
   "Apply one assertion or admitted definition in RESOURCE's scope."
-  (let ((name (gethash "op" operation))
+  (let ((name          (gethash "op" operation))
         (definitions-p (and (fact-resource-knowledge-p resource) (eq (fact-resource-kind resource) ':relevant))))
     (cond
       ((equal name "fact-assert")

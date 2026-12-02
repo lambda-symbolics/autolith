@@ -190,8 +190,8 @@ observation. Otherwise return FUNCTION's values."
    :proposition (if (nth-value 1 (gethash "predicate" operation))
                     (json-encode (vector (gethash "predicate" operation) (gethash "arguments" operation)
                                          (gethash "negated" operation)))
-                    (when (and before (fact-proposition before))
-                      (knowledge-proposition-display (fact-proposition before) (fact-schema before))))))
+                    (when (and before (node-proposition before))
+                      (proposition-display (node-proposition before) (node-schema before))))))
 
 (-> application--fact-resource-operation-change-documents
     (json-object fact-observation) (values (option string) (option string) (option integer) (option integer) boolean))
@@ -209,7 +209,7 @@ observation. Otherwise return FUNCTION's values."
           ((and old (equal op "fact-replace"))
            (values (application--fact-edit-document (json-object) old (fact-scope old))
                    (application--fact-edit-document operation old (or (fact-resource--operation-scope operation)
-                                                                       (fact-scope old))) 1 1 t))
+                                                                      (fact-scope old))) 1 1 t))
           ((and old (equal op "fact-retract"))
            (values (application--fact-edit-document (json-object) old (fact-scope old)) nil 1 nil t))
           (t

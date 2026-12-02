@@ -44,16 +44,16 @@
                      :tags                nil
                      :source-conversation "second")))
              (test-assert (every #'identifier-p
-                                 (mapcar #'fact-identifier
+                                 (mapcar #'node-identifier
                                          (list workspace-fact global-fact other-fact)))
                           "new facts persist native short identities")
              (test-assert (= 3 (length (remove-duplicates
-                                        (mapcar #'fact-identifier
+                                        (mapcar #'node-identifier
                                                 (list workspace-fact global-fact other-fact))
                                         :test #'string=)))
                           "allocation excludes identities from other fact scopes")
              (test-assert (string= (fact-short-identifier workspace-fact)
-                                   (identifier-display (fact-identifier workspace-fact)))
+                                   (identifier-display (node-identifier workspace-fact)))
                           "native fact references display their stored identity")
              (test-assert (= (length (fact-list configuration)) 2)
                           "relevant fact selection includes global and current workspace")
@@ -64,20 +64,20 @@
                              3)
                           "all-scope fact listing crosses workspaces")
              (test-assert
-              (not (find (fact-identifier other-fact)
+              (not (find (node-identifier other-fact)
                          (fact-list configuration)
                          :test #'string=
-                         :key  #'fact-identifier))
+                         :key  #'node-identifier))
               "unrelated workspace fact is absent from relevant selection")
              (test-assert
-              (equal (mapcar #'fact-identifier
+              (equal (mapcar #'node-identifier
                              (fact-search configuration "script WORKFLOW"))
-                     (list (fact-identifier workspace-fact)))
+                     (list (node-identifier workspace-fact)))
               "fact search matches all terms across content and tags")
              (test-assert
-              (equal (mapcar #'fact-identifier
+              (equal (mapcar #'node-identifier
                              (fact-search configuration "which (script) workflow?"))
-                     (list (fact-identifier workspace-fact)))
+                     (list (node-identifier workspace-fact)))
               "fact search ignores punctuation around question words")
              (test-assert
               (handler-case
@@ -116,7 +116,7 @@
              (let ((replacement
                      (fact-remember
                       configuration
-                      :identifier          (fact-identifier workspace-fact)
+                      :identifier          (node-identifier workspace-fact)
                       :title               "Repository check"
                       :content             "Run the complete ./script/check command."
                       :tags                '("tests")
@@ -124,9 +124,9 @@
                (test-assert (string= (fact-source-conversation replacement)
                                      "third")
                             "replacement records retain their newest source"))
-             (fact-forget configuration (fact-identifier global-fact))
+             (fact-forget configuration (node-identifier global-fact))
              (test-assert (null (fact-find configuration
-                                            (fact-identifier global-fact)))
+                                            (node-identifier global-fact)))
                           "fact tombstones remove active recall")
              (let* ((matches (fact-rank configuration "Repository script"))
                     (best    (first matches))
@@ -188,7 +188,7 @@
            (*context-resolver*            (cl-llm-provider-api:make-context-resolver))
            (*context-last-deliveries*     (make-hash-table :test #'equal))
            (*context-last-delivery-order* nil)
-           (*fact-context-result-limit* 2)
+           (*fact-context-result-limit*   2)
            (conversation                  (conversation-create configuration))
            (terminal                      (make-instance 'recording-terminal :columns 120))
            (ui                            (terminal-ui-create :terminal terminal))

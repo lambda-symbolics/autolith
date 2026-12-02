@@ -233,9 +233,9 @@ Without a configuration, as in standalone tool registries, knowledge is active."
 (-> knowledge--fact-place-p (list) boolean)
 (defun knowledge--fact-place-p (properties)
   "Return true when a fact has one well-formed scope and owner."
-  (let ((scope (getf properties :scope))
+  (let ((scope     (getf properties :scope))
         (workspace (getf properties :workspace))
-        (owner (getf properties :owner)))
+        (owner     (getf properties :owner)))
     (and (typep scope 'fact-scope)
          (if (eq scope ':workspace) (non-empty-string-p workspace) (null workspace))
          (if (eq scope ':personal) (non-empty-string-p owner) (null owner))
@@ -297,7 +297,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
           (let ((properties (rest record)))
             (and (knowledge--scope-valid-p (getf properties :scope)
                                            (getf properties :workspace))
-                 (knowledge-schema-p (getf properties :schema))
+                 (schema-p (getf properties :schema))
                  (typep (getf properties :time) 'timestamp))))
          (:evidence
           (knowledge--evidence-record-p record))
@@ -321,7 +321,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
           (let ((properties (rest record)))
             (and (knowledge--scope-valid-p (getf properties :scope)
                                            (getf properties :workspace))
-                 (knowledge-rule-p (getf properties :rule))
+                 (rule-p (getf properties :rule))
                  ;; Untagged definitions retain legacy replay semantics until 0.69.0.
                  (member (getf properties :activation) '(nil :automatic))
                  (typep (getf properties :time) 'timestamp))))
@@ -329,7 +329,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
           (let ((properties (rest record)))
             (and (knowledge--scope-valid-p (getf properties :scope)
                                            (getf properties :workspace))
-                 (knowledge-rule-name-p (getf properties :id))
+                 (rule-name-p (getf properties :id))
                  (or (eq (first record) :rule-retired)
                      (typep (getf properties :rule-version) '(integer 1)))
                  (typep (getf properties :time) 'timestamp))))
@@ -411,8 +411,8 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                  (let ((ids (remove (getf claim :id) (gethash key index) :test #'string=)))
                    (if ids (setf (gethash key index) ids) (remhash key index)))
                  (knowledge--index-add index key (getf claim :id)))))
-      (update (knowledge-base-predicate-index base) (knowledge-proposition-predicate proposition))
-      (dolist (term (knowledge-proposition-arguments proposition))
+      (update (knowledge-base-predicate-index base) (proposition-predicate proposition))
+      (dolist (term (proposition-arguments proposition))
         (when (stringp term) (update (knowledge-base-term-index base) term)))))
   nil)
 
@@ -445,17 +445,17 @@ by a newer generation stays readable after a rollback."
       (case (first record)
         (:fact-updated
          (let* ((identifier (getf properties :id))
-                (previous (knowledge--resident-claim base identifier))
-                (entry (copy-list (or previous (list :id identifier :supports nil :archived-supports 0)))))
+                (previous   (knowledge--resident-claim base identifier))
+                (entry      (copy-list (or previous (list :id identifier :supports nil :archived-supports 0)))))
            (when previous (knowledge--claim-index base previous :remove-p t))
-           (loop for (key value) on properties by #'cddr
+           (loop for (key value) on properties by (lambda (tail) (rest (rest tail)))
                  do (setf (getf entry key) (copy-tree value)))
            (setf (getf entry :forgotten-at) nil
                  (gethash identifier (knowledge-base-claims base)) entry)
            (knowledge--claim-index base entry)))
         (:fact-forgotten
          (let* ((identifier (getf properties :id))
-                (entry (copy-list (knowledge--resident-claim base identifier))))
+                (entry      (copy-list (knowledge--resident-claim base identifier))))
            (unless entry (fail (format nil "Forgetting names unknown fact ~A." identifier)))
            (knowledge--claim-index base entry :remove-p t)
            (setf (getf entry :forgotten-at) (getf properties :time)
@@ -464,7 +464,7 @@ by a newer generation stays readable after a rollback."
          (let* ((schema   (getf properties :schema))
                 (key      (list (getf properties :scope)
                                 (getf properties :workspace)
-                                (knowledge-schema-predicate schema)))
+                                (schema-predicate schema)))
                 (previous (gethash key (knowledge-base-schemas base))))
            (setf (gethash key (knowledge-base-schemas base))
                  (list schema (if previous (1+ (second previous)) 1)))))
@@ -480,10 +480,10 @@ by a newer generation stays readable after a rollback."
                  (getf evidence :valid-until) (getf properties :valid-until)
                  (gethash (getf properties :id) (knowledge-base-evidence base)) evidence)))
         (:claim-asserted
-         (let* ((claim (getf properties :claim))
-                (support (getf properties :support))
+         (let* ((claim    (getf properties :claim))
+                (support  (getf properties :support))
                 (evidence (knowledge-support-evidence-identifiers properties))
-                (entry (knowledge--resident-claim base claim)))
+                (entry    (knowledge--resident-claim base claim)))
            (dolist (identifier evidence)
              (unless (knowledge--resident-evidence pathname base identifier)
                (fail (format nil "Support ~A cites unknown evidence ~A." support identifier))))
@@ -673,11 +673,11 @@ incomplete final record remains. Position zero starts with the header."
          (lambda (form)
            (if header-p
                (progn
-                (unless (sexp-store:record-check form :tag      ':facts
+                (unless (sexp-store:record-check form :tag     ':facts
                                                      :versions (list *knowledge-format-version*))
                   (knowledge--fail ':corrupt (namestring pathname)
                                    "The fact ledger header is not supported."))
-                 (setf header-p nil))
+                (setf header-p nil))
                (progn
                  (unless (knowledge--record-valid-p form)
                    (knowledge--fail ':corrupt (namestring pathname)
@@ -858,8 +858,8 @@ folding. A missing log has no records. NIL reads all complete records."
 (defun knowledge-base-claim-history (base claim)
   "Return the metadata, complete supports and cited evidence of logged fact CLAIM."
   (let ((supports (make-hash-table :test #'equal))
-        (order nil)
-        (entry nil))
+        (order    nil)
+        (entry    nil))
     (knowledge--map-log-records
      (knowledge-base-pathname base)
      (lambda (record)
@@ -867,7 +867,7 @@ folding. A missing log has no records. NIL reads all complete records."
          (case (first record)
            (:fact-updated
             (when (equal (getf properties :id) claim)
-              (loop for (key value) on properties by #'cddr
+              (loop for (key value) on properties by (lambda (tail) (rest (rest tail)))
                     do (setf (getf entry key) (copy-tree value)))
               (setf (getf entry :forgotten-at) nil)))
            (:fact-forgotten
@@ -1032,7 +1032,7 @@ predicates, version 0, are visible everywhere."
                                (knowledge-base-schemas base)))))
       (values (first entry) (second entry))
       (let ((builtin (find predicate *knowledge-builtin-schemas*
-                           :key #'knowledge-schema-predicate :test #'string=)))
+                           :key #'schema-predicate :test #'string=)))
         (values builtin (and builtin 0)))))
 
 (-> knowledge-visible-p
@@ -1109,7 +1109,7 @@ predicates, version 0, are visible everywhere."
   (flet ((matches (entry)
            (and (eq (getf entry :scope) scope)
                 (equal (getf entry :workspace) workspace)
-                (equal (knowledge-proposition-predicate (getf entry :proposition)) predicate))))
+                (equal (proposition-predicate (getf entry :proposition)) predicate))))
     (or (some (lambda (claim) (matches (knowledge-base-claim base claim)))
               (knowledge-base-claims-with-predicate base predicate))
         (and (plusp (knowledge-base-archived-claims base))
@@ -1129,17 +1129,17 @@ predicates, version 0, are visible everywhere."
     (values list list integer boolean))
 (defun knowledge--plan-schema-definition (base schema &key scope workspace source-conversation)
   "Return definition records, schema, version, and write-p for SCHEMA against BASE."
-  (unless (knowledge-schema-p schema)
+  (unless (schema-p schema)
     (knowledge--fail ':invalid-schema schema "The schema is malformed."))
-  (let ((predicate (knowledge-schema-predicate schema)))
+  (let ((predicate (schema-predicate schema)))
     (destructuring-bind (&optional existing version)
         (gethash (list scope workspace predicate) (knowledge-base-schemas base))
       (cond
         ((equal existing schema)
          (values nil existing version nil))
         ((and existing
-              (not (equal (knowledge-schema-arguments existing)
-                          (knowledge-schema-arguments schema)))
+              (not (equal (schema-arguments existing)
+                          (schema-arguments schema)))
               (knowledge--schema-used-p base predicate :scope scope :workspace workspace))
          (knowledge--fail ':schema-in-use predicate
                           "Claims already use ~A; keep its arguments, or define a new predicate."
@@ -1236,19 +1236,19 @@ same observation recorded twice is one piece of evidence."
   "Support PROPOSITION through the common fact transaction and return its fact and support IDs."
   (unless (typep basis 'knowledge-basis)
     (knowledge--fail ':invalid-claim basis "A support needs an explicit evidence basis."))
-  (let* ((fact (fact-remember configuration :proposition proposition :scope scope
-                                           :evidence (and evidence (list evidence)) :basis basis
-                                           :valid-from valid-from :valid-until valid-until
-                                           :source-conversation source-conversation :contract contract))
+  (let* ((fact        (fact-remember configuration :proposition proposition :scope scope
+                                                  :evidence (and evidence (list evidence)) :basis basis
+                                                  :valid-from valid-from :valid-until valid-until
+                                                  :source-conversation source-conversation :contract contract))
          (evidence-id (and evidence (getf (rest evidence) :id)))
-         (support (find-if (lambda (item)
-                             (and (null (getf item :retracted-at))
-                                  (equal evidence-id (getf item :evidence))
-                                  (eq basis (getf item :basis))
-                                  (eql valid-from (getf item :valid-from))
-                                  (eql valid-until (getf item :valid-until))))
-                           (fact-supports fact))))
-    (values (fact-identifier fact) (getf support :support))))
+         (support     (find-if (lambda (item)
+                                 (and (null (getf item :retracted-at))
+                                      (equal evidence-id (getf item :evidence))
+                                      (eq basis (getf item :basis))
+                                      (eql valid-from (getf item :valid-from))
+                                      (eql valid-until (getf item :valid-until))))
+                               (fact-supports fact))))
+    (values (node-identifier fact) (getf support :support))))
 
 (-> knowledge-retract
     (configuration string &key (:reason (option string)) (:source-conversation (option string)))
@@ -1333,23 +1333,23 @@ mission's new status does not leave its old status standing. Return the claim."
      configuration
      (lambda (base)
        (let* ((claim               (knowledge--checked-claim-identifier base proposition :scope scope :workspace workspace))
-              (schema              (or (knowledge-base-schema base (knowledge-proposition-predicate proposition)
+              (schema              (or (knowledge-base-schema base (proposition-predicate proposition)
                                                               :workspace (knowledge--workspace configuration))
                                        (knowledge--fail ':unknown-predicate
-                                                        (knowledge-proposition-predicate proposition)
+                                                        (proposition-predicate proposition)
                                                         "Predicate ~A is not defined."
-                                                        (knowledge-proposition-predicate proposition))))
-              (key                 (knowledge-proposition-key proposition schema))
+                                                        (proposition-predicate proposition))))
+              (key                 (proposition-key proposition schema))
               (time                (get-universal-time))
               (superseded
                 (loop for other in (knowledge-base-claims-with-predicate
-                                    base (knowledge-proposition-predicate proposition))
+                                    base (proposition-predicate proposition))
                       for entry = (knowledge-base-claim base other)
                       when (and (string/= other claim)
                                 (eq (getf entry :scope) scope)
                                 (equal (getf entry :workspace) workspace)
                                 key
-                                (equal (knowledge-proposition-key (getf entry :proposition) schema)
+                                (equal (proposition-key (getf entry :proposition) schema)
                                        key))
                         append (loop for support-identifier in (getf entry :supports)
                                      for support = (knowledge-base-support base support-identifier)
@@ -1372,10 +1372,10 @@ mission's new status does not leave its old status standing. Return the claim."
                                (equal (getf support :evidence) (getf (rest evidence) :id)))))
                       (getf (knowledge-base-claim base claim) :supports)))
               (observation-records (knowledge--observation-records base evidence)))
-         (unless (knowledge-proposition-valid-p proposition schema)
-           (knowledge--fail ':invalid-claim (knowledge-proposition-predicate proposition)
+         (unless (proposition-valid-p proposition schema)
+           (knowledge--fail ':invalid-claim (proposition-predicate proposition)
                             "The observation does not fit the schema of ~A."
-                            (knowledge-proposition-predicate proposition)))
+                            (proposition-predicate proposition)))
          (values
           (append
            (mapcar (lambda (support)

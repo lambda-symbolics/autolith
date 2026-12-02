@@ -264,7 +264,7 @@
         :status     (agenda-item-status item)
         :created-at (agenda-item-created-at item)
         :updated-at (agenda-item-updated-at item)
-        :fact-ids (agenda-item-fact-identifiers item)))
+        :fact-ids   (agenda-item-fact-identifiers item)))
 
 (-> agenda--record->form (workspace-agenda) list)
 (defun agenda--record->form (record)
@@ -714,12 +714,12 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
   (agenda--call-with-transaction
    configuration state
    (lambda (current)
-     (agenda--add-unlocked :configuration      configuration
-                           :state              current
-                           :text               text
-                           :status             status
+     (agenda--add-unlocked :configuration    configuration
+                           :state            current
+                           :text             text
+                           :status           status
                            :fact-identifiers fact-identifiers
-                           :now                now))))
+                           :now              now))))
 
 (-> agenda-update
     (configuration agenda-state string

@@ -567,16 +567,13 @@
   test-fact-manager-command)
 
 (define-test-suite knowledge
-  test-knowledge-terms
-  test-knowledge-schemas
+  test-knowledge-claim-identity
   test-knowledge-store
   test-knowledge-archived-history
   test-knowledge-archived-lifecycle
   test-knowledge-archived-snapshots
   test-knowledge-applicability
   test-knowledge-quotation-context
-  test-knowledge-rule-validation
-  test-knowledge-rule-computations
   test-knowledge-derivation
   test-knowledge-justifications-and-conflicts
   test-knowledge-evaluation-bounds

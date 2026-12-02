@@ -21,12 +21,12 @@
        (eq (first diagnosis) :diagnosis)
        (plist-schema-p (rest diagnosis) :keyword-keys-p nil :allow-duplicate-keys t)
        (let ((properties (rest diagnosis)))
-         (and (knowledge-rule-name-p (getf properties :id))
-              (every #'knowledge-variable-p (getf properties :parameters))
+         (and (rule-name-p (getf properties :id))
+              (every #'variable-p (getf properties :parameters))
               (<= 1 (length (getf properties :hypotheses)) *knowledge-diagnosis-hypothesis-limit*)
               (every (lambda (hypothesis)
                        (and (proper-list-p hypothesis)
-                            (knowledge-rule-name-p (getf hypothesis :id))
+                            (rule-name-p (getf hypothesis :id))
                             (getf hypothesis :predicts)
                             (every #'consp (getf hypothesis :predicts))
                             (or (null (getf hypothesis :repair))
@@ -57,13 +57,13 @@
 HYPOTHESES are objects with id, predicts (fact patterns, negatable), and an
 optional repair; PROBES are objects with tool, arguments, and an optional
 positive cost. Every variable must be a parameter."
-  (unless (knowledge-rule-name-p id)
+  (unless (rule-name-p id)
     (knowledge--fail ':invalid-diagnosis id
                      "Diagnosis names are lowercase letters, digits, hyphens, and dots."))
   (let ((parameters (coerce (or parameters #()) 'list))
         (hypotheses (coerce (or hypotheses #()) 'list))
         (probes     (coerce (or probes #()) 'list)))
-    (unless (every #'knowledge-variable-p parameters)
+    (unless (every #'variable-p parameters)
       (knowledge--fail ':invalid-diagnosis parameters "Parameters are variables such as ?service."))
     (unless (<= 1 (length hypotheses) *knowledge-diagnosis-hypothesis-limit*)
       (knowledge--fail ':invalid-diagnosis id "A diagnosis weighs 1 to ~D hypotheses."
@@ -72,7 +72,7 @@ positive cost. Every variable must be a parameter."
       (knowledge--fail ':invalid-diagnosis id "A diagnosis lists at most ~D probes."
                        *knowledge-diagnosis-probe-limit*))
     (flet ((check-variables (value)
-             (when (and (knowledge-variable-p value)
+             (when (and (variable-p value)
                         (not (member value parameters :test #'string=)))
                (knowledge--fail ':invalid-diagnosis value "~A is not a parameter of ~A." value id))
              value))
@@ -91,7 +91,7 @@ positive cost. Every variable must be a parameter."
                                          (let ((parsed (knowledge--pattern-from-input
                                                         pattern schema-function :negatable t)))
                                            (mapc #'check-variables
-                                                 (rest (knowledge-rule-premise-atom parsed)))
+                                                 (rest (rule-premise-atom parsed)))
                                            parsed))
                                        (coerce (or (gethash "predicts" hypothesis) #()) 'list))))
                          (unless predictions
@@ -209,7 +209,7 @@ or user statements, excluding predictions, assumptions, and conflicted facts.
 A positive prediction is contradicted by an explicit negation or a different
 value for the same predicate key. A negated prediction is contradicted by the
 fact it denies. Missing facts do not contradict predictions."
-  (if (knowledge-negation-p prediction)
+  (if (negation-p prediction)
       (let ((denied    (first (knowledge--established view (second prediction))))
             (confirmed (first (knowledge--established view prediction))))
         (cond
@@ -224,7 +224,7 @@ fact it denies. Missing facts do not contradict predictions."
             (rival     (let ((pattern (knowledge--observation-key view prediction)))
                          (and pattern
                               (find-if-not (lambda (node)
-                                             (equal (fact-proposition node)
+                                             (equal (node-proposition node)
                                                     prediction))
                                            (knowledge--established view pattern))))))
         (cond
@@ -241,7 +241,7 @@ fact it denies. Missing facts do not contradict predictions."
 (defun knowledge--established (view pattern)
   "Return VIEW's admissible facts matching PATTERN."
   (remove-if-not (lambda (node) (fact-admissible-p view node))
-                 (knowledge-view-holds view pattern)))
+                 (view-holds view pattern)))
 
 
 ;;;; -- Running a Case --
@@ -262,13 +262,13 @@ predicate's schema, found with SCHEMA-FUNCTION; probe arguments take it as given
                       binding))
                   (getf (rest diagnosis) :parameters))))
     (labels ((prediction (pattern)
-               (if (knowledge-negation-p pattern)
+               (if (negation-p pattern)
                    (list :not (prediction (second pattern)))
                    (let ((schema (funcall schema-function (first pattern))))
                      (cons (first pattern)
                            (loop for item in (rest pattern)
-                                 for argument in (knowledge-schema-arguments schema)
-                                 collect (if-let ((binding (and (knowledge-variable-p item)
+                                 for argument in (schema-arguments schema)
+                                 collect (if-let ((binding (and (variable-p item)
                                                                 (assoc item environment
                                                                        :test #'string=))))
                                              (knowledge-term-from-input (rest binding)
@@ -286,7 +286,7 @@ predicate's schema, found with SCHEMA-FUNCTION; probe arguments take it as given
              (mapcar (lambda (probe)
                        (list :tool      (getf probe :tool)
                              :arguments (loop for (name item) in (getf probe :arguments)
-                                              collect (list name (knowledge--instantiate-term
+                                              collect (list name (substitute-term
                                                                   item environment)))
                              :cost      (getf probe :cost)))
                      (getf (rest diagnosis) :probes))
@@ -328,7 +328,7 @@ one hypothesis remains and names one, and :OPEN when several remain."
                                      (knowledge-prediction-status view prediction)
                                    (when (eq status ':contradicted)
                                      (push (list :hypothesis (getf hypothesis :id)
-                                                 :by         (fact-identifier node)
+                                                 :by         (node-identifier node)
                                                  :text       (fact-text node))
                                            eliminated)
                                      (return t)))))
@@ -411,7 +411,7 @@ result will supply are NIL."
                        when schema
                          collect (cons (getf observation :predicate)
                                        (loop for argument in (getf observation :arguments)
-                                             for definition in (knowledge-schema-arguments schema)
+                                             for definition in (schema-arguments schema)
                                              for value = (cond
                                                             ((and (stringp argument)
                                                                   (uiop:string-prefix-p "$arg." argument))
@@ -419,7 +419,7 @@ result will supply are NIL."
                                                                       argument arguments nil)))
                                                            ((knowledge--reference-p argument)
                                                             nil)
-                                                           ((knowledge-variable-p argument)
+                                                           ((variable-p argument)
                                                             (rest (assoc argument environment
                                                                          :test #'string=)))
                                                            (t
@@ -453,7 +453,7 @@ result will supply are NIL."
 The key arguments are OBSERVATION's; every other argument is a variable."
   (let* ((schema (knowledge-base-schema (knowledge-view-base view) (first observation)
                                         :workspace (knowledge-view-workspace view)))
-         (key    (and schema (knowledge-schema-key schema))))
+         (key    (and schema (schema-key schema))))
     (and key
          (every (lambda (position) (nth (1+ position) observation)) key)
          (cons (first observation)
@@ -467,9 +467,9 @@ The key arguments are OBSERVATION's; every other argument is a variable."
 (defun knowledge--prediction-about (hypothesis key-pattern)
   "Return HYPOTHESIS's prediction about the fact KEY-PATTERN identifies, or NIL."
   (find-if (lambda (prediction)
-             (let ((atom (knowledge-rule-premise-atom prediction)))
+             (let ((atom (rule-premise-atom prediction)))
                (and (string= (first atom) (first key-pattern))
-                    (nth-value 1 (knowledge--unify key-pattern atom nil)))))
+                    (nth-value 1 (pattern-match key-pattern atom nil)))))
            (getf hypothesis :predicts)))
 
 (-> knowledge--pair-separation (list list list) rational)

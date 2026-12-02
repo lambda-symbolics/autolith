@@ -74,15 +74,15 @@
 (defun annealing--dependencies (base workspace entry)
   "Return the revision of the upstream rules and schemas used by ENTRY."
   (when-let ((rule (getf (annealing--rule-definition entry) :rule)))
-    (let* ((upstream (knowledge--relevant-rules
+    (let* ((upstream (datalisp:relevant-rules
                       (remove (knowledge--rule-owner-key entry)
                               (knowledge-base-active-rules base :workspace workspace)
                               :key (lambda (item) (knowledge--rule-owner-key (first item))) :test #'equal)
-                      (knowledge-rule-premise-predicates rule)))
+                      (rule-premise-predicates rule)))
            (schemas  (remove-duplicates
                       (loop for definition in (cons rule (mapcar #'third upstream))
-                            append (cons (knowledge-rule-conclusion-predicate definition)
-                                         (knowledge-rule-premise-predicates definition)))
+                            append (cons (rule-conclusion-predicate definition)
+                                         (rule-premise-predicates definition)))
                       :test #'equal)))
       (knowledge-digest-identifier
        #\a (list (sort (loop for (provider) in upstream
@@ -137,7 +137,7 @@
                  (proper-list-p (getf properties :objects))
                  (every (lambda (object)
                           (and (knowledge--properties-p object)
-                               (knowledge-rule-name-p (getf object :id))
+                               (rule-name-p (getf object :id))
                                (eq (annealing--kind object)
                                    (if (eq (first record) ':annealing-reviewed) ':procedure ':rule))
                                (if (member :turns object)
@@ -149,10 +149,11 @@
                         (getf properties :objects))))
            ;; Historical usage records are readable but have no effect on maturity.
            ((:annealing-signal :annealing-rule-signal)
-            (and (knowledge-rule-name-p (getf properties :id))
+            (and (rule-name-p (getf properties :id))
                  (stringp (getf properties :revision))
                  (member (getf properties :outcome) '(:success :failure))))
-           (otherwise nil))
+           (otherwise
+            nil))
          t)))
 
 (-> annealing--state (knowledge-base string) list)
@@ -206,7 +207,7 @@
                    (setf (getf object :age) (1+ (getf object :age 0))
                          (getf object :turns) 0)
                    (dolist (key '(:maturity :uses :successes :failures :last-signal
-                                 :success-ids :failure-ids :urgent-p))
+                                  :success-ids :failure-ids :urgent-p))
                      (remf object key)))
                  (setf (getf state :objects)
                        (cons object (remove (annealing--key object) (getf state :objects)
@@ -225,7 +226,7 @@
                                                      :age 1 :turns 0
                                                      :dependencies (and (eq kind ':rule)
                                                                         (annealing--dependencies base workspace entry))
-                                                     :urgent-p (and prior t)))))
+                                                     :urgent-p     (and prior t)))))
                             (incf (getf object :turns 0) turns)
                             (save-object object))))
 
@@ -353,7 +354,7 @@ when enough ordinary model turns have completed. FORCE-P bypasses thresholds."
                         (> (getf (getf left :metadata) :turns 0)
                            (getf (getf right :metadata) :turns 0))
                         (annealing--urgent-p left)))))
-           (range (and conversation (null traces) (annealing--manual-range conversation state))))
+           (range   (and conversation (null traces) (annealing--manual-range conversation state))))
       (unless (or force-p due (and range (annealing--conversation-due-p conversation range)))
         (setf range nil))
       (when (or range (and force-p traces)
@@ -366,13 +367,13 @@ when enough ordinary model turns have completed. FORCE-P bypasses thresholds."
                (copy-tree
                 (list :workspace workspace :time now :review-count (getf state :review-count 0)
                       :toggle-count (getf state :toggle-count 0) :manual-range range
-                      :traces (if range
-                                  (list (list :id (knowledge-digest-identifier #\m range)
-                                              :goal "Review the uncompacted conversation range."
-                                              :sources (list range)))
-                                  (loop for trace in traces
-                                        repeat *annealing-trace-limit*
-                                        collect (rest (experience-trace->record trace))))
+                      :traces  (if range
+                                   (list (list :id      (knowledge-digest-identifier #\m range)
+                                               :goal    "Review the uncompacted conversation range."
+                                               :sources (list range)))
+                                   (loop for trace in traces
+                                         repeat *annealing-trace-limit*
+                                         collect (rest (experience-trace->record trace))))
                       :objects (subseq due 0 (min (length due) *annealing-object-limit*)) :observed
                       (loop for (kind . entry) in entries
                             collect (cons (list kind (getf entry :id))
@@ -388,20 +389,20 @@ when enough ordinary model turns have completed. FORCE-P bypasses thresholds."
   (let* ((base  (getf snapshot :base))
          (check (evidence-check-create :now now :facts facts))
          (view  (knowledge-evaluate base :workspace (getf snapshot :workspace) :check check))
-         (nodes (sort (loop for node being the hash-values of (knowledge-view-nodes view)
-                            when (fact-proposition node) collect node)
+         (nodes (sort (loop for node being the hash-values of (view-nodes view)
+                            when (node-proposition node) collect node)
                       (lambda (left right)
                         (if (= (fact-updated-at left) (fact-updated-at right))
-                            (string< (fact-identifier left) (fact-identifier right))
+                            (string< (node-identifier left) (node-identifier right))
                             (> (fact-updated-at left) (fact-updated-at right)))))))
     (labels ((established-p (support states)
                (and (member (getf support :state) states)
                     (member (getf support :basis) *knowledge-established-bases*)))
 
              (root (node)
-               (list (fact-identifier node) (fact-proposition node)
+               (list (node-identifier node) (node-proposition node)
                      (fact-scope node) (fact-workspace node))))
-      (list :time now
+      (list :time  now
             :roots (loop for node in nodes
                          when (some (lambda (support) (established-p support '(:current))) (fact-supports node))
                            collect (root node))
@@ -419,12 +420,12 @@ when enough ordinary model turns have completed. FORCE-P bypasses thresholds."
 (-> annealing--rule-view (knowledge-base string list &key (:goals list)) knowledge-view)
 (defun annealing--rule-view (base workspace facts &key goals)
   "Evaluate GOALS from the facts in FACTS and the active rules in BASE."
-  (let ((view (make-instance 'knowledge-view :base base :workspace workspace :now (getf facts :time))))
+  (let ((view (knowledge--make-view base :workspace workspace :now (getf facts :time))))
     (loop for (id proposition scope owner) in (getf facts :roots)
           for node = (knowledge--view-node view id :proposition proposition :scope scope :workspace owner)
           do (push (list :id id :state ':current :basis ':observation) (fact-supports node))
-             (knowledge--add-basis-set node '(:observation))
-             (knowledge--index-supported view node))
+             (node-add-basis-set node '(:observation))
+             (seed-node view node))
     (knowledge--evaluate-rules view goals)))
 
 (-> annealing--proof-matches-p (list list integer &key (:premises list)) boolean)
@@ -441,7 +442,7 @@ when enough ordinary model turns have completed. FORCE-P bypasses thresholds."
           (knowledge--pattern-from-input
            value (lambda (predicate) (knowledge-base-schema base predicate :workspace workspace))
            :negatable t)))
-    (when (knowledge--pattern-variables proposition)
+    (when (pattern-variables proposition)
       (knowledge--fail ':invalid-review value "Exercise facts must be ground propositions."))
     proposition))
 
@@ -452,31 +453,31 @@ when enough ordinary model turns have completed. FORCE-P bypasses thresholds."
 If ALLOW-OPPOSED-P is true, accept opposed polarity and literal premise values
 while preserving shared variable bindings. A computed output may differ from TARGET."
   (let* ((patterns    (getf (rest rule) :premises))
-         (positive    (remove-if #'knowledge-negation-p patterns))
-         (negative    (remove-if-not #'knowledge-negation-p patterns))
+         (positive    (remove-if #'negation-p patterns))
+         (negative    (remove-if-not #'negation-p patterns))
          (conclusion  (getf (rest rule) :conclusion))
          (environment nil))
     (when (and (= (length patterns) (length propositions))
                (loop for pattern in (append positive negative)
                      for proposition in propositions
-                     for atom = (knowledge-proposition-atom pattern)
+                     for atom = (proposition-atom pattern)
                      for match = (if allow-opposed-p
                                      (cons (first atom)
                                            (loop for item in (rest atom)
-                                                 for term in (knowledge-proposition-arguments proposition)
-                                                 collect (if (knowledge-variable-p item) item term)))
+                                                 for term in (proposition-arguments proposition)
+                                                 collect (if (variable-p item) item term)))
                                      atom)
                      always (and (or allow-opposed-p
-                                     (eq (knowledge-negation-p pattern) (knowledge-negation-p proposition)))
-                                 (string= (knowledge-proposition-predicate pattern)
-                                          (knowledge-proposition-predicate proposition))
+                                     (eq (negation-p pattern) (negation-p proposition)))
+                                 (string= (proposition-predicate pattern)
+                                          (proposition-predicate proposition))
                                  (multiple-value-bind (extended matched-p)
-                                     (knowledge--unify match proposition environment)
+                                     (pattern-match match proposition environment)
                                    (setf environment extended)
                                    matched-p))))
-      (and (eq (knowledge-negation-p conclusion) (knowledge-negation-p target))
-           (string= (knowledge-proposition-predicate conclusion) (knowledge-proposition-predicate target))
-           (nth-value 1 (knowledge--unify (knowledge-proposition-atom conclusion) target environment))
+      (and (eq (negation-p conclusion) (negation-p target))
+           (string= (proposition-predicate conclusion) (proposition-predicate target))
+           (nth-value 1 (pattern-match (proposition-atom conclusion) target environment))
            t))))
 
 (-> annealing--rule-case-p
@@ -504,31 +505,31 @@ while preserving shared variable bindings. A computed output may differ from TAR
                                (member (first root) (cons (getf case-data :expected) ids) :test #'equal)) roots)))
     (when synthetic-p (setf ids (mapcar #'first roots)))
     (setf view (annealing--rule-view base workspace (list :time (getf facts :time) :roots roots)
-                                   :goals (list (knowledge-rule-conclusion-predicate rule))))
+                                   :goals (list (rule-conclusion-predicate rule))))
     (unless (or synthetic-p positive-p)
       (setf target
             (if (getf case-data :excluded)
                 (let* ((excluded (annealing--ground-proposition (getf case-data :excluded) base workspace))
-                       (schema   (knowledge-base-schema base (knowledge-proposition-predicate expected)
+                       (schema   (knowledge-base-schema base (proposition-predicate expected)
                                                         :workspace workspace))
-                       (key      (knowledge-proposition-key expected schema)))
-                  (unless (and key (equal key (knowledge-proposition-key excluded schema))
-                               (not (knowledge-propositions-equal-p expected excluded)))
+                       (key      (proposition-key expected schema)))
+                  (unless (and key (equal key (proposition-key excluded schema))
+                               (not (propositions-equal-p expected excluded)))
                     (return-from annealing--rule-case-p nil))
                   excluded)
-                (if (knowledge-negation-p expected) (second expected) (list :not expected)))))
-    (let ((nodes         (mapcar (lambda (id) (knowledge-view-node view id)) ids))
-          (expected-node (and (not synthetic-p) (knowledge-view-node view (getf case-data :expected))))
+                (if (negation-p expected) (second expected) (list :not expected)))))
+    (let ((nodes         (mapcar (lambda (id) (view-node view id)) ids))
+          (expected-node (and (not synthetic-p) (view-node view (getf case-data :expected))))
           (owner         (knowledge--rule-owner-key entry))
           (version       (getf entry :active)))
       (and (or synthetic-p (and expected-node (fact-admissible-p view expected-node)))
-           (null (knowledge-view-errors view)) (null (knowledge-view-incomplete view))
+           (null (view-errors view)) (null (view-incomplete view))
            (every (lambda (id node)
                     (and (assoc id roots :test #'equal) node (fact-admissible-p view node))) ids nodes)
-           (annealing--associated-case-p rule (mapcar #'fact-proposition nodes) target
+           (annealing--associated-case-p rule (mapcar #'node-proposition nodes) target
                                          :allow-opposed-p (not positive-p))
-           (let ((proofs (loop for node in (knowledge-view-holds view target)
-                               append (fact-justifications node))))
+           (let ((proofs (loop for node in (view-holds view target)
+                               append (node-justifications node))))
              (if positive-p
                  (some (lambda (proof) (annealing--proof-matches-p proof owner version :premises ids)) proofs)
                  (notany (lambda (proof) (annealing--proof-matches-p proof owner version)) proofs)))
@@ -537,33 +538,33 @@ while preserving shared variable bindings. A computed output may differ from TAR
 (-> annealing--related-predicates (knowledge-base list &key (:workspace string)) list)
 (defun annealing--related-predicates (base decisions &key workspace)
   "Return predicates connected to the proposed and existing rules in DECISIONS."
-  (let ((rules (knowledge-base-active-rules base :workspace workspace))
+  (let ((rules      (knowledge-base-active-rules base :workspace workspace))
         (predicates nil))
     (labels ((include-rule (rule)
                (when rule
-                 (dolist (predicate (cons (knowledge-rule-conclusion-predicate rule)
-                                         (knowledge-rule-premise-predicates rule)))
+                 (dolist (predicate (cons (rule-conclusion-predicate rule)
+                                         (rule-premise-predicates rule)))
                    (pushnew predicate predicates :test #'equal)))))
       (dolist (decision decisions)
         (when (eq (annealing--kind decision) ':rule)
           (include-rule (getf (annealing--rule-definition
-                              (annealing--entry base workspace (annealing--key decision))) :rule))
+                               (annealing--entry base workspace (annealing--key decision))) :rule))
           (dolist (schema (getf (getf decision :rule) :schemas))
-            (pushnew (knowledge-schema-predicate schema) predicates :test #'equal))
+            (pushnew (schema-predicate schema) predicates :test #'equal))
           (when (getf decision :rule)
             ;; Input patterns are normalized when staging the rule.
             (dolist (pattern (cons (getf (getf decision :rule) :conclusion)
                                   (coerce (getf (getf decision :rule) :premises) 'list)))
               (let* ((items (coerce pattern 'list))
-                     (atom (if (member (first items) '(:not "not") :test #'equal)
-                               (coerce (second items) 'list) items)))
+                     (atom  (if (member (first items) '(:not "not") :test #'equal)
+                                (coerce (second items) 'list) items)))
                 (pushnew (first atom) predicates :test #'equal))))))
       (loop for count = (length predicates)
             do (dolist (item rules)
                  (let ((rule (third item)))
                    (when (intersection predicates
-                                       (cons (knowledge-rule-conclusion-predicate rule)
-                                             (knowledge-rule-premise-predicates rule)) :test #'equal)
+                                       (cons (rule-conclusion-predicate rule)
+                                             (rule-premise-predicates rule)) :test #'equal)
                      (include-rule rule))))
             until (= count (length predicates))))
     (sort predicates #'string<)))
@@ -583,12 +584,12 @@ while preserving shared variable bindings. A computed output may differ from TAR
     (list :schemas (loop for predicate in predicates
                          collect (list predicate (multiple-value-list
                                                   (knowledge-base-schema base predicate :workspace workspace))))
-          :rules (sort (loop for (entry version rule) in (knowledge-base-active-rules base :workspace workspace)
-                             when (member (knowledge-rule-conclusion-predicate rule) predicates :test #'equal)
-                               collect (list (knowledge--rule-owner-key entry) version rule))
-                       #'string< :key #'prin1-to-string)
-          :facts (loop for id in (sort case-ids #'string<)
-                       collect (list id (assoc id (or (getf facts :cases) (getf facts :roots)) :test #'equal))))))
+          :rules   (sort (loop for (entry version rule) in (knowledge-base-active-rules base :workspace workspace)
+                               when (member (rule-conclusion-predicate rule) predicates :test #'equal)
+                                 collect (list (knowledge--rule-owner-key entry) version rule))
+                         #'string< :key #'prin1-to-string)
+          :facts   (loop for id in (sort case-ids #'string<)
+                         collect (list id (assoc id (or (getf facts :cases) (getf facts :roots)) :test #'equal))))))
 
 (-> annealing--check-rule-view
     (knowledge-base list &key (:workspace string) (:facts list) (:predicates list)) knowledge-view)
@@ -597,10 +598,10 @@ while preserving shared variable bindings. A computed output may differ from TAR
                          (predicates (annealing--related-predicates base decisions :workspace workspace)))
   "Evaluate the affected rule graph and reject errors, incomplete work or conflicts."
   (let ((view (annealing--rule-view base workspace facts :goals predicates)))
-    (when (or (knowledge-view-errors view) (knowledge-view-incomplete view)
-              (loop for node being the hash-values of (knowledge-view-nodes view)
-                    thereis (and (fact-conflicts node)
-                                 (member (knowledge-proposition-predicate (fact-proposition node))
+    (when (or (view-errors view) (view-incomplete view)
+              (loop for node being the hash-values of (view-nodes view)
+                    thereis (and (node-conflicts node)
+                                 (member (proposition-predicate (node-proposition node))
                                          predicates :test #'equal))))
       (knowledge--fail ':verification-failed nil "The affected rule graph has errors or conflicting conclusions."))
     view))
@@ -609,7 +610,7 @@ while preserving shared variable bindings. A computed output may differ from TAR
 (defun annealing--verify-rule (base decision &key facts workspace)
   "Verify observed or self-contained cases and the affected live rule graph."
   (let* ((entry (annealing--entry base workspace (annealing--key decision)))
-         (view (annealing--check-rule-view base (list decision) :workspace workspace :facts facts))
+         (view  (annealing--check-rule-view base (list decision) :workspace workspace :facts facts))
          (cases (getf decision :cases)))
     (unless (and (annealing--rule-case-p view facts :entry entry :case-data (getf cases :positive) :positive-p t)
                  (annealing--rule-case-p view facts :entry entry :case-data (getf cases :negative)))
@@ -636,7 +637,7 @@ while preserving shared variable bindings. A computed output may differ from TAR
 
 (defmethod annealing--plan-change ((kind (eql :rule)) base decision &key workspace now)
   "Return definition or retirement records for a workspace rule."
-  (let ((action (getf decision :action))
+  (let ((action     (getf decision :action))
         (identifier (getf decision :id)))
     (cond
       ((equal action "define")
@@ -650,18 +651,18 @@ while preserving shared variable bindings. A computed output may differ from TAR
 (-> annealing--stage (list list &key (:now timestamp)) (values knowledge-base list))
 (defun annealing--stage (snapshot decisions &key now)
   "Return a private base with predicate proposals and DECISIONS applied, and its records."
-  (let* ((base (knowledge--copy-base (getf snapshot :base)))
+  (let* ((base      (knowledge--copy-base (getf snapshot :base)))
          (workspace (getf snapshot :workspace))
-         (records nil))
+         (records   nil))
     (labels ((apply-records (new)
                (dolist (record new)
                  (knowledge--reduce (knowledge-base-pathname base) base record)
                  (push record records))))
       (dolist (decision decisions)
         (dolist (schema (getf (getf decision :rule) :schemas))
-          (let ((existing (knowledge-base-schema base (knowledge-schema-predicate schema) :workspace workspace)))
+          (let ((existing (knowledge-base-schema base (schema-predicate schema) :workspace workspace)))
             (when (and existing (not (equal existing schema)))
-              (knowledge--fail ':invalid-review (knowledge-schema-predicate schema)
+              (knowledge--fail ':invalid-review (schema-predicate schema)
                                "Predicate proposals may introduce missing schemas, not replace existing ones."))
             (unless existing
               (apply-records (knowledge--plan-schema-definition base schema :scope ':workspace :workspace workspace))))))
@@ -669,7 +670,7 @@ while preserving shared variable bindings. A computed output may differ from TAR
         (apply-records (annealing--plan-change (annealing--kind decision) base decision
                                               :workspace workspace :now now))))
     (unless (or (notany (lambda (decision) (eq (annealing--kind decision) ':rule)) decisions)
-                (knowledge-rules-acyclic-p (mapcar #'third (knowledge-base-active-rules base :workspace workspace))))
+                (rules-acyclic-p (mapcar #'third (knowledge-base-active-rules base :workspace workspace))))
       (knowledge--fail ':rule-cycle nil "The proposed rules would form a cycle."))
     (values base (nreverse records))))
 
@@ -677,7 +678,7 @@ while preserving shared variable bindings. A computed output may differ from TAR
 (defun knowledge-define-rule (configuration rule &key source-conversation)
   "Define a workspace RULE after schema, cycle and live-conflict checks, returning ID and version."
   (let ((workspace (knowledge--workspace configuration))
-        (decision (list :kind ':rule :id (getf rule :id) :action "define" :rule rule)))
+        (decision  (list :kind ':rule :id (getf rule :id) :action "define" :rule rule)))
     (values-list
      (knowledge-transact
       configuration
@@ -696,23 +697,23 @@ while preserving shared variable bindings. A computed output may differ from TAR
     (knowledge-base list list &key (:workspace string) (:state list) (:now timestamp)) list)
 (defun annealing--reviewed-object (base decision snapshot &key workspace state now)
   "Return the review metadata of DECISION, preserving turns credited during review."
-  (let* ((key (annealing--key decision))
-         (kind (first key))
-         (entry (annealing--entry base workspace key))
-         (revision (annealing--revision kind entry))
-         (prior (annealing--find-object key (getf state :objects)))
-         (captured (getf (annealing--find-object key (getf snapshot :objects)) :metadata))
+  (let* ((key        (annealing--key decision))
+         (kind       (first key))
+         (entry      (annealing--entry base workspace key))
+         (revision   (annealing--revision kind entry))
+         (prior      (annealing--find-object key (getf state :objects)))
+         (captured   (getf (annealing--find-object key (getf snapshot :objects)) :metadata))
          (retained-p (equal (getf decision :action) "retain"))
-         (same-p (and retained-p (equal revision (getf prior :revision)))))
+         (same-p     (and retained-p (equal revision (getf prior :revision)))))
     (list :kind kind :id (second key) :revision revision
-          :age (+ (if same-p (getf prior :age 1) 1)
-                  (if (and retained-p (getf decision :supported-p)) 1 0))
-          :turns (if same-p (max 0 (- (getf prior :turns 0) (getf captured :turns 0))) 0)
-          :reviewed-at now
+          :age          (+ (if same-p (getf prior :age 1) 1)
+                           (if (and retained-p (getf decision :supported-p)) 1 0))
+          :turns        (if same-p (max 0 (- (getf prior :turns 0) (getf captured :turns 0))) 0)
+          :reviewed-at  now
           :dependencies (and (eq kind ':rule) (annealing--dependencies base workspace entry))
           :reason (getf decision :reason) :evidence (getf decision :evidence)
           :review-basis (getf decision :review-basis) :cases (getf decision :cases)
-          :verified (getf decision :verified-p))))
+          :verified     (getf decision :verified-p))))
 
 (-> annealing--observed-revision (list list) (option string))
 (defun annealing--observed-revision (key snapshot)
@@ -749,12 +750,12 @@ Return :PUBLISHED, :CONFLICT or :DISABLED. Failed publication consumes no eviden
      configuration
      (lambda (base)
        (block nil
-         (let* ((workspace (getf snapshot :workspace))
-                (state     (annealing--state base workspace))
+         (let* ((workspace     (getf snapshot :workspace))
+                (state         (annealing--state base workspace))
                 (current-facts (when rule-review-p
                                  (annealing--fact-snapshot
                                   (list :base base :workspace workspace :time now) :now (knowledge-now)
-                                  :facts (fact-list configuration :visibility ':all :base base)))))
+                                  :facts                                                (fact-list configuration :visibility ':all :base base)))))
            (unless (annealing-enabled-p configuration base)
              (return (values nil ':disabled nil)))
            (unless (and (equal workspace (knowledge--workspace configuration))
@@ -792,7 +793,7 @@ Return :PUBLISHED, :CONFLICT or :DISABLED. Failed publication consumes no eviden
                (values
                 (append records
                         (list (append (list :annealing-reviewed :workspace workspace :time now
-                                            :traces (unless manual-range ids)
+                                            :traces  (unless manual-range ids)
                                             :objects (remove ':rule objects :key #'annealing--kind))
                                       (when manual-range (list :manual-range manual-range))))
                         (when rules

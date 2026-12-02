@@ -77,13 +77,13 @@ Step-procedure records are accepted until the next knowledge-log format migratio
          (typep (getf properties :time) 'timestamp)
          (case (first record)
            (:lisp-procedure-defined
-            (and (knowledge-rule-name-p (getf properties :id))
+            (and (rule-name-p (getf properties :id))
                  (stringp (getf properties :source))))
            (:lisp-procedure-retired
-            (knowledge-rule-name-p (getf properties :id)))
+            (rule-name-p (getf properties :id)))
            ((:procedure-defined :procedure-admitted :procedure-retired :procedure-run)
             (or (getf properties :procedure)
-                (knowledge-rule-name-p (getf properties :id)))))
+                (rule-name-p (getf properties :id)))))
          t)))
 
 (-> procedure-entry-reduce ((option list) list) (option list))
@@ -148,7 +148,7 @@ Include VERSION if non-NIL. Include SOURCE-CONVERSATION if supplied."
 
 Signal KNOWLEDGE-ERROR if IDENTIFIER is not a valid name or SOURCE is not a
 valid procedure."
-  (unless (knowledge-rule-name-p identifier)
+  (unless (rule-name-p identifier)
     (knowledge--fail ':invalid-procedure identifier
                      "Procedure names only contain lowercase letters, digits, hyphens and dots."))
   (procedure-form source)

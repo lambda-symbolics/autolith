@@ -50,10 +50,10 @@
 (-> fact-assessor-create (configuration) fact-assessor)
 (defun fact-assessor-create (configuration)
   "Return an assessor using one evaluated snapshot of CONFIGURATION."
-  (let* ((view (knowledge-view-current configuration))
+  (let* ((view  (knowledge-view-current configuration))
          (facts (make-hash-table :test #'equal)))
     (dolist (fact (fact-current configuration :visibility ':all :view view))
-      (setf (gethash (fact-identifier fact) facts) fact))
+      (setf (gethash (node-identifier fact) facts) fact))
     (make-instance 'fact-assessor :facts facts :view view)))
 
 (-> fact-assessor-find (fact-assessor string) (option fact))
@@ -69,7 +69,7 @@
                              :key (lambda (premise) (getf premise :id)) :test #'string=)
                        (some (lambda (proof)
                                (member identifier (getf proof :premises) :test #'string=))
-                             (fact-justifications fact)))
+                             (node-justifications fact)))
                 collect fact)
         #'> :key #'fact-updated-at))
 
@@ -81,17 +81,20 @@
         (evidence-check-evidence (knowledge-view-check (fact-assessor-view assessor)) evidence)
       (list :source source :id (getf (rest source) :id)
             :outcome (case state
-                       (:current ':holds)
-                       (:unverified ':unverified)
-                       (otherwise ':failed))
-            :reason (unless (eq state ':current)
-                      (list :kind ':evidence :source source :state state :why why))))))
+                       (:current
+                        ':holds)
+                       (:unverified
+                        ':unverified)
+                       (otherwise
+                        ':failed))
+            :reason  (unless (eq state ':current)
+                       (list :kind ':evidence :source source :state state :why why))))))
 
 (-> fact-assess (fact-assessor fact) fact-assessment)
 (defun fact-assess (assessor fact)
   "Return the status and evidence outcomes of FACT in ASSESSOR's snapshot."
-  (let* ((evaluated (fact-assessor-find assessor (fact-identifier fact)))
-         (base (knowledge-view-base (fact-assessor-view assessor)))
+  (let* ((evaluated     (fact-assessor-find assessor (node-identifier fact)))
+         (base          (knowledge-view-base (fact-assessor-view assessor)))
          (applicability (if evaluated (fact-applicability evaluated) ':missing))
          (outcomes
            (loop for id in (remove-duplicates
@@ -101,20 +104,24 @@
                             :test #'string=)
                  for evidence = (knowledge-base-evidence-record base id)
                  when evidence collect (fact-assessor--evidence-outcome assessor evidence)))
-         (current-p (eq applicability ':current))
-         (status (cond (current-p ':current)
-                       ((member applicability '(:unverified :unknown :pending)) ':unverified)
-                       (t ':stale)))
-         (reasons (unless current-p
-                    (or (remove nil (mapcar (lambda (outcome) (getf outcome :reason)) outcomes))
-                        (list (list :kind ':support :state applicability))))))
+         (current-p     (eq applicability ':current))
+         (status        (cond (current-p
+                               ':current)
+                              ((member applicability '(:unverified :unknown :pending))
+                               ':unverified)
+                              (t
+                               ':stale)))
+         (reasons       (unless current-p
+                          (or (remove nil (mapcar (lambda (outcome) (getf outcome :reason)) outcomes))
+                              (list (list :kind ':support :state applicability))))))
     (make-instance 'fact-assessment :fact fact :status status :reasons reasons
-                   :source-outcomes (remove-if (lambda (outcome)
-                                                 (eq (first (getf outcome :source)) ':fact))
-                                               outcomes)
+                   :source-outcomes  (remove-if (lambda (outcome)
+                                                  (eq (first (getf outcome :source)) ':fact))
+                                                outcomes)
                    :premise-outcomes (remove-if-not (lambda (outcome)
                                                      (eq (first (getf outcome :source)) ':fact))
                                                    outcomes))))
+
 
 ;;;; -- Presentation --
 
@@ -122,13 +129,17 @@
 (defun fact-status-reason-text (reason)
   "Return a short explanation of REASON from the shared provenance check."
   (let ((source (getf reason :source))
-        (state (getf reason :state)))
+        (state  (getf reason :state)))
     (format nil "~A is ~(~A~)~@[ (~(~A~))~]"
             (case (first source)
-              (:file (fact-source-file-display source))
-              (:fact (format nil "premise ~A" (getf (rest source) :id)))
-              (:url (getf (rest source) :url))
-              (otherwise "support"))
+              (:file
+               (fact-source-file-display source))
+              (:fact
+               (format nil "premise ~A" (getf (rest source) :id)))
+              (:url
+               (getf (rest source) :url))
+              (otherwise
+               "support"))
             state (getf reason :why))))
 
 (-> fact-assessment-summary (fact-assessment) (option string))

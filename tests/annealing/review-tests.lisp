@@ -14,7 +14,7 @@
       (procedure-define configuration "unused" "(lambda nil \"Return a value.\" 1)")
       (conversation-append-user-message conversation "Finish the task.")
       (test-assert (null (annealing-snapshot configuration :conversation conversation))
-                     "A lone user message does not trigger an automatic range review.")
+                   "A lone user message does not trigger an automatic range review.")
       (let ((stale (annealing-snapshot configuration :force-p t :conversation conversation)))
         (experience--record configuration
                             (list (experience-tests--record configuration "manual/1" "Finish the task.")))
@@ -40,10 +40,10 @@
                               (= (1+ (getf range :through)) (getf next :through)))
                          "The next range starts after the last reviewed sequence."))))))
   (with-test-configuration (configuration)
-    (let ((conversation (conversation-create configuration))
+    (let ((conversation                            (conversation-create configuration))
           (*annealing-conversation-turn-threshold* 2)
-          (*annealing-base-turns* 1)
-          (scheduled nil))
+          (*annealing-base-turns*                  1)
+          (scheduled                               nil))
       (conversation-append-user-message conversation "Complete the repeated work.")
       (conversation-append-provider-metadata conversation '(:response-id "first" :annealing-turn-p t))
       (test-assert (null (annealing-snapshot configuration :conversation conversation))
@@ -71,18 +71,18 @@
              (decisions
                (annealing--decisions
                 `(:object ("decisions" (:array
-                                       (:object ("id" "amount") ("kind" "procedure") ("action" "retain")
-                                        ("source" "") ("exercise" "") ("supported" t)
-                                        ("reason" "The reviewed turn supports retention.")
-                                        ("evidence" (:array ,@evidence))))))
+                                        (:object ("id" "amount") ("kind" "procedure") ("action" "retain")
+                                         ("source" "") ("exercise" "") ("supported" t)
+                                         ("reason" "The reviewed turn supports retention.")
+                                         ("evidence" (:array ,@evidence))))))
                 snapshot)))
         (test-assert (and (getf snapshot :manual-range) (= 1 (length evidence))
                           (= 1 (length (getf snapshot :objects)))
                           (eq ':published (annealing-publish configuration snapshot decisions)))
                      "An ordinarily due procedure can cite range evidence for supported retention.")
         (test-assert (= 2 (getf (annealing--object-state
-                                (annealing--state (knowledge-tests--reread configuration)
-                                                  (knowledge--workspace configuration)) "amount") :age))
+                                 (annealing--state (knowledge-tests--reread configuration)
+                                                   (knowledge--workspace configuration)) "amount") :age))
                      "Supported range evidence increases procedure age."))))
   nil)
 
@@ -261,9 +261,9 @@
 (defun test-annealing-due-lifecycle ()
   "Exercise age-scaled review thresholds, replay and turns arriving during review."
   (with-test-configuration (base root)
-    (let* ((configuration         (configuration-copy base :working-directory root))
-           (workspace             (knowledge--workspace configuration))
-           (conversation          (conversation-identifier (conversation-create configuration)))
+    (let* ((configuration          (configuration-copy base :working-directory root))
+           (workspace              (knowledge--workspace configuration))
+           (conversation           (conversation-identifier (conversation-create configuration)))
            (*annealing-base-turns* 7))
       (flet ((compact (sequence turns)
                "Credit one committed compaction for the fixture conversation."
@@ -351,8 +351,8 @@
   (dolist (initial-grant-p '(nil t))
     (with-test-configuration (configuration)
       (let* ((conversation (conversation-identifier (conversation-create configuration)))
-             (source "(lambda nil \"Return an amount.\" 1)")
-             (granted-p initial-grant-p)
+             (source       "(lambda nil \"Return an amount.\" 1)")
+             (granted-p    initial-grant-p)
              (advertised-p nil))
         (procedure-define configuration "amount" source)
         (annealing-note-compaction configuration :conversation conversation :sequence 1 :turns *annealing-base-turns*)
@@ -369,11 +369,11 @@
                        (setf granted-p nil)
                        (values
                         '(:object ("decisions" (:array
-                                               (:object ("id" "amount") ("kind" "procedure") ("action" "define")
-                                                ("source" "(lambda nil \"Return an amount.\" 2)")
-                                                ("exercise" "")
-                                                ("supported" nil) ("reason" "Reuse the revised amount operation.")
-                                                ("evidence" (:array "rule-review/1"))))))
+                                                (:object ("id" "amount") ("kind" "procedure") ("action" "define")
+                                                 ("source" "(lambda nil \"Return an amount.\" 2)")
+                                                 ("exercise" "")
+                                                 ("supported" nil) ("reason" "Reuse the revised amount operation.")
+                                                 ("evidence" (:array "rule-review/1"))))))
                         "test-trace" 0)))
                (list 'lisp-worker-create
                      (lambda (&rest arguments)
@@ -383,8 +383,8 @@
            (multiple-value-bind (status decisions)
                (annealing-review configuration (annealing-snapshot configuration :force-p t)
                                  :authority-function (lambda () granted-p))
-             (let* ((base (knowledge-tests--reread configuration))
-                    (entry (knowledge-base-procedure base (knowledge--workspace configuration) "amount"))
+             (let* ((base     (knowledge-tests--reread configuration))
+                    (entry    (knowledge-base-procedure base (knowledge--workspace configuration) "amount"))
                     (metadata (annealing--object-state
                                (annealing--state base (knowledge--workspace configuration)) "amount")))
                (test-assert (and (eq initial-grant-p advertised-p) (eq status ':published)
@@ -619,8 +619,8 @@
              (base      (knowledge-tests--reread configuration))
              (view      (knowledge-tests--view configuration))
              (state     (annealing--state base workspace)))
-        (test-assert (and (knowledge-view-holds view '("person.approved" "D"))
-                          (null (knowledge-view-holds view '("person.approved" "B")))
+        (test-assert (and (view-holds view '("person.approved" "D"))
+                          (null (view-holds view '("person.approved" "B")))
                           (= 1 (getf state :review-count))
                           (member "rule-review/1" (getf state :processed) :test #'equal))
                      "only the verified review publishes a rule and consumes the trace"))))
@@ -635,14 +635,14 @@
                                (knowledge-make-schema :predicate predicate
                                                       :arguments '((:name "item" :type :entity)
                                                                    (:name "amount" :type :number)))))
-    (let* ((workspace    (knowledge--workspace configuration))
-           (conversation (conversation-identifier (conversation-create configuration)))
-           (premise      (annealing-tests--observe configuration '("item.input" "A" 2)))
-           (positive     (annealing-tests--observe configuration '("item.output" "A" 6)))
-           (negative     (annealing-tests--observe configuration '(:not ("item.output" "B" 25))))
-           (boundary     (annealing-tests--observe configuration '("item.input" "B" 4)))
+    (let* ((workspace     (knowledge--workspace configuration))
+           (conversation  (conversation-identifier (conversation-create configuration)))
+           (premise       (annealing-tests--observe configuration '("item.input" "A" 2)))
+           (positive      (annealing-tests--observe configuration '("item.output" "A" 6)))
+           (negative      (annealing-tests--observe configuration '(:not ("item.output" "B" 25))))
+           (boundary      (annealing-tests--observe configuration '("item.input" "B" 4)))
            (late-conflict nil)
-           (source       "{\"premises\":[[\"item.input\",\"?item\",\"?n\"]],\"guards\":[],\"bindings\":[[\"?result\",[\"*\",\"?n\",~D]]],\"conclusion\":[\"item.output\",\"?item\",\"?result\"]}"))
+           (source        "{\"premises\":[[\"item.input\",\"?item\",\"?n\"]],\"guards\":[],\"bindings\":[[\"?result\",[\"*\",\"?n\",~D]]],\"conclusion\":[\"item.output\",\"?item\",\"?result\"]}"))
       (procedure-define configuration "calculate" "(lambda nil \"Return a number.\" 1)")
       (flet ((define-rule (factor expected trace &optional before-result)
                (annealing-tests--review
@@ -654,7 +654,7 @@
                 :before-result before-result))
              (holds (amount)
                (let ((view (knowledge-tests--view configuration)))
-                 (knowledge-view-holds view (list "item.output" "B" amount)))))
+                 (view-holds view (list "item.output" "B" amount)))))
         (annealing-tests--trace configuration 1 "Triple the input amounts.")
         (test-assert (eq ':conflict (define-rule 3 positive "rule-review/1"
                                                 (lambda () (setf late-conflict (annealing-tests--observe configuration '(:not ("item.output" "B" 12)))))))
@@ -687,7 +687,6 @@
   nil)
 
 (-> test-annealing-rule-proposals () null)
-
 (defun test-annealing-rule-proposals ()
   "Test atomic predicate proposals, isolated cases and keyed negative observations."
   (with-test-configuration (configuration)
@@ -698,8 +697,8 @@
                                                                    (:name "amount" :type :number)))))
     (annealing-tests--observe configuration '("item.input" "A" 2))
     (annealing-tests--trace configuration 1 "Triple positive item amounts.")
-    (let* ((extra (knowledge-make-schema :predicate "item.annotation"
-                                        :arguments '((:name "item" :type :entity))))
+    (let* ((extra  (knowledge-make-schema :predicate "item.annotation"
+                                         :arguments  '((:name "item" :type :entity))))
            (source (json-encode
                     (json-object
                      "premises" #(#("item.input" "?item" "?n"))
@@ -727,11 +726,11 @@
                 configuration
                 (list (annealing-tests--rule-decision "triple" :source source :exercise exercise :evidence (list trace)))
                 :before-result before-result)))
-        (let* ((snapshot (annealing-snapshot configuration :force-p t))
-               (facts (annealing--fact-snapshot snapshot :facts (fact-list configuration :visibility ':all)))
+        (let* ((snapshot    (annealing-snapshot configuration :force-p t))
+               (facts       (annealing--fact-snapshot snapshot :facts (fact-list configuration :visibility ':all)))
                (*read-eval* nil)
-               (context (read-from-string (getf (first (annealing--review-context snapshot facts)) :content))))
-          (test-assert (find "unused.schema" (getf context :schemas) :test #'equal :key #'knowledge-schema-predicate)
+               (context     (read-from-string (getf (first (annealing--review-context snapshot facts)) :content))))
+          (test-assert (find "unused.schema" (getf context :schemas) :test #'equal :key #'schema-predicate)
                        "review includes visible schemas without current facts"))
         (test-assert (and (eq ':verification-failed
                              (knowledge-tests--error-code (lambda () (review (exercise 2) "rule-review/1"))))
@@ -745,24 +744,24 @@
         (test-assert (and (eq ':published
                               (review (exercise 0) "rule-review/1"
                                       (lambda () (annealing-tests--observe configuration '("item.input" "C" 9)))))
-                          (knowledge-view-holds (knowledge-tests--view configuration) '("item.output" "A" 6)))
+                          (view-holds (knowledge-tests--view configuration) '("item.output" "A" 6)))
                      "non-case facts in the same predicate permit publication after live revalidation")
-        (let* ((premise (annealing-tests--observe configuration '("item.input" "B" 4) :valid-until 1))
+        (let* ((premise  (annealing-tests--observe configuration '("item.input" "B" 4) :valid-until 1))
                (positive (annealing-tests--observe configuration '("item.output" "A" 6) :valid-until 1))
-               (rival (annealing-tests--observe configuration '("item.output" "B" 12) :valid-until 1))
-               (cases (json-encode
-                       (json-object
-                        "positive" (json-object "premises" (vector (annealing-tests--observe configuration '("item.input" "A" 2)))
-                                                "expected" positive)
-                        "negative" (json-object "premises" (vector premise) "expected" rival
-                                                "excluded" #("item.output" "B" 25))))))
+               (rival    (annealing-tests--observe configuration '("item.output" "B" 12) :valid-until 1))
+               (cases    (json-encode
+                          (json-object
+                           "positive" (json-object "premises" (vector (annealing-tests--observe configuration '("item.input" "A" 2)))
+                                                   "expected" positive)
+                           "negative" (json-object "premises" (vector premise) "expected" rival
+                                                   "excluded" #("item.output" "B" 25))))))
           (annealing-tests--trace configuration 2 "A different keyed result excludes the wrong calculation.")
           (test-assert (eq ':conflict
                            (review cases "rule-review/2" (lambda () (knowledge-retract configuration premise))))
                        "retracting a historical case during review prevents publication")
           (annealing-tests--observe configuration '("item.input" "B" 4) :valid-until 1)
           (test-assert (and (eq ':published (review cases "rule-review/2"))
-                            (null (knowledge-view-holds (knowledge-tests--view configuration) '("item.input" "B" 4))))
+                            (null (view-holds (knowledge-tests--view configuration) '("item.input" "B" 4))))
                        "expired observations verify isolated positive and keyed negative cases")))))
   (dolist (case (list (list ':boolean t (json-false)) (list ':string "ready" "stopped")))
     (destructuring-bind (type literal opposed) case
@@ -775,9 +774,9 @@
                                  (knowledge-make-schema :predicate "signal.ready"
                                                         :arguments '((:name "item" :type :entity))))
         (annealing-tests--trace configuration 1 "Ready signals permit the next step.")
-        (let* ((source (json-encode
-                        (json-object "premises" (vector (vector "signal.state" "?item" literal))
-                                     "guards" #() "bindings" #() "conclusion" #("signal.ready" "?item"))))
+        (let* ((source   (json-encode
+                          (json-object "premises" (vector (vector "signal.state" "?item" literal))
+                                       "guards" #() "bindings" #() "conclusion" #("signal.ready" "?item"))))
                (exercise (json-encode
                           (json-object
                            "positive" (json-object "premises" (vector (vector "signal.state" "A" literal))

@@ -5,7 +5,7 @@
 (-> data-transfer--fact-records (configuration) list)
 (defun data-transfer--fact-records (configuration)
   "Return complete logical records from the fact ledger in order."
-  (let* ((path (configuration-fact-path configuration))
+  (let* ((path  (configuration-fact-path configuration))
          (forms (log-read path)))
     (when (and forms (not (equal (first forms) (knowledge--header))))
       (data-transfer--fail path ':invalid "Unsupported fact ledger header."))
@@ -17,8 +17,10 @@
 (defun data-transfer--record-fact-id (record)
   "Return RECORD's durable fact identity, if any."
   (case (first record)
-    ((:fact-updated :fact-forgotten) (getf (rest record) :id))
-    (:claim-asserted (getf (rest record) :claim))))
+    ((:fact-updated :fact-forgotten)
+     (getf (rest record) :id))
+    (:claim-asserted
+     (getf (rest record) :claim))))
 
 (-> data-transfer--record-place (list) list)
 (defun data-transfer--record-place (properties)
@@ -79,21 +81,21 @@
                    (setf (gethash id facts) t)
                    (dolist (record (gethash id by-fact))
                      (when (matching-place-p record id)
-                       (let* ((properties (rest record))
+                       (let* ((properties  (rest record))
                               (proposition (getf properties :proposition)))
                          (when proposition
-                           (setf (gethash (knowledge-proposition-predicate proposition) predicates) t))
+                           (setf (gethash (proposition-predicate proposition) predicates) t))
                          (when (eq (first record) ':claim-asserted)
                            (setf (gethash (getf properties :support) supports) t)
-                         (mapc #'include-source (knowledge-support-evidence-identifiers properties))))))))))
+                          (mapc #'include-source (knowledge-support-evidence-identifiers properties))))))))))
       (maphash (lambda (id place)
                  (when (equal place (list ':workspace workspace nil)) (include-fact id))) places)
       (mapc #'include-fact roots)
       (dolist (record records)
         (when (and (eq (first record) ':rule-defined) (in-workspace-p (rest record)))
           (let ((rule (getf (rest record) :rule)))
-            (setf (gethash (knowledge-rule-conclusion-predicate rule) predicates) t)
-            (dolist (predicate (knowledge-rule-premise-predicates rule))
+            (setf (gethash (rule-conclusion-predicate rule) predicates) t)
+            (dolist (predicate (rule-premise-predicates rule))
               (setf (gethash predicate predicates) t)))))
       (remove-if-not
        (lambda (record)
@@ -105,13 +107,16 @@
                    (setf (gethash id retained) t))))
               (:fact-forgotten
                (gethash (data-transfer--record-fact-id record) retained))
-             ((:evidence :evidence-renewed) (gethash (getf properties :id) evidence))
-             (:support-retracted (gethash (getf properties :support) supports))
+             ((:evidence :evidence-renewed)
+              (gethash (getf properties :id) evidence))
+             (:support-retracted
+              (gethash (getf properties :support) supports))
              (:schema-defined
               (or (in-workspace-p properties)
                   (and (eq (getf properties :scope) ':global)
-                       (gethash (knowledge-schema-predicate (getf properties :schema)) predicates))))
-             (otherwise (in-workspace-p properties)))))
+                       (gethash (schema-predicate (getf properties :schema)) predicates))))
+             (otherwise
+              (in-workspace-p properties)))))
        records))))
 
 (-> data-transfer--collect-facts (configuration list &key (:workspace (option string))) list)
@@ -127,9 +132,12 @@
   "Return the unique immutable key of a support or evidence record."
   (let ((properties (rest record)))
     (case (first record)
-      (:evidence (list ':evidence (getf properties :id)))
-      (:claim-asserted (list ':support (getf properties :support)))
-      (:support-retracted (list ':retraction (getf properties :support))))))
+      (:evidence
+       (list ':evidence (getf properties :id)))
+      (:claim-asserted
+       (list ':support (getf properties :support)))
+      (:support-retracted
+       (list ':retraction (getf properties :support))))))
 
 (-> data-transfer--fold-facts (list pathname keyword) knowledge-base)
 (defun data-transfer--fold-facts (records pathname reason)
@@ -153,6 +161,7 @@
   (and (knowledge--record-valid-p record)
        (not (member (first record) '(:fact :facts :knowledge :transaction)))
        t))
+
 (-> data-transfer--validate-facts (list pathname) null)
 (defun data-transfer--validate-facts (archive pathname)
   "Validate ledger records and recheck workspace selection before publication."
@@ -173,6 +182,7 @@
   (and (getf properties :proposition)
        (eq (getf properties :scope) ':workspace)
        (knowledge-claim-identifier (getf properties :proposition) :scope ':workspace :workspace workspace)))
+
 (-> data-transfer--canonical-moved-facts (list string string) hash-table)
 (defun data-transfer--canonical-moved-facts (records old new)
   "Map canonical old workspace proposition hashes, preserving assigned fact IDs."

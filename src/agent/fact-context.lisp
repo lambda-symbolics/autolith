@@ -139,7 +139,7 @@ adds its status and the reason."
   (let* ((fact (fact-match-fact match))
          (line
            (json-object
-            "id" (fact-identifier fact)
+            "id" (node-identifier fact)
             "score" (fact-match-score match)
              "scope" (string-downcase (symbol-name (fact-scope fact)))
             "updated_at" (format-utc-timestamp (fact-updated-at fact))
@@ -152,24 +152,22 @@ adds its status and the reason."
             (string-downcase (symbol-name (fact-assessment-status assessment)))
             (gethash "because" line)
             (fact-assessment-summary assessment)))
-    (when (fact-proposition fact)
+    (when (node-proposition fact)
       (setf (gethash "proposition" line)
-            (knowledge-proposition-display (fact-proposition fact) (fact-schema fact))
+            (proposition-display (node-proposition fact) (node-schema fact))
             (gethash "basis" line)
-            (map 'vector (lambda (set) (format nil "~{~(~A~)~^+~}" set)) (fact-bases fact))))
-    (when (fact-derived-p fact)
+            (map 'vector (lambda (set) (format nil "~{~(~A~)~^+~}" set)) (node-bases fact))))
+    (when (node-derived-p fact)
       (setf (gethash "derived" line)
-            (knowledge-justification-label (first (fact-justifications fact)))))
-    (when (fact-conflicts fact)
+            (knowledge-justification-label (first (node-justifications fact)))))
+    (when (node-conflicts fact)
       (setf (gethash "status" line) "conflicted"))
     (json-encode line)))
-
 
 (defvar *fact-context-turn-changes* (make-hash-table :test #'equal :synchronized t)
   "Each conversation's knowledge-change advice for its current turn, computed once.")
 
 (context-register-conversation-table *fact-context-turn-changes*)
-
 
 (-> fact-context--evidence (list) (values string (integer 0)))
 (defun fact-context--evidence (lines)
@@ -260,7 +258,7 @@ each is explained once, retries included."
                                             (knowledge-view-changes previous view))))
                                     (keep  (append given
                                                    (mapcar (lambda (change) (getf change :claim)) changes)
-                                                   (mapcar #'fact-identifier offered))))
+                                                   (mapcar #'node-identifier offered))))
                                (if (and first-p (null offered))
                                    (values ':keep nil)
                                    (values (remove-if-not (lambda (entry)
@@ -300,7 +298,7 @@ each is explained once, retries included."
                       (request-context-goal-context request)
                       (and step (format nil "~A ~{~A~^ ~}"
                                         (plan-step-text step)
-                                        (mapcar #'knowledge-pattern-text
+                                        (mapcar #'pattern-display
                                                 (plan-step-requires step))))))
          (terms (remove-duplicates
                  (loop for text in texts
@@ -315,45 +313,45 @@ each is explained once, retries included."
   "Offer one ranked set of facts and explain changes to earlier formal premises."
   (let* ((*fact-owner* (let ((participant (request-context-participant request)))
                         (and (typep participant 'participant) (participant-identifier participant))))
-         (query (when-let ((terms (knowledge-catalog--terms request)))
-                  (format nil "~{~A~^ ~}" terms))))
+         (query        (when-let ((terms (knowledge-catalog--terms request)))
+                         (format nil "~{~A~^ ~}" terms))))
     (when (and (not (request-context-compaction-p request)) (non-empty-string-p query))
       (let* ((configuration (request-context-configuration request))
-             (assessor (fact-assessor-create configuration))
-             (view (fact-assessor-view assessor))
-             (inventory (if (knowledge-active-p configuration)
-                            (fact-current configuration :view view)
-                            (remove-if-not #'fact-content
-                                           (fact-list configuration :base (knowledge-view-base view)))))
-             (matches (fact-rank configuration query :facts inventory))
-             (selected (subseq matches 0 (min *fact-context-result-limit* (length matches))))
-             (assessments (mapcar (lambda (match) (fact-assess assessor (fact-match-fact match))) selected)))
+             (assessor      (fact-assessor-create configuration))
+             (view          (fact-assessor-view assessor))
+             (inventory     (if (knowledge-active-p configuration)
+                                (fact-current configuration :view view)
+                                (remove-if-not #'fact-content
+                                               (fact-list configuration :base (knowledge-view-base view)))))
+             (matches       (fact-rank configuration query :facts inventory))
+             (selected      (subseq matches 0 (min *fact-context-result-limit* (length matches))))
+             (assessments   (mapcar (lambda (match) (fact-assess assessor (fact-match-fact match))) selected)))
         (multiple-value-bind (evidence count)
             (fact-context--evidence (mapcar #'fact-context--match-line selected assessments))
-          (let* ((selected (subseq selected 0 count))
+          (let* ((selected    (subseq selected 0 count))
                  (assessments (subseq assessments 0 count))
-                 (facts (mapcar #'fact-match-fact selected))
-                 (changes (and (knowledge-active-p configuration)
-                               (fact-context--recall-changes configuration (request-context-conversation request)
-                                                             :view view :offered facts)))
-                 (stale (count ':stale assessments :key #'fact-assessment-status))
-                 (unverified (count ':unverified assessments :key #'fact-assessment-status)))
+                 (facts       (mapcar #'fact-match-fact selected))
+                 (changes     (and (knowledge-active-p configuration)
+                                   (fact-context--recall-changes configuration (request-context-conversation request)
+                                                                 :view view :offered facts)))
+                 (stale       (count ':stale assessments :key #'fact-assessment-status))
+                 (unverified  (count ':unverified assessments :key #'fact-assessment-status)))
             (when facts (fact-context-note-given configuration (request-context-conversation request)
-                                                 (mapcar #'fact-identifier facts) :view view))
+                                                 (mapcar #'node-identifier facts) :view view))
             (knowledge-usage-note (conversation-identifier (request-context-conversation request))
                                   :facts count :fact-characters (length evidence)
-                                  :changes (if changes (knowledge-change-contribution-count changes) 0)
+                                  :changes           (if changes (knowledge-change-contribution-count changes) 0)
                                   :change-characters (if changes (length (context-contribution-evidence changes)) 0))
             (remove nil
                     (list (when (plusp count)
                             (change-class
                              (make-context-contribution
-                              :identifier "related-facts"
+                              :identifier  "related-facts"
                               :instruction (fact-context--instruction :count count :status-p (plusp (+ stale unverified))
                                                                       :fact-hints (mapcar #'fact-short-identifier facts))
                               :evidence evidence :priority 25 :lifetime ':turn :deduplication-key "related-facts")
                              'fact-context-contribution :count count :stale-count stale :unverified-count unverified
-                             :identifiers (mapcar #'fact-identifier facts)))
+                             :identifiers (mapcar #'node-identifier facts)))
                           changes))))))))
 
 (register-context-contributor "related-facts" 'fact-related-context :source ':built-in)

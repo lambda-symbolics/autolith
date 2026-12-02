@@ -38,7 +38,7 @@
             cp -R ${inputs.self}/. "$out"
             chmod -R u+w "$out"
             printf '%s\n' ';; Nix package upgrade regression source.' >> \
-              "$out/src/core/time.lisp"
+              "$out/src/core/package.lisp"
           '';
           upgradeAutolith = import ./nix/package.nix {
             inherit pkgs;

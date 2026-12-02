@@ -2444,10 +2444,10 @@
                 (position-if (lambda (line) (search "first content" line)) lines)
                 (every (lambda (line) (< (text-cell-width line) columns)) lines))
            "resource operations retain argument names, multiline previews and cell bounds"))))
-    (let* ((fact (make-instance 'fact :identifier "Exact-Case" :scope ':workspace
-                                :workspace "/workspace/" :created-at 1 :updated-at 1
-                                :content "Observed prose" :tags '("old-tag")
-                                :proposition '("sample.present" "item" :true)))
+    (let* ((fact        (make-instance 'fact :identifier "Exact-Case" :scope ':workspace
+                                       :workspace "/workspace/" :created-at 1 :updated-at 1
+                                       :content "Observed prose" :tags '("old-tag")
+                                       :proposition '("sample.present" "item" :true)))
            (observation (make-instance 'fact-observation :uri "fact:id/Exact-Case" :revision "Rfixture"
                                       :identifier "Exact-Case" :content ""
                                       :metadata '(:kind :item) :snapshot (list :record (fact--record fact)))))
@@ -4936,14 +4936,14 @@
           (lambda ()
             (terminal-ui-set-input ui "ordinary during local Lisp")
             (application-input-controller--process-event controller ':complete)))
-          (test-assert
-           (and (equal (second observed) "ordinary during local Lisp")
-                (null (getf (nthcdr 2 observed) :prefer-steering-p))
-                (null (application-input-controller--state controller :steering-items))
-                (equal (mapcar (lambda (work) (user-message-input-text (second work)))
-                               (application-input-controller--state controller :work-items))
-                       '("ordinary during local Lisp")))
-           "terminal prose invokes the primary composer admission without message steering"))))
+         (test-assert
+          (and (equal (second observed) "ordinary during local Lisp")
+               (null (getf (nthcdr 2 observed) :prefer-steering-p))
+               (null (application-input-controller--state controller :steering-items))
+               (equal (mapcar (lambda (work) (user-message-input-text (second work)))
+                              (application-input-controller--state controller :work-items))
+                      '("ordinary during local Lisp")))
+          "terminal prose invokes the primary composer admission without message steering"))))
     (call-with-controller
      (lambda (controller)
        (application-input-controller--enqueue
@@ -4954,11 +4954,11 @@
            (test-assert
             (and accepted-p (eq delivery ':queued))
             "late steering intent is accepted as queued work")))
-        (test-assert
-         (equal (mapcar (lambda (work) (user-message-input-text (second work)))
-                        (application-input-controller--state controller :work-items))
-                '("first late steer" "second late steer" "older follow-up"))
-         "late steering intent precedes older follow-ups without reversing FIFO")
+       (test-assert
+        (equal (mapcar (lambda (work) (user-message-input-text (second work)))
+                       (application-input-controller--state controller :work-items))
+               '("first late steer" "second late steer" "older follow-up"))
+        "late steering intent precedes older follow-ups without reversing FIFO")
        (test-assert
         (= (application-input-controller-steering-promotion-prefix-count controller)
            2)
@@ -5928,7 +5928,7 @@
            (let* ((active-configuration (application-configuration application))
                   (active-agent         (application-agent application))
                   (failure              (make-condition 'world-error
-                                                        :message "The channel location could not be saved."
+                                                        :message   "The channel location could not be saved."
                                                         :operation ':update-channel)))
              (test-call-with-function-replacements
               (list (list 'world-channel-update
@@ -5995,9 +5995,12 @@
                (test-assert
                 (equal (reverse events)
                        (case failure-stage
-                         (:state '(:state))
-                         (:title '(:state :title))
-                         (:channel-notice '(:channel-notice))))
+                         (:state
+                          '(:state))
+                         (:title
+                          '(:state :title))
+                         (:channel-notice
+                          '(:channel-notice))))
                 "post-commit failures prevent later publication")
                (test-assert
                 (and (not (eq (application-configuration application) active-configuration))
@@ -8171,8 +8174,8 @@
             controller "first steering")
            (application-input-controller-submit-primary-prompt
             controller "second steering")
-            (application-input-controller--enqueue
-             controller ':message "follow later")
+           (application-input-controller--enqueue
+            controller ':message "follow later")
            (test-assert
             (application-input-controller--recall-follow-up controller)
             "pending persistence can hold one recalled follow-up")
@@ -8215,11 +8218,11 @@
                    '((:message "active turn")
                      (:message "edited follow later")))
             "active and recalled work restore in original FIFO order")
-            (test-assert
-             (equal (mapcar #'user-message-input-text
-                            (application-input-controller--state restored :steering-items))
-                    '("second steering"))
-             "already appended steering is filtered while later steering survives")
+           (test-assert
+            (equal (mapcar #'user-message-input-text
+                           (application-input-controller--state restored :steering-items))
+                   '("second steering"))
+            "already appended steering is filtered while later steering survives")
            (test-assert
             (equal (application-input-controller--next-work restored)
                    '(:message "active turn"))
@@ -8239,7 +8242,7 @@
                             (application-input-controller--state restored-after-append :work-items))
                     '("second steering" "edited follow later"))
              "a durably appended active message is not restored twice")
-            (test-assert
+           (test-assert
             (null (application-input-controller--state
                    restored-after-append :steering-items))
             "steering becomes ordinary ordered work when its old turn is durable")
@@ -8250,11 +8253,11 @@
            (setf restored-after-append nil
                  restored-after-shutdown
                  (application-input-controller-create application))
-            (test-assert
-             (equal (mapcar (lambda (work) (user-message-input-text (second work)))
-                            (application-input-controller--state restored-after-shutdown :work-items))
-                    '("second steering" "edited follow later"))
-             "a delayed publisher cannot erase shutdown pending input")
+           (test-assert
+            (equal (mapcar (lambda (work) (user-message-input-text (second work)))
+                           (application-input-controller--state restored-after-shutdown :work-items))
+                   '("second steering" "edited follow later"))
+            "a delayed publisher cannot erase shutdown pending input")
            (let* ((legacy-conversation
                     (conversation-create configuration
                                          :identifier "pending-legacy"))

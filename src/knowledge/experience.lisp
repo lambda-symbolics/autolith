@@ -242,14 +242,14 @@ writes from that position. Replaced or shortened files restart from zero."
                              (:provider
                               (when (getf (getf properties :metadata) :annealing-turn-p)
                                 (annealing-note-turn configuration :conversation identifier
-                                                                   :sequence (getf properties :seq)
-                                                                   :now (getf properties :time))))
+                                                                   :sequence     (getf properties :seq)
+                                                                   :now          (getf properties :time))))
                              (:summary
                               (when (member :annealing-turns properties)
                                 (annealing-note-compaction configuration :conversation identifier
-                                                                         :sequence (getf properties :seq)
-                                                                         :turns (getf properties :annealing-turns)
-                                                                         :now (getf properties :time)))
+                                                                         :sequence     (getf properties :seq)
+                                                                         :turns        (getf properties :annealing-turns)
+                                                                         :now          (getf properties :time)))
                               (when (getf properties :experience-traces)
                                 (incf count (experience--record configuration (getf properties :experience-traces)))))))))
                      pathname :start-position position)))
@@ -257,7 +257,6 @@ writes from that position. Replaced or shortened files restart from zero."
       count)))
 
 (-> annealing-compaction-turns (conversation) (integer 0))
-
 (defun annealing-compaction-turns (conversation)
   "Count legacy model responses since the previous durable compaction."
   (let ((turns 0))

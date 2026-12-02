@@ -93,22 +93,27 @@
                        :name      "read"
                        :arguments (list* "uri" uri arguments))))
 
-(-> knowledge-fixture--edit (knowledge-fixture &rest t) string)
-(defun knowledge-fixture--edit (fixture &rest operations)
-  "Apply OPERATIONS to fact:relevant through FIXTURE's tools, asserting they succeed."
-  (let ((result (test-resource-call
-                 (knowledge-fixture-registry fixture) (knowledge-fixture-context fixture)
-                 :namespace "resource"
-                 :name      "edit"
-                 :arguments (list "uri" "fact:relevant"
-                                  "base-revision" (test-resource-field
-                                                   (knowledge-fixture--read fixture "fact:relevant" "max-results" 1)
-                                                   "Revision: ")
-                                  "operations" (coerce operations 'vector)))))
+(-> knowledge-fixture--edit-resource (knowledge-fixture string t) string)
+(defun knowledge-fixture--edit-resource (fixture uri operation)
+  "Apply OPERATION to the current revision of URI through FIXTURE's tools."
+  (let* ((revision (test-resource-field (knowledge-fixture--read fixture uri) "Revision: "))
+         (result   (test-resource-call
+                    (knowledge-fixture-registry fixture) (knowledge-fixture-context fixture)
+                    :namespace "resource"
+                    :name      "edit"
+                    :arguments (list "uri" uri "base-revision" revision "operations" (vector operation)))))
     (unless (tool-result-success-p result)
       (error "Fixture ~A edit failed: ~A" (knowledge-fixture-label fixture)
              (tool-result-content result)))
     (tool-result-content result)))
+
+(-> knowledge-fixture--edit (knowledge-fixture &rest t) string)
+(defun knowledge-fixture--edit (fixture &rest operations)
+  "Apply OPERATIONS to fact:relevant through FIXTURE's tools, one edit per revision."
+  (loop with content = ""
+        for operation in operations
+        do (setf content (knowledge-fixture--edit-resource fixture "fact:relevant" operation))
+        finally (return content)))
 
 (-> knowledge-fixture--define (string list &key (:key list) (:template (option string)))
     json-object)
@@ -135,23 +140,23 @@
 (-> knowledge-fixture--view (knowledge-fixture) knowledge-view)
 (defun knowledge-fixture--view (fixture)
   "Return FIXTURE's knowledge as its tools see it now."
-  (fact-knowledge-view (knowledge-fixture-context fixture)))
+  (knowledge-view-current (tool-context-configuration (knowledge-fixture-context fixture))))
 
 (-> knowledge-fixture--holds (knowledge-fixture list) list)
 (defun knowledge-fixture--holds (fixture pattern)
   "Return the sorted sentences of FIXTURE's facts matching PATTERN."
   (sort (mapcar #'fact-text
-                (knowledge-view-holds (knowledge-fixture--view fixture) pattern))
+                (view-holds (knowledge-fixture--view fixture) pattern))
         #'string<))
 
 (-> knowledge-fixture--claim (knowledge-fixture list) string)
 (defun knowledge-fixture--claim (fixture pattern)
   "Return the identifier of the one fact of FIXTURE matching PATTERN."
-  (let ((nodes (knowledge-view-holds (knowledge-fixture--view fixture) pattern)))
+  (let ((nodes (view-holds (knowledge-fixture--view fixture) pattern)))
     (unless (= (length nodes) 1)
       (error "Fixture ~A expected one fact matching ~S, found ~D."
              (knowledge-fixture-label fixture) pattern (length nodes)))
-    (fact-identifier (first nodes))))
+    (node-identifier (first nodes))))
 
 (-> knowledge-fixture--check (knowledge-fixture t string) null)
 (defun knowledge-fixture--check (fixture value description)
@@ -167,7 +172,7 @@
 (-> knowledge-fixture--instant-text (integer) string)
 (defun knowledge-fixture--instant-text (minutes)
   "Return the fixture day's instant MINUTES after midnight as displayed."
-  (knowledge-term-display (knowledge-make-instant (+ *knowledge-fixture-day* (* 60 minutes)))))
+  (term-display (make-instant (+ *knowledge-fixture-day* (* 60 minutes)))))
 
 
 ;;;; -- Appointment Family --
@@ -258,10 +263,9 @@
                                               (knowledge-fixture--read fixture "fact:changes"))
                                       "fact:changes reports the moved departure"))
            (1
-            (knowledge-fixture--edit
-             fixture
-             (json-object "op" "fact-retract"
-                          "id" (knowledge-fixture--claim fixture (list "event.travel" event "?d"))))
+            (knowledge-fixture--edit-resource
+             fixture (format nil "fact:id/~A" (knowledge-fixture--claim fixture (list "event.travel" event "?d")))
+             (json-object "op" "fact-retract"))
             (knowledge-fixture--check fixture (null (departures))
                                       "a retracted travel time withdraws the departure")
             (knowledge-fixture--check fixture
@@ -290,10 +294,11 @@
                 (knowledge-fixture--check
                  fixture
                  (and (= 2 (length (departures)))
-                      (every (lambda (node) (eq (fact-status view node) ':conflicted))
-                             (knowledge-view-holds view '("event.departure" "?e" "?t"))))
+                      (every (lambda (node) (eq (node-status view node) ':conflicted))
+                             (view-holds view '("event.departure" "?e" "?t"))))
                  "two buffers yield two conflicting departures, no winner chosen"))
-              (knowledge-fixture--edit fixture (json-object "op" "fact-retract" "id" old))
+              (knowledge-fixture--edit-resource fixture (format nil "fact:id/~A" old)
+                                                (json-object "op" "fact-retract"))
               (knowledge-fixture--check fixture
                                         (equal (departures)
                                                (list (departure (- start travel (* 2 buffer)))))
@@ -423,11 +428,11 @@
             (write-spec (+ limit 30))
             (knowledge-fixture--edit fixture (limit-fact (+ limit 30) "SPEC.md"))
             (let* ((view   (knowledge-fixture--view fixture))
-                   (limits (knowledge-view-holds view '("service.limit" "?s" "?l"))))
+                   (limits (view-holds view '("service.limit" "?s" "?l"))))
               (knowledge-fixture--check
                fixture
                (and (= 2 (length limits))
-                    (every (lambda (node) (eq (fact-status view node) ':conflicted))
+                    (every (lambda (node) (eq (node-status view node) ':conflicted))
                            limits))
                "documents stating different limits conflict, both kept")))
            (3
@@ -443,7 +448,7 @@
             (knowledge-fixture--check
              fixture
              (eq (fact-applicability
-                  (knowledge-view-node
+                  (view-node
                    (knowledge-fixture--view fixture)
                    (knowledge-claim-identifier
                     (list "service.usage" service (list :quantity usage "MB"))
@@ -614,7 +619,7 @@ Records are appended in transactions of twenty, as interactive writes would."
     (dotimes (index events)
       (let ((event (format nil "event-~D" index)))
         (dolist (proposition
-                 (list (list "event.start" event (knowledge-make-instant (+ time (* 60 index))))
+                 (list (list "event.start" event (make-instant (+ time (* 60 index))))
                        (list "event.travel" event (list :duration (* 60 (mod index 50))))
                        (list "event.buffer" event (list :duration 600))))
           (let ((claim (knowledge-claim-identifier proposition :scope     ':workspace
@@ -671,7 +676,8 @@ bytes, heap bytes, and the machine measured on."
                  (evaluate   (seconds (lambda () (setf view (knowledge-view-current configuration)))))
                  (reuse      (seconds (lambda () (knowledge-view-current configuration))))
                  (recall     (seconds (lambda ()
-                                        (fact-context--relevant-facts view "leave for event-17"))))
+                                        (fact-rank configuration "leave for event-17"
+                                                   :facts (fact-current configuration :view view)))))
                  (assert     (seconds (lambda ()
                                         (knowledge-tests--said configuration "event.buffer"
                                                                '("event-1" "PT20M")
@@ -683,8 +689,8 @@ bytes, heap bytes, and the machine measured on."
                                      (knowledge-base-claims (knowledge-base-read configuration)))
                         :supports   (hash-table-count
                                      (knowledge-base-supports (knowledge-base-read configuration)))
-                        :derived    (length (knowledge-view-holds view '("event.departure" "?e" "?t")))
-                        :incomplete (knowledge-view-incomplete view)
+                        :derived    (length (view-holds view '("event.departure" "?e" "?t")))
+                        :incomplete (view-incomplete view)
                         :cold-read cold :evaluate evaluate :reuse reuse :recall recall
                         :assert assert :reevaluate reevaluate
                         :log-bytes  (with-open-file (stream (configuration-fact-path configuration)
@@ -720,13 +726,13 @@ bytes, heap bytes, and the machine measured on."
         (test-assert (and (platform-file-status-same-object-p
                            before (platform-path-status *platform* pathname :follow-links-p t))
                           (= (knowledge-base-revision (knowledge-base-read configuration))
-                             (+ revision 2)))
+                             (+ revision 3)))
                      "a write appends to the same log and the read folds only what it added"))
-      (let ((*knowledge-match-limit* 100))
+      (let ((*match-limit* 100))
         (with-lock-held (*knowledge-view-cache-lock*)
           (structlisp:fifo-cache-clear *knowledge-view-cache*))
         (let ((view (knowledge-view-current configuration)))
-          (test-assert (and (equal (knowledge-view-incomplete view) '("departure"))
-                            (= 100 (length (knowledge-view-holds view '("event.departure" "?e" "?t")))))
+          (test-assert (and (equal (view-incomplete view) '("departure"))
+                            (= 100 (length (view-holds view '("event.departure" "?e" "?t")))))
                        "a reached work limit is reported instead of evaluating further")))))
   nil)

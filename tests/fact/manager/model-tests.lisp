@@ -59,7 +59,7 @@
       (dotimes (index 55)
         (application-fact-manager-create application :title (format nil "Note ~2,'0D" index)
                                                       :content "body text" :tags '("tag-search")))
-      (let* ((global (application-fact-manager-create application :title "Global note"
+      (let* ((global (application-fact-manager-create application :title   "Global note"
                                                                   :content "Across workspaces"
                                                                   :scope   ':global))
              (stale  (fact-remember configuration :title "Stale note" :content "old text"
@@ -75,19 +75,19 @@
           (with-open-file (stream source :direction ':output :if-exists ':supersede)
             (write-string "changed evidence" stream))
           (let* ((items       (application-fact-manager-items application))
-                 (stale-item  (find (fact-identifier stale) items :test #'string=
-                                   :key #'fact-manager-item-identifier))
-                 (global-item (fact-manager-model-tests--item application (fact-identifier global)))
+                 (stale-item  (find (node-identifier stale) items :test #'string=
+                                   :key                                 #'fact-manager-item-identifier))
+                 (global-item (fact-manager-model-tests--item application (node-identifier global)))
                  (formal-item (fact-manager-model-tests--item application global-fact)))
             (test-assert (= 84 (length items)) "the full inventory includes prose and formal facts")
             (test-assert (= (length items)
                             (length (remove-duplicates items :test #'string= :key #'fact-manager-item-key)))
                          "fact selection keys are unique")
-            (test-assert (not (find (fact-identifier hidden) items :test #'string=
-                                   :key #'fact-manager-item-identifier))
+            (test-assert (not (find (node-identifier hidden) items :test #'string=
+                                   :key                                  #'fact-manager-item-identifier))
                          "another workspace's prose facts are hidden")
             (test-assert (not (find "hidden has value 1" items :test #'string=
-                                   :key #'fact-manager-item-title))
+                                   :key                              #'fact-manager-item-title))
                          "another workspace's formal facts are hidden")
             (test-assert (and (eq ':global (fact-manager-item-scope global-item))
                               (eq ':global (fact-manager-item-scope formal-item)))
@@ -100,7 +100,7 @@
                                 (subseq items 0 3))
                          "items needing attention precede current items")
             (test-assert (and (search "original evidence" (fact-manager-item-search-text stale-item))
-                              (search (fact-identifier stale) (fact-manager-item-search-text stale-item))
+                              (search (node-identifier stale) (fact-manager-item-search-text stale-item))
                               (some (lambda (item) (search "tag-search" (fact-manager-item-search-text item))) items)
                               (search "manager evidence" (fact-manager-item-search-text formal-item)))
                          "search text includes source quotes, tags, raw IDs and formal evidence")
@@ -118,14 +118,14 @@
            (premise         (application-fact-manager-create application :title "Premise" :content "First"))
            (note            (fact-remember configuration :title "Dependent" :content "Conclusion"
                                              :sources  '((:user :quote "The original statement" :observed-at 1))
-                                             :premises (list (fact-identifier premise))))
-           (snapshot        (fact-manager-model-tests--item application (fact-identifier note))))
+                                             :premises (list (node-identifier premise))))
+           (snapshot        (fact-manager-model-tests--item application (node-identifier note))))
       (test-assert (and (eq ':workspace (fact-scope premise))
                         (string= conversation-id (fact-source-conversation premise))
                         (application-fact-manager-editable-p snapshot)
                         (application-fact-manager-deletable-p snapshot))
                    "new notes default to workspace scope and are attributed/editable/deletable")
-      (fact-remember configuration :identifier (fact-identifier premise)
+      (fact-remember configuration :identifier (node-identifier premise)
                                     :title "Premise" :content "Changed")
       (let ((saved (application-fact-manager-save application snapshot :title "Retitled"
                                                     :content "Edited prose" :tags '("edited"))))
@@ -135,26 +135,26 @@
                           (equal '("edited") (fact-tags saved)))
                      "ordinary edits preserve exact source/premise versions and attribute the change")
         (test-assert (eq ':stale (fact-manager-item-status
-                                  (fact-manager-model-tests--item application (fact-identifier note))))
+                                  (fact-manager-model-tests--item application (node-identifier note))))
                      "editing prose does not refresh changed evidence")
         (test-assert (string= "Edited prose" (fact-content
-                                              (find (fact-identifier saved) (fact-list configuration)
-                                                    :test #'string= :key #'fact-identifier)))
+                                              (find (node-identifier saved) (fact-list configuration)
+                                                    :test #'string= :key #'node-identifier)))
                      "edited note is durable on reread"))
       (let* ((global (application-fact-manager-create application :title "Global" :content "Shared"
                                                                   :scope ':global))
              (saved  (application-fact-manager-save
-                      application (fact-manager-model-tests--item application (fact-identifier global))
+                      application (fact-manager-model-tests--item application (node-identifier global))
                       :title "Local" :content "Here" :tags '("local") :scope ':workspace)))
         (test-assert (and (eq ':workspace (fact-scope saved))
                           (string= (fact-workspace saved) (namestring (config :working-directory configuration))))
                      "scope edits use the existing placement semantics"))
-      (let* ((premise-item (fact-manager-model-tests--item application (fact-identifier premise)))
+      (let* ((premise-item (fact-manager-model-tests--item application (node-identifier premise)))
              (result       (application-fact-manager-forget application premise-item)))
         (test-assert (and (listp result) (search "Retitled" (terminal--spans-text result)))
                      "forget returns spans naming dependent notes")
-        (test-assert (not (find (fact-identifier premise) (fact-list configuration)
-                               :test #'string= :key #'fact-identifier))
+        (test-assert (not (find (node-identifier premise) (fact-list configuration)
+                               :test #'string= :key #'node-identifier))
                      "forget persists a tombstone"))))
   nil)
 
@@ -164,8 +164,8 @@
   (with-test-configuration (configuration)
     (let* ((application (fact-manager-model-tests--application configuration))
            (note        (application-fact-manager-create application :title "Original" :content "Original"))
-           (snapshot    (fact-manager-model-tests--item application (fact-identifier note))))
-      (fact-remember configuration :identifier (fact-identifier note) :title "Concurrent"
+           (snapshot    (fact-manager-model-tests--item application (node-identifier note))))
+      (fact-remember configuration :identifier (node-identifier note) :title "Concurrent"
                                     :content "Concurrent edit")
       (test-assert (fact-manager-model-tests--conflict-p
                     (lambda () (application-fact-manager-save application snapshot :title "Overwrite" :content "Lost")))
@@ -175,10 +175,10 @@
                    "stale deletions signal a typed conflict")
       (test-assert (string= "Concurrent edit"
                             (fact-content (fact-manager-item-data
-                                             (fact-manager-model-tests--item application (fact-identifier note)))))
+                                             (fact-manager-model-tests--item application (node-identifier note)))))
                    "conflicted mutations do not overwrite the newer value")
-      (let ((current (fact-manager-model-tests--item application (fact-identifier note))))
-        (fact-forget configuration (fact-identifier note))
+      (let ((current (fact-manager-model-tests--item application (node-identifier note))))
+        (fact-forget configuration (node-identifier note))
         (test-assert (fact-manager-model-tests--conflict-p
                       (lambda () (application-fact-manager-forget application current)))
                      "a disappeared note signals a conflict")

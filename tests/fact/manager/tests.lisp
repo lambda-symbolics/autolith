@@ -19,9 +19,9 @@
   "Create the same captured browser state used by the interactive operation."
   (let ((manager (make-instance
                   'fact-manager :application application
-                  :session                     (clinedi:make-selection-session
-                                                :identity-key #'fact-manager-item-key :identity-test #'string=
-                                                :search-key #'fact-manager-item-search-text :search-p t :visible-count 8))))
+                  :session                   (clinedi:make-selection-session
+                                              :identity-key #'fact-manager-item-key :identity-test #'string=
+                                              :search-key #'fact-manager-item-search-text :search-p t :visible-count 8))))
     (fact-manager--reload manager)
     manager))
 
@@ -38,7 +38,7 @@
    (lambda (application terminal)
      (declare (ignore terminal))
      (dotimes (index 32)
-       (application-fact-manager-create application :title  (format nil "Note ~2,'0D" index)
+       (application-fact-manager-create application :title    (format nil "Note ~2,'0D" index)
                                                      :content (format nil "searchable-body-~D" index)))
      (let* ((global (application-fact-manager-create application :title "Global note"
                                                               :content "global content" :scope ':global))
@@ -67,14 +67,14 @@
              (test-assert (= 34 (length (listed))) "clearing a query restores all captured candidates")
              (test-assert (string= key (fact-manager-item-key (fact-manager--selected manager)))
                           "reload and filtering preserve a visible selected identity"))
-            (fact-manager-tests--event manager ':complete-previous)
-            (test-assert (equal (mapcar #'fact-manager-item-identifier (listed)) (list (fact-identifier global)))
-                         "reverse scope cycling from All selects the global fact")
-            (fact-manager-tests--event manager ':complete)
-            (fact-manager-tests--event manager ':complete)
-            (test-assert (and (= 33 (length (listed)))
-                              (every (lambda (item) (eq (fact-manager-item-scope item) ':workspace)) (listed)))
-                         "forward scope cycling selects the workspace's prose and formal facts"))))))
+           (fact-manager-tests--event manager ':complete-previous)
+           (test-assert (equal (mapcar #'fact-manager-item-identifier (listed)) (list (node-identifier global)))
+                        "reverse scope cycling from All selects the global fact")
+           (fact-manager-tests--event manager ':complete)
+           (fact-manager-tests--event manager ':complete)
+           (test-assert (and (= 33 (length (listed)))
+                             (every (lambda (item) (eq (fact-manager-item-scope item) ':workspace)) (listed)))
+                        "forward scope cycling selects the workspace's prose and formal facts"))))))
   nil)
 
 (-> test-fact-manager-layout () null)

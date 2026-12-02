@@ -409,13 +409,13 @@ may add :ID, :REQUIRES fact patterns, a :VERIFY pattern, and a :RECEIPT."
 (-> plan-step-solutions (plan-step knowledge-view) (values list boolean))
 (defun plan-step-solutions (step view)
   "Return the ways VIEW satisfies STEP's requirements, and whether the search was cut short."
-  (knowledge-view-solve view (plan-step-requires step)))
+  (view-solve view (plan-step-requires step)))
 
 (-> plan--unmet-pattern (plan-step knowledge-view) (option list))
 (defun plan--unmet-pattern (step view)
   "Return the first of STEP's required patterns no fact in VIEW satisfies with those before it."
   (loop for count from 1 to (length (plan-step-requires step))
-        unless (knowledge-view-solve view (subseq (plan-step-requires step) 0 count) :limit 1)
+        unless (view-solve view (subseq (plan-step-requires step) 0 count) :limit 1)
           return (nth (1- count) (plan-step-requires step))))
 
 (-> plan-step-text-with (plan-step list) string)
@@ -424,7 +424,7 @@ may add :ID, :REQUIRES fact patterns, a :VERIFY pattern, and a :RECEIPT."
   (let ((text (plan-step-text step)))
     (loop for (variable . term) in bindings
           do (setf text (uiop:frob-substrings text (list (format nil "{~A}" variable))
-                                              (knowledge-term-display term))))
+                                              (term-display term))))
     text))
 
 (-> plan-step-check (plan-step knowledge-view) list)
@@ -450,26 +450,26 @@ step also reports :CHANGED, the facts it relied on that no longer hold, and
                           (t
                            ':blocked))
             :bindings   (first solution)
-            :facts      (mapcar #'fact-identifier (rest solution))
-            :conflicted (remove-if-not (lambda (node) (fact-conflicts node))
+            :facts      (mapcar #'node-identifier (rest solution))
+            :conflicted (remove-if-not (lambda (node) (node-conflicts node))
                                        (rest solution))
             :unmet      (and (plan-step-requires step) (null solution) (not cut-p)
                              (plan--unmet-pattern step view))
             :changed    (and (eq (plan-step-status step) ':done)
                              (remove-if (lambda (identifier)
-                                          (let ((node (knowledge-view-node view identifier)))
-                                            (and node (fact-supported-p node))))
+                                          (let ((node (view-node view identifier)))
+                                            (and node (node-supported-p node))))
                                         (getf (plan-step-receipt step) :facts)))
             :unverified (and (eq (plan-step-status step) ':done)
                              (plan-step-verify step)
-                             (null (knowledge-view-solve view (list (plan-step-verify step))
-                                                         :limit 1)))))))
+                             (null (view-solve view (list (plan-step-verify step))
+                                                    :limit 1)))))))
 
 (-> plan--step-note (plan-step list knowledge-view) (option string))
 (defun plan--step-note (step check view)
   "Return the parenthesized note explaining STEP's CHECK, or NIL when none applies."
   (flet ((fact-text (identifier)
-           (let ((node     (knowledge-view-node view identifier))
+           (let ((node     (view-node view identifier))
                  (recorded (nth (position identifier (getf (plan-step-receipt step) :facts)
                                           :test #'equal)
                                 (getf (plan-step-receipt step) :texts))))
@@ -487,11 +487,11 @@ step also reports :CHANGED, the facts it relied on that no longer hold, and
                (rest (getf check :changed))))
       ((getf check :unverified)
        (format nil "done, but ~A is not observed"
-               (knowledge-pattern-text (plan-step-verify step))))
+               (pattern-display (plan-step-verify step))))
       ((eq (plan-step-status step) ':done)
        nil)
       ((eq (getf check :state) ':blocked)
-       (format nil "blocked: nothing satisfies ~A" (knowledge-pattern-text (getf check :unmet))))
+       (format nil "blocked: nothing satisfies ~A" (pattern-display (getf check :unmet))))
       ((eq (getf check :state) ':unknown)
        "requirements not fully checked: the search reached its limit")
       ((getf check :conflicted)

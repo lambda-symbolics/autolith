@@ -83,9 +83,9 @@ at capture."
         (and text
              (format nil "~(~A, ~A~@[, on ~{~{~A~^ and ~}~^ or ~}~]~)~:[~;, cannot justify an action~]"
                      status applicability bases
-                     (let ((node (knowledge-view-node view (getf reference :claim))))
+                     (let ((node (view-node view (getf reference :claim))))
                        (and node
-                            (fact-supported-p node)
+                            (node-supported-p node)
                             (not (fact-admissible-p view node)))))))
       (getf reference :observed)))
 

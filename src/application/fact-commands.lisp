@@ -14,10 +14,10 @@
 (defun application-fact--title (fact)
   "Return the best terminal-safe label for FACT."
   (sanitize-text (or (fact-title fact)
-                     (and (fact-proposition fact)
-                          (knowledge-proposition-display (fact-proposition fact) (fact-schema fact)))
+                     (and (node-proposition fact)
+                          (proposition-display (node-proposition fact) (node-schema fact)))
                      (fact-content fact)
-                     (fact-identifier fact))
+                     (node-identifier fact))
                  :single-line-p t))
 
 (-> application-fact--resolve (configuration string) (values (option fact) keyword list))
@@ -28,8 +28,8 @@
         (let* ((id   (resource-item-decode-identifier "fact" "fact" (subseq reference (length prefix))))
                (view (knowledge-view-current configuration))
                (fact (or (fact-find configuration id :base (knowledge-view-base view))
-                         (let ((node (knowledge-view-node view id)))
-                           (and node (fact-derived-p node) node)))))
+                         (let ((node (view-node view id)))
+                           (and node (node-derived-p node) node)))))
           (if fact (values fact ':found nil) (values nil ':missing nil)))
         (fact-resolve configuration reference))))
 
@@ -42,7 +42,7 @@
          collect (terminal-span ':dim
                                 (format nil "~%  ~A · ~A"
                                         (application-fact--title fact)
-                                        (resource-item-uri "fact" (fact-identifier fact)))))))
+                                        (resource-item-uri "fact" (node-identifier fact)))))))
 
 (-> application-fact--missing (string) list)
 (defun application-fact--missing (identifier)
@@ -53,12 +53,12 @@
 (-> application-facts-entry (application &key (:query (option string))) list)
 (defun application-facts-entry (application &key query)
   "List facts using the same inventory and attention order as the fullscreen browser."
-  (let* ((terms   (and query (fact--search-terms query)))
-         (items   (remove-if-not (lambda (item)
-                                  (let ((text (string-downcase (fact-manager-item-search-text item))))
-                                    (every (lambda (term) (search term text)) terms)))
-                                (application-fact-manager-items application)))
-         (count   (length items)))
+  (let* ((terms (and query (fact--search-terms query)))
+         (items (remove-if-not (lambda (item)
+                                (let ((text (string-downcase (fact-manager-item-search-text item))))
+                                  (every (lambda (term) (search term text)) terms)))
+                              (application-fact-manager-items application)))
+         (count (length items)))
     (if (null items)
         (application-hint-line
          (if query (format nil "no facts match ~S" (sanitize-text query :single-line-p t))
@@ -86,10 +86,10 @@
         (:found
          (let* ((assessor   (fact-assessor-create configuration))
                 (view       (fact-assessor-view assessor))
-                (id         (fact-identifier fact))
+                (id         (node-identifier fact))
                 (assessment (fact-assess assessor fact))
                 (dependents (fact-assessor-dependents assessor id))
-                (proof      (when (fact-proposition fact) (first (knowledge-explain view id)))))
+                (proof      (when (node-proposition fact) (first (knowledge-explain view id)))))
            (list (terminal-span ':brand (format nil "# fact  ~A~%" (application-fact--title fact)))
                  (terminal-span ':plain
                                 (sanitize-text
@@ -99,9 +99,9 @@
                                      ((getf proof :text)
                                       (format stream "~%Proposition and evidence:~%")
                                       (fact-resource--render-tree proof stream 0))
-                                     ((fact-proposition fact)
+                                     ((node-proposition fact)
                                       (format stream "~%Proposition: ~A~%"
-                                              (knowledge-proposition-display (fact-proposition fact) (fact-schema fact)))))))))))
+                                              (proposition-display (node-proposition fact) (node-schema fact)))))))))))
         (:ambiguous
          (application-fact--ambiguous reference matches))
         (otherwise
@@ -125,12 +125,12 @@
     (multiple-value-bind (fact status matches) (application-fact--resolve configuration reference)
       (case status
         (:found
-         (when (fact-derived-p fact)
+         (when (node-derived-p fact)
            (when guard
              (error 'fact-manager-conflict :key reference))
            (return-from application-fact-forget-entry
              (application-failure-line "cannot retract a derived fact; inspect its supporting facts with (why)")))
-         (let* ((id         (fact-identifier fact))
+         (let* ((id         (node-identifier fact))
                 (assessor   (fact-assessor-create configuration))
                 (before     (knowledge-view-snapshot (fact-assessor-view assessor)))
                 (dependents (fact-assessor-dependents assessor id)))
@@ -149,7 +149,7 @@
                             collect (terminal-span ':plain
                                                    (format nil "    ~A · ~A~%"
                                                            (application-fact--title dependent)
-                                                           (resource-item-uri "fact" (fact-identifier dependent)))))))
+                                                           (resource-item-uri "fact" (node-identifier dependent)))))))
               (application-fact--withdrawn-rows lost)))))
         (otherwise
          (when guard

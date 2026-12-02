@@ -49,8 +49,8 @@
         (test-assert (tool-result-success-p (send)) "the requirement-bound observation dispatch succeeds")
         (let ((*knowledge-base-cache* (make-hash-table :test #'equal :synchronized t)))
           (let* ((view      (knowledge-view-current configuration))
-                 (observed  (first (knowledge-view-holds view '("report.observed" "q3" "alice"))))
-                 (predicted (first (knowledge-view-holds view '("report.predicted" "q3" "alice"))))
+                 (observed  (first (view-holds view '("report.observed" "q3" "alice"))))
+                 (predicted (first (view-holds view '("report.predicted" "q3" "alice"))))
                  (support   (and observed (first (fact-supports observed))))
                  (evidence  (and support
                                  (knowledge-base-evidence-record

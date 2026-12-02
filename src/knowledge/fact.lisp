@@ -2,19 +2,8 @@
 
 ;;;; -- Facts --
 
-(defclass fact ()
-  ((identifier
-    :initarg       :identifier
-    :reader        fact-identifier
-    :type          string
-    :documentation "The durable fact identifier.")
-   (proposition
-    :initarg       :proposition
-    :initform      nil
-    :reader        fact-proposition
-    :type          list
-    :documentation "The canonical proposition, or NIL before the assertion is formalized.")
-   (scope
+(defclass fact (relation-node)
+  ((scope
     :initarg       :scope
     :reader        fact-scope
     :type          fact-scope
@@ -79,33 +68,12 @@
     :reader        fact-premises
     :type          list
     :documentation "The fact dependencies and their observed revisions.")
-   (schema
-    :initarg       :schema
-    :initform      nil
-    :reader        fact-schema
-    :type          (option list)
-    :documentation "The predicate schema visible in this evaluation.")
    (supports
     :initarg       :supports
     :initform      nil
     :accessor      fact-supports
     :type          list
     :documentation "The evaluated stored supports and their provenance.")
-   (justifications
-    :initform      nil
-    :accessor      fact-justifications
-    :type          list
-    :documentation "The rules, premises and bindings of each derivation.")
-   (bases
-    :initform      nil
-    :accessor      fact-bases
-    :type          list
-    :documentation "The minimal basis sets supporting the fact.")
-   (conflicts
-    :initform      nil
-    :accessor      fact-conflicts
-    :type          list
-    :documentation "The supported facts that contradict this one.")
    (text
     :initform      nil
     :accessor      fact--text

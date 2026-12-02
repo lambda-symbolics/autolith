@@ -29,7 +29,7 @@
 (-> fact-manager-item-identifier (fact-manager-item) string)
 (defun fact-manager-item-identifier (item)
   "Return the stable fact identifier of ITEM."
-  (fact-identifier (fact-manager-item-data item)))
+  (node-identifier (fact-manager-item-data item)))
 
 (-> fact-manager-item-scope (fact-manager-item) fact-scope)
 (defun fact-manager-item-scope (item)
@@ -41,7 +41,7 @@
   "Return the most urgent status among FACT's provenance and current proposition."
   (let ((assessment (fact-assessment-status (fact-assess assessor fact)))
         (formal     (when evaluated
-                      (if (eq (fact-status (fact-assessor-view assessor) evaluated) ':conflicted)
+                      (if (eq (node-status (fact-assessor-view assessor) evaluated) ':conflicted)
                           ':conflicted
                           (fact-applicability evaluated)))))
     (cond
@@ -60,11 +60,11 @@
 (defun application-fact-manager--item (fact assessor &key stored)
   "Project FACT and its evaluated proof into a single manager row."
   (let* ((view      (fact-assessor-view assessor))
-         (id        (fact-identifier fact))
-         (evaluated (knowledge-view-node view id))
+         (id        (node-identifier fact))
+         (evaluated (view-node view id))
          (uri       (resource-item-uri "fact" id))
-         (sentence  (when (fact-proposition fact)
-                      (knowledge-proposition-display (fact-proposition fact) (fact-schema (or evaluated fact))))))
+         (sentence  (when (node-proposition fact)
+                      (proposition-display (node-proposition fact) (node-schema (or evaluated fact))))))
     (make-instance 'fact-manager-item
                    :data        fact
                    :key         uri
@@ -80,9 +80,12 @@
 (defun application-fact-manager--rank (item)
   "Rank items that need attention above well-supported items."
   (case (fact-manager-item-status item)
-    ((:conflicted :stale :expired) 0)
-    ((:unverified :pending) 1)
-    (otherwise 2)))
+    ((:conflicted :stale :expired)
+     0)
+    ((:unverified :pending)
+     1)
+    (otherwise
+     2)))
 
 (-> application-fact-manager-items (application &key (:assessor fact-assessor)) list)
 (defun application-fact-manager-items
@@ -93,9 +96,9 @@
          (base          (knowledge-view-base view))
          (direct        (make-hash-table :test #'equal)))
     (dolist (fact (fact-list configuration :base base))
-      (setf (gethash (fact-identifier fact) direct) fact))
+      (setf (gethash (node-identifier fact) direct) fact))
     (sort (loop for fact in (fact-current configuration :view view)
-                for stored = (gethash (fact-identifier fact) direct)
+                for stored = (gethash (node-identifier fact) direct)
                 collect (application-fact-manager--item fact assessor :stored stored))
           (lambda (left right)
             (let ((a-rank (application-fact-manager--rank left))
@@ -103,9 +106,12 @@
                   (a-time (fact-updated-at (fact-manager-item-data left)))
                   (b-time (fact-updated-at (fact-manager-item-data right))))
               (cond
-                ((/= a-rank b-rank) (< a-rank b-rank))
-                ((/= a-time b-time) (> a-time b-time))
-                (t (string< (fact-manager-item-identifier left) (fact-manager-item-identifier right)))))))))
+                ((/= a-rank b-rank)
+                 (< a-rank b-rank))
+                ((/= a-time b-time)
+                 (> a-time b-time))
+                (t
+                 (string< (fact-manager-item-identifier left) (fact-manager-item-identifier right)))))))))
 
 (-> application-fact-manager-detail (application fact-manager-item) list)
 (defun application-fact-manager-detail (application item)
@@ -138,8 +144,8 @@
 (defun application-fact-manager-create (application &key title content tags (scope ':workspace))
   "Create a prose fact attributed to the active conversation."
   (fact-remember (application-configuration application)
-                   :title title :content content :tags tags :scope scope
-                   :source-conversation (conversation-identifier (application-conversation application))))
+                 :title title :content content :tags tags :scope scope
+                 :source-conversation (conversation-identifier (application-conversation application))))
 
 (-> application-fact-manager-save
     (application fact-manager-item &key (:title (option string)) (:content (option string)) (:tags list)

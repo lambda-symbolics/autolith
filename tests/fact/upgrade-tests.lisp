@@ -9,20 +9,20 @@
   "Resume interrupted publication without changing identities, provenance or active links."
   (with-test-configuration (configuration root)
     (setf configuration (configuration-copy configuration :working-directory root))
-    (let* ((*fact-owner* "upgrade-owner")
-           (schema (knowledge-tests--event-schema))
-           (proposition (knowledge-make-proposition schema '("review" "2026-10-22T13:00:00Z")))
-           (ledger (configuration-fact-path configuration))
+    (let* ((*fact-owner*   "upgrade-owner")
+           (schema         (knowledge-tests--event-schema))
+           (proposition    (knowledge-make-proposition schema '("review" "2026-10-22T13:00:00Z")))
+           (ledger         (configuration-fact-path configuration))
            (knowledge-path (merge-pathnames "knowledge.sexp" (config :data-root configuration)))
-           (prose-path (merge-pathnames "memories.sexp" (config :data-root configuration)))
-           (agenda-path (configuration-agenda-path configuration))
-           (workspace (namestring root))
-           (publish (symbol-function 'sexp-store:files-publish))
-           (interrupted-p nil))
+           (prose-path     (merge-pathnames "memories.sexp" (config :data-root configuration)))
+           (agenda-path    (configuration-agenda-path configuration))
+           (workspace      (namestring root))
+           (publish        (symbol-function 'sexp-store:files-publish))
+           (interrupted-p  nil))
       (knowledge-define-schema configuration schema)
       (let ((formal (knowledge-assert configuration proposition
                                       :evidence (knowledge-tests--statement "the review is at one")
-                                      :basis ':user-assertion)))
+                                      :basis    ':user-assertion)))
         (sexp-store:log-write knowledge-path
                               (cons '(:knowledge :version 1)
                                     (remove ':fact-updated (fact-upgrade--read ledger ':facts) :key #'first)))
@@ -32,7 +32,7 @@
                  (list :memory :version 1 :id id :title id :content content :tags nil
                        :created-at 5 :updated-at 10 :scope scope
                        :workspace (and (eq scope ':workspace) workspace)
-                       :owner (and (eq scope ':personal) *fact-owner*)
+                       :owner     (and (eq scope ':personal) *fact-owner*)
                        :source-conversation "origin" :sources sources :premises premises)))
           (sexp-store:log-write
            prose-path
@@ -51,9 +51,9 @@
         (snapshot-write agenda-path
                         (list :agendas :version *agenda-version*
                               :records (list (list :agenda :directory workspace
-                                                   :items (list (list :item :id "upgrade-link" :text "Check the fact."
-                                                                      :status ':todo :created-at 5 :updated-at 10
-                                                                      :memory-ids '("OldCase")))))))
+                                                   :items  (list (list :item :id "upgrade-link" :text "Check the fact."
+                                                                       :status ':todo :created-at 5 :updated-at 10
+                                                                       :memory-ids '("OldCase")))))))
         (let ((originals (mapcar (lambda (path) (cons path (read-file-into-byte-vector path)))
                                  (list knowledge-path prose-path agenda-path))))
           (test-call-with-function-replacements
@@ -75,9 +75,9 @@
                               (= (getf (rest (first (fact-sources fact))) :observed-at) 7)
                               (string= (getf (rest (first (fact-sources fact))) :digest)
                                        (make-string 64 :initial-element #\0))
-                              (eq (fact-applicability (knowledge-view-node view "OldCase")) ':stale)
-                              (eq (fact-applicability (knowledge-view-node view "Dependent")) ':stale)
-                              (fact-supported-p (knowledge-view-node view "FormalDependent")))
+                              (eq (fact-applicability (view-node view "OldCase")) ':stale)
+                              (eq (fact-applicability (view-node view "Dependent")) ':stale)
+                              (node-supported-p (view-node view "FormalDependent")))
                          "replay retains exact IDs, stale observations and both premise digest meanings")
             (test-assert (and (fact-find configuration "PrivateCase")
                               (let ((*fact-owner* "another-owner"))

@@ -87,9 +87,9 @@
                    :properties (("premises" nil) ("guards" nil) ("bindings" nil)
                                 ("conclusion" nil) ("description" (:type :string))
                                 ("predicates" (:type :array :items (:type :object)))))))
-         (premises (gethash "premises" object))
-         (guards (gethash "guards" object))
-         (bindings (gethash "bindings" object))
+         (premises   (gethash "premises" object))
+         (guards     (gethash "guards" object))
+         (bindings   (gethash "bindings" object))
          (conclusion (gethash "conclusion" object)))
     (unless (every (lambda (value)
                      (cl-llm-provider-api:output-schema-valid-p value '(:type :array)))
@@ -97,7 +97,7 @@
       (knowledge--fail ':invalid-review text "Use arrays for rule patterns, guards and bindings."))
     (list :premises premises :guards guards :bindings bindings :conclusion conclusion
           :description (gethash "description" object)
-          :schemas (map 'list #'knowledge-schema-from-json (gethash "predicates" object #())))))
+          :schemas     (map 'list #'knowledge-schema-from-json (gethash "predicates" object #())))))
 
 (-> annealing--rule-cases (string) list)
 (defun annealing--rule-cases (text)
@@ -149,7 +149,7 @@
              (supported-p (and retain-p (eq (annealing--field entry "supported") t)))
              (rule        nil)
              (cases       nil))
-        (unless (and kind (knowledge-rule-name-p identifier)
+        (unless (and kind (rule-name-p identifier)
                      (not (member key seen :test #'equal))
                      (member action '("retain" "define" "retire") :test #'equal)
                      (non-empty-string-p reason) (<= (length reason) 2048)
@@ -210,49 +210,49 @@
 (-> annealing--review-context (list list &key (:procedure-verification-p boolean)) list)
 (defun annealing--review-context (snapshot facts &key procedure-verification-p)
   "Return evidence, definitions, visible schemas and recent established facts for review."
-  (let* ((base (getf snapshot :base))
-         (workspace (getf snapshot :workspace))
-         (roots (or (getf facts :cases) (getf facts :roots)))
-         (rules (knowledge-base-active-rules base :workspace workspace))
+  (let* ((base       (getf snapshot :base))
+         (workspace  (getf snapshot :workspace))
+         (roots      (or (getf facts :cases) (getf facts :roots)))
+         (rules      (knowledge-base-active-rules base :workspace workspace))
          (predicates (remove-duplicates
                       (loop for (nil nil rule) in rules
-                            append (cons (knowledge-rule-conclusion-predicate rule)
-                                         (knowledge-rule-premise-predicates rule))) :test #'equal))
+                            append (cons (rule-conclusion-predicate rule)
+                                         (rule-premise-predicates rule))) :test #'equal))
          (references (write-to-string (getf snapshot :traces) :readably t))
-         (ranked (stable-sort (copy-list roots) #'>
-                              :key (lambda (root)
-                                     (cond
-                                       ((search (first root) references)
-                                        2)
-                                       ((member (knowledge-proposition-predicate (second root)) predicates :test #'equal)
-                                        1)
-                                       (t
-                                        0)))))
-         (listed (subseq ranked 0 (min (length ranked) 96)))
-         (schemas (loop for (scope owner predicate) being the hash-keys of (knowledge-base-schemas base)
-                        using (hash-value entry)
-                        when (and (knowledge-visible-p scope owner workspace)
-                                  (eq (first entry) (knowledge-base-schema base predicate :workspace workspace)))
-                          collect (first entry)))
-         (view (list :workspace workspace :traces (getf snapshot :traces)
-                     :procedure-verification-p procedure-verification-p
-                     :due (getf snapshot :objects)
-                     :workspace-definitions
-                     (loop for object in (getf snapshot :catalog)
-                           collect (list :kind (annealing--kind object) :id (getf object :id)
-                                         :definition (if (eq (annealing--kind object) ':rule)
-                                                         (getf object :source)
-                                                         (bounded-string (getf object :source) :limit 512))))
-                     :global-rules
-                     (loop for (entry nil rule) in rules
-                           when (eq (getf entry :scope) ':global) collect rule into globals
-                           when (>= (length globals) 16) return globals
-                           finally (return globals))
-                     :schemas (sort schemas #'string< :key #'knowledge-schema-predicate)
-                     :facts (loop for (id proposition) in listed
-                                  collect (list id proposition (if (assoc id (getf facts :roots) :test #'equal)
-                                                                   ':current ':historical)))
-                     :omitted-facts (- (length roots) (length listed)))))
+         (ranked     (stable-sort (copy-list roots) #'>
+                                  :key (lambda (root)
+                                         (cond
+                                           ((search (first root) references)
+                                            2)
+                                           ((member (proposition-predicate (second root)) predicates :test #'equal)
+                                            1)
+                                           (t
+                                            0)))))
+         (listed     (subseq ranked 0 (min (length ranked) 96)))
+         (schemas    (loop for (scope owner predicate) being the hash-keys of (knowledge-base-schemas base)
+                           using (hash-value entry)
+                           when (and (knowledge-visible-p scope owner workspace)
+                                     (eq (first entry) (knowledge-base-schema base predicate :workspace workspace)))
+                             collect (first entry)))
+         (view       (list :workspace workspace :traces (getf snapshot :traces)
+                           :procedure-verification-p procedure-verification-p
+                           :due                      (getf snapshot :objects)
+                           :workspace-definitions
+                           (loop for object in (getf snapshot :catalog)
+                                 collect (list :kind (annealing--kind object) :id (getf object :id)
+                                               :definition (if (eq (annealing--kind object) ':rule)
+                                                               (getf object :source)
+                                                               (bounded-string (getf object :source) :limit 512))))
+                           :global-rules
+                           (loop for (entry nil rule) in rules
+                                 when (eq (getf entry :scope) ':global) collect rule into globals
+                                 when (>= (length globals) 16) return globals
+                                 finally (return globals))
+                           :schemas                  (sort schemas #'string< :key #'schema-predicate)
+                           :facts                    (loop for (id proposition) in listed
+                                                           collect (list id proposition (if (assoc id (getf facts :roots) :test #'equal)
+                                                                                            ':current ':historical)))
+                           :omitted-facts            (- (length roots) (length listed)))))
     (list (list :label "review snapshot" :content (write-to-string view :readably t)))))
 
 (-> annealing--defer-procedure-definition (list list) (option list))
@@ -262,7 +262,7 @@
     (list :id (getf decision :id) :kind ':procedure :action "retain"
           :source "" :supported-p nil :verified-p nil
           :evidence (getf decision :evidence)
-          :reason "Procedure revision deferred because verification requires full-access authority.")))
+          :reason   "Procedure revision deferred because verification requires full-access authority.")))
 
 (-> annealing-review
     (configuration list &key (:check-function function) (:authority-function (option function)))

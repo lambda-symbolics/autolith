@@ -137,7 +137,7 @@
                                          :content "Validate stable fact links."
                                          :scope   ':workspace
                                          :tags    '("agenda-resource")))
-                      (fact-id    (fact-identifier fact))
+                      (fact-id      (node-identifier fact))
                       (add-result
                         (edit-agenda
                          first-context empty-revision
@@ -253,10 +253,10 @@
                         (with-recursive-lock-held (*agenda-lock*)
                           (let ((state (agenda-load configuration)))
                             (agenda-add
-                             :configuration      configuration
-                             :state              state
-                             :text               "temporary ABA mutation"
-                             :status             ':todo
+                             :configuration    configuration
+                             :state            state
+                             :text             "temporary ABA mutation"
+                             :status           ':todo
                              :fact-identifiers nil)))))
                  (test-assert
                   (not (tool-result-success-p

@@ -14,11 +14,11 @@
                               :content "Visible through its stable identifier."
                               :tags    '("agenda")))
            (item
-             (agenda-add :configuration      configuration
-                         :state              state
-                         :text               "inspect the current agenda"
-                         :status             ':doing
-                         :fact-identifiers (list (fact-identifier fact))))
+             (agenda-add :configuration    configuration
+                         :state            state
+                         :text             "inspect the current agenda"
+                         :status           ':doing
+                         :fact-identifiers (list (node-identifier fact))))
            (terminal    (make-instance 'recording-terminal :columns 80))
            (ui          (terminal-ui-create :terminal terminal))
            (application (make-instance 'application
@@ -36,7 +36,7 @@
                      (search "[doing]" output)
                      (search "inspect the current agenda" output)
                      (search (agenda-item-identifier item) output)
-                     (search (fact-identifier fact) output))
+                     (search (node-identifier fact) output))
                 "agenda shows complete current-workspace entry information"))
              (test-assert (search "(agenda)" (application-operation-help application "agenda"))
                           "interactive help documents agenda"))
@@ -68,7 +68,7 @@
                            :text          "ship the release"
                            :status        ':todo
                            :fact-identifiers
-                           (list (fact-identifier fact))
+                           (list (node-identifier fact))
                            :now           10))
              (note
                (agenda-add :configuration source-configuration
@@ -97,11 +97,11 @@
                     (agenda-current source-configuration loaded)))))
             (test-assert
              (equal (agenda-item-fact-identifiers loaded-item)
-                    (list (fact-identifier fact)))
+                    (list (node-identifier fact)))
              "agenda items retain stable fact links across reload")
             (fact-remember
              source-configuration
-             :identifier (fact-identifier fact)
+             :identifier (node-identifier fact)
              :title      "Release procedure"
              :content    "Publish only signed verified release artifacts."
              :tags       '("release"))
@@ -128,7 +128,7 @@
                   (= (length (workspace-agenda-items copied)) 2)
                   (equal (agenda-item-fact-identifiers
                           (first (workspace-agenda-items copied)))
-                         (list (fact-identifier fact))))
+                         (list (node-identifier fact))))
              "copying an agenda preserves its source, items, and fact links"))
           (platform-delete-directory-tree *platform* source
                                           :validate          t
@@ -248,11 +248,11 @@
       (with-recursive-lock-held (*agenda-lock*)
         (let ((state (agenda-load configuration)))
           (agenda-add
-           :configuration      configuration
-           :state              state
-           :text               "finish agenda integration"
-           :status             ':doing
-           :fact-identifiers (list (fact-identifier fact)))))
+           :configuration    configuration
+           :state            state
+           :text             "finish agenda integration"
+           :status           ':doing
+           :fact-identifiers (list (node-identifier fact)))))
       (let ((conversation
               (conversation-create configuration :identifier "agenda-tools")))
         (labels ((run (&rest arguments)

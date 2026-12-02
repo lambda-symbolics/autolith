@@ -2,6 +2,66 @@
   (:documentation "Autolith, a small, live, self-modifying Common Lisp agent.")
   (:use #:cl)
   (:shadow #:open #:trace #:delete)
+  (:import-from #:datalisp
+                #:relation-view
+                #:relation-node
+                #:seed-node
+                #:evaluate-rules
+                #:conclusion-node
+                #:node-add-basis-set
+                #:format-utc-timestamp
+                #:rfc3339->universal-time
+                #:term-type
+                #:parse-instant
+                #:parse-date
+                #:term-type-of
+                #:make-instant
+                #:term=
+                #:term-display
+                #:predicate-name-p
+                #:schema-predicate
+                #:schema-arguments
+                #:schema-key
+                #:schema-p
+                #:variable-p
+                #:negation-p
+                #:proposition-atom
+                #:proposition-predicate
+                #:proposition-arguments
+                #:proposition-valid-p
+                #:proposition-key
+                #:propositions-equal-p
+                #:proposition-display
+                #:expression-call-p
+                #:rule-name-p
+                #:rule-premise-atom
+                #:rule-premise-predicates
+                #:rule-conclusion-predicate
+                #:rule-p
+                #:rules-acyclic-p
+                #:pattern-variables
+                #:view-node
+                #:view-nodes
+                #:view-incomplete
+                #:view-errors
+                #:view-matches
+                #:view-holds
+                #:view-solve
+                #:node-identifier
+                #:node-proposition
+                #:node-schema
+                #:node-justifications
+                #:node-bases
+                #:node-conflicts
+                #:node-supported-p
+                #:node-derived-p
+                #:node-negated-p
+                #:node-status
+                #:*match-limit*
+                #:pattern-match
+                #:substitute-term
+                #:instantiate-pattern
+                #:pattern-display)
   (:import-from #:alexandria
     #:clamp #:ensure-gethash #:if-let #:lastcar #:proper-list-p #:when-let
     #:parse-ordinary-lambda-list #:read-file-into-byte-vector #:write-string-into-file)

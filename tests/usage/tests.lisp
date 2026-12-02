@@ -152,7 +152,7 @@
   (with-test-configuration (configuration)
     (let ((report  (make-usage-report))
           (removed (fact-remember configuration :title "Removed" :content "Old note")))
-      (fact-forget configuration (fact-identifier removed))
+      (fact-forget configuration (node-identifier removed))
       (fact-remember configuration :title "Global note" :content "One" :scope ':global)
       (fact-remember configuration :title "Workspace note" :content "Two")
       (agenda-add :configuration configuration :state (agenda-load configuration) :text "One item")

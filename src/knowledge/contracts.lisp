@@ -24,7 +24,7 @@
        (eq (first contract) :contract)
        (knowledge--properties-p (rest contract))
        (let ((properties (rest contract)))
-         (and (knowledge-rule-name-p (getf properties :id))
+         (and (rule-name-p (getf properties :id))
               (non-empty-string-p (getf properties :tool))
               (every (lambda (entry)
                        (and (consp entry) (non-empty-string-p (first entry))))
@@ -34,7 +34,7 @@
               (every (lambda (basis) (typep basis 'knowledge-basis)) (getf properties :accepts))
               (every (lambda (observation)
                        (and (knowledge--properties-p observation)
-                            (knowledge-predicate-name-p (getf observation :predicate))
+                            (predicate-name-p (getf observation :predicate))
                             (proper-list-p (getf observation :arguments))))
                      (getf properties :observes))))
        t))
@@ -54,7 +54,7 @@ requirement. Observation arguments are values, bound variables, or references
 such as $arg.to and $result.id. ACCEPTS lists the allowed evidence bases.
 The default is observations and user statements; include model-proposal to
 allow predicted effects from earlier calls to satisfy requirements."
-  (unless (knowledge-rule-name-p id)
+  (unless (rule-name-p id)
     (knowledge--fail ':invalid-contract id
                      "Contract names are lowercase letters, digits, hyphens, and dots."))
   (unless (non-empty-string-p tool)
@@ -78,10 +78,10 @@ allow predicted effects from earlier calls to satisfy requirements."
                 (knowledge--fail ':invalid-contract when
                                  "when maps argument names to values or variables."))))
            (required  (patterns requires))
-           (bound     (append (remove-if-not #'knowledge-variable-p (mapcar #'rest conditions))
+           (bound     (append (remove-if-not #'variable-p (mapcar #'rest conditions))
                               (loop for pattern in required
-                                    unless (knowledge-negation-p pattern)
-                                      append (knowledge--pattern-variables pattern))))
+                                    unless (negation-p pattern)
+                                      append (pattern-variables pattern))))
            (predicted (patterns effects))
            (observed
              (mapcar (lambda (observation)
@@ -95,16 +95,16 @@ allow predicted effects from earlier calls to satisfy requirements."
                            (knowledge--fail ':unknown-predicate predicate
                                             "Define predicate ~A before using it in a pattern."
                                             predicate))
-                         (unless (= (length arguments) (length (knowledge-schema-arguments schema)))
+                         (unless (= (length arguments) (length (schema-arguments schema)))
                            (knowledge--fail ':invalid-contract predicate "~A takes ~D arguments."
-                                            predicate (length (knowledge-schema-arguments schema))))
+                                            predicate (length (schema-arguments schema))))
                          (list :predicate predicate
                                :arguments
                                (mapcar (lambda (argument)
                                          (cond
                                            ((knowledge--reference-p argument)
                                             argument)
-                                           ((knowledge-variable-p argument)
+                                           ((variable-p argument)
                                             (unless (member argument bound :test #'string=)
                                               (knowledge--fail ':invalid-contract argument
                                                                "~A is not bound by when or a requirement."
@@ -114,8 +114,8 @@ allow predicted effects from earlier calls to satisfy requirements."
                                             argument)))
                                        arguments))))
                      (coerce (or observes #()) 'list))))
-      (dolist (pattern (append (remove-if-not #'knowledge-negation-p required) predicted))
-        (dolist (variable (knowledge--pattern-variables pattern))
+      (dolist (pattern (append (remove-if-not #'negation-p required) predicted))
+        (dolist (variable (pattern-variables pattern))
           (unless (member variable bound :test #'string=)
             (knowledge--fail ':invalid-contract variable
                              "~A is not bound by when or a positive requirement." variable))))
@@ -288,7 +288,7 @@ Exact argument keys take precedence over dotted paths."
         (cond
           ((not present-p)
            (return (values nil nil)))
-          ((knowledge-variable-p (rest condition))
+          ((variable-p (rest condition))
            (let ((binding (assoc (rest condition) environment :test #'string=)))
              (cond
                ((null binding)
@@ -304,12 +304,12 @@ Exact argument keys take precedence over dotted paths."
   (mapcar
    (lambda (binding)
      (if-let ((type (loop for pattern in patterns
-                          for atom = (knowledge-rule-premise-atom pattern)
+                          for atom = (rule-premise-atom pattern)
                           for schema = (funcall schema-function (first atom))
                           for position = (and schema (position (first binding) (rest atom)
                                                                :test #'equal))
                           when position
-                            return (getf (nth position (knowledge-schema-arguments schema)) :type))))
+                            return (getf (nth position (schema-arguments schema)) :type))))
          (cons (first binding) (knowledge-term-from-input (rest binding) type))
          binding))
    environment))
@@ -346,10 +346,10 @@ claim identities. Incomplete searches and ambiguous environments refuse the call
         (declare (ignore supports))
         (let* ((accepted (or (getf (rest contract) :accepts) *knowledge-established-bases*))
                (requires (mapcar (lambda (pattern)
-                                   (knowledge--instantiate-pattern pattern environment))
+                                   (instantiate-pattern pattern environment))
                                  (getf (rest contract) :requires))))
           (multiple-value-bind (solutions cut-p)
-              (knowledge-view-solve view requires
+              (view-solve view requires
                                     :test (lambda (node)
                                             (fact-admissible-p
                                              view node :accepted accepted)))
@@ -360,20 +360,20 @@ claim identities. Incomplete searches and ambiguous environments refuse the call
                                    ((rest environments)
                                     "has ambiguous requirement bindings")
                                    ((null solutions)
-                                    (if (knowledge-view-solve view requires :limit 1)
+                                    (if (view-solve view requires :limit 1)
                                         (format nil "holds only on disputed facts or on bases it does not accept (it accepts ~{~(~A~)~^, ~})" accepted)
                                         "does not hold")))))
               (when reason
                 (return (values
                          (format nil "Contract ~A requires ~{~A~^ and ~}, which ~A. The call was not made."
                                  (getf (rest contract) :id)
-                                 (mapcar #'knowledge-pattern-text requires) reason)
+                                 (mapcar #'pattern-display requires) reason)
                          nil)))
               (push (list contract
                           (append environment (first environments))
                           (remove-duplicates
                            (loop for solution in solutions
-                                append (mapcar #'fact-identifier (rest solution)))
+                                append (mapcar #'node-identifier (rest solution)))
                            :test #'equal))
                     admitted))))))))
 
@@ -424,7 +424,7 @@ never change the external action's outcome and never disappear silently."
                            errors)))
             (dolist (effect (getf (rest contract) :effects))
               (handler-case
-                  (record (knowledge--instantiate-pattern effect environment) ':model-proposal)
+                  (record (instantiate-pattern effect environment) ':model-proposal)
                 (knowledge-error (condition) (failed "effect" condition))))
             (dolist (observation (getf (rest contract) :observes))
               (handler-case
@@ -440,7 +440,7 @@ never change the external action's outcome and never disappear silently."
                                             (knowledge--fail ':missing-value argument
                                                              "~A is not in the call." argument))
                                           value))
-                                       ((knowledge-variable-p argument)
+                                       ((variable-p argument)
                                         (let ((binding (assoc argument environment :test #'string=)))
                                           (unless binding
                                             (knowledge--fail ':missing-value argument
