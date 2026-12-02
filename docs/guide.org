@@ -637,23 +637,21 @@ revision and increases on supported retention. A definition or rule
 dependency change can make a tracked object due earlier. Rule dependencies
 include predicate schemas and upstream rule definitions.
 
-New and revised procedures must compile successfully in a disposable worker
-under the current full-access grant. If authority is unavailable when verification
-starts, due procedure revisions are deferred through passive retention. New
-procedure proposals are omitted. Independent rule decisions can still publish.
+New and revised procedures must compile successfully in a disposable worker.
+Verification does not call the compiled procedure or require full access.
 
-Rule proposals are checked against predicate schemas and isolated historical
-or self-contained cases, including expected conclusions and counterexamples.
-Publication is conditional on the observed definitions. Rule publication also
-checks the affected rule graph, schemas and cited cases, then rechecks live
-conflicts against current facts.
+Rule proposals must satisfy predicate schemas, preserve an acyclic rule graph
+and avoid conflicts in the affected live graph. Publication rechecks observed
+versions and schemas, and checks for conflicts against current facts.
+Invalid decisions do not block independently valid ones. A failed due revision
+keeps the previous definition and remains due.
 A running procedure call uses its captured source, and a later call uses the
 newly published source. Published rules use the ordinary derivation engine.
 Reviews select the oldest pending traces first. Decisions can cite only traces
 selected for that review. Successful publication consumes every selected trace,
 even if no definition changes are warranted. For conversation ranges, the
 reviewed cursor is saved in the same transaction and recovered after restart.
-Failed or conflicting reviews consume no evidence.
+A review that fails, conflicts or rejects every decision consumes no evidence.
 
 The cobalt-blue modeline bar shows review, verification and publication.
 On completion, a colored =◈ annealing= entry contains the short definition diff

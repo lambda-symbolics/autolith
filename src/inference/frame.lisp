@@ -22,6 +22,9 @@ Reply exactly in the requested shape with no preamble and no meta commentary."
 (defparameter *rlm-frame-maximum-tool-rounds* 6
   "The most tool rounds one read-capability frame round may execute.")
 
+(defvar *rlm-submission-envelope* nil
+  "The current frame's optional local validation schema for native submission arguments.")
+
 (-> rlm--frame-prompt ((option keyword) list) string)
 (defun rlm--frame-prompt (capabilities submission-tool)
   "Return the system prompt for CAPABILITIES or SUBMISSION-TOOL."
@@ -417,7 +420,7 @@ With no activity CALLBACK, return a no-op provider callback."
         ((nil)
          (handler-case
              (let ((value (cl-llm-provider-api:output-json-decode arguments)))
-               (if (cl-llm-provider-api:output-schema-valid-p value schema)
+               (if (cl-llm-provider-api:output-schema-valid-p value (or *rlm-submission-envelope* schema))
                    (values (cl-llm-provider-api:output-json->sexp value) t nil)
                    (values nil nil "The submission arguments do not match the tool schema.")))
            (cl-llm-provider-api:output-value-error ()
@@ -719,6 +722,7 @@ tranche after an aborted turn, and the third returns the billable tokens so far.
     (string &key (:context t)
                  (:contract t)
                  (:submission-tool list)
+                 (:submission-envelope list)
                  (:budget (option rlm-budget))
                  (:capabilities (option keyword))
                  (:model (option string))
@@ -729,8 +733,9 @@ tranche after an aborted turn, and the third returns the billable tokens so far.
                  (:activity-callback (option function)))
     (values t string (integer 0)))
 (defun infer
-    (task &key context (contract ':text) submission-tool (budget (rlm-budget-create)) capabilities
-               model effort provider configuration source-registry activity-callback)
+    (task &key context (contract ':text) submission-tool submission-envelope
+               (budget (rlm-budget-create)) capabilities model effort provider configuration
+               source-registry activity-callback)
   "Run one inference frame over CONTEXT and return TASK's value.
 
 CONTEXT is a list of view designators materialized once for the frame.
@@ -741,6 +746,8 @@ content search, and nested rlm.infer from SOURCE-REGISTRY's tools.
 SUBMISSION-TOOL is the namespace and name of a native answer tool. It requires
 an object contract. Only the arguments of a completed call to that tool are
 accepted as the answer. In a read frame, submit in a response of its own.
+SUBMISSION-ENVELOPE optionally overrides local argument validation while the
+provider still sees CONTRACT. Supply it when the caller validates rows itself.
 ACTIVITY-CALLBACK receives compact live request descriptions. The frame
 runs on a private conversation persisted under the inference trace root
 and never touches the caller's conversation; the second value is the
@@ -765,6 +772,8 @@ with bounded public outputs and a durable trace, never an unvalidated answer."
     (error 'rlm-inference-error
            :task    task
            :message "A submission tool requires a namespace and a tool name."))
+  (when (and submission-envelope (not submission-tool))
+    (error 'rlm-inference-error :task task :message "A submission envelope requires a submission tool."))
   (multiple-value-bind (provider configuration)
       (rlm--resolve-environment :model model :effort effort
                                 :provider      provider
@@ -789,6 +798,7 @@ with bounded public outputs and a durable trace, never an unvalidated answer."
                                                     ':permission-classifier)
                                                 ':permission-classifier
                                                 ':inference))
+              (*rlm-submission-envelope*    submission-envelope)
               (*provider-shared-item-count* (if shared 1 0)))
           (when shared
             (conversation-append-user-message conversation shared))

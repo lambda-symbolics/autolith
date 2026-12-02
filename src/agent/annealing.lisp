@@ -3,47 +3,34 @@
 ;;;; -- Background Annealing --
 
 (defparameter *annealing-retry-seconds* 300
-  "The minimum delay after a failure or conflict in an automatic review.")
-
-(defgeneric annealing-authorized-p (observer)
-  (:documentation "Return true when OBSERVER has current background Lisp authority without prompting."))
-
-(defmethod annealing-authorized-p ((observer agent-observer))
-  "Withhold background Lisp execution when OBSERVER has no authority callback."
-  (declare (ignore observer))
-  nil)
-
-(defmethod annealing-authorized-p ((observer callback-agent-observer))
-  "Read current authority through the non-interactive callback of OBSERVER."
-  (let ((callback (callback-agent-observer-annealing-authorization-callback observer)))
-    (and callback (funcall callback) t)))
-
-(defmethod annealing-authorized-p ((observer serialized-agent-observer))
-  "Read current authority through the serialized delegate of OBSERVER."
-  (with-recursive-lock-held ((serialized-agent-observer-lock observer))
-    (annealing-authorized-p (serialized-agent-observer-delegate observer))))
+  "The minimum delay before retrying an automatic review or a deferred due object.")
 
 (defparameter *annealing-review-submission-tool* '("annealing" "submit")
   "The namespace and name of the tool for submitting a review.")
 
-(defparameter *annealing-review-contract*
+(defparameter *annealing-decision-contract*
   '(:type :object
-    :properties
-    (("decisions"
-      (:type :array :items
-       (:type                   :object
-        :properties             (("id" (:type :string))
-                                 ("kind" (:type :string :enum ("procedure" "rule")))
-                                 ("action" (:type :string :enum ("retain" "define" "retire")))
-                                 ("source" (:type :string))
-                                 ("exercise" (:type :string))
-                                 ("supported" (:type :boolean))
-                                 ("reason" (:type :string))
-                                 ("evidence" (:type :array :items (:type :string))))
-        :required               ("id" "kind" "action" "source" "exercise" "supported" "reason" "evidence")
-         :additional-properties nil))))
+    :properties (("id" (:type :string))
+                 ("kind" (:type :string :enum ("procedure" "rule")))
+                 ("action" (:type :string :enum ("retain" "define" "retire")))
+                 ("source" (:type :string))
+                 ("supported" (:type :boolean))
+                 ("reason" (:type :string))
+                 ("evidence" (:type :array :items (:type :string))))
+    :required ("id" "kind" "action" "source" "supported" "reason" "evidence")
+    :additional-properties nil)
+  "The shape of an individual review decision.")
+
+(defparameter *annealing-review-contract*
+  `(:type :object
+    :properties (("decisions" (:type :array :items ,*annealing-decision-contract*)))
     :required ("decisions") :additional-properties nil)
-  "The schema of a review of traces, procedures and rules.")
+  "The review contract advertised to the provider.")
+
+(defparameter *annealing-review-envelope*
+  '(:type :object :properties (("decisions" (:type :array)))
+    :required ("decisions") :additional-properties nil)
+  "The local submission envelope, validated before salvaging individual rows.")
 
 (-> annealing--review-task () string)
 (defun annealing--review-task ()
@@ -97,96 +84,63 @@
       (knowledge--fail ':invalid-review text "Use arrays for rule patterns, guards and bindings."))
     (list :premises premises :guards guards :bindings bindings :conclusion conclusion
           :description (gethash "description" object)
-          :schemas     (map 'list #'knowledge-schema-from-json (gethash "predicates" object #())))))
+          :schemas     (loop for schema across (gethash "predicates" object #())
+                             for key = (gethash "key" schema)
+                             unless (or (null key) (and (vectorp key) (not (stringp key))))
+                               do (knowledge--fail ':invalid-schema schema "Schema key must be an array.")
+                             collect (knowledge-schema-from-json schema)))))
 
-(-> annealing--rule-cases (string) list)
-(defun annealing--rule-cases (text)
-  "Read observed or self-contained positive and negative rule cases from JSON TEXT."
-  (let ((object
-          (annealing--json-object
-           text '(:type :object :required ("positive" "negative") :additional-properties nil
-                  :properties (("positive" nil) ("negative" nil)))))
-        (schema '(:type :object :required ("premises" "expected") :additional-properties nil
-                  :properties (("premises" (:type :array :min-items 1))
-                               ("expected" nil) ("excluded" (:type :array))))))
-    (loop for (key name) in '((:positive "positive") (:negative "negative"))
-          for item = (gethash name object)
-          unless (cl-llm-provider-api:output-schema-valid-p item schema)
-            do (knowledge--fail ':invalid-review text "Each rule case needs premises and an expected fact.")
-          append (list key (list :premises (coerce (gethash "premises" item) 'list)
-                                 :expected (gethash "expected" item)
-                                 :excluded (gethash "excluded" item))))))
+(-> annealing--decision (t list list) list)
+(defun annealing--decision (entry snapshot trace-ids)
+  "Validate one ENTRY and read any proposed rule source."
+  (unless (handler-case
+              (cl-llm-provider-api:output-schema-valid-p
+               (cl-llm-provider-api:output-sexp->json entry) *annealing-decision-contract*)
+            (cl-llm-provider-api:output-value-error () nil))
+    (knowledge--fail ':invalid-review entry "The decision does not match the review schema."))
+  (let* ((identifier  (annealing--field entry "id"))
+         (kind        (if (equal (annealing--field entry "kind") "rule") ':rule ':procedure))
+         (object      (annealing--find-object (list kind identifier) (getf snapshot :objects)))
+         (metadata    (getf object :metadata))
+         (basis       (when (and (eq kind ':rule) (getf metadata :dependencies)
+                                 (not (equal (getf object :dependencies) (getf metadata :dependencies))))
+                        ':dependency-change))
+         (action      (annealing--field entry "action"))
+         (evidence    (rest (annealing--field entry "evidence")))
+         (source      (annealing--field entry "source"))
+         (reason      (annealing--field entry "reason"))
+         (retain-p    (equal action "retain"))
+         (define-p    (equal action "define"))
+         (supported-p (and retain-p (eq (annealing--field entry "supported") t))))
+    (unless (and (rule-name-p identifier)
+                 (non-empty-string-p reason) (<= (length reason) 2048)
+                 (subsetp evidence trace-ids :test #'equal)
+                 (or define-p object)
+                 (or (and retain-p (not supported-p)) evidence basis)
+                 (<= (length source) 16384)
+                 (or define-p (zerop (length source))))
+      (knowledge--fail ':invalid-review entry "The decision needs a valid target and supporting evidence."))
+    (list :id identifier :kind kind :action action :source source
+          :rule (when (and (eq kind ':rule) define-p) (annealing--rule-source source))
+          :verified-p nil :supported-p supported-p :reason reason
+          :evidence evidence :review-basis (and (null evidence) basis))))
 
-(-> annealing--decisions (list list) list)
+(-> annealing--decisions (list list) (values list (option knowledge-error)))
 (defun annealing--decisions (value snapshot)
-  "Validate VALUE against SNAPSHOT and its selected trace IDs."
-  (let* ((entries   (rest (annealing--field value "decisions")))
-         (trace-ids (annealing--selected-trace-ids snapshot))
-         (due       (mapcar #'annealing--key (getf snapshot :objects)))
-         (seen      nil)
-         (decisions nil))
-    (unless (<= (length entries) (+ (length due) 4))
-      (knowledge--fail ':invalid-review value "The review contains too many decisions."))
-    (dolist (entry entries)
-      (let* ((identifier  (annealing--field entry "id"))
-             (kind        (cond ((equal (annealing--field entry "kind") "rule")
-                                 ':rule)
-                                ((member (annealing--field entry "kind") '(nil "procedure") :test #'equal)
-                                 ':procedure)))
-             (key         (list kind identifier))
-             (object      (annealing--find-object key (getf snapshot :objects)))
-             (metadata    (getf object :metadata))
-             (basis       (when (and (eq kind ':rule) (getf metadata :dependencies)
-                                     (not (equal (getf object :dependencies) (getf metadata :dependencies))))
-                            ':dependency-change))
-             (action      (annealing--field entry "action"))
-             (evidence    (rest (annealing--field entry "evidence")))
-             (source      (annealing--field entry "source"))
-             (exercise    (annealing--field entry "exercise"))
-             (reason      (annealing--field entry "reason"))
-             (retain-p    (equal action "retain"))
-             (define-p    (equal action "define"))
-             (supported-p (and retain-p (eq (annealing--field entry "supported") t)))
-             (rule        nil)
-             (cases       nil))
-        (unless (and kind (rule-name-p identifier)
-                     (not (member key seen :test #'equal))
-                     (member action '("retain" "define" "retire") :test #'equal)
-                     (non-empty-string-p reason) (<= (length reason) 2048)
-                     (subsetp evidence trace-ids :test #'equal)
-                     (or define-p object)
-                     (or retain-p evidence basis)
-                     (or (not supported-p) (eq kind ':rule) evidence)
-                     (stringp source) (<= (length source) 16384)
-                     (stringp exercise) (<= (length exercise) 8192)
-                     (or define-p (zerop (length source))))
-          (knowledge--fail ':invalid-review entry "The decision needs a valid target and supporting evidence."))
-        (cond
-          ((and (eq kind ':rule) (or define-p supported-p))
-           (when define-p
-             (setf rule (annealing--rule-source source)))
-           (setf cases (annealing--rule-cases exercise)))
-          (t
-           (when define-p
-             (procedure-form source))
-           (when (plusp (length exercise))
-             (knowledge--fail ':invalid-review entry "This decision does not take an exercise."))))
-        (push key seen)
-        (push (list :id identifier :kind kind :action action :source source
-                    :rule rule :cases cases :verified-p nil :supported-p supported-p :reason reason
-                    :evidence evidence :review-basis (and (null evidence) basis))
-              decisions)))
-    (unless (every (lambda (key) (member key seen :test #'equal)) due)
-      (knowledge--fail ':invalid-review value "Give a decision for each due procedure and rule."))
-    (nreverse decisions)))
+  "Return valid entries in VALUE and the first validation failure, if any."
+  (let ((trace-ids (annealing--selected-trace-ids snapshot))
+        (failure   nil))
+    (values (loop for entry in (rest (annealing--field value "decisions"))
+                  for decision = (handler-case (annealing--decision entry snapshot trace-ids)
+                                   (knowledge-error (condition)
+                                     (unless failure (setf failure condition))
+                                     nil))
+                  when decision collect decision)
+            failure)))
 
-(-> annealing-verify-procedure
-    (configuration list &key (:authority-function (option function))) boolean)
-(defun annealing-verify-procedure (configuration decision &key authority-function)
-  "Compile a procedure in a disposable worker under current full-access authority."
-  (unless (and authority-function (funcall authority-function))
-    (knowledge--fail ':verification-authority-required (getf decision :id)
-                     "Procedure verification requires the current full-access Lisp execution grant."))
+(-> annealing-verify-procedure (configuration list) boolean)
+(defun annealing-verify-procedure (configuration decision)
+  "Compile a procedure in a disposable worker without calling it."
   (let* ((source (procedure-form (getf decision :source)))
          (worker (lisp-worker-create configuration :name "annealing-verification")))
     (unwind-protect
@@ -207,12 +161,12 @@
            t)
       (lisp-worker-stop worker))))
 
-(-> annealing--review-context (list list &key (:procedure-verification-p boolean)) list)
-(defun annealing--review-context (snapshot facts &key procedure-verification-p)
+(-> annealing--review-context (list list) list)
+(defun annealing--review-context (snapshot facts)
   "Return evidence, definitions, visible schemas and recent established facts for review."
   (let* ((base       (getf snapshot :base))
          (workspace  (getf snapshot :workspace))
-         (roots      (or (getf facts :cases) (getf facts :roots)))
+         (roots      (getf facts :roots))
          (rules      (knowledge-base-active-rules base :workspace workspace))
          (predicates (remove-duplicates
                       (loop for (nil nil rule) in rules
@@ -235,8 +189,7 @@
                                      (eq (first entry) (knowledge-base-schema base predicate :workspace workspace)))
                              collect (first entry)))
          (view       (list :workspace workspace :traces (getf snapshot :traces)
-                           :procedure-verification-p procedure-verification-p
-                           :due                      (getf snapshot :objects)
+                           :due           (getf snapshot :objects)
                            :workspace-definitions
                            (loop for object in (getf snapshot :catalog)
                                  collect (list :kind (annealing--kind object) :id (getf object :id)
@@ -248,77 +201,97 @@
                                  when (eq (getf entry :scope) ':global) collect rule into globals
                                  when (>= (length globals) 16) return globals
                                  finally (return globals))
-                           :schemas                  (sort schemas #'string< :key #'schema-predicate)
-                           :facts                    (loop for (id proposition) in listed
-                                                           collect (list id proposition (if (assoc id (getf facts :roots) :test #'equal)
-                                                                                            ':current ':historical)))
-                           :omitted-facts            (- (length roots) (length listed)))))
+                           :schemas       (sort schemas #'string< :key #'schema-predicate)
+                           :facts         (loop for (id proposition) in listed
+                                                collect (list id proposition ':current))
+                           :omitted-facts (- (length roots) (length listed)))))
     (list (list :label "review snapshot" :content (write-to-string view :readably t)))))
 
-(-> annealing--defer-procedure-definition (list list) (option list))
-(defun annealing--defer-procedure-definition (decision snapshot)
-  "Passively retain a due procedure when verification is unauthorized; omit a new proposal."
-  (when (annealing--find-object (annealing--key decision) (getf snapshot :objects))
-    (list :id (getf decision :id) :kind ':procedure :action "retain"
-          :source "" :supported-p nil :verified-p nil
-          :evidence (getf decision :evidence)
-          :reason   "Procedure revision deferred because verification requires full-access authority.")))
+(-> annealing--verify-rules (list list &key (:facts list) (:check-function function))
+    (values list (option knowledge-error)))
+(defun annealing--verify-rules (snapshot decisions &key facts check-function)
+  "Verify staged rules as a batch, salvaging independent decisions if the batch fails."
+  (let ((workspace (getf snapshot :workspace)))
+    (labels ((validate (candidates)
+               (funcall check-function)
+               (let ((staged (annealing--stage snapshot candidates :now (getf snapshot :time))))
+                 (annealing--check-rule-view
+                  staged candidates :workspace workspace :facts facts
+                  :predicates (annealing--related-predicates (getf snapshot :base) candidates :workspace workspace)))
+               t))
+      (cond
+        ((null decisions)
+         (values nil nil))
+        ((and (= (length decisions) (length (remove-duplicates decisions :key #'annealing--key :test #'equal)))
+              (handler-case (validate decisions) (knowledge-error () nil)))
+         (values decisions nil))
+        (t
+         (let ((accepted nil)
+               (failure  nil))
+           (dolist (decision decisions)
+             (unless (annealing--find-object (annealing--key decision) accepted)
+               (let ((candidates (append accepted (list decision))))
+                 (handler-case (progn (validate candidates) (setf accepted candidates))
+                   (knowledge-error (condition)
+                     (unless failure (setf failure condition)))))))
+           (values accepted failure)))))))
 
-(-> annealing-review
-    (configuration list &key (:check-function function) (:authority-function (option function)))
-    (values keyword list))
-(defun annealing-review
-    (configuration snapshot &key (check-function (constantly nil)) authority-function)
-  "Review SNAPSHOT and return publication status and decisions.
-
-Defer unauthorized procedure definitions without discarding independent rule decisions."
+(-> annealing-review (configuration list &key (:check-function function)) (values keyword list boolean))
+(defun annealing-review (configuration snapshot &key (check-function (constantly nil)))
+  "Return SNAPSHOT's publication status, accepted decisions and whether any due object was deferred."
   (annealing-progress-update configuration :phase "review" :completed 0 :total 0)
   (funcall check-function)
-  (let* ((facts     (annealing--fact-snapshot snapshot :facts (fact-list configuration :visibility ':all)))
-         (value     (infer (annealing--review-task)
-                           :context         (annealing--review-context
-                                             snapshot facts :procedure-verification-p
-                                             (and authority-function (funcall authority-function) t))
-                           :contract        *annealing-review-contract*
-                           :submission-tool *annealing-review-submission-tool*
-                           :configuration   configuration
-                           :capabilities    ':read
-                           :budget          nil))
-         (decisions (annealing--decisions value snapshot))
-         (staged    (annealing--stage snapshot decisions :now (getf snapshot :time))))
-    (setf decisions
-          (remove nil
-                  (loop for decision in decisions
-                        for index from 0
-                        do (funcall check-function)
-                           (annealing-progress-update
-                            configuration :phase "verify"
-                                          :completed (+ 40 (floor (* 45 index) (max 1 (length decisions)))) :total 100)
-                        collect
-                        (cond
-                          ((getf decision :cases)
-                           (annealing--verify-rule staged decision :facts facts :workspace (getf snapshot :workspace))
-                           (setf (getf decision :verified-p) t)
-                           decision)
-                          ((equal (getf decision :action) "define")
-                           (handler-case
-                               (progn
-                                 (annealing-verify-procedure configuration decision :authority-function authority-function)
-                                 (setf (getf decision :verified-p) t)
-                                 decision)
-                             (knowledge-error (condition)
-                               (if (eq (knowledge-error-code condition) ':verification-authority-required)
-                                   (annealing--defer-procedure-definition decision snapshot)
-                                   (error condition)))))
-                          (t
-                           decision)))))
-    (funcall check-function)
-    (annealing-progress-update configuration :phase "publish" :completed 90 :total 100)
-    (let ((result (annealing-publish configuration snapshot decisions :rule-facts facts)))
-      (annealing-progress-update configuration
-                                 :phase (if (eq result ':published) "complete" "conflict")
-                                 :completed 100 :total 100 :status result)
-      (values result decisions))))
+  (let* ((facts (annealing--fact-snapshot snapshot :facts (fact-list configuration :visibility ':all)))
+         (value (infer (annealing--review-task)
+                       :context             (annealing--review-context snapshot facts)
+                       :contract            *annealing-review-contract*
+                       :submission-tool     *annealing-review-submission-tool*
+                       :submission-envelope *annealing-review-envelope*
+                       :configuration       configuration
+                       :capabilities        ':read
+                       :budget              nil)))
+    (multiple-value-bind (decisions failure) (annealing--decisions value snapshot)
+      (let ((procedures nil)
+            (rules      nil))
+        (loop for decision in decisions
+              for index from 0
+              for key = (annealing--key decision)
+              do (funcall check-function)
+                 (annealing-progress-update
+                  configuration :phase "verify"
+                                :completed (+ 40 (floor (* 45 index) (max 1 (length decisions)))) :total 100)
+                 (cond
+                   ((eq (first key) ':rule)
+                    (push decision rules))
+                   ((not (annealing--find-object key procedures))
+                    (handler-case
+                        (progn
+                          (when (equal (getf decision :action) "define")
+                            (setf (getf decision :verified-p) (annealing-verify-procedure configuration decision)))
+                          (push decision procedures))
+                      (knowledge-error (condition)
+                        (unless failure (setf failure condition)))))))
+        (multiple-value-bind (verified rule-failure)
+            (annealing--verify-rules snapshot (nreverse rules) :facts facts :check-function check-function)
+          (dolist (decision verified)
+            (when (equal (getf decision :action) "define")
+              (setf (getf decision :verified-p) t)))
+          (let* ((accepted   (remove-if-not (lambda (decision)
+                                             (or (member decision procedures :test #'eq)
+                                                 (member decision verified :test #'eq))) decisions))
+                 (deferred-p (some (lambda (object) (not (annealing--find-object (annealing--key object) accepted)))
+                                   (getf snapshot :objects))))
+            (funcall check-function)
+            (when (and (null accepted) (or failure rule-failure deferred-p))
+              (if (or failure rule-failure)
+                  (error (or failure rule-failure))
+                  (knowledge--fail ':invalid-review nil "No decisions were given for the due objects.")))
+            (annealing-progress-update configuration :phase "publish" :completed 90 :total 100)
+            (let ((result (annealing-publish configuration snapshot accepted)))
+              (annealing-progress-update configuration
+                                        :phase (if (eq result ':published) "complete" "conflict")
+                                        :completed 100 :total 100 :status result)
+              (values result accepted (and deferred-p t)))))))))
 
 (-> annealing--notify
     ((option agent-observer) &key (:snapshot list) (:decisions list) (:result keyword)) null)
@@ -331,19 +304,16 @@ Defer unauthorized procedure definitions without discarding independent rule dec
       (error () nil)))
   nil)
 
-(-> annealing--run-job
-    (configuration list job &key (:observer (option agent-observer))
-                                (:authority-function function)) keyword)
-(defun annealing--run-job (configuration snapshot job &key observer authority-function)
+(-> annealing--run-job (configuration list job &key (:observer (option agent-observer))) keyword)
+(defun annealing--run-job (configuration snapshot job &key observer)
   "Review SNAPSHOT, finalize retry timing and report completion on every exit."
-  (let ((result    ':failed)
-        (decisions nil))
+  (let ((result     ':failed)
+        (decisions  nil)
+        (deferred-p nil))
     (unwind-protect
          (progn
-           (multiple-value-setq (result decisions)
-             (annealing-review configuration snapshot
-                               :check-function     (lambda () (job-check-cancellation job))
-                               :authority-function authority-function))
+           (multiple-value-setq (result decisions deferred-p)
+             (annealing-review configuration snapshot :check-function (lambda () (job-check-cancellation job))))
            result)
       (when (eq (job-cancellation-reason job) ':annealing-disabled)
         (setf result ':disabled)
@@ -354,9 +324,9 @@ Defer unauthorized procedure definitions without discarding independent rule dec
         (let ((entry (gethash (knowledge--workspace configuration) *annealing-jobs*)))
           (when (eq (getf entry :job) job)
             (setf (getf entry :retry-at)
-                  (if (member result '(:disabled :published))
-                      0
-                      (+ (get-universal-time) *annealing-retry-seconds*))))))
+                  (if (or (eq result ':disabled) (and (eq result ':published) (not deferred-p)))
+                     0
+                     (+ (get-universal-time) *annealing-retry-seconds*))))))
       (annealing--notify observer :snapshot snapshot :decisions decisions :result result))))
 
 (-> annealing-stop (configuration) null)
@@ -374,7 +344,7 @@ Defer unauthorized procedure definitions without discarding independent rule dec
 (defun annealing-start (configuration &key force-p conversation observer)
   "Start one due workspace review or return the job that is already running.
 
-Delay automatic retries after failures and conflicts. CONVERSATION supplies uncompacted evidence."
+Delay retries after failures, conflicts or deferred due objects. CONVERSATION supplies uncompacted evidence."
   (when (and (annealing-enabled-p configuration) (knowledge-active-p configuration))
     (let ((workspace (knowledge--workspace configuration))
           (now       (get-universal-time)))
@@ -397,11 +367,7 @@ Delay automatic retries after failures and conflicts. CONVERSATION supplies unco
                       (job           (job-pool-submit
                                       *annealing-pool*
                                       (lambda (job)
-                                        (annealing--run-job
-                                         configuration snapshot job :observer observer
-                                         :authority-function
-                                         (lambda ()
-                                           (and observer (annealing-authorized-p observer)))))
+                                         (annealing--run-job configuration snapshot job :observer observer))
                                       :name "Anneal workspace definitions")))
                  (setf (gethash workspace *annealing-jobs*)
                        (list :job job :retry-at (+ now *annealing-retry-seconds*)))

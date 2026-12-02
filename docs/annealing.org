@@ -19,16 +19,19 @@ Annealing is a background review for improving *workspace procedures and rules*.
    read-only tools. Ordinary channel work continues.
 4. *Decide.* Submit one =annealing.submit= call:
    - *Retain*, *define* or *retire* each due object.
-   - Propose up to *four additional definitions*.
+   - Aim for at most *four additional definitions*.
    - Support changes with selected traces or an applicable rule dependency
      change. Retention can be supported or passive.
-5. *Verify.* Compile proposed procedures in a disposable SBCL
-   worker. Check proposed rules against grounded positive and negative cases.
-6. *Publish atomically.* Recheck the snapshot, then write definitions and
-   review metadata in one knowledge-log transaction.
-   - *Process every selected trace*, including uncited traces and no-change reviews.
+5. *Verify.* Compile proposed procedures in a disposable SBCL worker. Check
+   rule schemas, cycles and the affected live rule graph.
+6. *Publish atomically.* Recheck the snapshot, then write accepted definitions
+   and review metadata in one knowledge-log transaction.
+   - Skip rejected decisions. The corresponding due objects keep their prior
+     definitions and remain due.
+   - Process every selected trace, including uncited traces and no-change reviews.
    - Save the reviewed conversation cursor in the same transaction for range reviews.
-   - Consume no evidence if review fails, conflicts or is disabled.
+   - Consume no evidence if every decision is rejected or the review fails,
+     conflicts or is disabled.
 7. *Reuse.* During requests, the agent receives alphabetical catalogs of
    procedures, active rules, predicates, admitted requirement contracts and
    saved diagnoses.
@@ -41,8 +44,8 @@ Annealing is a background review for improving *workspace procedures and rules*.
   trigger a review of both pending traces and the range since the last compaction
   or successful range review.
 - Allow *one active review per workspace* in the process.
-- Retry failures and conflicts after at least *300 seconds*, at request
-  boundaries. Successful publication has no retry delay.
+- Retry failures, conflicts and deferred due objects after at least *300 seconds*,
+  at request boundaries.
 - =(anneal)= selects pending traces and the unreviewed conversation range without
   waiting for either threshold or the retry delay. It does not make immature
   objects due.
@@ -65,32 +68,19 @@ Annealing is a background review for improving *workspace procedures and rules*.
 
 * Verification and publication
 
-- *Procedures:* compilation must succeed.
-  Review context includes =:procedure-verification-p=. The observer must have
-  full-access Lisp authority when verification starts. If authority is unavailable
-  or revoked before verification, passively retain due revisions with a reason
-  and omit new proposals. Independent rules can publish and reviewed evidence
-  is consumed. Running procedure calls use their captured source. Later calls
-  use the published definition.
-- *Rules:* new or revised definitions and supported retentions need positive
-  and negative cases, using observed fact IDs or isolated ground propositions.
-  - Check the exact version and premises. Negative cases exclude a candidate
-    conclusion using an opposed observation, a keyed rival value, a different
-    literal premise value or a guard boundary. Preserve shared variable bindings
-    and grounded conclusion inputs. Evaluate observed and self-contained cases
-    in isolation. Expired established observations are available as historical cases.
-  - Stage missing predicate schemas with the rule. Existing schemas cannot be
-    replaced by a proposal.
-  - Reject evaluation errors, incomplete results, conflicts in the affected
-    live graph and cycles in the staged active-rule graph.
+- *Procedures:* compile in a disposable worker without calling the compiled
+  procedure or requesting full access. Procedure calls use the source captured
+  at invocation and the conversation's normal execution permissions.
+- *Rules:* stage missing predicate schemas with the rule. Existing schemas cannot
+  be replaced by a proposal. Reject cycles, evaluation errors, incomplete
+  results and conflicts in the affected active-rule graph.
 - *Review context:* include all visible predicate schemas and up to 96 recent,
-  directly established facts. Prioritize facts cited by selected traces, then
-  facts used by active rules. Order each group newest first and report omissions.
-- *Snapshot freshness:* check workspace identity, enablement, review and
-  setting counters, selected evidence and object revisions. For rules, compare
-  the relevant active-rule graph, schemas and exact observed case revisions.
-  Stage against the locked current base and check live conflicts against current
-  facts before writing. Unrelated writes and expirations do not invalidate publication.
+  current directly established facts. Prioritize facts cited by selected traces,
+  then facts used by active rules. Order each group newest first and report omissions.
+- *Snapshot freshness:* check workspace identity, enablement, review and setting
+  counters, selected evidence and object revisions. For rules, compare the
+  affected active-rule graph and schemas. Stage against the locked current base
+  and recheck live conflicts before writing.
 - The reviewer has no provider-call, token or tool-round budget.
   See [[file:annealing-prompt.org][the review prompt]].
 

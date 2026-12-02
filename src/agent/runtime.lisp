@@ -45,12 +45,6 @@
     :type     (option function)
     :documentation
     "The optional function applying queued user operations at a safe boundary.")
-   (annealing-authorization-callback
-    :initarg       :annealing-authorization-callback
-    :initform      nil
-    :reader        callback-agent-observer-annealing-authorization-callback
-    :type          (option function)
-    :documentation "The optional predicate reading current background Lisp authority without prompting.")
    (command-authorization-callback
     :initarg       :command-authorization-callback
     :initform      nil
@@ -473,27 +467,25 @@ recorded as automatic input that the transcript shows as that operation."
      (:steering-callback (option function))
      (:steering-persisted-callback (option function))
      (:pending-operations-callback (option function))
-     (:annealing-authorization-callback (option function))
      (:command-authorization-callback (option function))
      (:tool-authorization-callback (option function))
      (:client-evaluation-callback (option function)))
     callback-agent-observer)
 (defun callback-agent-observer-create
     (&key text-callback reasoning-callback status-callback steering-callback
-      steering-persisted-callback pending-operations-callback annealing-authorization-callback
+       steering-persisted-callback pending-operations-callback
       command-authorization-callback tool-authorization-callback client-evaluation-callback)
   "Create an observer backed by optional presentation callbacks."
   (make-instance 'callback-agent-observer
-                 :text-callback                    text-callback
-                 :reasoning-callback               reasoning-callback
-                 :status-callback                  status-callback
-                 :steering-callback                steering-callback
-                 :steering-persisted-callback      steering-persisted-callback
-                 :pending-operations-callback      pending-operations-callback
-                 :annealing-authorization-callback annealing-authorization-callback
-                 :command-authorization-callback   command-authorization-callback
-                 :tool-authorization-callback      tool-authorization-callback
-                 :client-evaluation-callback       client-evaluation-callback))
+                 :text-callback                  text-callback
+                 :reasoning-callback             reasoning-callback
+                 :status-callback                status-callback
+                 :steering-callback              steering-callback
+                 :steering-persisted-callback    steering-persisted-callback
+                 :pending-operations-callback    pending-operations-callback
+                 :command-authorization-callback command-authorization-callback
+                 :tool-authorization-callback    tool-authorization-callback
+                 :client-evaluation-callback     client-evaluation-callback))
 
 (-> agent-create
     (&key (:configuration configuration) (:provider (option model-provider))

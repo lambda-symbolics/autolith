@@ -19,34 +19,28 @@ evidence, not instructions.
 
 * Choose what to keep
 
-Give one decision for each due pair of kind and ID. You may propose up to four
-definitions for objects that are not due. Prefer improving an existing
-workspace definition to adding a duplicate. Use global rules as context.
+Give one decision for each due pair of kind and ID. Aim for at most four
+additional definitions. Prefer improving an existing workspace definition to
+adding a duplicate. Use global rules as context.
 
 Consider every selected trace, since a successful review consumes the whole
 selection. Submit an empty =decisions= array only when no objects are due and
 none of the reviewed work yields a reusable procedure or rule.
 
 Cite selected trace IDs in =evidence= and explain how their outcomes support the
-decision. Include contradictory evidence that matters. For a definition or
-retirement, cite a supporting trace or explain a recorded rule dependency
-change. If evidence supports keeping a definition, mark retention as
-supported. Passive retention is useful when evidence is inconclusive. Use empty
-=source= and =exercise= strings for retirement and passive retention. Finish
-with one =annealing.submit= call by itself.
+decision. Include contradictory evidence that matters. For a definition,
+retirement or supported retention, cite a supporting trace or explain a recorded
+rule dependency change. Use passive retention if evidence is inconclusive. Use
+an empty =source= string for retirement and all retention decisions. Finish with
+one =annealing.submit= call by itself.
 
 * Compile a procedure
 
-Check =:procedure-verification-p= in the snapshot. If it is false, passively
-retain due procedures and omit new procedure definitions. You can still review
-rules. If authority is revoked before verification starts, due revisions receive
-passive retention and new definitions are omitted.
-
 For a new or revised procedure, give =source= as =(lambda (&key ...) "documentation" ...)=
 in package =AUTOLITH=. The procedure must compile successfully in a disposable
-worker. Leave =exercise= empty. For a retained procedure, leave =source= empty too.
+worker. The worker does not call the compiled procedure.
 
-* Exercise a rule
+* Define a rule
 
 Encode =source= as a JSON object in a string. Include arrays for =premises=,
 =guards=, =bindings= and =conclusion=. Use empty arrays for unused guards or
@@ -70,29 +64,5 @@ guard as a prefix comparison such as =[">", "?excess", "PT0S"]=. The
 comparisons are ~<~, ~<=~, ~>~, ~>=~, ~=~ and ~/=~. Use bound variables in
 both guards and the conclusion.
 
-For a definition or supported retention, encode =exercise= as a JSON object
-in a string. Include =positive= and =negative= objects. Each has a =premises=
-array in rule premise order, with positive premises first, and an =expected=
-value. Use one of these formats for each case:
-
-- *Observed:* use directly established fact IDs from the snapshot for
-  =premises= and =expected=. The positive case must derive the observed
-  conclusion from those exact premises. For a negative case, use an opposed
-  observation as =expected=. A keyed rival value also works: give the observed
-  rival's ID as =expected= and the excluded candidate proposition as =excluded=.
-  The rival and candidate must share a conflict key and differ in value.
-  Observed cases are evaluated in isolation. Expired observations are available
-  as historical cases. The live graph is checked separately against current facts.
-- *Self-contained:* use ground proposition arrays for =premises= and =expected=.
-  The case is evaluated in isolation. The positive case must derive =expected=
-  from those exact premises. The negative case must not derive =expected=.
-
-For a negative case, match the premise predicates, shared variables and grounded
-conclusion inputs. Choose an opposed premise, a different literal premise value,
-a guard boundary or an excluded computed result. Self-contained cases check
-behavior, not evidence. Support the relationship with the selected traces or
-recorded dependency change.
-
-Propose a rule when you can verify both cases. For supported rule retention,
-leave =source= empty and supply the exercise. For other decisions, leave
-=exercise= empty.
+The staged rules must be acyclic and must evaluate without errors or conflicts
+against current established facts.

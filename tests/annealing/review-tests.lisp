@@ -73,7 +73,7 @@
                (annealing--decisions
                 `(:object ("decisions" (:array
                                         (:object ("id" "amount") ("kind" "procedure") ("action" "retain")
-                                         ("source" "") ("exercise" "") ("supported" t)
+                                         ("source" "") ("supported" t)
                                          ("reason" "The reviewed turn supports retention.")
                                          ("evidence" (:array ,@evidence))))))
                 snapshot)))
@@ -112,6 +112,8 @@
       (with-open-file (stream (merge-pathnames "build-report.txt" root) :direction :output)
         (write-line file-text stream))
       (experience--record configuration (list trace))
+      (procedure-define configuration "timing" "(lambda nil \"Return a measured duration.\" 18)")
+      (annealing-note-compaction configuration :conversation identifier :sequence sequence :turns *annealing-base-turns*)
       (let ((snapshot (annealing-snapshot configuration :force-p t :now now)))
         (labels ((submit (identifier source)
                    (agent-test-call :call-id identifier :namespace "annealing"
@@ -175,6 +177,16 @@
                  (read-identifiers (cons "read-citation"
                                          (loop for index below 11
                                                collect (format nil "read-workspace-~D" index))))
+                 (mixed-decisions  (json-encode
+                                    (json-object
+                                     "decisions"
+                                     (vector 7
+                                             (json-object "id" "timing" "kind" "procedure" "action" "retain"
+                                                          "source" 18 "supported" t "reason" "Malformed source."
+                                                          "evidence" (vector "build/1"))
+                                             (json-object "id" "timing" "kind" "procedure" "action" "retain"
+                                                          "source" "" "supported" t "reason" "Reuse the observed timing."
+                                                          "evidence" (vector "build/1"))))))
                  (provider
                    (make-instance
                     'scripted-provider
@@ -187,10 +199,13 @@
                            collect (read-evidence identifier (json-object "uri" "workspace:build-report.txt"
                                                                           "start-line" 1 "line-count" 1)))
                      (list (agent-test-result "unfinished" (list unfinished))
-                           (agent-test-result "accepted" (list (submit "accepted" arguments))))))))
+                           (agent-test-result "accepted" (list (submit "accepted" mixed-decisions))))))))
             (setf (gethash "status" unfinished) "incomplete")
-            (test-assert (eq (review provider) ':published)
-                         "a valid native submission publishes after twelve reads and more than 160,000 tokens")
+            (multiple-value-bind (status accepted) (review provider)
+              (test-assert (and (eq status ':published) (= 1 (length accepted))
+                                (equal "timing" (getf (first accepted) :id))
+                                (getf (first accepted) :supported-p))
+                           "A native submission publishes its valid row despite malformed siblings after twelve evidence reads."))
             (let* ((history (first (scripted-provider-input-snapshots provider)))
                    (calls   (remove-if-not #'function-call-item-p history))
                    (outputs (remove-if-not #'function-call-output-item-p history)))
@@ -298,102 +313,53 @@
 
 (-> test-annealing-worker-verification () null)
 (defun test-annealing-worker-verification ()
-  "Verify that a real disposable worker checks proposals before durable publication."
+  "Verify publication of an independent procedure while a failed due revision can be retried."
   (with-test-configuration (base root)
-    (let* ((configuration               (configuration-copy base :working-directory root))
-           (*annealing-trace-threshold* 1)
-           (source                      "(lambda nil \"Return an amount.\" (if))"))
-      (test-assert
-       (handler-case
-           (progn
-             (annealing-verify-procedure configuration (list :id "increment" :source source))
-             nil)
-         (knowledge-error () t))
-       "raw verification requires an explicit current execution grant")
+    (let* ((configuration (configuration-copy base :working-directory root))
+           (workspace     (knowledge--workspace configuration))
+           (conversation  (conversation-identifier (conversation-create configuration)))
+           (old-source    "(lambda nil \"Return an amount.\" 1)")
+           (safe-source   "(lambda nil \"Signal an error when called.\" (error \"Procedure called.\"))")
+           (safe-p        nil))
+      (procedure-define configuration "amount" old-source)
+      (annealing-note-compaction configuration :conversation conversation :sequence 1 :turns *annealing-base-turns*)
       (experience--record configuration
-                          (list (experience-tests--record configuration "worker/1" "Reuse an increment operation.")))
+                          (list (experience-tests--record configuration "worker/1" "Reuse an amount operation.")))
       (let ((snapshot (annealing-snapshot configuration)))
         (flet ((review (&rest arguments)
                  (declare (ignore arguments))
-                 (values
-                  (list :object
-                        (list "decisions"
-                              (list :array
-                                    (list :object
-                                          (list "id" "increment") (list "action" "define")
-                                          (list "source" source) (list "exercise" "")
-                                          (list "supported" t) (list "reason" "Reuse the observed operation.")
-                                          (list "evidence" (list :array "worker/1"))))))
-                  "test-trace" 0)))
+                 (let ((bad  '(:object ("id" "amount") ("kind" "procedure") ("action" "define")
+                               ("source" "(lambda nil \"Return an amount.\" (if))") ("supported" nil)
+                               ("reason" "Revise the amount operation.") ("evidence" (:array "worker/1"))))
+                       (safe `(:object ("id" "safe") ("kind" "procedure") ("action" "define")
+                               ("source" ,safe-source) ("supported" nil)
+                               ("reason" "Reuse the error handler.") ("evidence" (:array "worker/1")))))
+                   (values `(:object ("decisions" (:array ,bad ,@(when safe-p (list safe))))) "test-trace" 0))))
           (test-call-with-function-replacements
            (list (list 'infer #'review))
            (lambda ()
-             (test-assert
-              (handler-case
-                  (progn (annealing-review configuration snapshot :authority-function (constantly t)) nil)
-                (knowledge-error () t))
-              "a compilation failure prevents publication")
-             (test-assert
-              (and (null (knowledge-base-procedure (knowledge-base-read configuration)
-                                                   (knowledge--workspace configuration) "increment"))
-                   (annealing-snapshot configuration))
-              "verification failure leaves the procedure absent and the trace pending")
-             (setf source "(lambda nil \"Signal an error when called.\" (error \"Procedure called.\"))")
-             (test-assert (eq ':published
-                              (annealing-review configuration snapshot :authority-function (constantly t)))
-                          "successful compilation permits publication without calling the procedure")
-             (let* ((base      (knowledge-tests--reread configuration))
-                    (workspace (knowledge--workspace configuration))
-                    (entry     (knowledge-base-procedure base workspace "increment"))
-                    (metadata  (annealing--object-state (annealing--state base workspace) "increment")))
-               (test-assert (and (equal source (getf entry :source)) (getf metadata :verified)
-                                 (null (annealing-snapshot configuration)))
-                            "verified source and review completion replay from durable knowledge"))))))))
-  (dolist (initial-grant-p '(nil t))
-    (with-test-configuration (configuration)
-      (let* ((conversation (conversation-identifier (conversation-create configuration)))
-             (source       "(lambda nil \"Return an amount.\" 1)")
-             (granted-p    initial-grant-p)
-             (advertised-p nil))
-        (procedure-define configuration "amount" source)
-        (annealing-note-compaction configuration :conversation conversation :sequence 1 :turns *annealing-base-turns*)
-        (annealing-tests--trace configuration 1 "Keep the observed amount operation.")
-        (test-call-with-function-replacements
-         (list (list 'infer
-                     (lambda (task &rest arguments)
-                       (declare (ignore task))
-                       (let ((*read-eval* nil))
-                         (setf advertised-p
-                               (getf (read-from-string
-                                      (getf (first (getf arguments :context)) :content))
-                                     :procedure-verification-p)))
-                       (setf granted-p nil)
-                       (values
-                        '(:object ("decisions" (:array
-                                                (:object ("id" "amount") ("kind" "procedure") ("action" "define")
-                                                 ("source" "(lambda nil \"Return an amount.\" 2)")
-                                                 ("exercise" "")
-                                                 ("supported" nil) ("reason" "Reuse the revised amount operation.")
-                                                 ("evidence" (:array "rule-review/1"))))))
-                        "test-trace" 0)))
-               (list 'lisp-worker-create
-                     (lambda (&rest arguments)
-                       (declare (ignore arguments))
-                       (error "Unauthorized verification started a worker."))))
-         (lambda ()
-           (multiple-value-bind (status decisions)
-               (annealing-review configuration (annealing-snapshot configuration :force-p t)
-                                 :authority-function (lambda () granted-p))
+             (test-assert (eq ':verification-failed
+                              (knowledge-tests--error-code (lambda () (annealing-review configuration snapshot))))
+                          "A review with only a compilation failure cannot publish.")
+             (test-assert (equal '("worker/1") (annealing--selected-trace-ids (annealing-snapshot configuration)))
+                          "An all-rejected review leaves its trace pending.")
+             (setf safe-p t)
+             (multiple-value-bind (status decisions deferred-p) (annealing-review configuration snapshot)
+               (test-assert (and (eq status ':published) deferred-p
+                                 (equal '("safe") (mapcar (lambda (decision) (getf decision :id)) decisions)))
+                            "The independent procedure compiles and publishes without being called."))
              (let* ((base     (knowledge-tests--reread configuration))
-                    (entry    (knowledge-base-procedure base (knowledge--workspace configuration) "amount"))
-                    (metadata (annealing--object-state
-                               (annealing--state base (knowledge--workspace configuration)) "amount")))
-               (test-assert (and (eq initial-grant-p advertised-p) (eq status ':published)
-                                 (equal source (getf entry :source)) (= 1 (getf metadata :age))
-                                 (not (getf (first decisions) :supported-p))
-                                 (non-empty-string-p (getf (first decisions) :reason))
-                                 (null (annealing-snapshot configuration :force-p t)))
-                            "Unavailable or revoked authority defers a due revision without execution or repeated review."))))))))
+                    (state    (annealing--state base workspace))
+                    (retry    (annealing-snapshot configuration))
+                    (due      (first (getf retry :objects)))
+                    (metadata (annealing--object-state state "safe")))
+               (test-assert (and (equal safe-source (getf (knowledge-base-procedure base workspace "safe") :source))
+                                 (getf metadata :verified)
+                                 (equal "amount" (getf due :id))
+                                 (equal old-source (getf due :source))
+                                 (= *annealing-base-turns* (getf (getf due :metadata) :turns))
+                                 (null (getf retry :traces)))
+                            "The partial publication consumes the trace but preserves the old due revision and its credit."))))))))
   nil)
 
 (-> test-annealing-background-scheduler () null)
@@ -408,13 +374,10 @@
            (release                     (bt:make-semaphore :count 0))
            (request-done                (bt:make-semaphore :count 0))
            (events                      nil)
-           (granted-p                   t)
-           (seen-grants                 nil)
            (fail-p                      nil)
            (jobs                        nil)
            (request-thread              nil)
            (callback                    (make-instance 'callback-agent-observer
-                                                       :annealing-authorization-callback (lambda () granted-p)
                                                        :status-callback
                                                        (lambda (status details)
                                                          (declare (ignore details))
@@ -425,12 +388,11 @@
                (experience--record configuration
                                    (list (experience-tests--record configuration identifier "Complete the task."))))
 
-             (review (configuration snapshot &key check-function authority-function)
+             (review (configuration snapshot &key check-function)
                (bt:signal-semaphore entered)
                (unless (bt:wait-on-semaphore release :timeout 10)
                  (error 'simple-error :format-control "The scheduler fixture was not released."))
                (funcall check-function)
-               (push (funcall authority-function) seen-grants)
                (when fail-p
                  (error 'simple-error :format-control "Simulated background review failure."))
                (values (annealing-publish configuration snapshot nil) nil)))
@@ -454,14 +416,13 @@
                   (test-assert (and (bt:wait-on-semaphore request-done :timeout 5)
                                     (not (job-terminal-p first)))
                                "an ordinary request boundary returns while review is still held")
-                  (setf granted-p nil)
                   (bt:signal-semaphore release)
                   (multiple-value-bind (snapshot terminal-p) (job-await first :timeout-seconds 5)
                     (test-assert (and terminal-p (eq (getf snapshot :state) ':completed)
-                                      (= 1 (length events)) (equal '(nil) seen-grants))
-                                 "completion is presented once and verification observes revoked authority")))
+                                      (= 1 (length events)))
+                                 "Successful completion is presented once.")))
                 (record "scheduled/2")
-                (setf fail-p t granted-p t)
+                (setf fail-p t)
                 (let ((failed (annealing-start configuration :observer observer)))
                   (push failed jobs)
                   (test-assert (and failed (bt:wait-on-semaphore entered :timeout 5))
@@ -469,8 +430,8 @@
                   (bt:signal-semaphore release)
                   (multiple-value-bind (snapshot terminal-p) (job-await failed :timeout-seconds 5)
                     (test-assert (and terminal-p (eq (getf snapshot :state) ':failed)
-                                      (= 2 (length events)) (equal '(t nil) seen-grants))
-                                 "failed completion is presented once and verification observes restored authority")))
+                                      (= 2 (length events)))
+                                 "Failed completion is presented once.")))
                 (let ((state (gethash workspace *annealing-jobs*)))
                   (test-assert (and (annealing-snapshot configuration)
                                     (> (getf state :retry-at 0) (get-universal-time))
@@ -560,18 +521,11 @@
   (experience--record configuration
                       (list (experience-tests--record configuration (format nil "rule-review/~D" number) goal))))
 
-(-> annealing-tests--rule-decision (string &key (:action string) (:source string) (:exercise string)
-                                           (:evidence list)) list)
-(defun annealing-tests--rule-decision (id &key (action "define") (source "") (exercise "") evidence)
+(-> annealing-tests--rule-decision (string &key (:action string) (:source string) (:evidence list)) list)
+(defun annealing-tests--rule-decision (id &key (action "define") (source "") evidence)
   "Return the inference object for one rule decision."
-  `(:object ("id" ,id) ("kind" "rule") ("action" ,action) ("source" ,source) ("exercise" ,exercise)
+  `(:object ("id" ,id) ("kind" "rule") ("action" ,action) ("source" ,source)
     ("supported" nil) ("reason" "The observed examples support this decision.") ("evidence" (:array ,@evidence))))
-
-(-> annealing-tests--cases (string string &key (:premise string) (:excluded-premise string)) string)
-(defun annealing-tests--cases (expected excluded &key premise excluded-premise)
-  "Return the JSON cases for two observations and their single premises."
-  (format nil "{\"positive\":{\"premises\":[~S],\"expected\":~S},\"negative\":{\"premises\":[~S],\"expected\":~S}}"
-          premise expected excluded-premise excluded))
 
 (-> annealing-tests--review (configuration list &key (:before-result (option function))) keyword)
 (defun annealing-tests--review (configuration decisions &key before-result)
@@ -587,44 +541,31 @@
 
 (-> test-annealing-rule-boundaries () null)
 (defun test-annealing-rule-boundaries ()
-  "Test that Boolean rules need grounded and undisputed cases."
+  "Test rejection and retry of a proposed rule that conflicts with current facts."
   (with-test-configuration (configuration)
     (dolist (predicate '("person.eligible" "person.approved"))
       (knowledge-define-schema configuration
                                (knowledge-make-schema :predicate predicate
                                                       :arguments '((:name "person" :type :entity)))))
-    (let* ((source   "{\"premises\":[[\"person.eligible\",\"?person\"]],\"guards\":[],\"bindings\":[],\"conclusion\":[\"person.approved\",\"?person\"]}")
-           (eligible (annealing-tests--observe configuration '("person.eligible" "A")))
-           (approved (annealing-tests--observe configuration '("person.approved" "A")))
-           (opposed  (annealing-tests--observe configuration '(:not ("person.eligible" "B"))))
-           (excluded (annealing-tests--observe configuration '(:not ("person.approved" "B"))))
-           (other    (annealing-tests--observe configuration '(:not ("person.approved" "C"))))
-           (dispute  (annealing-tests--observe configuration '("person.approved" "B"))))
-      (annealing-tests--observe configuration '("person.eligible" "D"))
-      (annealing-tests--trace configuration 1 "Approve the eligible people.")
-      (flet ((review (negative)
+    (let* ((source  "{\"premises\":[[\"person.eligible\",\"?person\"]],\"guards\":[],\"bindings\":[],\"conclusion\":[\"person.approved\",\"?person\"]}")
+           (dispute (annealing-tests--observe configuration '(:not ("person.approved" "B")))))
+      (annealing-tests--observe configuration '("person.eligible" "B"))
+      (annealing-tests--trace configuration 1 "Approve eligible people.")
+      (flet ((review ()
                (annealing-tests--review
-                configuration
-                (list (annealing-tests--rule-decision
-                       "approve" :source source :evidence '("rule-review/1")
-                       :exercise (annealing-tests--cases approved negative :premise             eligible
-                                                                              :excluded-premise opposed))))))
-        (test-assert (eq ':verification-failed (knowledge-tests--error-code (lambda () (review other))))
-                     "an opposed premise for B does not verify an expected result for C")
-        (test-assert (eq ':verification-failed (knowledge-tests--error-code (lambda () (review excluded))))
-                     "an independent assertion can make the expected observation inadmissible")
+                configuration (list (annealing-tests--rule-decision
+                                     "approve" :source source :evidence '("rule-review/1"))))))
+        (test-assert (eq ':verification-failed (knowledge-tests--error-code #'review))
+                     "A proposed conclusion conflicts with an established opposite fact.")
         (knowledge-retract configuration dispute)
-        (test-assert (eq ':published (review excluded))
-                     "observations of ineligibility and nonapproval verify the negative case for B"))
-      (let* ((workspace (knowledge--workspace configuration))
-             (base      (knowledge-tests--reread configuration))
-             (view      (knowledge-tests--view configuration))
-             (state     (annealing--state base workspace)))
-        (test-assert (and (view-holds view '("person.approved" "D"))
-                          (null (view-holds view '("person.approved" "B")))
+        (test-assert (eq ':published (review))
+                     "The original trace supports the same rule once the conflict is resolved."))
+      (let* ((base  (knowledge-tests--reread configuration))
+             (state (annealing--state base (knowledge--workspace configuration))))
+        (test-assert (and (view-holds (knowledge-tests--view configuration) '("person.approved" "B"))
                           (= 1 (getf state :review-count))
                           (member "rule-review/1" (getf state :processed) :test #'equal))
-                     "only the verified review publishes a rule and consumes the trace"))))
+                     "Only the successful review publishes the rule and consumes the trace."))))
   nil)
 
 (-> test-annealing-rule-lifecycle () null)
@@ -638,37 +579,29 @@
                                                                    (:name "amount" :type :number)))))
     (let* ((workspace     (knowledge--workspace configuration))
            (conversation  (conversation-identifier (conversation-create configuration)))
-           (premise       (annealing-tests--observe configuration '("item.input" "A" 2)))
-           (positive      (annealing-tests--observe configuration '("item.output" "A" 6)))
-           (negative      (annealing-tests--observe configuration '(:not ("item.output" "B" 25))))
-           (boundary      (annealing-tests--observe configuration '("item.input" "B" 4)))
            (late-conflict nil)
            (source        "{\"premises\":[[\"item.input\",\"?item\",\"?n\"]],\"guards\":[],\"bindings\":[[\"?result\",[\"*\",\"?n\",~D]]],\"conclusion\":[\"item.output\",\"?item\",\"?result\"]}"))
       (procedure-define configuration "calculate" "(lambda nil \"Return a number.\" 1)")
-      (flet ((define-rule (factor expected trace &optional before-result)
+      (annealing-tests--observe configuration '("item.input" "B" 4))
+      (flet ((define-rule (factor trace &optional before-result)
                (annealing-tests--review
                 configuration
-                (list (annealing-tests--rule-decision
-                       "calculate" :source (format nil source factor) :evidence (list trace)
-                       :exercise (annealing-tests--cases expected negative :premise             premise
-                                                                              :excluded-premise boundary)))
+                (list (annealing-tests--rule-decision "calculate" :source (format nil source factor) :evidence (list trace)))
                 :before-result before-result))
              (holds (amount)
                (let ((view (knowledge-tests--view configuration)))
                  (view-holds view (list "item.output" "B" amount)))))
         (annealing-tests--trace configuration 1 "Triple the input amounts.")
-        (test-assert (eq ':conflict (define-rule 3 positive "rule-review/1"
+        (test-assert (eq ':conflict (define-rule 3 "rule-review/1"
                                                 (lambda () (setf late-conflict (annealing-tests--observe configuration '(:not ("item.output" "B" 12)))))))
-                     "a new non-case fact that conflicts with live conclusions prevents publication")
+                     "A new fact that conflicts with live conclusions prevents publication.")
         (knowledge-retract configuration late-conflict)
-        (test-assert (and (null (holds 12)) (eq ':published (define-rule 3 positive "rule-review/1")) (holds 12))
-                     "the trace can be retried to publish a computed rule")
-        (knowledge-retract configuration positive)
+        (test-assert (and (null (holds 12)) (eq ':published (define-rule 3 "rule-review/1")) (holds 12))
+                     "The trace can be retried to publish a computed rule.")
         (annealing-tests--trace configuration 2 "Use four times the input amounts instead.")
-        (let ((revised (annealing-tests--observe configuration '("item.output" "A" 8))))
-          (test-assert (and (eq ':published (define-rule 4 revised "rule-review/2"))
-                            (null (holds 12)) (holds 16))
-                       "revising the rule replaces its old conclusions"))
+        (test-assert (and (eq ':published (define-rule 4 "rule-review/2"))
+                          (null (holds 12)) (holds 16))
+                     "Revising the rule replaces its old conclusions.")
         (annealing-tests--trace configuration 3 "Retire the rule; its computation is no longer needed.")
         (annealing-note-compaction configuration :conversation conversation :sequence 1 :turns *annealing-base-turns*)
         (test-assert (and (eq ':published
@@ -676,7 +609,7 @@
                                                        (list (annealing-tests--rule-decision
                                                               "calculate" :action "retire" :evidence '("rule-review/3"))
                                                              '(:object ("id" "calculate") ("kind" "procedure")
-                                                               ("action" "retain") ("source" "") ("exercise" "")
+                                                               ("action" "retain") ("source" "")
                                                                ("supported" nil) ("reason" "Keep the procedure.")
                                                                ("evidence" (:array))))))
                           (null (holds 16)))
@@ -689,7 +622,7 @@
 
 (-> test-annealing-rule-proposals () null)
 (defun test-annealing-rule-proposals ()
-  "Test atomic predicate proposals, isolated cases and keyed negative observations."
+  "Test atomic predicate proposals, freshness and isolation of invalid rules."
   (with-test-configuration (configuration)
     (dolist (predicate '("item.input" "item.other" "unused.schema"))
       (knowledge-define-schema configuration
@@ -713,19 +646,10 @@
                                            "key" #("item"))
                                           (json-object "predicate" "item.annotation"
                                                        "arguments" (vector (json-object "name" "item" "type" "entity"))))))))
-      (flet ((exercise (amount)
-               "Return isolated positive and guard-boundary cases."
-               (json-encode
-                (json-object
-                 "positive" (json-object "premises" #(#("item.input" "A" 2))
-                                         "expected" #("item.output" "A" 6))
-                 "negative" (json-object "premises" (vector (vector "item.input" "B" amount))
-                                         "expected" (vector "item.output" "B" (* 3 amount))))))
-             (review (exercise trace &optional before-result)
-               "Review one proposed rule with EXERCISE and supporting TRACE."
+      (flet ((review (rule-source trace &optional before-result)
                (annealing-tests--review
                 configuration
-                (list (annealing-tests--rule-decision "triple" :source source :exercise exercise :evidence (list trace)))
+                (list (annealing-tests--rule-decision "triple" :source rule-source :evidence (list trace)))
                 :before-result before-result)))
         (let* ((snapshot    (annealing-snapshot configuration :force-p t))
                (facts       (annealing--fact-snapshot snapshot :facts (fact-list configuration :visibility ':all)))
@@ -733,73 +657,41 @@
                (context     (read-from-string (getf (first (annealing--review-context snapshot facts)) :content))))
           (test-assert (find "unused.schema" (getf context :schemas) :test #'equal :key #'schema-predicate)
                        "review includes visible schemas without current facts"))
-        (test-assert (and (eq ':verification-failed
-                             (knowledge-tests--error-code (lambda () (review (exercise 2) "rule-review/1"))))
-                          (null (knowledge-base-schema (knowledge-tests--reread configuration) "item.output"
-                                                       :workspace (knowledge--workspace configuration))))
-                     "a failed negative exercise publishes neither rule nor predicate")
+        (let ((invalid (json-decode source)))
+          (setf (gethash "predicates" invalid)
+                (concatenate 'vector (gethash "predicates" invalid)
+                             (vector (json-object "predicate" "item.input"
+                                                  "arguments" (vector (json-object "name" "item" "type" "entity"))))))
+          (test-assert (and (eq ':invalid-review
+                               (knowledge-tests--error-code (lambda () (review (json-encode invalid) "rule-review/1"))))
+                            (null (knowledge-base-schema (knowledge-tests--reread configuration) "item.output"
+                                                         :workspace (knowledge--workspace configuration))))
+                       "A schema replacement publishes neither the rule nor its other proposed schemas."))
         (test-assert (eq ':conflict
-                         (review (exercise 0) "rule-review/1"
-                                 (lambda () (knowledge-define-schema configuration extra))))
-                     "a concurrent write to a proposed schema invalidates publication")
+                         (review source "rule-review/1" (lambda () (knowledge-define-schema configuration extra))))
+                     "A concurrent write to a proposed schema invalidates publication.")
         (test-assert (and (eq ':published
-                              (review (exercise 0) "rule-review/1"
+                              (review source "rule-review/1"
                                       (lambda () (annealing-tests--observe configuration '("item.input" "C" 9)))))
                           (view-holds (knowledge-tests--view configuration) '("item.output" "A" 6)))
-                     "non-case facts in the same predicate permit publication after live revalidation")
-        (let* ((premise  (annealing-tests--observe configuration '("item.input" "B" 4) :valid-until 1))
-               (positive (annealing-tests--observe configuration '("item.output" "A" 6) :valid-until 1))
-               (rival    (annealing-tests--observe configuration '("item.output" "B" 12) :valid-until 1))
-               (cases    (json-encode
-                          (json-object
-                           "positive" (json-object "premises" (vector (annealing-tests--observe configuration '("item.input" "A" 2)))
-                                                   "expected" positive)
-                           "negative" (json-object "premises" (vector premise) "expected" rival
-                                                   "excluded" #("item.output" "B" 25))))))
-          (annealing-tests--trace configuration 2 "A different keyed result excludes the wrong calculation.")
-          (test-assert (eq ':conflict
-                           (review cases "rule-review/2" (lambda () (knowledge-retract configuration premise))))
-                       "retracting a historical case during review prevents publication")
-          (annealing-tests--observe configuration '("item.input" "B" 4) :valid-until 1)
-          (test-assert (and (eq ':published (review cases "rule-review/2"))
-                            (null (view-holds (knowledge-tests--view configuration) '("item.input" "B" 4))))
-                       "expired observations verify isolated positive and keyed negative cases")))))
-  (dolist (case (list (list ':boolean t (json-false)) (list ':string "ready" "stopped")))
-    (destructuring-bind (type literal opposed) case
-      (with-test-configuration (configuration)
-        (knowledge-define-schema configuration
-                                 (knowledge-make-schema :predicate "signal.state"
-                                                        :arguments (list (list :name "item" :type ':entity)
-                                                                         (list :name "value" :type type))))
-        (knowledge-define-schema configuration
-                                 (knowledge-make-schema :predicate "signal.ready"
-                                                        :arguments '((:name "item" :type :entity))))
-        (annealing-tests--trace configuration 1 "Ready signals permit the next step.")
-        (let* ((source   (json-encode
-                          (json-object "premises" (vector (vector "signal.state" "?item" literal))
-                                       "guards" #() "bindings" #() "conclusion" #("signal.ready" "?item"))))
-               (exercise (json-encode
-                          (json-object
-                           "positive" (json-object "premises" (vector (vector "signal.state" "A" literal))
-                                                   "expected" #("signal.ready" "A"))
-                           "negative" (json-object "premises" (vector (vector "signal.state" "B" opposed))
-                                                   "expected" #("signal.ready" "B")))))
-               (unverified
-                 '(:object ("id" "unverified") ("kind" "procedure") ("action" "define")
-                   ("source" "(lambda nil \"Return a value.\" 1)")
-                   ("exercise" "")
-                   ("supported" nil) ("reason" "Reuse the observed operation.")
-                   ("evidence" (:array "rule-review/1")))))
-          (test-assert
-           (eq ':published
-               (annealing-tests--review
-                configuration
-                (list unverified (annealing-tests--rule-decision
-                                  "ready" :source source :exercise exercise :evidence '("rule-review/1")))))
-           "A literal-opposed negative case verifies a rule despite an unauthorized procedure proposal.")
-          (test-assert
-           (and (null (knowledge-base-procedure (knowledge-tests--reread configuration)
-                                                (knowledge--workspace configuration) "unverified"))
-                (null (annealing-snapshot configuration :force-p t)))
-           "Unauthorized proposals neither execute nor prevent trace consumption and rule publication.")))))
+                     "A concurrent fact that does not cause a conflict permits publication."))))
+  (with-test-configuration (configuration)
+    (dolist (predicate '("signal.state" "signal.ready"))
+      (knowledge-define-schema configuration
+                               (knowledge-make-schema :predicate predicate
+                                                      :arguments '((:name "item" :type :entity)))))
+    (annealing-tests--observe configuration '("signal.state" "A"))
+    (annealing-tests--trace configuration 1 "Ready signals permit the next step.")
+    (let ((bad  "{\"premises\":[[\"signal.absent\",\"?item\"]],\"guards\":[],\"bindings\":[],\"conclusion\":[\"signal.ready\",\"?item\"]}")
+          (good "{\"premises\":[[\"signal.state\",\"?item\"]],\"guards\":[],\"bindings\":[],\"conclusion\":[\"signal.ready\",\"?item\"]}"))
+      (test-assert (eq ':published
+                       (annealing-tests--review
+                        configuration
+                        (list (annealing-tests--rule-decision "bogus" :source good :evidence '("unselected"))
+                              (annealing-tests--rule-decision "ready" :source bad :evidence '("rule-review/1"))
+                              (annealing-tests--rule-decision "ready" :source good :evidence '("rule-review/1")))))
+                   "An unsupported row and a schema-invalid row do not block a valid rule for the same key.")
+      (test-assert (and (view-holds (knowledge-tests--view configuration) '("signal.ready" "A"))
+                        (null (annealing-snapshot configuration :force-p t)))
+                   "The accepted rule derives its conclusion and the selected trace is consumed.")))
   nil)
