@@ -402,7 +402,7 @@ told its client's pane with CHANNEL-PRESENTATION-SET-GEOMETRY."
   "The styled input prompt shown on the live editor row.")
 
 (defparameter *application-message-header-prefixes*
-  '("❯ you" "● " "◆ status")
+  '("● " "◆ status")
   "The transcript prefixes used to navigate between messages and status.")
 
 (defparameter *application-placeholder*
@@ -2213,21 +2213,19 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
 (-> application--message-header
     (application &key (:role (member :user :assistant)) (:timestamp (option timestamp))) list)
 (defun application--message-header (application &key role timestamp)
-  "Return ROLE's labeled header and TIMESTAMP separately from its body."
-  (append (application--transcript-entry
-           application
-           :style     (if (eq role ':user) ':user ':brand)
-           :header    (if (eq role ':user)
-                          "❯ you"
-                          (format nil "● ~A" (application-agent-name application)))
-           :timestamp timestamp)
-          (list (terminal-span ':plain (string #\Newline)))))
-
-(-> application--user-message-entry (application string (option timestamp)) (values list list))
-(defun application--user-message-entry (application text timestamp)
-  "Return the styled entry and portable source for the user's message."
-  (application--render-message
-   application text (application--message-header application :role ':user :timestamp timestamp)))
+  "Return the participant's labeled header and TIMESTAMP separately from its body."
+  (let ((name (if (eq role ':user)
+                  (or (when-let ((person (and (slot-boundp application 'configuration)
+                                             (world-human-participant (application-world application)))))
+                        (participant-name person))
+                      "user")
+                  (application-agent-name application))))
+    (append (application--transcript-entry
+             application
+             :style     (if (eq role ':user) ':user ':brand)
+             :header    (format nil "● ~A" name)
+             :timestamp timestamp)
+            (list (terminal-span ':plain (string #\Newline))))))
 
 (-> application--transcript-header
     (string (option string) (integer 1) &key (:style terminal-style)) list)
@@ -2626,7 +2624,9 @@ A channel message shows its sender and channel instead of an operation."
                   (application--goal-continuation-message-p content))
               (application--continuation-entry content))
              (t
-              (application--user-message-entry application content (getf properties :time))))))))
+              (application--render-message
+               application content
+               (application--message-header application :role ':user :timestamp (getf properties :time)))))))))
     (:provider-item
      (let ((wire-json (getf (rest record) :wire-json)))
        (and (stringp wire-json)

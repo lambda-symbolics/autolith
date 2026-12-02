@@ -3130,7 +3130,7 @@
            (application-render-records application)
            (let ((output (recording-terminal-output terminal)))
              (test-assert
-              (= (test-substring-count "❯ you" output) 3)
+              (= (test-substring-count "● user" output) 3)
               "startup emits only one page of visible entries")
              (test-assert
               (and (not (search "visible-entry-000" output))
@@ -3151,7 +3151,7 @@
               (= (test-substring-count "one-live-append" output) 1)
               "a newly appended live record renders exactly once")
              (test-assert
-              (= (test-substring-count "❯ you" output) 1)
+              (= (test-substring-count "● user" output) 1)
               "incremental rendering does not replay the bounded startup page"))
            (let* ((recovery-terminal
                     (make-instance 'recording-terminal :columns 80))
@@ -3168,7 +3168,7 @@
              (let ((output
                      (recording-terminal-output recovery-terminal)))
                (test-assert
-                (= (test-substring-count "❯ you" output) 3)
+                (= (test-substring-count "● user" output) 3)
                 "recovery also bounds output after a stale durable cursor")
                (test-assert
                 (and (not (search "visible-entry-001" output))
@@ -3394,7 +3394,7 @@
            (application-render-records application)
            (let ((output (recording-terminal-output terminal)))
              (test-assert
-              (= (test-substring-count "❯ you" output) 3)
+              (= (test-substring-count "● user" output) 3)
               "the replay page is filled with visible entries")
              (test-assert
               (and (not (search "visible-message-1" output))
