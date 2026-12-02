@@ -14,7 +14,7 @@
 (defparameter *fact-quote-limit* 400
   "The maximum characters in one quoted source passage.")
 
-(defparameter *fact-quote-minimum* 8
+(defparameter *fact-quote-minimum* 1
   "The minimum characters in one whitespace-normalized quoted passage.")
 
 (defparameter *fact-source-path-limit* 1024
@@ -323,6 +323,9 @@ reason for any other outcome: :CHANGED, :MISSING, or the read FAILURE."
     (t
      (values ':unverified failure))))
 
+(define-condition fact-source-unverified (fact-error) ()
+  (:documentation "A cited file could not substantiate a well-formed source request."))
+
 (-> fact-source-observe-file
     (pathname &key (:quote (option string)) (:time timestamp))
     list)
@@ -331,16 +334,17 @@ reason for any other outcome: :CHANGED, :MISSING, or the read FAILURE."
 
 QUOTE must occur in the file. Storing the fact records a file inside its
 workspace relatively, so the fact survives moving or importing the
-workspace. Signal FACT-ERROR with a corrective message when the file cannot
-support the fact."
+workspace. Signal FACT-SOURCE-UNVERIFIED when the file cannot support the
+request, or FACT-ERROR when the supplied quote is malformed."
+  (when (and quote (not (fact-source-quote-p quote)))
+    (error 'fact-error
+           :message  (format nil "A quoted source passage needs ~D to ~D characters."
+                             *fact-quote-minimum* *fact-quote-limit*)
+           :pathname pathname))
   (flet ((fail (control &rest arguments)
-           (error 'fact-error
-                  :message    (apply #'format nil control arguments)
-                  :pathname   pathname
-                  :identifier nil)))
-    (when (and quote (not (fact-source-quote-p quote)))
-      (fail "A quoted source passage needs ~D to ~D characters."
-            *fact-quote-minimum* *fact-quote-limit*))
+           (error 'fact-source-unverified
+                  :message  (apply #'format nil control arguments)
+                  :pathname pathname)))
     (multiple-value-bind (text failure)
         (fact-source-read-file pathname)
       (unless text

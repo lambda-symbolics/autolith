@@ -1035,8 +1035,8 @@
                                             "Deploy with make release-prod."
                                             "sources"
                                             (vector (json-object "file" "NOTES.md"
-                                                                 "quote" "with make release-prod")
-                                                    (json-object "user" "always use tabs"))))
+                                                                 "quote" "make")
+                                                    (json-object "user" "tabs"))))
                (deploy-uri        (created-uri deploy))
                (deploy-identifier (fact-resource-tests--uri-identifier deploy-uri))
                (derived           (remember "Release day"
@@ -1057,18 +1057,26 @@
                                                 (read-resource deploy-uri)))
                        "an exact fact read names the facts derived from it")
           (dolist (case
+                   (list (list (remember "Wrong" "Wrong."
+                                         "basis" "observation"
+                                         "sources" (vector (json-object "file" "NOTES.md"
+                                                                        "quote" "make release-staging")))
+                               "does not occur")
+                         (list (remember "Invented" "Invented."
+                                         "sources" (vector (json-object "user" "always use spaces")))
+                               "user's words")))
+            (destructuring-bind (result text) case
+              (let ((fact (fact-find configuration (fact-resource-tests--uri-identifier (created-uri result)))))
+                (test-assert
+                 (and (tool-result-success-p result)
+                      (search text (tool-result-content result))
+                      (search "Recorded as a model proposal" (tool-result-content result))
+                      (null (fact-sources fact))
+                      (equal (mapcar (lambda (support) (getf support :basis)) (fact-supports fact))
+                             '(:model-proposal)))
+                 "an unverified citation records a proposal without unsupported evidence"))))
+          (dolist (case
                    (list
-                    (list "a quote absent from the cited file"
-                          (remember "Wrong" "Wrong."
-                                    "sources" (vector (json-object
-                                                       "file" "NOTES.md"
-                                                       "quote" "make release-staging")))
-                          "does not occur")
-                    (list "words the user never said"
-                          (remember "Invented" "Invented."
-                                    "sources" (vector (json-object
-                                                       "user" "always use spaces")))
-                          "user's words")
                     (list "a source naming two kinds"
                           (remember "Ambiguous" "Ambiguous."
                                     "sources" (vector (json-object
@@ -1245,9 +1253,11 @@
                          #'string<))))
           (let ((unretrieved (edit (json-object "op" "fact-assert" "predicate" "event.buffer"
                                                 "arguments" (vector "standup" "PT5M")
+                                                "basis" "observation"
                                                 "sources" (vector (json-object
                                                                    "url" "https://example.com/agenda"
-                                                                   "quote" "five minutes early"))))))
+                                                                   "quote" "five minutes early")
+                                                           (json-object "file" "schedule.txt" "quote" "UTC"))))))
             (test-assert (and (search "https://example.com/agenda was not retrieved with that text in this conversation"
                                       (content unretrieved))
                               (equal (asserted-bases unretrieved) '(:model-proposal)))
@@ -1425,11 +1435,29 @@
                               :observed-at))
                      "receipt resolution preserves the original retrieval time")
         (setf now (+ 100001 *knowledge-url-lifetime*))
-        (test-assert (eq (fact-applicability (assert-fact "ready for publication")) ':expired)
-                     "citing an old retrieval does not renew its expiry")
+        (let* ((fact         (assert-fact "ready for publication"))
+               (view         (knowledge-view-current configuration))
+               (supports     (fact-supports fact))
+               (observations (remove-if-not (lambda (support) (eq (getf support :basis) ':observation)) supports))
+               (observation  (first observations))
+               (evidence     (and observation
+                                  (knowledge-base-evidence-record (knowledge-view-base view)
+                                                                  (getf observation :evidence)))))
+          (test-assert (and (= (length observations) 1)
+                            (eq (getf observation :state) ':expired)
+                            (eql (getf evidence :observed-at) 100000)
+                            (eql (getf evidence :valid-until) (+ 100000 *knowledge-url-lifetime*))
+                            (some (lambda (support)
+                                    (and (eq (getf support :basis) ':model-proposal)
+                                         (eq (getf support :state) ':current)
+                                         (null (knowledge-support-evidence-identifiers support))))
+                                  supports)
+                            (not (fact-admissible-p view fact)))
+                       "re-citing a receipt neither renews its observation nor makes the proposal admissible"))
         (retrieve "refetched")
-        (test-assert (eq (fact-applicability (assert-fact "ready for publication")) ':current)
-                     "fetching the page again renews its evidence")
+        (let ((fact (assert-fact "ready for publication")))
+          (test-assert (fact-admissible-p (knowledge-view-current configuration) fact)
+                       "fetching the page again restores admissible evidence"))
         (when (and long-p spill-p)
           (let* ((receipt (fact-knowledge--url-receipt
                            conversation url "The appendix is verified." :configuration configuration))

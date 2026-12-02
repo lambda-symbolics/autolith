@@ -425,9 +425,10 @@ to =nil= to clear it.
 
 ** Managed resources
 
-Use =resource.read= to read a file or another resource. For an edit, pass the
-revision from that read as =:base-revision= to =resource.edit=. If the resource
-changed, read it again before editing. For a multi-file =cl-resources= change,
+Use =resource.read= to read a file or another resource. For a guarded edit,
+pass the revision from that read as =:base-revision= to =resource.edit=.
+If the resource changed, read it again before editing. Appends to writable
+=fact:= collections need no prior read. For a multi-file =cl-resources= change,
 Autolith checks every staged revision before publishing. If publication fails
 partway through, Autolith restores the earlier files unless an external change
 requires manual recovery.
@@ -489,11 +490,20 @@ read one scope, and =fact:all= to read across workspaces. Collections accept
 =fact:id/<percent-encoded-stable-id>=. Exact IDs are case-sensitive.
 
 Use =fact-assert= on =fact:relevant=, =fact:workspace=, =fact:global=, or your
-own =fact:personal=. Assertions and replacements can include =sources= and
-=premises=. Use =fact-replace= or =fact-retract= on an exact fact URI for a
-stored fact. Submit one operation per =resource.edit= with the revision from
-=resource.read= on that URI. Reread an exact item before editing it. Shared
-writes by agents require a registered agent identity.
+own =fact:personal=. Submit collection writes directly with =resource.edit=,
+without a prior read or =base-revision=. Batch predicate definitions, assertions,
+and rules on =fact:relevant= in dependency order. Each operation is applied
+separately, with its own result, so valid operations can succeed beside a failure.
+Assertions with the same typed proposition share an ID. Any supplied text or tags
+are updated. Use an exact item for a revision-guarded change to existing metadata.
+
+Assertions and replacements can include =sources= and =premises=. Short exact
+quotes are accepted. If a cited quote cannot be verified, the new support has a
+=model-proposal= basis. Read the result for the reason.
+
+Use =fact-replace= or =fact-retract= on an exact fact URI for a stored fact.
+Read the item first, then submit one operation with its revision. Shared writes
+by agents require a registered agent identity.
 
 *** Facts and rules
 

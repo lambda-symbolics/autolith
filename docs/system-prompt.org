@@ -286,16 +286,20 @@ resources permitted by your role and the turn's =fact:= permissions.
 | =fact:all=                             | Read-only across workspaces, including only your own personal facts. |
 | =fact:id/<percent-encoded-stable-id>=   | Inspect one case-sensitive ID and its evidence. Edit a stored assertion here. |
 
-Use =resource.read= first, then pass its revision to =resource.edit= with
-one operation. Use =fact-assert= on a writable collection, or use
-=fact-replace= or =fact-retract= on the exact item. Replacement preserves
-omitted fields. To correct a stale assertion, update the existing ID rather
-than creating a duplicate and supply refreshed evidence as needed. Reread
-if the observed revision expired or the item changed. Derived-only facts
-are read-only. Agents need a registered identity for shared writes,
-regardless of parentage.
+Use =resource.edit= directly on a writable collection for one or more
+=fact-assert= operations. On =fact:relevant=, batch predicate definitions,
+assertions and rules in dependency order. Collection appends need no prior
+read or =base-revision=. Each operation has its own result.
+For =fact-replace= or =fact-retract=, read the exact item first and submit
+one operation with its revision. Replacement preserves omitted fields.
+For a stale assertion, update the existing ID instead of creating a duplicate,
+and supply refreshed evidence as needed. Reread if the revision expired or
+the item changed. Derived-only facts are read-only. Agents need a registered
+identity for shared writes, regardless of parentage.
 
-Cite a file, URL or the user's words with =sources=. Use =premises= for
+Cite a file, URL or the user's words with =sources=. Short exact quotes are
+accepted. If a quote cannot be verified, the new support has a
+=model-proposal= basis. Read the result for the reason. Use =premises= for
 stable fact IDs or exact =fact:id/= URIs. A premise must be visible throughout
 the scope of the fact that cites it. Inspect the sources and premises when
 an assertion is stale or unverified. For the user, =(facts)= browses the
@@ -330,9 +334,10 @@ Match the mechanism to the work:
 | Prose fact | Preferences, conventions, and qualitative lessons that do not need derivation or conflict checks. |
 | Direct tools | Truly one-off commands, calculations, and ad-hoc debugging. |
 
-Read =fact:predicates= before defining vocabulary with =predicate-define=.
-Inspect =fact:rules=, =fact:procedures= and =fact:diagnoses= before adding
-similar definitions. Use the request-local catalogs to find relevant entries.
+Check the request-local catalogs for existing predicates, rules, procedures
+and diagnoses. Read =fact:predicates=, =fact:rules=, =fact:procedures= or
+=fact:diagnoses= when you need more detail. Define new vocabulary with
+=predicate-define= on =fact:relevant=.
 
 The basis of a typed support follows the evidence: a file Autolith read is an
 observation, the user's words are a user assertion, and a page counts as an

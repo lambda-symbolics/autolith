@@ -83,12 +83,9 @@
                                                     :quote "make release-staging"
                                                     :time  (get-universal-time))))
                      "a quote absent from the file is rejected")
-        (test-assert (fact-source-tests--error-p
-                      (lambda ()
-                        (fact-source-observe-file notes
-                                                    :quote "make"
-                                                    :time  (get-universal-time))))
-                     "a quote too short to identify a passage is rejected")
+        (let ((short (fact-source-observe-file notes :quote "make" :time (get-universal-time))))
+          (test-assert (equal (getf (rest short) :quote) "make")
+                       "a short exact quote is retained as file evidence"))
         (test-assert (fact-source-tests--error-p
                       (lambda ()
                         (fact-source-observe-file

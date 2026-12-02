@@ -308,6 +308,8 @@ are not substitutes for a registered identity."
                              *fact-quote-minimum* *fact-quote-limit*))
       (cond
         ((string= (first kinds) "file")
+         (when (> (length target) *fact-source-path-limit*)
+           (fact-resource--fail "A cited file path may contain at most ~D characters." *fact-source-path-limit*))
          (list :file :path target :quote quote))
         ((string= (first kinds) "url")
          (unless (and (<= (length target) *fact-source-url-limit*)
@@ -353,30 +355,38 @@ are not substitutes for a registered identity."
       (fact-resource--fail "premises must be an array of fact identifiers."))
     (values (and premises (map 'list #'fact-resource--premise-identifier premises)) supplied-p)))
 
-(-> fact-resource--observe-source (tool-context list timestamp) list)
+(-> fact-resource--observe-source (tool-context list timestamp) (values (option list) (option string)))
 (defun fact-resource--observe-source (context request time)
-  "Capture REQUEST outside the store lock, with file and user authorization."
+  "Return a source record or a verification note, after any required authorization."
   (ecase (first request)
     (:file
      (let ((pathname (workspace-tool-path context (getf (rest request) :path)
-                                          :tool-name "resource.edit")))
-       (fact-source-observe-file pathname :quote (getf (rest request) :quote) :time time)))
+                                          :tool-name "resource.edit"))
+           (quote    (getf (rest request) :quote)))
+       (handler-case
+           (values (fact-source-observe-file pathname :quote quote :time time) nil)
+         (fact-source-unverified (condition)
+           (if quote
+               (values nil (autolith-error-message condition))
+               (error condition))))))
     (:url
-     (list :url
-           :url         (getf (rest request) :url)
-           :quote       (getf (rest request) :quote)
-           :observed-at time))
+     (values (list :url
+                   :url         (getf (rest request) :url)
+                   :quote       (getf (rest request) :quote)
+                   :observed-at time)
+             nil))
     (:user
      (let ((conversation (tool-context-conversation context))
            (quote        (getf (rest request) :quote)))
-       (unless (block found
-                 (conversation-map-input-history conversation
-                                                 (lambda (input)
-                                                   (when (fact-source-quote-found-p quote input)
-                                                     (return-from found t))))
-                 nil)
-         (fact-resource--fail "Quote the user's words exactly from this conversation."))
-       (list :user
-             :quote        quote
-             :conversation (conversation-identifier conversation)
-             :observed-at  time)))))
+       (if (block found
+             (conversation-map-input-history conversation
+                                             (lambda (input)
+                                               (when (fact-source-quote-found-p quote input)
+                                                 (return-from found t))))
+             nil)
+           (values (list :user
+                         :quote        quote
+                         :conversation (conversation-identifier conversation)
+                         :observed-at  time)
+                   nil)
+           (values nil "The quote was not found in this conversation. Quote the user's words exactly."))))))

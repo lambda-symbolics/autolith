@@ -438,45 +438,49 @@
                                :scope (fact-knowledge--scope operation))
     (format nil "Defined ~A version ~D." (schema-predicate schema) version)))
 
-(-> fact-knowledge--evidence (tool-context list) list)
-(defun fact-knowledge--evidence (context source)
-  "Return knowledge evidence for SOURCE, a checked fact source record."
-  (let ((properties (rest source))
-        (workspace  (knowledge--workspace (tool-context-configuration context))))
+(-> fact-knowledge--evidence (tool-context list (option string)) (values (option list) (option string)))
+(defun fact-knowledge--evidence (context source workspace)
+  "Return checked evidence for SOURCE, or a note when a URL has no matching receipt."
+  (let ((properties (rest source)))
     (ecase (first source)
       (:file
        (let* ((pathname (uiop:parse-native-namestring (getf properties :path)))
-              (relative (uiop:subpathp pathname (uiop:ensure-directory-pathname workspace))))
-         (knowledge-observe :source    (list :file
-                                             :path (if relative
-                                                       (uiop:unix-namestring relative)
-                                                       (getf properties :path))
-                                             :relative (and relative t)
-                                             :quote    (getf properties :quote))
-                            :workspace (and relative workspace)
-                            :digest    (getf properties :digest)
-                            :excerpt   (getf properties :quote)
-                            :adapter   "file/1"
-                            :time      (getf properties :observed-at))))
+              (relative (and workspace (uiop:subpathp pathname (uiop:ensure-directory-pathname workspace)))))
+         (values (knowledge-observe :source    (list :file
+                                                     :path (if relative
+                                                               (uiop:unix-namestring relative)
+                                                               (getf properties :path))
+                                                     :relative (and relative t)
+                                                     :quote    (getf properties :quote))
+                                    :workspace (and relative workspace)
+                                    :digest    (getf properties :digest)
+                                    :excerpt   (getf properties :quote)
+                                    :adapter   "file/1"
+                                    :time      (getf properties :observed-at))
+                 nil)))
       (:url
-       (let ((receipt (fact-knowledge--url-receipt
-                       (tool-context-conversation context)
-                       (getf properties :url) (getf properties :quote)
-                       :configuration (tool-context-configuration context))))
-         (knowledge-observe
-          :source  (append (list :url       :url (getf properties :url)
-                                     :quote (getf properties :quote))
-                           (when receipt (list :retrieval "web_extra.gist")))
-          :digest  (getf receipt :result-digest)
-          :excerpt (getf properties :quote)
-          :adapter (if receipt "web-retrieval/1" "web-proposal/1")
-          :time    (if receipt (getf receipt :observed-at) (getf properties :observed-at)))))
+       (let* ((url     (getf properties :url))
+              (quote   (getf properties :quote))
+              (receipt (fact-knowledge--url-receipt (tool-context-conversation context) url quote
+                                                    :configuration (tool-context-configuration context))))
+         (if receipt
+             (values (knowledge-observe :source  (list :url :url url :quote quote :retrieval "web_extra.gist")
+                                        :digest  (getf receipt :result-digest)
+                                        :excerpt quote
+                                        :adapter "web-retrieval/1"
+                                        :time    (getf receipt :observed-at))
+                     nil)
+             (values nil
+                     (format nil "~A was not retrieved~:[~; with that text~] in this conversation. Use web_extra.gist to verify it."
+                             url quote)))))
       (:user
-       (knowledge-observe :source  (list :user         :quote (getf properties :quote)
-                                         :conversation (getf properties :conversation))
-                          :excerpt (getf properties :quote)
-                          :adapter "user/1"
-                          :time    (getf properties :observed-at))))))
+       (values (knowledge-observe :source  (list :user
+                                                 :quote        (getf properties :quote)
+                                                 :conversation (getf properties :conversation))
+                                  :excerpt (getf properties :quote)
+                                  :adapter "user/1"
+                                  :time    (getf properties :observed-at))
+               nil)))))
 
 (-> fact-knowledge--time (hash-table string) (option timestamp))
 (defun fact-knowledge--time (operation field)
@@ -554,22 +558,24 @@
       (multiple-value-bind (requests sources-p) (fact-resource--operation-sources operation)
         (multiple-value-bind (premises premises-p) (fact-resource--operation-premises operation)
           (multiple-value-bind (tags tags-p) (fact-resource--operation-tags operation)
-            (let* ((scope       (fact-resource--write-scope resource operation (getf existing :scope)))
-                   (typed-p     (or proposition-p (and (fact-resource-knowledge-p resource)
-                                                       (getf existing :proposition))))
-                   (now         (knowledge-now))
-                   (sources     (mapcar (lambda (request) (fact-resource--observe-source context request now)) requests))
-                   (requested   (fact-knowledge--requested-basis operation))
-                   (valid-from  (fact-knowledge--time operation "valid-from"))
-                   (valid-until (fact-knowledge--time operation "valid-until"))
-                   (evidence    nil)
-                   (bases       nil)
-                   (notes       nil)
-                   (options     (list :source-conversation (conversation-identifier conversation))))
+            (let* ((scope         (fact-resource--write-scope resource operation (getf existing :scope)))
+                   (typed-write-p (or proposition-p (and sources-p (fact-resource-knowledge-p resource)
+                                                        (getf existing :proposition))))
+                   (now           (knowledge-now))
+                   (requested     (fact-knowledge--requested-basis operation))
+                   (valid-from    (fact-knowledge--time operation "valid-from"))
+                   (valid-until   (fact-knowledge--time operation "valid-until"))
+                   (workspace     (and (eq scope ':workspace) (knowledge--workspace configuration)))
+                   (sources       nil)
+                   (evidence      nil)
+                   (bases         nil)
+                   (unverified    nil)
+                   (notes         nil)
+                   (options       (list :source-conversation (conversation-identifier conversation))))
               (when (or (not replacement-p) (nth-value 1 (gethash "scope" operation)))
                 (setf (getf options :scope) scope))
-              (when (and (or requested valid-from valid-until) (not (or proposition-p (and typed-p sources-p))))
-                (fact-resource--fail "basis, valid-from and valid-until require a proposition or new sources for a typed fact."))
+              (when (and (or valid-from valid-until) (not typed-write-p))
+                (fact-resource--fail "valid-from and valid-until require a proposition or new sources for a typed fact."))
               (unless (or replacement-p proposition-p (non-empty-string-p (gethash "content" operation)))
                 (fact-resource--fail "Record prose in content, or supply a predicate and its arguments."))
               (dolist (field '("title" "content"))
@@ -579,29 +585,39 @@
                       (fact-resource--fail "~A must be non-empty text." field))
                     (setf (getf options (if (string= field "title") ':title ':content)) value))))
               (when tags-p (setf (getf options :tags) tags))
-              (when sources-p (setf (getf options :sources) sources))
+              (dolist (request requests)
+                (multiple-value-bind (source note) (fact-resource--observe-source context request now)
+                  (if note
+                      (push note unverified)
+                      (multiple-value-bind (item note) (fact-knowledge--evidence context source workspace)
+                        (if note
+                            (push note unverified)
+                            (multiple-value-bind (basis note) (fact-knowledge--basis item requested)
+                              (push source sources)
+                              (push item evidence)
+                              (push basis bases)
+                              (when note (pushnew note notes :test #'string=))))))))
+              (when sources-p
+                (setf (getf options :sources) (nreverse sources)
+                      (getf options :evidence) (nreverse evidence)))
               (when premises-p (setf (getf options :premises) premises))
               (when replacement-p
                 (setf (getf options :identifier) (fact-resource-identifier resource)
                       (getf options :guard) guard))
               (when proposition-p
                 (setf (getf options :proposition) proposition))
-              (when (and typed-p (or proposition-p sources-p))
-                (dolist (source sources)
-                  (let ((item (fact-knowledge--evidence context source)))
-                    (multiple-value-bind (basis note) (fact-knowledge--basis item requested)
-                      (push item evidence)
-                      (push basis bases)
-                      (when note (pushnew note notes :test #'string=)))))
-                (when (and (null bases) (member requested '(:observation :user-assertion)))
-                  (push "No checked source supports the requested basis. Recorded as a model proposal." notes))
-                (when (or sources-p requested (not (getf existing :proposition)))
-                  (setf (getf options :basis) (or (nreverse bases)
-                                                 (if (eq requested ':assumption) ':assumption ':model-proposal))))
-                (when valid-from (setf (getf options :valid-from) valid-from))
-                (when valid-until (setf (getf options :valid-until) valid-until))
-                (when sources-p
-                  (setf (getf options :evidence) (nreverse evidence))))
+              (when valid-from (setf (getf options :valid-from) valid-from))
+              (when valid-until (setf (getf options :valid-until) valid-until))
+              (cond
+                (unverified
+                 (setf (getf options :basis) ':model-proposal
+                       notes (cons "Recorded as a model proposal." unverified)))
+                (bases
+                 (setf (getf options :basis) (nreverse bases)))
+                ((or requested (and typed-write-p (or sources-p (not (getf existing :proposition)))))
+                 (when (member requested '(:observation :user-assertion))
+                   (push "No checked source supports the requested basis. Recorded as a model proposal." notes))
+                 (setf (getf options :basis) (if (eq requested ':assumption) ':assumption ':model-proposal))))
               (let* ((fact (apply #'fact-remember configuration options))
                      (uri  (resource-item-uri "fact" (node-identifier fact))))
                 (format nil "~A ~A.~{ ~A~}" (if replacement-p "Replaced" "Asserted") uri (nreverse notes))))))))))
@@ -611,30 +627,19 @@
   "Return the basis EVIDENCE establishes, at most REQUESTED, and a note when it was lowered.
 
 A basis comes from where the evidence was checked, never from the label the
-model asks for: a file Autolith read is an observation, the user's own words
-are a user assertion, and a page counts as observed only when this
-conversation retrieved it with the quoted text. Otherwise the support is the
-model's proposal. The model may lower a basis to an assumption or a proposal,
-never raise it."
+model asks for. Checked file and URL evidence are observations. The user's
+own words are a user assertion. The model may ask for a weaker basis."
   (let* ((source      (getf (rest evidence) :source))
          (established (ecase (first source)
-                        (:file
+                        ((:file :url)
                          ':observation)
                         (:user
-                         ':user-assertion)
-                        (:url
-                         (if (and (equal (getf (rest source) :retrieval) "web_extra.gist")
-                                  (getf (rest evidence) :digest))
-                             ':observation
-                             ':model-proposal)))))
+                         ':user-assertion))))
     (cond
       ((member requested '(:assumption :model-proposal))
        (values requested nil))
       ((or (null requested) (eq requested established))
-       (values established
-               (and (eq established ':model-proposal)
-                    (format nil "~A was not retrieved with that text in this conversation, so it supports the fact as your proposal; retrieve it with web_extra.gist to make it an observation."
-                            (getf (rest source) :url)))))
+       (values established nil))
       (t
        (values established
                (format nil "The ~(~A~) source supports it as ~(~A~), not ~(~A~)."

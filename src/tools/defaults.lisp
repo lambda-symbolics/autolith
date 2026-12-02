@@ -135,7 +135,7 @@ and papercut resources. KNOWLEDGE-P enables typed propositions and definitions."
                         "url" (tool-string-property "A cited HTTP or HTTPS address.")
                         "user" (tool-string-property "The user's exact words in this conversation.")
                         "quote" (tool-string-property
-                                 "The exact supporting passage of the file or page; a file quote must occur in the file now."))
+                                  "An exact supporting passage of the file or page. Short quotes are allowed. Unverified citations result in a model proposal with an explanatory note."))
                        nil)
                       "Supporting evidence; each object names one of file, url, or user. A changed file may make a fact stale. Omit to keep existing evidence or pass an empty array to clear it.")))
                (setf (gethash "maxItems" schema) *fact-source-count-limit*)
