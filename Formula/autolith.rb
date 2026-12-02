@@ -4,6 +4,7 @@ class Autolith < Formula
   license "ISC"
 
   depends_on :macos
+  depends_on "openssl@4"
 
   on_macos do
     on_arm do
@@ -26,13 +27,12 @@ class Autolith < Formula
   def caveats
     <<~EOS
       Autolith keeps conversations, images, and settings in
-      ~/.local/share/autolith. Update this installation with
-      `brew upgrade autolith`. Do not run `autolith update`, which
-      installs a separate copy outside the Homebrew prefix.
+      ~/.local/share/autolith by default. Use `brew upgrade autolith`
+      to update this installation.
     EOS
   end
 
   test do
-    assert_match "Usage:", shell_output("#{bin}/autolith update --help")
+    assert_match "version=#{version}\n", shell_output("#{bin}/autolith --autolith-release-probe")
   end
 end
