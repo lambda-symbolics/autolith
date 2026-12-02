@@ -192,12 +192,14 @@
 (-> knowledge-fixture--appointment (integer integer) null)
 (defun knowledge-fixture--appointment (index variant)
   "Run appointment scenario INDEX in VARIANT: derive a departure, change one input."
-  (let* ((kind   (mod index 5))
-         (event  (format nil "review-~D" index))
-         (start  (+ (* 8 60) (* 45 index) (* 15 variant)))
-         (travel (+ 10 (* 5 index)))
-         (buffer (* 5 (1+ variant)))
-         (label  (format nil "appointment ~D/~D" index variant)))
+  (let* ((kind       (mod index 5))
+         (event      (format nil "review-~D" index))
+         (start      (+ (* 8 60) (* 45 index) (* 15 variant)))
+         (travel     (+ 10 (* 5 index)))
+         (buffer     (* 5 (1+ variant)))
+         (route-url  (format nil "https://maps.example.com/~A" event))
+         (route-text (format nil "route takes ~D min" travel))
+         (label      (format nil "appointment ~D/~D" index variant)))
     (knowledge-fixture--call-with
      label
      (lambda (fixture)
@@ -232,14 +234,34 @@
                         ("event.buffer" "?event" "?buffer"))
           :bindings   '(("?leave" ("-" "?start" ("+" "?travel" "?buffer"))))
           :conclusion '("event.departure" "?event" "?leave"))
+         (when (= kind 2)
+           (test-call-with-function-replacements
+            (list (list 'web-gist--retrieve
+                        (lambda (url)
+                          (declare (ignore url))
+                          route-text)))
+            (lambda ()
+              (let* ((conversation (knowledge-fixture-conversation fixture))
+                     (context      (make-instance 'tool-context
+                                                  :configuration (knowledge-fixture-configuration fixture)
+                                                  :worker        nil
+                                                  :conversation  conversation
+                                                  :call-id       "route-estimate"))
+                     (result       (test-resource-call (knowledge-fixture-registry fixture) context
+                                                       :namespace "web_extra"
+                                                       :name      "gist"
+                                                       :arguments (list "url" route-url))))
+                (conversation-append-tool-result
+                 conversation "route-estimate" :tool-name "web_extra.gist"
+                 :output                                  (tool-result-content result)
+                 :success-p                               (tool-result-success-p result))))))
          (knowledge-fixture--edit
           fixture
           (start-fact start)
           (knowledge-fixture--assert
            "event.travel" (list event (format nil "PT~DM" travel))
            (if (= kind 2)
-               (json-object "url" (format nil "https://maps.example.com/~A" event)
-                            "quote" (format nil "route takes ~D min" travel))
+               (json-object "url" route-url "quote" route-text)
                (json-object "user" (format nil "Travel takes ~D minutes" travel))))
           (knowledge-fixture--assert
            "event.buffer" (list event (format nil "PT~DM" buffer))
