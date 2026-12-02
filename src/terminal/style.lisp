@@ -129,7 +129,7 @@ neutral bright black because basic terminals cannot tint a row."
    (list
     (cons ':child-name (make-style :foreground (indexed-color 78 :fallback ':green)))
     (cons ':annealing-notice
-          (make-style :foreground (indexed-color 25 :fallback ':blue) :bold t))
+          (make-style :foreground (indexed-color 32 :fallback ':bright-blue) :bold t))
     (cons ':annealing-progress
           (make-style :foreground (indexed-color 32 :fallback ':bright-blue)
                       :background (indexed-color 236 :fallback ':black)
@@ -238,7 +238,7 @@ quiet text uses soft blue."
         (:link (:foreground ,secondary :underline t))
         (:syntax-link (:foreground ,secondary :underline t))))
      (list (cons ':annealing-notice
-                 (make-style :foreground (indexed-color 25 :fallback ':blue) :bold t))
+                 (make-style :foreground (indexed-color 32 :fallback ':bright-blue) :bold t))
           (cons ':annealing-progress
                 (make-style :foreground (indexed-color 32 :fallback ':bright-blue)
                             :background canvas-darker :bold t)))
