@@ -1058,6 +1058,23 @@ predicates, version 0, are visible everywhere."
   "Return claim IDENTIFIER's plist, or NIL."
   (values (gethash identifier (knowledge-base-claims base))))
 
+(-> knowledge--checked-claim-identifier
+    (knowledge-base list &key (:scope fact-scope) (:workspace (option string)) (:owner (option string)))
+    string)
+(defun knowledge--checked-claim-identifier (base proposition &key scope workspace owner)
+  "Return the generated ID unless BASE already assigns it to a different fact."
+  (let* ((identifier (knowledge-claim-identifier proposition :scope scope :workspace workspace :owner owner))
+         (existing   (or (knowledge-base-claim base identifier)
+                         (and (plusp (knowledge-base-archived-claims base))
+                              (knowledge-base-claim-history base identifier)))))
+    (when (and existing
+               (not (and (equal (getf existing :proposition) proposition)
+                         (eq (getf existing :scope) scope)
+                         (equal (getf existing :workspace) workspace)
+                         (equal (getf existing :owner) owner))))
+      (knowledge--fail ':identifier-collision identifier "Fact identifier ~A names a different fact." identifier))
+    identifier))
+
 (-> knowledge-base-support (knowledge-base string) (option list))
 (defun knowledge-base-support (base identifier)
   "Return support IDENTIFIER's plist, retracted or not, or NIL."
@@ -1317,12 +1334,12 @@ Supports of claims with the same schema key whose evidence came from the same
 source are retracted in the same transaction, so an adapter reporting a
 mission's new status does not leave its old status standing. Return the claim."
   (let* ((workspace       (knowledge--owner configuration scope))
-         (claim           (knowledge-claim-identifier proposition :scope scope :workspace workspace))
          (source-identity (knowledge--source-identity (getf (rest evidence) :source))))
     (knowledge-transact
      configuration
      (lambda (base)
-       (let* ((schema              (or (knowledge-base-schema base (knowledge-proposition-predicate proposition)
+       (let* ((claim               (knowledge--checked-claim-identifier base proposition :scope scope :workspace workspace))
+              (schema              (or (knowledge-base-schema base (knowledge-proposition-predicate proposition)
                                                               :workspace (knowledge--workspace configuration))
                                        (knowledge--fail ':unknown-predicate
                                                         (knowledge-proposition-predicate proposition)

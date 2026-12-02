@@ -256,10 +256,18 @@ of a support path."
     fact)
 (defun knowledge--view-node (view identifier &key proposition scope workspace owner)
   "Return VIEW's fact IDENTIFIER, creating its canonical projection when absent."
-  (values (ensure-gethash identifier (knowledge-view-nodes view)
-                          (fact--snapshot (knowledge-view-base view)
-                                          (list :id identifier :proposition proposition
-                                                :scope scope :workspace workspace :owner owner)))))
+  (let ((existing (knowledge-view-node view identifier)))
+    (when (and existing
+               (not (and (equal (fact-proposition existing) proposition)
+                         (eq (fact-scope existing) scope)
+                         (equal (fact-workspace existing) workspace)
+                         (equal (fact-owner existing) owner))))
+      (knowledge--fail ':identifier-collision identifier "Fact identifier ~A names a different fact." identifier))
+    (or existing
+        (setf (gethash identifier (knowledge-view-nodes view))
+              (fact--snapshot (knowledge-view-base view)
+                              (list :id identifier :proposition proposition
+                                    :scope scope :workspace workspace :owner owner))))))
 
 (-> knowledge--index-supported (knowledge-view fact) null)
 (defun knowledge--index-supported (view node)
@@ -493,8 +501,9 @@ are independent support paths even when their propositions agree."
                      (node                (knowledge--view-node
                                            view
                                            (or (getf stored :id)
-                                               (knowledge-claim-identifier proposition :scope scope :workspace workspace
-                                                                                      :owner fact-owner))
+                                               (knowledge--checked-claim-identifier
+                                                (knowledge-view-base view) proposition :scope scope
+                                                :workspace workspace :owner fact-owner))
                                            :proposition proposition
                                            :scope       scope
                                            :workspace   workspace

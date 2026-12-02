@@ -379,8 +379,9 @@ relative to it; every other file path becomes absolute."
               (fact (make-instance 'fact
                                    :identifier (or identifier (getf same :id)
                                                    (and selected-proposition
-                                                        (knowledge-claim-identifier selected-proposition :scope selected-scope
-                                                                                                        :workspace workspace :owner owner))
+                                                        (knowledge--checked-claim-identifier
+                                                         base selected-proposition :scope selected-scope
+                                                         :workspace workspace :owner owner))
                                                    (fact--generate-identifier configuration active))
                                    :scope selected-scope :workspace workspace :owner owner
                                    :proposition selected-proposition :title selected-title :content selected-content

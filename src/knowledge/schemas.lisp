@@ -294,11 +294,14 @@ Two supported claims with equal keys and different values conflict."
 (-> knowledge-claim-identifier
     (list &key (:scope fact-scope) (:workspace (option string)) (:owner (option string))) string)
 (defun knowledge-claim-identifier (proposition &key scope workspace owner)
-  "Return the stable identity for PROPOSITION within one exact ownership boundary."
-  (knowledge-digest-identifier #\c
-                               (if (eq scope ':personal)
-                                   (list scope workspace owner proposition)
-                                   (list scope workspace proposition))))
+  "Return a deterministic idsmall for PROPOSITION within one ownership boundary."
+  (let ((digest (parse-integer
+                 (knowledge-digest-identifier #\c (if (eq scope ':personal)
+                                                     (list scope workspace owner proposition)
+                                                     (list scope workspace proposition)))
+                 :start 1 :radix 16)))
+    (identifier-from-seed (ldb (byte 32 0) digest)
+                          (mod (ash digest -32) (identifier-base)))))
 
 
 ;;;; -- Presentation --
