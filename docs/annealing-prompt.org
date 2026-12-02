@@ -42,9 +42,9 @@ worker. The worker does not call the compiled procedure.
 
 * Define a rule
 
-Encode =source= as a JSON object in a string. Include arrays for =premises=,
-=guards=, =bindings= and =conclusion=. Use empty arrays for unused guards or
-bindings. A =description= string is optional.
+Encode =source= as a JSON object in a string. Include arrays for =premises= and
+=conclusion=. You can omit =guards= and =bindings= when unused. If supplied,
+they must be arrays. A =description= string is optional.
 
 Use the predicate schemas in the snapshot. If a necessary schema is missing,
 include it in the source's optional =predicates= array. Each object has

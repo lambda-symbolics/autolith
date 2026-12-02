@@ -518,7 +518,7 @@ Define a workspace rule with =rule-define= on =fact:relevant=. Supply =id=,
 Include missing predicate schemas in =predicates=, using predicate-definition
 objects without =op= or =scope=. The definition and schemas are published together
 after schema, cycle and affected live-graph checks. [[*Annealing][Annealing]] can also propose
-rules, with positive and negative exercises.
+rules.
 
 For example, if an active departure rule subtracts 30 minutes of travel and a
 10-minute buffer from a meeting start time, changing the start from 13:00 to

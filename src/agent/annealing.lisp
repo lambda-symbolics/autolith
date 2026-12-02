@@ -66,17 +66,19 @@
 
 (-> annealing--rule-source (string) list)
 (defun annealing--rule-source (text)
-  "Read a rule and any missing predicate definitions from JSON TEXT."
+  "Read a rule and any missing predicate definitions from JSON TEXT.
+
+Omitted guards and bindings default to empty arrays."
   (let* ((object
            (annealing--json-object
-            text '(:type :object :required ("premises" "guards" "bindings" "conclusion")
+            text '(:type :object :required ("premises" "conclusion")
                    :additional-properties nil
                    :properties (("premises" nil) ("guards" nil) ("bindings" nil)
                                 ("conclusion" nil) ("description" (:type :string))
                                 ("predicates" (:type :array :items (:type :object)))))))
          (premises   (gethash "premises" object))
-         (guards     (gethash "guards" object))
-         (bindings   (gethash "bindings" object))
+         (guards     (gethash "guards" object #()))
+         (bindings   (gethash "bindings" object #()))
          (conclusion (gethash "conclusion" object)))
     (unless (every (lambda (value)
                      (cl-llm-provider-api:output-schema-valid-p value '(:type :array)))

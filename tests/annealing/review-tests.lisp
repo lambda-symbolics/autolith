@@ -547,7 +547,7 @@
       (knowledge-define-schema configuration
                                (knowledge-make-schema :predicate predicate
                                                       :arguments '((:name "person" :type :entity)))))
-    (let* ((source  "{\"premises\":[[\"person.eligible\",\"?person\"]],\"guards\":[],\"bindings\":[],\"conclusion\":[\"person.approved\",\"?person\"]}")
+    (let* ((source  "{\"premises\":[[\"person.eligible\",\"?person\"]],\"conclusion\":[\"person.approved\",\"?person\"]}")
            (dispute (annealing-tests--observe configuration '(:not ("person.approved" "B")))))
       (annealing-tests--observe configuration '("person.eligible" "B"))
       (annealing-tests--trace configuration 1 "Approve eligible people.")
