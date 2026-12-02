@@ -61,6 +61,7 @@
                             #:colorlisp
                             #:colordiff
                             #:closer-mop
+                            #:datalisp
                             #:dexador
                             #:defingerprinter
                             #:fetch-gist

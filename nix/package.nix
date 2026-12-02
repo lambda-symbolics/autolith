@@ -58,7 +58,7 @@ let
     "agentcomms" "argo" "cl+ssl" "cl-colorist" "cl-exec-sandbox" "cl-hashline" "cl-jobpond"
     "cl-llm-provider-api" "cl-lsp" "cl-resources" "cl-rfc8252" "cl-rfc8628"
     "cl-skills" "cl-termdown" "cl-worktree" "clasted" "clermaid" "clifff" "clinedi"
-    "clinker-transcript" "colordiff" "colorlisp" "daphne" "defingerprinter" "fetch-gist"
+    "clinker-transcript" "colordiff" "colorlisp" "daphne" "datalisp" "defingerprinter" "fetch-gist"
     "idsmall" "image-daemon" "lambda-debugger" "lisp-em" "llh2" "ls-compat" "ls-flock" "mcparen"
     "org-templater" "parenchek" "prezdivka" "sbcl-generations" "sbcl-workers" "setinka" "sexp-config"
     "sexp-store" "sito" "sophisticated-clipboard" "structlisp" "surgeon" "yolokuva"
@@ -445,6 +445,13 @@ let
     lispLibs = [ lsCompat lsFlock sexpConfig ];
   };
 
+  datalisp = pkgs.sbcl.buildASDFSystem {
+    pname = "datalisp";
+    version = qlotVersion "datalisp";
+    src = qlotSource "datalisp";
+    lispLibs = [ sexpConfig sexpStore ] ++ (with lispPackages; [ alexandria serapeum ]);
+  };
+
   sbclWorkers = pkgs.sbcl.buildASDFSystem {
     pname = "sbcl-workers";
     version = qlotVersion "sbcl-workers";
@@ -666,6 +673,7 @@ let
       clWorktree
       clasted
       daphne
+      datalisp
       idsmall
       imageDaemon
       lambdaDebugger
@@ -1095,7 +1103,7 @@ pkgs.writeShellApplication {
     inherit defingerprinter defingerprinterNative defingerprinterSupported defingerprinterChecks;
     tests.defingerprinter = defingerprinterChecks;
     inherit autolithSystem clColorist clExecSandbox clifff clinedi clJobpond
-      colorlisp colorlispNativeLibrary fffLibrary idsmall imageIdentity
+      colorlisp colorlispNativeLibrary datalisp fffLibrary idsmall imageIdentity
       imageValidation runtime sandboxHelper sbclGenerations sbclSource mcparen testRuntime
       sbclWorkers sexpConfig sexpStore;
   };
