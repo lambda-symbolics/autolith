@@ -117,7 +117,7 @@ Include the parameters and documentation of the procedures."
     (:name              "anneal"
      :argument          nil
      :description       "review workspace experience and procedures in the background."
-     :tip               "reviews pending experience or the current uncompacted conversation"
+     :tip               "reviews pending experience and the current uncompacted conversation"
      :busy-behavior     :apply
      :terminal-behavior :shared)
     (application)

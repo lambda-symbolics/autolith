@@ -131,8 +131,8 @@
                             (every #'non-empty-string-p ids)
                             (= (length ids) (length (remove-duplicates ids :test #'equal)))
                             (or (null range)
-                                (and (null ids) (experience-trace--range-source-p range)
-                                     (< (getf range :after) (getf range :through))))))
+                                (and (experience-trace--range-source-p range)
+                                    (< (getf range :after) (getf range :through))))))
                      (and (null (getf properties :traces)) (null (getf properties :manual-range))))
                  (proper-list-p (getf properties :objects))
                  (every (lambda (object)
@@ -325,8 +325,8 @@
 (defun annealing-snapshot (configuration &key force-p conversation (now (get-universal-time)))
   "Capture pending traces and due objects, or return NIL if no review is due.
 
-Without pending traces, use unreviewed CONVERSATION evidence for due objects or
-when enough ordinary model turns have completed. FORCE-P bypasses thresholds."
+Include unreviewed CONVERSATION evidence on demand or when it helps trigger a
+review before the trace threshold. FORCE-P bypasses thresholds."
   (unless (knowledge-active-p configuration) (return-from annealing-snapshot nil))
   (let* ((base      (knowledge-base-read configuration))
          (workspace (knowledge--workspace configuration))
@@ -340,7 +340,7 @@ when enough ordinary model turns have completed. FORCE-P bypasses thresholds."
                               (not (member (second key) (getf state :processed) :test #'equal)))
                     collect trace)
               #'annealing--trace-before-p))
-           (entries (annealing--entries base workspace))
+           (entries     (annealing--entries base workspace))
            (objects
             (loop for (kind . entry) in entries
                   when (if (eq kind ':rule)
@@ -354,26 +354,26 @@ when enough ordinary model turns have completed. FORCE-P bypasses thresholds."
                         (> (getf (getf left :metadata) :turns 0)
                            (getf (getf right :metadata) :turns 0))
                         (annealing--urgent-p left)))))
-           (range   (and conversation (null traces) (annealing--manual-range conversation state))))
-      (unless (or force-p due (and range (annealing--conversation-due-p conversation range)))
-        (setf range nil))
-      (when (or range (and force-p traces)
-                (>= (length traces) (if objects
-                                        *annealing-trace-threshold*
-                                        (min *annealing-cold-start-trace-threshold*
-                                             *annealing-trace-threshold*)))
-                due)
+           (trace-due-p (>= (length traces) (if objects
+                                               *annealing-trace-threshold*
+                                               (min *annealing-cold-start-trace-threshold*
+                                                    *annealing-trace-threshold*))))
+           (range       (when (and conversation (or force-p (not trace-due-p)))
+                          (let ((range (annealing--manual-range conversation state)))
+                            (when (and range (or force-p due (annealing--conversation-due-p conversation range)))
+                              range)))))
+      (when (or range (and force-p traces) trace-due-p due)
         (list* :base base
                (copy-tree
                 (list :workspace workspace :time now :review-count (getf state :review-count 0)
                       :toggle-count (getf state :toggle-count 0) :manual-range range
-                      :traces  (if range
-                                   (list (list :id      (knowledge-digest-identifier #\m range)
-                                               :goal    "Review the uncompacted conversation range."
-                                               :sources (list range)))
-                                   (loop for trace in traces
-                                         repeat *annealing-trace-limit*
-                                         collect (rest (experience-trace->record trace))))
+                       :traces (append (loop for trace in traces
+                                             repeat *annealing-trace-limit*
+                                             collect (rest (experience-trace->record trace)))
+                                       (when range
+                                         (list (list :id      (knowledge-digest-identifier #\m range)
+                                                     :goal    "Review the uncompacted conversation range."
+                                                     :sources (list range)))))
                       :objects (subseq due 0 (min (length due) *annealing-object-limit*)) :observed
                       (loop for (kind . entry) in entries
                             collect (cons (list kind (getf entry :id))
@@ -727,14 +727,19 @@ while preserving shared variable bindings. A computed output may differ from TAR
 Return :PUBLISHED, :CONFLICT or :DISABLED. Failed publication consumes no evidence."
   (let* ((ids           (annealing--selected-trace-ids snapshot))
          (manual-range  (getf snapshot :manual-range))
+         (range-id      (and manual-range (knowledge-digest-identifier #\m manual-range)))
+         (trace-ids     (remove range-id ids :test #'equal))
          (rule-review-p (some (lambda (decision) (eq (annealing--kind decision) ':rule)) decisions))
          (inputs        (and rule-review-p
                              (annealing--rule-inputs (getf snapshot :base) decisions
                                                     :workspace (getf snapshot :workspace) :facts rule-facts))))
     (when (and manual-range
-               (not (and (experience-trace--range-source-p manual-range) (= 1 (length ids))
-                         (equal (getf (first (getf snapshot :traces)) :sources) (list manual-range)))))
-      (knowledge--fail ':invalid-review manual-range "Manual review requires one conversation-range evidence card."))
+               (not (and (experience-trace--range-source-p manual-range)
+                         (= 1 (count range-id ids :test #'equal))
+                         (equal (getf (find range-id (getf snapshot :traces)
+                                            :key (lambda (trace) (getf trace :id)) :test #'equal) :sources)
+                                (list manual-range)))))
+      (knowledge--fail ':invalid-review manual-range "Range review requires one conversation-range evidence card."))
     (dolist (decision decisions)
       (unless (subsetp (getf decision :evidence) ids :test #'equal)
         (knowledge--fail ':invalid-review (getf decision :id) "Cite only evidence selected for this review."))
@@ -761,12 +766,12 @@ Return :PUBLISHED, :CONFLICT or :DISABLED. Failed publication consumes no eviden
            (unless (and (equal workspace (knowledge--workspace configuration))
                         (= (getf snapshot :review-count 0) (getf state :review-count 0))
                         (= (getf snapshot :toggle-count 0) (getf state :toggle-count 0))
-                        (if manual-range
+                        (or (null manual-range)
                             (> (getf manual-range :through)
-                               (annealing--manual-through state (getf manual-range :conversation)))
-                            (and (not (intersection ids (getf state :processed) :test #'equal))
-                                 (every (lambda (id)
-                                          (gethash (list workspace id) (knowledge-base-experience-traces-table base))) ids)))
+                               (annealing--manual-through state (getf manual-range :conversation))))
+                        (not (intersection trace-ids (getf state :processed) :test #'equal))
+                        (every (lambda (id)
+                                 (gethash (list workspace id) (knowledge-base-experience-traces-table base))) trace-ids)
                         (or (not rule-review-p)
                             (equal inputs (annealing--rule-inputs base decisions :workspace workspace :facts current-facts)))
                         (every (lambda (decision)
@@ -793,7 +798,7 @@ Return :PUBLISHED, :CONFLICT or :DISABLED. Failed publication consumes no eviden
                (values
                 (append records
                         (list (append (list :annealing-reviewed :workspace workspace :time now
-                                            :traces  (unless manual-range ids)
+                                             :traces trace-ids
                                             :objects (remove ':rule objects :key #'annealing--kind))
                                       (when manual-range (list :manual-range manual-range))))
                         (when rules

@@ -12,9 +12,9 @@ Annealing is a background review for improving *workspace procedures and rules*.
    corrections and outcomes, with references to the conversation.
 2. *Select a batch.* At a request boundary, start a review if there are
    *15 pending traces* or *a due procedure or rule*. Use *five traces* if the
-   workspace has no active procedures or rules. Without pending traces, also
+   workspace has no active procedures or rules. Below that trace threshold,
    start discovery after *21 unreviewed ordinary model turns* in the current
-   uncompacted conversation. Select up to *21 traces* and *eight due objects*.
+   uncompacted conversation. Select up to *21 stored traces* and *eight due objects*.
 3. *Investigate.* A background reviewer retrieves supporting passages using
    read-only tools. Ordinary channel work continues.
 4. *Decide.* Submit one =annealing.submit= call:
@@ -37,15 +37,15 @@ Annealing is a background review for improving *workspace procedures and rules*.
 
 - Select traces oldest first, with ID as the tie-breaker. Select urgent
   objects before those due by turn count.
-- Pending traces take precedence over conversation ranges. Without pending
-  traces, use the conversation since the last compaction or successful range
-  review. Due objects can use this evidence before the 21-turn discovery threshold.
-  Successful publication saves the cursor durably. Failed reviews can be retried.
+- Below the trace threshold, a due object or enough new conversation turns can
+  trigger a review of both pending traces and the range since the last compaction
+  or successful range review.
 - Allow *one active review per workspace* in the process.
 - Retry failures and conflicts after at least *300 seconds*, at request
   boundaries. Successful publication has no retry delay.
-- =(anneal)= bypasses the trace threshold and retry delay. It does *not*
-  make immature objects due.
+- =(anneal)= selects pending traces and the unreviewed conversation range without
+  waiting for either threshold or the retry delay. It does not make immature
+  objects due.
 
 * When a procedure or rule becomes due
 

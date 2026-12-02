@@ -624,9 +624,9 @@ Diagnostics for those omissions are recorded in the provider metadata.
 At 15 pending traces, Autolith starts a background review of experience,
 Lisp procedures and derivation rules. The threshold is five if the workspace
 has no active procedures or rules. A due procedure or rule also triggers
-review. Without pending traces, automatic discovery starts after 21 completed
-model rounds in the unreviewed, uncompacted conversation range. Due objects
-can use that range as evidence before this threshold.
+review. Below the trace threshold, automatic discovery starts after 21 completed
+model rounds in the unreviewed, uncompacted conversation range. Due objects can
+use that range earlier. Both triggers include pending traces alongside the range.
 
 Each completed ordinary model request/response round receives maturity credit
 once its output has been persisted, independently of compaction. Credit is
@@ -658,7 +658,7 @@ Failed or conflicting reviews consume no evidence.
 The cobalt-blue modeline bar shows review, verification and publication.
 On completion, a colored =◈ annealing= entry contains the short definition diff
 or the no-change result. Run =(anneal)= to start a review before the threshold.
-If no traces are pending, the review covers the current conversation since its
+The review can cover both pending traces and the current conversation since its
 last compaction or successful range review. Failed reviews can be retried.
 
 *** Diagnosis
