@@ -97,6 +97,12 @@ The world server sets it while it runs, so a message wakes the agent it is for."
     :reader        world-delivery-submission
     :type          list
     :documentation "Portable client submission provenance for the addressed human post only.")
+   (event
+    :initarg       :event
+    :initform      nil
+    :reader        world-delivery-event
+    :type          (member nil :idle-subscription)
+    :documentation "The runtime lifecycle event, or NIL for an authored message.")
    (kind
     :initarg       :kind
     :reader        world-delivery-kind
@@ -147,6 +153,8 @@ The world server sets it while it runs, so a message wakes the agent it is for."
      (field ':mentions 'world-delivery-mentions 'world--identifier-list-p
             :encode (lambda (value) (mapcar #'world-portable-string value)) :decode 'copy-list)
      (field ':kind 'world-delivery-kind (lambda (value) (typep value 'world-delivery-kind)))
+     (field ':event 'world-delivery-event
+            (lambda (value) (typep value '(member nil :idle-subscription))) :required nil)
      (field ':intent 'world-delivery-intent
             (lambda (value) (typep value '(member nil :queue :steering))) :required nil)
      (field ':submission 'world-delivery-submission
@@ -161,7 +169,7 @@ The world server sets it while it runs, so a message wakes the agent it is for."
         (loop for field in *world-delivery-fields*
               for indicator = (getf field :indicator)
               for value = (funcall (getf field :reader) delivery)
-              unless (and (null value) (member indicator '(:intent :submission)))
+              unless (and (null value) (member indicator '(:event :intent :submission)))
                 append (list indicator (funcall (getf field :encode) value)))))
 
 (-> world-delivery--record-p (t) boolean)
@@ -475,28 +483,28 @@ With NOTIFY-P, notify their hosts except LOCAL-CHANNEL, which the caller serves.
 
 (-> world-delivery-label (world-delivery) string)
 (defun world-delivery-label (delivery)
-  "Return DELIVERY as the labeled message its recipients read.
-
-The first line says who sent it, the person or an agent, and why it arrived;
-every line of the message itself is quoted under it, so no text a sender
-writes can pass for that header."
-  (format nil "[Message from ~A ~A]~%~{> ~A~^~%~}"
-          (if (eq (world-delivery-sender-kind delivery) ':human)
-              "the person"
-              (format nil "@~A (~A)"
-                      (world-delivery-sender-name delivery)
-                      (conversation-identifier-display (world-delivery-sender delivery))))
-          (let ((target (conversation-identifier-display (world-delivery-target delivery))))
-            (ecase (world-delivery-kind delivery)
-              (:post
-               (format nil "to channel ~A, where you reside" target))
-              (:subscription
-               (format nil "to channel ~A, which you subscribe to" target))
-              (:mention
-               (format nil "to channel ~A, mentioning you" target))
-              (:notice
-               (format nil "to channel ~A, for the person" target))))
-          (uiop:split-string (world-delivery-text delivery) :separator '(#\Newline))))
+  "Return DELIVERY as a lifecycle notice or a labeled, quoted message."
+  (if (eq (world-delivery-event delivery) ':idle-subscription)
+      (format nil "[Agent lifecycle: @~A finished working in channel ~A.]"
+              (world-delivery-sender-name delivery)
+              (conversation-identifier-display (world-delivery-source delivery)))
+      (format nil "[Message from ~A ~A]~%~{> ~A~^~%~}"
+              (if (eq (world-delivery-sender-kind delivery) ':human)
+                  "the person"
+                  (format nil "@~A (~A)"
+                          (world-delivery-sender-name delivery)
+                          (conversation-identifier-display (world-delivery-sender delivery))))
+              (let ((target (conversation-identifier-display (world-delivery-target delivery))))
+                (ecase (world-delivery-kind delivery)
+                  (:post
+                   (format nil "to channel ~A, where you reside" target))
+                  (:subscription
+                   (format nil "to channel ~A, which you subscribe to" target))
+                  (:mention
+                   (format nil "to channel ~A, mentioning you" target))
+                  (:notice
+                   (format nil "to channel ~A, for the person" target))))
+              (uiop:split-string (world-delivery-text delivery) :separator '(#\Newline)))))
 
 (-> world-delivery-human-post-p (world-delivery) boolean)
 (defun world-delivery-human-post-p (delivery)
@@ -528,15 +536,18 @@ writes can pass for that header."
 (-> world-delivery-request (world-delivery) list)
 (defun world-delivery-request (delivery)
   "Return the portable operation-request metadata the transcript shows for DELIVERY."
-  (list :operation "channel"
-        :summary   (world-delivery-text delivery)
-        :message   (list :id          (world-delivery-identifier delivery)
-                         :sender      (world-delivery-sender delivery)
-                         :sender-name (world-delivery-sender-name delivery)
-                         :source      (world-delivery-source delivery)
-                         :target      (world-delivery-target delivery)
-                         :kind        (world-delivery-kind delivery)
-                         :mentions    (copy-list (world-delivery-mentions delivery)))))
+  (let ((message (list :id          (world-delivery-identifier delivery)
+                       :sender      (world-delivery-sender delivery)
+                       :sender-name (world-delivery-sender-name delivery)
+                       :source      (world-delivery-source delivery)
+                       :target      (world-delivery-target delivery)
+                       :kind        (world-delivery-kind delivery)
+                       :mentions    (copy-list (world-delivery-mentions delivery)))))
+    (when (world-delivery-event delivery)
+      (setf (getf message :event) (world-delivery-event delivery)))
+    (list :operation "channel"
+          :summary   (world-delivery-text delivery)
+          :message   message)))
 
 
 ;;;; -- Mentions --
@@ -864,11 +875,8 @@ and needs no notification."
                                          :source      channel
                                          :target      target
                                          :kind        (if (eq (participant-kind subscriber) ':human) ':notice ':post)
-                                         :text        (format nil "~A @~A finished working. Check on it if you like. Unsubscribe if you do not want these notifications."
-                                                              (if (equal (participant-parent agent)
-                                                                         (participant-identifier subscriber))
-                                                                  "Your child"
-                                                                  "Agent")
+                                         :event       ':idle-subscription
+                                         :text        (format nil "@~A finished working"
                                                               (participant-name agent))))
                     pairs))))
         (when pairs

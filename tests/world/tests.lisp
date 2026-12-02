@@ -588,7 +588,7 @@
 
 (-> test-world-idle-wakeup-recipients () null)
 (defun test-world-idle-wakeup-recipients ()
-  "Check child subscription, reciprocal refusal, and delivery to the current subscribers."
+  "Check idle delivery to subscribers and reciprocal subscription refusal."
   (with-test-configuration (configuration)
     (world-tests--persisted-conversation configuration "bfirst1" 1000)
     (world-tests--persisted-conversation configuration "bsecnd2" 2000)
@@ -610,10 +610,18 @@
         (let ((parent-inbox (world-inbox-deliveries configuration "bfirst1"))
               (other-inbox  (world-inbox-deliveries configuration "bsecnd2")))
           (test-assert (and (= (length parent-inbox) 1)
-                            (search "Your child @" (world-delivery-text (first parent-inbox)))
                             (= (length other-inbox) 1)
-                            (search "Agent @" (world-delivery-text (first other-inbox))))
-                       "only the parent is told that its child finished"))
+                            (every (lambda (delivery)
+                                     (eq (world-delivery-event delivery) ':idle-subscription))
+                                   (append parent-inbox other-inbox)))
+                       "idle subscribers receive lifecycle events regardless of parentage")
+          (let* ((delivery (world-delivery--record->delivery
+                            (world-delivery--record (first parent-inbox))))
+                 (entry (application--channel-message-entry
+                         (make-instance 'application :configuration configuration)
+                         (world-delivery-request delivery) nil)))
+            (test-assert (equal (mapcar #'first entry) '(:dim :legend-accent :dim))
+                         "a persisted idle event renders as a dim notice with an agent mention")))
         (world-participant-unsubscribe configuration owner identifier)
         (world-channel-register configuration identifier :workspace workspace :parent "bfirst1"
                                 :subscribe-parent-p t)
@@ -663,7 +671,7 @@
       (test-assert (not (world-delivery--record-p empty)) "a delivery requires text or an image"))
     (dolist (entry '((:id "") (:time "yesterday") (:sender "") (:sender-name "")
                      (:sender-kind :channel) (:source "") (:target "") (:text nil)
-                     (:mentions ("")) (:mentions :invalid) (:kind :invalid)))
+                     (:mentions ("")) (:mentions :invalid) (:kind :invalid) (:event :invalid)))
       (let ((invalid (copy-tree record)))
         (setf (getf (rest invalid) (first entry)) (second entry))
         (test-assert (not (world-delivery--record-p invalid)) "invalid domain values are refused")))

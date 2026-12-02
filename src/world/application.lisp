@@ -570,42 +570,42 @@ cannot be read counts as present: the world never blocks a session."
 
 (-> application--channel-message-entry (application list (option timestamp)) (values list &optional list))
 (defun application--channel-message-entry (application request timestamp)
-  "Return the transcript entry showing a channel message with its sender and channel.
-
-A message said in this channel, and a notice for the person, show in full.
-A copy that arrived from another channel, because it mentioned a participant
-here or a participant here subscribes to that one, shows as one line naming
-where it came from; its text went to the model and stays readable in the
-inbox and the channel resource."
+  "Return the transcript entry for a message or runtime lifecycle notice."
   (let* ((message        (getf request :message))
          (name           (sanitize-text (or (getf message :sender-name) "participant")
                                         :single-line-p t))
          (channel        (conversation-identifier-display (or (getf message :target) "?")))
          (kind           (getf message :kind))
          (timestamp-text (application--timestamp-text timestamp)))
-    (if (member kind '(:mention :subscription))
-        (let ((mentioned (application--mentioned-names application (getf message :mentions))))
-          (list (terminal-span ':brand "● ")
-                (terminal-span ':dim
-                               (format nil "~A from #~A by ~A~@[ ~A~]~%"
-                                       (if (eq kind ':mention)
-                                           (format nil "~{@~A~^, ~} mentioned" mentioned)
-                                           "subscribed message")
-                                       channel name timestamp-text))))
-        (application--render-message
-         application (or (getf request :summary) "")
+    (cond
+      ((eq (getf message :event) ':idle-subscription)
+       (list (terminal-span ':dim "◇ ")
+             (terminal-span ':legend-accent (format nil "@~A" name))
+             (terminal-span ':dim (format nil " finished working~%"))))
+      ((member kind '(:mention :subscription))
+       (let ((mentioned (application--mentioned-names application (getf message :mentions))))
          (list (terminal-span ':brand "● ")
-               (terminal-span ':agent-name name)
-               (terminal-span ':dim (if (eq kind ':notice)
-                                        (format nil " to you, from #~A~@[ ~A~]"
-                                                (conversation-identifier-display
-                                                 (or (getf message :source) (getf message :target) "?"))
-                                                timestamp-text)
-                                        (format nil " [channel ~A]~@[ ~A~]" channel timestamp-text)))
-               (terminal-span ':plain (string #\Newline)))
-         :footer (when (eq kind ':notice)
-                   (application--channel-link-spans
-                    (or (getf message :source) (getf message :target))))))))
+               (terminal-span ':dim
+                              (format nil "~A from #~A by ~A~@[ ~A~]~%"
+                                      (if (eq kind ':mention)
+                                          (format nil "~{@~A~^, ~} mentioned" mentioned)
+                                          "subscribed message")
+                                      channel name timestamp-text)))))
+      (t
+       (application--render-message
+        application (or (getf request :summary) "")
+        (list (terminal-span ':brand "● ")
+              (terminal-span ':agent-name name)
+              (terminal-span ':dim (if (eq kind ':notice)
+                                       (format nil " to you, from #~A~@[ ~A~]"
+                                               (conversation-identifier-display
+                                                (or (getf message :source) (getf message :target) "?"))
+                                               timestamp-text)
+                                       (format nil " [channel ~A]~@[ ~A~]" channel timestamp-text)))
+              (terminal-span ':plain (string #\Newline)))
+        :footer (when (eq kind ':notice)
+                  (application--channel-link-spans
+                   (or (getf message :source) (getf message :target)))))))))
 
 (-> application--channel-link-spans ((option string)) list)
 (defun application--channel-link-spans (channel)
