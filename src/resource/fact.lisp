@@ -188,37 +188,43 @@ are not substitutes for a registered identity."
     (:personal
      "personal")))
 
+(-> fact-resource--source-parts (list) (values string (option string) string))
+(defun fact-resource--source-parts (outcome)
+  "Return the source label, optional quote and validation note of OUTCOME."
+  (let* ((source     (getf outcome :source))
+         (properties (rest source)))
+    (values
+     (case (first source)
+       (:file
+        (format nil "file ~A" (fact-source-file-display source)))
+       (:url
+        (format nil "url ~A" (getf properties :url)))
+       (:user
+        "user said")
+       (otherwise
+        (string-downcase (symbol-name (first source)))))
+     (getf properties :quote)
+     (case (getf (getf outcome :reason) :kind)
+       ((nil)
+        "")
+       (:file-changed
+        " (changed)")
+       (:file-missing
+        " (missing)")
+       (otherwise
+        " (could not be checked)")))))
+
 (-> fact-resource--source-line (list) string)
 (defun fact-resource--source-line (outcome)
   "Return a rendered source and its validation outcome."
-  (let* ((source     (getf outcome :source))
-         (properties (rest source)))
-    (format nil "  - ~A~@[ \"~A\"~]~A~%"
-            (case (first source)
-              (:file
-               (format nil "file ~A" (fact-source-file-display source)))
-              (:url
-               (format nil "url ~A" (getf properties :url)))
-              (:user
-               "user said")
-              (otherwise
-               (string-downcase (symbol-name (first source)))))
-            (getf properties :quote)
-            (case (getf (getf outcome :reason) :kind)
-              ((nil)
-               "")
-              (:file-changed
-               " (changed)")
-              (:file-missing
-               " (missing)")
-              (otherwise
-               " (could not be checked)")))))
+  (multiple-value-bind (label quote note) (fact-resource--source-parts outcome)
+    (format nil "  - ~A~@[ \"~A\"~]~A~%" label quote note)))
 
-(-> fact-resource--premise-line (list) string)
-(defun fact-resource--premise-line (outcome)
+(-> fact-resource--premise-line (list &key (:bullet string)) string)
+(defun fact-resource--premise-line (outcome &key (bullet "-"))
   "Return a canonical premise link and its validation outcome."
   (let ((reason (getf outcome :reason)))
-    (format nil "  - ~A~@[ (~A)~]~%"
+    (format nil "  ~A ~A~@[ (~A)~]~%" bullet
             (resource-item-uri "fact" (getf outcome :id))
             (when reason
               (case (getf reason :kind)

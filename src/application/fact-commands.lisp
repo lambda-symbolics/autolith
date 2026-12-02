@@ -136,6 +136,18 @@
                                  (sanitize-text (format nil "~{~A~^, ~}" (fact-tags fact))
                                                 :single-line-p t)))))))
 
+(-> application-fact--source (list) list)
+(defun application-fact--source (outcome)
+  "Return a bulleted source with distinct styles for its label and quote."
+  (multiple-value-bind (label quote note) (fact-resource--source-parts outcome)
+    (let ((style (application-fact--status-style (getf outcome :outcome))))
+      (append
+       (list (terminal-span ':dim "  • ")
+             (terminal-span style (sanitize-text label :single-line-p t)))
+       (when quote
+         (list (terminal-span ':code (format nil " \"~A\"" (sanitize-text quote)))))
+       (list (terminal-span style (format nil "~A~%" note)))))))
+
 (-> application-fact--proof (list &key (:indent integer) (:root-p boolean)) list)
 (defun application-fact--proof (tree &key (indent 2) root-p)
   "Return a styled explanation TREE with linked premises and colored evidence states."
@@ -230,16 +242,15 @@
                                            (sanitize-text (proposition-display (node-proposition fact)
                                                                                (node-schema fact)))))))
             (when (fact-assessment-source-outcomes assessment)
-              (cons (terminal-span ':brand (format nil "~%Sources~%"))
-                    (loop for outcome in (fact-assessment-source-outcomes assessment)
-                          collect (terminal-span (application-fact--status-style (getf outcome :outcome))
-                                                 (sanitize-text (fact-resource--source-line outcome))))))
+             (append (list (terminal-span ':brand (format nil "~%Sources~%")))
+                     (loop for outcome in (fact-assessment-source-outcomes assessment)
+                           append (application-fact--source outcome))))
             (when (fact-assessment-premise-outcomes assessment)
               (cons (terminal-span ':brand (format nil "~%Premises~%"))
                     (loop for outcome in (fact-assessment-premise-outcomes assessment)
                           collect (termdown:make-widget
                                    (application-fact--status-style (getf outcome :outcome))
-                                   (sanitize-text (fact-resource--premise-line outcome))
+                                   (sanitize-text (fact-resource--premise-line outcome :bullet "•"))
                                    (list ':insert (format nil "(fact ~S)" (getf outcome :id)))))))
             (when dependents
               (cons (terminal-span ':brand (format nil "~%Relied on by~%"))
