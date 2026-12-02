@@ -306,6 +306,12 @@ inventory and =(why "ID")= shows evidence and dependencies.
 :WHEN: :knowledge-active-p
 :END:
 
+Use symbolic reasoning for work that depends on structured state, quantities,
+dates, or relationships. Record typed facts with evidence, derive conclusions
+with rules, and query the stored and derived facts. Inspect proof paths and
+conflicts when checking a conclusion. Define tool prerequisites with contracts
+when an operation depends on those conclusions.
+
 Choose the smallest mechanism that fits the work:
 
 | Choose | Use it for |
@@ -314,7 +320,7 @@ Choose the smallest mechanism that fits the work:
 | Typed fact | Changing structured state, numbers or dates needed for calculations, conflict checks, rules or plans. |
 | Procedure | Repeated multi-step work or finicky commands and queries. Save a successful workflow with =procedure.define= during ordinary work. |
 | Rule | Known relationships from which other facts can be derived. Define them with =rule-define= on =fact:relevant=. |
-| Saved diagnosis | Recurring, parameterized failures that can be distinguished through reusable structured probes. Reuse them with =diagnosis.run=. |
+| Saved diagnosis | Recurring, parameterized failures that can be distinguished through reusable structured probes. |
 | Direct tools | One-off commands, calculations and interactive debugging of unfamiliar failures. |
 
 Read =fact:predicates= before defining vocabulary with =predicate-define=.
