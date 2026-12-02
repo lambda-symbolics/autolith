@@ -13,11 +13,12 @@
    "arguments" (json-encode (json-object "command" command))))
 
 (-> interpreter-discipline-tests--contribution
-    (configuration conversation)
+    (configuration conversation &key (:identifier string))
     (option context-contribution))
-(defun interpreter-discipline-tests--contribution (configuration conversation)
-  "Return the interpreter-discipline contribution for CONVERSATION, if active."
-  (find "interpreter-discipline"
+(defun interpreter-discipline-tests--contribution
+    (configuration conversation &key (identifier "interpreter-discipline"))
+  "Return the contribution named IDENTIFIER for CONVERSATION, if active."
+  (find identifier
         (context-delivery-contributions
          (context-resolve-request configuration conversation #()))
         :key  #'context-contribution-identifier
@@ -25,7 +26,7 @@
 
 (-> test-interpreter-discipline () null)
 (defun test-interpreter-discipline ()
-  "Test the corrective advice following a shell interpreter one-liner."
+  "Test turn-scoped corrective advice for shell interpreters, searches and edits."
   (let* ((configuration                 (test-configuration))
          (conversation                  (conversation-create configuration
                                                              :identifier "discipline-test"))
@@ -78,5 +79,27 @@
      (not (null (interpreter-discipline-tests--contribution
                  configuration
                  conversation)))
-     "a python -c shell call draws the interpreter rebuke"))
+     "a python -c shell call draws the interpreter rebuke")
+    (dolist (case '(("rg --files" t)
+                    ("cat report | grep total" t)
+                    ("cd src && /usr/bin/sed -n '1,10p' runtime.lisp" t)
+                    ("echo 'rg grep sed'; printf '%s' merged" nil)
+                    ("cat sed.txt" nil)))
+      (conversation-append-user-message conversation "Inspect the workspace.")
+      (conversation-append-provider-item
+       conversation (interpreter-discipline-tests--shell-call (first case)))
+      (test-assert
+       (eq (second case)
+           (not (null (interpreter-discipline-tests--contribution
+                       configuration conversation :identifier "search-resource-discipline"))))
+       "search and editing commands draw advice only in the turn where they occur"))
+    (conversation-append-provider-item
+     conversation (interpreter-discipline-tests--shell-call "rg pattern src/"))
+    (conversation-append-provider-item
+     conversation (interpreter-discipline-tests--shell-call "python3 -c 'print(42)'"))
+    (test-assert
+     (and (interpreter-discipline-tests--contribution configuration conversation)
+          (interpreter-discipline-tests--contribution
+           configuration conversation :identifier "search-resource-discipline"))
+     "both kinds of corrective advice can appear in the same turn"))
   nil)
