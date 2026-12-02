@@ -496,6 +496,7 @@ configuration before per-call model routing, so routing copies share its pool."
                                        :provider      provider
                                        :conversation  conversation
                                        :tool-registry registry
+                                       :budget        budget
                                        :worker        nil
                                        :endpoint      endpoint))
                       (observer
