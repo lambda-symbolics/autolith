@@ -38,8 +38,9 @@ if [[ -z $current ]]; then
   printf 'Cannot read the current version from %s\n' "$formula" >&2
   exit 1
 fi
-if [[ $current == "$version" ]]; then
-  printf 'Formula is already at %s\n' "$version"
+newest=$(printf '%s\n' "$current" "$version" | sort -t . -k1,1n -k2,2n -k3,3n | tail -n 1)
+if [[ $newest != "$version" ]]; then
+  printf 'Formula is at newer release %s; skipping %s\n' "$current" "$version"
   exit 0
 fi
 
