@@ -39,9 +39,20 @@
                      (getf properties :observes))))
        t))
 
+(-> knowledge--contract-list (t string) list)
+(defun knowledge--contract-list (value field)
+  "Return FIELD's input VALUE as a list, or signal an invalid contract."
+  (cond
+    ((proper-list-p value)
+     value)
+    ((and (vectorp value) (not (stringp value)))
+     (coerce value 'list))
+    (t
+     (knowledge--fail ':invalid-contract value "~A must be a list or array." field))))
+
 (-> knowledge-make-contract
-    (&key (:id string) (:tool string) (:when t) (:requires sequence) (:effects sequence)
-          (:observes sequence) (:accepts sequence) (:description (option string))
+    (&key (:id string) (:tool string) (:when t) (:requires t) (:effects t)
+          (:observes t) (:accepts t) (:description (option string))
           (:schema-function function))
     list)
 (defun knowledge-make-contract
@@ -59,8 +70,8 @@ allow predicted effects from earlier calls to satisfy requirements."
                      "Contract names are lowercase letters, digits, hyphens, and dots."))
   (unless (non-empty-string-p tool)
     (knowledge--fail ':invalid-contract tool "A contract names the tool it describes, such as shell.run."))
-  (flet ((patterns (value)
-           (let ((items (coerce (or value #()) 'list)))
+  (flet ((patterns (value field)
+           (let ((items (knowledge--contract-list value field)))
              (when (> (length items) *knowledge-contract-pattern-limit*)
                (knowledge--fail ':invalid-contract id "A contract lists at most ~D of each kind."
                                 *knowledge-contract-pattern-limit*))
@@ -77,20 +88,21 @@ allow predicted effects from earlier calls to satisfy requirements."
                (t
                 (knowledge--fail ':invalid-contract when
                                  "when maps argument names to values or variables."))))
-           (required  (patterns requires))
+           (required  (patterns requires "requires"))
            (bound     (append (remove-if-not #'variable-p (mapcar #'rest conditions))
                               (loop for pattern in required
                                     unless (negation-p pattern)
                                       append (pattern-variables pattern))))
-           (predicted (patterns effects))
+           (predicted (patterns effects "effects"))
            (observed
              (mapcar (lambda (observation)
                        (unless (hash-table-p observation)
                          (knowledge--fail ':invalid-contract observation
                                           "Each observation has a predicate and its arguments."))
-                       (let* ((predicate (gethash "predicate" observation))
-                              (schema    (funcall schema-function predicate))
-                              (arguments (coerce (gethash "arguments" observation #()) 'list)))
+                       (let* ((arguments (knowledge--contract-list
+                                          (gethash "arguments" observation) "Observation arguments"))
+                              (predicate (gethash "predicate" observation))
+                              (schema    (funcall schema-function predicate)))
                          (unless schema
                            (knowledge--fail ':unknown-predicate predicate
                                             "Define predicate ~A before using it in a pattern."
@@ -113,7 +125,7 @@ allow predicted effects from earlier calls to satisfy requirements."
                                            (t
                                             argument)))
                                        arguments))))
-                     (coerce (or observes #()) 'list))))
+                     (knowledge--contract-list observes "observes"))))
       (dolist (pattern (append (remove-if-not #'negation-p required) predicted))
         (dolist (variable (pattern-variables pattern))
           (unless (member variable bound :test #'string=)
@@ -127,7 +139,7 @@ allow predicted effects from earlier calls to satisfy requirements."
 (-> knowledge--accepted-bases (t string) list)
 (defun knowledge--accepted-bases (accepts identifier)
   "Return the bases ACCEPTS names, input text or keywords, or NIL for the default."
-  (let ((items (coerce (or accepts #()) 'list)))
+  (let ((items (knowledge--contract-list accepts "accepts")))
     (mapcar (lambda (item)
               (or (find item '(:observation :user-assertion :assumption :model-proposal)
                         :test (lambda (value basis)
@@ -180,8 +192,8 @@ allow predicted effects from earlier calls to satisfy requirements."
           collect contract))
 
 (-> knowledge-define-contract
-    (configuration &key (:id string) (:tool string) (:when t) (:requires sequence)
-                        (:effects sequence) (:observes sequence) (:accepts sequence)
+    (configuration &key (:id string) (:tool string) (:when t) (:requires t)
+                        (:effects t) (:observes t) (:accepts t)
                         (:description (option string)) (:scope knowledge-scope)
                         (:source-conversation (option string)) (:admit boolean))
     (values string boolean integer))
