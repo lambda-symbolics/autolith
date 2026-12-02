@@ -882,35 +882,66 @@ never the time a later assertion cites it."
         (t
          (fact-resource--fail "~A accepts fact-replace and fact-retract." uri))))))
 
+(-> fact-resource--edit-observation (fact-resource tool-context string) fact-observation)
+(defun fact-resource--edit-observation (resource context revision)
+  "Resolve an edit revision in the current conversation, workspace and participant context."
+  (let* ((uri         (resource-uri resource))
+         (state       (handler-case
+                          (resource-item-find-observation-state (tool-context-conversation context) resource revision)
+                        (resource-revision-stale ()
+                          (fact-resource--fail "Revision ~A was not observed for ~A or has expired. Reread it first."
+                                               revision uri))))
+         (observation (resource-observation-state-observation state))
+         (snapshot    (fact-observation-snapshot observation)))
+    (unless (and (equal *fact-owner* (getf snapshot :owner))
+                 (equal (knowledge--workspace (tool-context-configuration context)) (getf snapshot :workspace)))
+      (fact-resource--fail "Reread ~A in the current workspace and participant context before editing." uri))
+    observation))
+
+(-> fact-resource--edit-collection (fact-resource tool-context vector) tool-result)
+(defun fact-resource--edit-collection (resource context operations)
+  "Execute OPERATIONS in order, without rolling back successful writes."
+  (flet ((apply-one (operation)
+           (unless (hash-table-p operation)
+             (fact-resource--fail "Each fact operation must be an object."))
+           (fact-resource--apply-collection resource context operation)))
+    (if (= (length operations) 1)
+        (tool-success (apply-one (aref operations 0)))
+        (let ((successes 0)
+              (denied-p  nil))
+          (let ((report
+                  (with-output-to-string (stream)
+                    (loop for operation across operations
+                          for index from 1
+                          do (handler-case
+                                 (let ((summary (apply-one operation)))
+                                   (incf successes)
+                                   (format stream "~D. ~A~%" index summary))
+                               ((or tool-error fact-error knowledge-error command-authorization-unavailable) (condition)
+                                 (when (typep condition '(or tool-authority-denied command-authorization-unavailable))
+                                   (setf denied-p t))
+                                 (format stream "~D. Failed: ~A~%" index (autolith-error-message condition))))))))
+            (if (plusp successes)
+                (tool-success report)
+                (tool-failure report :denied-p denied-p)))))))
+
 (defmethod resource-tool-edit
     ((resource fact-resource) (tool resource-edit-tool) (context tool-context) (arguments hash-table))
-  "Apply one fact operation against a revision observed in this conversation."
+  "Apply one revision-guarded item operation or a batch of collection operations."
   (declare (ignore tool))
-  (let* ((conversation  (tool-context-conversation context))
-         (revision      (tool-argument arguments "base-revision" :required t))
-         (operations    (tool-argument arguments "operations" :required t))
-         (uri           (resource-uri resource))
-         (configuration (tool-context-configuration context)))
-    (unless (non-empty-string-p revision)
-      (fact-resource--fail "base-revision must be a non-empty revision returned by resource.read."))
-    (unless (and (fact-resource--array-p operations) (= (length operations) 1) (hash-table-p (aref operations 0)))
-      (fact-resource--fail "Fact resources accept exactly one operation object per edit."))
-    (let* ((state       (handler-case (resource-item-find-observation-state conversation resource revision)
-                          (resource-revision-stale ()
-                            (fact-resource--fail "Revision ~A was not observed for ~A or has expired. Reread it first."
-                                                 revision uri))))
-           (observation (resource-observation-state-observation state))
-           (snapshot    (fact-observation-snapshot observation))
-           (operation   (aref operations 0)))
-      (unless (and (equal *fact-owner* (getf snapshot :owner))
-                   (equal (knowledge--workspace configuration) (getf snapshot :workspace)))
-        (fact-resource--fail "Reread ~A in the current workspace and participant context before editing." uri))
-      (handler-case
-          (tool-success
-           (if (eq (fact-resource-kind resource) ':item)
-               (fact-resource--apply-item resource context operation :observation observation)
-               (fact-resource--apply-collection resource context operation)))
-        (knowledge-error (condition)
-          (fact-resource--fail "~A" (autolith-error-message condition)))
-        (fact-error (condition)
-          (fact-resource--fail "~A" (autolith-error-message condition)))))))
+  (let ((item-p     (eq (fact-resource-kind resource) ':item))
+        (operations (tool-argument arguments "operations" :required t)))
+    (multiple-value-bind (revision supplied-p) (gethash "base-revision" arguments)
+      (when (and (or item-p supplied-p) (not (non-empty-string-p revision)))
+        (fact-resource--fail "base-revision must be a non-empty revision returned by resource.read."))
+      (unless (and (fact-resource--array-p operations) (plusp (length operations)))
+        (fact-resource--fail "Fact edit operations must be a non-empty JSON array."))
+      (when (and item-p (not (and (= (length operations) 1) (hash-table-p (aref operations 0)))))
+        (fact-resource--fail "An exact fact accepts exactly one operation object per edit."))
+      (let ((observation (when supplied-p (fact-resource--edit-observation resource context revision))))
+        (handler-case
+            (if item-p
+                (tool-success (fact-resource--apply-item resource context (aref operations 0) :observation observation))
+                (fact-resource--edit-collection resource context operations))
+          ((or knowledge-error fact-error) (condition)
+            (fact-resource--fail "~A" (autolith-error-message condition))))))))

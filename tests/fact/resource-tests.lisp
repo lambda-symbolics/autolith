@@ -3,17 +3,16 @@
 ;;;; -- Fact Resource Test Support --
 
 (-> fact-resource-tests--edit
-    (tool-registry tool-context &key (:uri string) (:revision string) (:operation json-object))
+    (tool-registry tool-context &key (:uri string) (:revision (option string)) (:operation json-object))
     tool-result)
 (defun fact-resource-tests--edit (registry context &key uri revision operation)
-  "Apply one revision-gated fact resource OPERATION."
+  "Apply one fact resource OPERATION with an optional observed revision."
   (test-resource-call
    registry context
    :namespace "resource"
    :name      "edit"
-   :arguments (list "uri" uri
-                    "base-revision" revision
-                    "operations" (vector operation))))
+   :arguments (append (list "uri" uri "operations" (vector operation))
+                      (when revision (list "base-revision" revision)))))
 
 (-> fact-resource-tests--observation
     (conversation non-empty-string)
@@ -815,10 +814,12 @@
                          context "fact:workspace" (revision workspace-read)
                          (json-object "op" "fact-retract"))
                        (edit-resource
-                        context item-uri (revision item-read)
-                        (json-object
-                          "op" "fact-assert" "title" "Invalid item creation"
-                         "content" "This must not append."))
+                         context item-uri nil
+                         (json-object "op" "fact-retract"))
+                       (edit-resource
+                         context item-uri (revision item-read)
+                         (json-object "op" "fact-assert" "title" "Invalid item creation"
+                                      "content" "This must not append."))
                        (edit-resource
                          context "fact:workspace" (revision workspace-read)
                         (json-object
@@ -856,13 +857,11 @@
                        "op" "fact-replace" "title" "Expired edit"
                       "content" "This must not append."))))
                   "expired fact resource aliases cannot mutate")))
-             (let* ((collection (read-resource context "fact:workspace"))
-                    (denied
-                      (edit-resource
-                        unregistered-context "fact:workspace" (revision collection)
-                       (json-object
-                         "op" "fact-assert" "title" "Denied unregistered fact"
-                         "content" "An unregistered agent cannot modify shared facts."))))
+             (let ((denied (edit-resource
+                            unregistered-context "fact:workspace" nil
+                            (json-object
+                             "op" "fact-assert" "title" "Denied unregistered fact"
+                             "content" "An unregistered agent cannot modify shared facts."))))
                (test-assert
                 (and (not (tool-result-success-p denied))
                      (eq (tool-result-error-code denied) ':access-denied))
@@ -1287,16 +1286,22 @@
                                       (content raised))
                               (equal (asserted-bases raised) '(:user-assertion)))
                          "a requested basis never exceeds what its source establishes")))
-        (let* ((before   (knowledge-base-revision (knowledge-base-read configuration)))
-               (revision (test-resource-field (content (read-resource "fact:relevant")) "Revision: "))
-               (result   (test-resource-call
-                          registry context :namespace "resource" :name "edit"
-                          :arguments (list "uri" "fact:relevant" "base-revision" revision
-                                           "operations" (vector (json-object "op" "fact-assert" "content" "One")
-                                                                (json-object "op" "fact-assert" "content" "Two"))))))
-          (test-assert (and (not (tool-result-success-p result))
-                            (= before (knowledge-base-revision (knowledge-base-read configuration))))
-                       "a multi-operation edit writes nothing")))))
+        (let* ((result  (test-resource-call
+                         registry context :namespace "resource" :name "edit"
+                         :arguments (list "uri" "fact:relevant"
+                                          "operations" (vector (define "batch.probe" '(("label" "string")))
+                                                               (json-object "op" "fact-retract")
+                                                               (json-object "op" "fact-assert" "predicate" "batch.probe"
+                                                                            "arguments" (vector "probe")
+                                                                            "content" "Batch successful assertion.")))))
+               (defined (search "1. Defined batch.probe" (content result)))
+               (failed  (search "2. Failed:" (content result)))
+               (written (search "3. Asserted fact:id/" (content result))))
+          (test-assert (and (tool-result-success-p result)
+                            defined failed written (< defined failed written)
+                            (find "Batch successful assertion." (fact-list configuration)
+                                  :key #'fact-content :test #'equal))
+                       "a collection batch without a revision keeps ordered successes despite an operation failure")))))
   (fact-resource-tests--check-url-receipts)
   (fact-resource-tests--check-url-receipts :long-p t)
   (fact-resource-tests--check-url-receipts :long-p t :spill-p nil)

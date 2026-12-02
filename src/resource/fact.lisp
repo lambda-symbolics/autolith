@@ -150,7 +150,7 @@ are not substitutes for a registered identity."
 (defmethod resource-resolver-edit-documentation ((resolver fact-resolver))
   "Document canonical fact operations."
   (let ((knowledge-p (fact-resolver-knowledge-p resolver)))
-    (format nil "Use fact-assert on fact:relevant, fact:workspace, fact:global, or your fact:personal to record a fact with prose~:[~;, a typed proposition, or both~]. Cite sources or premise fact IDs. On an exact fact URI use fact-replace to update it or fact-retract to withdraw it. Reread before replacing or retracting.~:[~; Use predicate-define, rule-define and contract-define on fact:relevant. Rule definitions are workspace-owned and checked before publication.~]"
+    (format nil "Use fact-assert on fact:relevant, fact:workspace, fact:global, or your fact:personal to record a fact with prose~:[~;, a typed proposition, or both~]. Send one or more collection operations without a prior read. Cite sources or premise fact IDs. On an exact fact URI use one fact-replace or fact-retract with the revision from resource.read.~:[~; Use predicate-define, rule-define and contract-define on fact:relevant. Rule definitions are workspace-owned and checked before publication.~]"
             knowledge-p knowledge-p)))
 
 (defmethod resource-resolver-resolve
@@ -338,7 +338,11 @@ are not substitutes for a registered identity."
   (unless (non-empty-string-p value)
     (fact-resource--fail "Premises must be fact identifiers or fact:id/ URIs."))
   (if (uiop:string-prefix-p "fact:id/" value)
-      (resource-item-decode-identifier "fact" "fact" (subseq value (length "fact:id/")))
+      (handler-case
+          (resource-item-decode-identifier "fact" "fact" (subseq value (length "fact:id/")))
+        (resource-uri-malformed (condition)
+          (fact-resource--fail "Malformed premise URI ~S: ~A."
+                               value (resource-uri-malformed-reason condition))))
       value))
 
 (-> fact-resource--operation-premises (json-object) (values list boolean))

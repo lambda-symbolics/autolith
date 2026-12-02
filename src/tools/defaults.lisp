@@ -438,21 +438,21 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
           (list
            'resource-edit-tool
            "resource" "edit"
-           "Edit a model-addressable resource at an exact revision observed by resource.read. Stale or expired revisions require a reread."
+            "Edit a model-addressable resource. Writable fact collections do not require a prior read; other edits require an exact revision from resource.read."
            (tool-object-schema
             (json-object
              "uri" (tool-string-property
-                    "The canonical resource URI returned by resource.read.")
-             "base-revision" (tool-string-property
-                              "The opaque revision returned by resource.read.")
+                     "The resource URI. For revision-gated edits use the URI returned by resource.read.")
+              "base-revision" (tool-string-property
+                               "The opaque revision returned by resource.read. Omit only for writable fact collections.")
              "operations" (json-object
                            "type" "array"
                            "description"
-                            "Agenda, fact, and papercut resources accept exactly one operation. Line-edited resources accept non-overlapping original-line operations. A scratchpad resource also accepts one scratchpad-delete operation."
+                             "Writable fact collections run operations in order and report individual failures without rolling back successful writes. Exact fact, agenda, and papercut resources accept one operation. Line-edited resources accept non-overlapping original-line operations. A scratchpad resource also accepts one scratchpad-delete operation."
                            "minItems" 1
                            "items" (default-tools--resource-operation-schema
                                     :knowledge-p knowledge-p)))
-            '("uri" "base-revision" "operations"))
+            '("uri" "operations"))
            :resource-registry resource-registry)
           (list
            'fs-view-image-tool

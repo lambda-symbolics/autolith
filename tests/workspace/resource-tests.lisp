@@ -1373,8 +1373,8 @@
                  "resource.read schema requires the URI")
                 (test-assert
                  (equalp (json-get (json-get edit-schema "parameters") "required")
-                         #( "uri" "base-revision" "operations"))
-                 "resource.edit schema requires URI, base revision, and operations")
+                         #( "uri" "operations"))
+                 "resource.edit permits collection writes without a base revision")
                 (let* ((properties
                          (json-get (json-get edit-schema "parameters")
                                    "properties"))
