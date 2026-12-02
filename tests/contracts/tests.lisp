@@ -326,11 +326,11 @@
                                (list (list :transaction :records (list hostile)))))
           (test-assert
            (test-data-transfer--fails-p
-           (lambda () (data-transfer--validate-facts (list :facts imported) pathname)))
+            (lambda () (data-transfer--validate-facts (list :facts imported) pathname)))
            "archive validation rejects ambiguous records and batch envelopes")
           (test-assert
            (test-data-transfer--fails-p
-           (lambda () (data-transfer--merge-facts records imported pathname)))
+            (lambda () (data-transfer--merge-facts records imported pathname)))
            "merge cannot expose a hidden admission while stripping metadata")))))
   nil)
 

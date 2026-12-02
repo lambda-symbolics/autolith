@@ -56,7 +56,7 @@
            (conversation                    (conversation-create configuration))
            (workspace                       (knowledge--workspace configuration))
            (*experience-recovery-positions* (make-hash-table :test #'equal))
-           (*annealing-base-turns*           3)
+           (*annealing-base-turns*          3)
            (note                            (list :kind ':completed :text "The attempted operation succeeded." :refs nil))
            (continuation                    (make-continuation :intent "Complete the operation." :notes (list note)))
            (records                         nil))

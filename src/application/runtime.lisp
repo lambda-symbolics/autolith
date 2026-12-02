@@ -3871,8 +3871,8 @@ other channels show their model, since no agent reads it."
 (defun application--related-facts-notice (count &key (stale 0) (unverified 0) ids)
   "Return the delivered fact count, evidence warnings and click-to-insert lookups."
   (let* ((style (if (or (plusp stale) (plusp unverified)) ':notice ':dim))
-         (text (format nil "@ ~D related fact~:P~@[ · ~D stale~]~@[ · ~D unverified~]"
-                       count (and (plusp stale) stale) (and (plusp unverified) unverified))))
+         (text  (format nil "@ ~D related fact~:P~@[ · ~D stale~]~@[ · ~D unverified~]"
+                        count (and (plusp stale) stale) (and (plusp unverified) unverified))))
     (cons (terminal-span style text) (application--lookup-spans style ids))))
 
 (-> application--lookup-spans (terminal-style list) list)
@@ -3917,7 +3917,7 @@ The turn's text, reasoning and status also go to the channel's structured
 clients as :TEXT, :REASONING and :STATUS events."
   (let ((ui                       (application-ui application))
         (activity-label           (application-thinking-label))
-        (related-facts-shown-p nil)
+        (related-facts-shown-p    nil)
         (request-empty-p          nil)
         (reasoning-text           (text-buffer-create))
         (presented-reasoning-text nil)

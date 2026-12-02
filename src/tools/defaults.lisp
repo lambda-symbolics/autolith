@@ -221,23 +221,23 @@ and papercut resources. KNOWLEDGE-P enables typed propositions and definitions."
            "template" (tool-string-property "Sentence with {argument} placeholders.")
            "description" (tool-string-property "What the predicate means.")
             "scope" (fact-scope-property))
-           '("predicate" "arguments"))
-          (operation-schema
-           "rule-define"
-           (json-object
-            "id" (tool-string-property "Workspace rule name; defining it again replaces it after validation.")
-            "premises" (json-object "type" "array" "items" (json-object "description" "One fact pattern.")
-                                    "description" "Fact patterns in schema argument order, such as [predicate, ?variable].")
-            "guards" (json-object "type" "array" "items" (json-object "description" "One prefix comparison.")
-                                  "description" "Prefix comparisons using bound variables.")
-            "bindings" (json-object "type" "array" "items" (json-object "description" "One variable and expression pair.")
-                                    "description" "Pairs of a new variable and a prefix expression.")
-            "conclusion" (json-object "type" "array" "items" (json-object "description" "A predicate name or argument.")
-                                      "description" "One conclusion pattern using bound variables.")
-            "description" (tool-string-property "What the rule derives.")
-            "predicates" (json-object "type" "array" "items" (json-object "type" "object")
-                                      "description" "Missing predicate schemas in predicate-define format, without op or scope."))
-           '("id" "premises" "conclusion"))
+          '("predicate" "arguments"))
+         (operation-schema
+          "rule-define"
+          (json-object
+           "id" (tool-string-property "Workspace rule name; defining it again replaces it after validation.")
+           "premises" (json-object "type" "array" "items" (json-object "description" "One fact pattern.")
+                                   "description" "Fact patterns in schema argument order, such as [predicate, ?variable].")
+           "guards" (json-object "type" "array" "items" (json-object "description" "One prefix comparison.")
+                                 "description" "Prefix comparisons using bound variables.")
+           "bindings" (json-object "type" "array" "items" (json-object "description" "One variable and expression pair.")
+                                   "description" "Pairs of a new variable and a prefix expression.")
+           "conclusion" (json-object "type" "array" "items" (json-object "description" "A predicate name or argument.")
+                                     "description" "One conclusion pattern using bound variables.")
+           "description" (tool-string-property "What the rule derives.")
+           "predicates" (json-object "type" "array" "items" (json-object "type" "object")
+                                     "description" "Missing predicate schemas in predicate-define format, without op or scope."))
+          '("id" "premises" "conclusion"))
          (operation-schema
           "contract-define"
           (json-object
@@ -261,7 +261,7 @@ and papercut resources. KNOWLEDGE-P enables typed propositions and definitions."
                                   "description" "Bases requirements may rest on; default observation and user-assertion. Add model-proposal to let earlier calls' predicted effects count.")
            "description" (tool-string-property "What the contract states.")
             "scope" (fact-scope-property))
-           '("id" "tool"))))
+          '("id" "tool"))))
       (vector
        (operation-schema
         "replace-lines"
@@ -328,25 +328,25 @@ and papercut resources. KNOWLEDGE-P enables typed propositions and definitions."
                          *agenda-item-text-limit*))
          "status" (status-property)
           "fact-ids" (fact-identifiers-property))
-         '("id")
+        '("id")
          :any-required '("text" "status" "fact-ids"))
        (operation-schema
         "agenda-remove"
         (json-object
          "id" (tool-string-property "The stable agenda item identifier."))
         '("id"))
-        (operation-schema
-         "fact-assert" (fact-write-properties) nil
-         :any-required (if knowledge-p '("content" "predicate") '("content")))
-        (operation-schema "fact-replace" (fact-write-properties) nil)
-        (operation-schema
-         "fact-retract"
-         (let ((properties (json-object "reason" (tool-string-property "Why the fact no longer holds."))))
-           (when knowledge-p
-             (setf (gethash "support" properties)
-                   (tool-string-property "Retract just this support ID; omit to retract the entire fact.")))
-           properties)
-         nil)
+       (operation-schema
+        "fact-assert" (fact-write-properties) nil
+        :any-required (if knowledge-p '("content" "predicate") '("content")))
+       (operation-schema "fact-replace" (fact-write-properties) nil)
+       (operation-schema
+        "fact-retract"
+        (let ((properties (json-object "reason" (tool-string-property "Why the fact no longer holds."))))
+          (when knowledge-p
+            (setf (gethash "support" properties)
+                  (tool-string-property "Retract just this support ID; omit to retract the entire fact.")))
+          properties)
+        nil)
        (operation-schema
         "papercut-assess"
         (json-object

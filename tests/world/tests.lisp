@@ -617,9 +617,9 @@
                        "idle subscribers receive lifecycle events regardless of parentage")
           (let* ((delivery (world-delivery--record->delivery
                             (world-delivery--record (first parent-inbox))))
-                 (entry (application--channel-message-entry
-                         (make-instance 'application :configuration configuration)
-                         (world-delivery-request delivery) nil)))
+                 (entry    (application--channel-message-entry
+                            (make-instance 'application :configuration configuration)
+                            (world-delivery-request delivery) nil)))
             (test-assert (equal (mapcar #'first entry) '(:dim :legend-accent :dim))
                          "a persisted idle event renders as a dim notice with an agent mention")))
         (world-participant-unsubscribe configuration owner identifier)
@@ -1073,8 +1073,8 @@
                (application-world-deliver application)
                (application-input-controller-stop controller)
                (setf controller (application-input-controller-create application :start-reader-p nil))
-               (let* ((work (application-input-controller--next-work controller))
-                      (input (second work))
+               (let* ((work    (application-input-controller--next-work controller))
+                      (input   (second work))
                       (receipt (world-delivery-pending-identifier post)))
                  (test-assert
                   (and (eq (first work) ':message)

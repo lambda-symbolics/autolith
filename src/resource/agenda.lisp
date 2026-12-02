@@ -313,9 +313,9 @@ When truncating, report how many characters were kept."
        (multiple-value-bind (fact-identifiers fact-identifiers-supplied-p)
            (agenda-resource--fact-identifiers operation "resource.edit")
          (declare (ignore fact-identifiers-supplied-p))
-         (list :kind               ':add
-               :text               (agenda-resource--text operation :required t)
-               :status             (or (agenda-resource--status operation) ':todo)
+         (list :kind             ':add
+               :text             (agenda-resource--text operation :required t)
+               :status           (or (agenda-resource--status operation) ':todo)
                :fact-identifiers fact-identifiers)))
       ((string= name "agenda-update")
        (resource-item-validate-operation-fields
@@ -334,10 +334,10 @@ When truncating, report how many characters were kept."
              (error 'tool-error
                     :message   "agenda-update requires text, status, or fact-ids."
                     :tool-name "resource.edit"))
-           (list :kind               ':update
-                 :identifier         identifier
-                 :text               text
-                 :status             status
+           (list :kind             ':update
+                 :identifier       identifier
+                 :text             text
+                 :status           status
                  :fact-identifiers fact-identifiers
                  :fact-identifiers-supplied-p
                  fact-identifiers-supplied-p))))

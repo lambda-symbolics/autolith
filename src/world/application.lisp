@@ -104,12 +104,12 @@ are recorded only when a terminal shows the person's inbox."
                    (let ((id (world-delivery-identifier delivery)))
                      (application-input-controller-admit-world-message
                       controller (world-delivery-input delivery) identifier
-                      :prefer-steering-p (not (eq (world-delivery-intent delivery) ':queue))
-                      :pending-p (lambda ()
-                                   ;; A sender interrupted after the inbox write may still retry it.
-                                   (and (not (assoc channel (world-outbox-pending configuration id) :test #'string=))
-                                        (not (null (find id (world-inbox-deliveries configuration channel)
-                                                        :key #'world-delivery-identifier :test #'string=)))))
+                      :prefer-steering-p    (not (eq (world-delivery-intent delivery) ':queue))
+                      :pending-p            (lambda ()
+                                              ;; A sender interrupted after the inbox write may still retry it.
+                                              (and (not (assoc channel (world-outbox-pending configuration id) :test #'string=))
+                                                   (not (null (find id (world-inbox-deliveries configuration channel)
+                                                                   :key #'world-delivery-identifier :test #'string=)))))
                       :acknowledge-function (lambda ()
                                               (world-inbox-settle configuration channel (list id))
                                               (push id settled)
@@ -559,7 +559,7 @@ cannot be read counts as present: the world never blocks a session."
       (unless channel
         (setf (participant-state-identity (application-participant-state application))
               (world-register-conversation configuration (application-conversation application))))
-      (prog1 (world-message-send-human configuration :channel           (or channel served)
+      (prog1 (world-message-send-human configuration :channel          (or channel served)
                                                     :input             (or input text)
                                                     :mentions          mentions
                                                     :source            served

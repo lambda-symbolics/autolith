@@ -574,7 +574,7 @@ context, so it shares that cached prefix. It delivers no context."
                           (system-prompt configuration)))
                :suffix suffix
                :options
-               (list :tool-choice *provider-tool-choice*
+               (list :tool-choice              *provider-tool-choice*
                       :deferred-tool-loading-p
                       (and (typep provider 'codex-subscription-provider)
                            (provider-deferred-tool-loading-p provider))

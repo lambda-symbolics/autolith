@@ -337,7 +337,7 @@
           (setf (getf archive family) records)
           (when (eq family :children) (setf excluded exclusions)))))
     (let* ((agenda-forms (getf archive :agendas))
-           (facts     (getf archive :facts))
+           (facts        (getf archive :facts))
            (papercuts    (getf archive :papercuts))
            (sessions     (getf archive :sessions))
            (children     (getf archive :children))

@@ -1434,7 +1434,7 @@ resumes them. Unconsumed steering is promoted in FIFO order after the turn."
   "Assign an identifier to steering INPUT before delivery."
   (agent-steering-input-create :identifier (or (user-message-input-pending-input-identifier input)
                                             (make-identifier))
-                               :content input))
+                               :content    input))
 
 (-> application-input-controller--enqueue-apply
     (application-input-controller list) boolean)

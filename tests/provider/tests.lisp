@@ -958,10 +958,10 @@ a Responses function-call output has."
               "goal context stays outside the stable instructions"))
            (with-recursive-lock-held (*agenda-lock*)
              (let ((state (agenda-load configuration)))
-               (agenda-add :configuration      configuration
-                           :state              state
-                           :text               "cache-prefix mutation"
-                           :status             ':doing
+               (agenda-add :configuration    configuration
+                           :state            state
+                           :text             "cache-prefix mutation"
+                           :status           ':doing
                            :fact-identifiers nil)))
            (let* ((mutated-request
                     (provider-request-object provider conversation schemas))
@@ -1292,10 +1292,10 @@ a Responses function-call output has."
                                     :source ':built-in)
       (conversation-append-user-message conversation "granite")
       (dolist (compaction-p '(nil t))
-        (let* ((response-id    (if compaction-p "compaction-presentation" "ordinary-presentation"))
-               (stream         (make-instance 'test-character-input-stream
-                                              :source (provider-tests--completed-sse-source response-id)))
-               (provider       (provider-tests--transport-provider configuration (list stream)))
+        (let* ((response-id  (if compaction-p "compaction-presentation" "ordinary-presentation"))
+               (stream       (make-instance 'test-character-input-stream
+                                            :source (provider-tests--completed-sse-source response-id)))
+               (provider     (provider-tests--transport-provider configuration (list stream)))
                (fact-notices 0))
           (credential-source-save
            (credential-manager-primary-source (provider-credential-manager provider))

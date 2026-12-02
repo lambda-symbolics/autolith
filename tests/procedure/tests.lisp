@@ -175,7 +175,7 @@
           (let ((conversation (conversation-create configuration)))
             (conversation-append-user-message conversation input)
             (let* ((request (make-instance 'request-context :configuration configuration
-                                                           :conversation  conversation
+                                                           :conversation   conversation
                                                            :goal-context  goal :tool-namespaces #()))
                    (text    (context-contribution-instruction (procedure-catalog-context request))))
               (test-assert (and (search (format nil "~%- a-recover ") text)
@@ -187,10 +187,10 @@
 (defun test-symbolic-knowledge-catalog-context ()
   "Test that ordinary requests include the first visible symbolic definitions in name order."
   (with-test-configuration (base root)
-    (let* ((other-root    (ensure-directories-exist (merge-pathnames "other/" root)))
-           (configuration (configuration-copy base :working-directory root))
-           (other         (configuration-copy base :working-directory other-root))
-           (conversation  (conversation-create configuration))
+    (let* ((other-root                      (ensure-directories-exist (merge-pathnames "other/" root)))
+           (configuration                   (configuration-copy base :working-directory root))
+           (other                           (configuration-copy base :working-directory other-root))
+           (conversation                    (conversation-create configuration))
            (*knowledge-catalog-entry-limit* 1))
       (conversation-append-user-message conversation "Is the report sendable?")
       (flet ((catalogs (&key compaction-p)
@@ -216,7 +216,7 @@
                   owner :id id :parameters '("?report")
                   :hypotheses (vector (json-object "id" "not-ready" "predicts" (vector (vector predicate "?report"))))))
         (knowledge-define-contract configuration :id "a-pending" :tool "procedure.run"
-                                   :when (json-object "id" "send")
+                                   :when     (json-object "id" "send")
                                    :requires '(("report.pending" "monthly")))
         (knowledge-define-contract configuration :id "a-pending" :tool "procedure.run"
                                    :requires '(("report.draft" "monthly")) :admit nil)
