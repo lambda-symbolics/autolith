@@ -124,8 +124,8 @@
   :version "git-3c043bdb691d1ef5fb0c7d2b72cc5c10a465357c"))
 ("datalisp" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/datalisp.git" :ref "b02c67683c41d67c005e2f00e3f18f90b24255ad")
-  :version "git-b02c67683c41d67c005e2f00e3f18f90b24255ad"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/datalisp.git" :ref "35addf6946467bf5bed5b3d50e1944c9b166fd7b")
+  :version "git-35addf6946467bf5bed5b3d50e1944c9b166fd7b"))
 ("cl-skills" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/cl-skills.git" :ref "271001e103dc8134092fb890cb490ac98fc5889c")
