@@ -444,37 +444,26 @@ A theme that does not define STYLE renders it plainly instead of failing the row
           (setf (quri:uri-path merged) (quri:uri-path (quri:uri file-uri)))
           (quri:render-uri merged)))))
 
-(-> terminal--markdown-link-item ((or cons termdown:widget) pathname) (or cons termdown:widget))
-(defun terminal--markdown-link-item (item base-directory)
-  "Resolve the destination of a link ITEM against BASE-DIRECTORY."
-  (let ((action (and (termdown:widget-p item) (termdown:widget-action item))))
-    (if (and (consp action) (eq (first action) ':open-url))
-        (termdown:make-widget
-         (termdown:widget-role item) (termdown:widget-label item)
-         (list ':open-url (terminal--markdown-link-url (second action) base-directory)))
-        item)))
-
 (-> terminal-markdown-renderer
     (integer &key (:inline-decorator (option function)) (:base-directory pathname))
     termdown:markdown-renderer)
 (defun terminal-markdown-renderer (width &key inline-decorator (base-directory (uiop:getcwd)))
   "Create a terminal renderer with local links relative to BASE-DIRECTORY."
   (termdown:markdown-renderer-create
-   :width                 width
-   :inline-decorator      (lambda (items)
-                            (mapcar (lambda (item)
-                                      (terminal--markdown-link-item item base-directory))
-                                    (if inline-decorator (funcall inline-decorator items) items)))
-   :heading-role-function (lambda (role)
-                            (case role
-                              ((:plain :strong)
-                               ':syntax-heading)
-                              (:emphasis
-                               ':heading-emphasis)
-                              (otherwise
-                               role)))
-   :fence-widget-function (lambda (source label)
-                            (termdown:make-widget ':code-copy label (list ':copy source)))))
+   :width                     width
+   :inline-decorator          inline-decorator
+   :link-destination-function (lambda (destination)
+                                (terminal--markdown-link-url destination base-directory))
+   :heading-role-function     (lambda (role)
+                                (case role
+                                  ((:plain :strong)
+                                   ':syntax-heading)
+                                  (:emphasis
+                                   ':heading-emphasis)
+                                  (otherwise
+                                   role)))
+   :fence-widget-function     (lambda (source label)
+                                (termdown:make-widget ':code-copy label (list ':copy source)))))
 
 
 ;;;; -- Conditions --

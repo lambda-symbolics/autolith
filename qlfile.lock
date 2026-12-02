@@ -128,8 +128,8 @@
   :version "git-271001e103dc8134092fb890cb490ac98fc5889c"))
 ("cl-termdown" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-termdown.git" :ref "7554bee3a8403bb1d80e2e1da0b371d40a5d4ad4")
-  :version "git-7554bee3a8403bb1d80e2e1da0b371d40a5d4ad4"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-termdown.git" :ref "15ac4180f82a774fa154471e44dfd578a74f17e4")
+  :version "git-15ac4180f82a774fa154471e44dfd578a74f17e4"))
 ("cl-worktree" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/cl-worktree.git" :ref "28fd18d9c50faf783390b0c1246f8dc7950a2aea")
