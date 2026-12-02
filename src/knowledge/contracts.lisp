@@ -219,9 +219,13 @@ Return its ID, whether content changed, and its version."
                            (lambda (predicate)
                              (knowledge-base-schema base predicate
                                                     :workspace (and (eq scope ':workspace) viewer)))))
-               (existing  (gethash (list scope workspace id) (knowledge-base-contracts-table base)))
+               (key       (list scope workspace id))
+               (existing  (gethash key (knowledge-base-contracts-table base)))
                (changed-p (not (knowledge--contract-data-equal-p (getf existing :contract) contract)))
-               (version   (+ (or (getf existing :contract-version) 0) (if changed-p 1 0)))
+               (version   (+ (or (getf existing :contract-version)
+                                 (gethash (cons ':contract-retired key)
+                                          (knowledge-base-retired-definition-versions base) 0))
+                             (if changed-p 1 0)))
                (time      (get-universal-time)))
           (if (and (not changed-p) (or (not admit) (knowledge-contract-admitted-p existing)))
               (values nil (list id nil version) nil)
@@ -475,7 +479,7 @@ never change the external action's outcome and never disappear silently."
 Return the retained record, or NIL, and the number of abandoned records.
 Preserve unrelated members of an atomic transaction."
   (case (first record)
-    ((:contract-defined :diagnosis-defined :diagnosis-recorded)
+    ((:contract-defined :contract-retired :diagnosis-defined :diagnosis-retired :diagnosis-recorded)
      (values nil 1))
     (:transaction
      (let ((retained nil)

@@ -79,6 +79,11 @@ stopped, and INCOMPLETE-P whether an incomplete final record follows it.")
     :reader        knowledge-base-schemas
     :type          hash-table
     :documentation "(SCOPE WORKSPACE PREDICATE) to (SCHEMA VERSION).")
+   (retired-definition-versions
+    :initform      (make-hash-table :test #'equal)
+    :reader        knowledge-base-retired-definition-versions
+    :type          hash-table
+    :documentation "Last version by record kind and scoped identity for retired definitions.")
    (evidence
     :initform      (make-hash-table :test #'equal)
     :reader        knowledge-base-evidence
@@ -369,6 +374,12 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                                            (getf properties :workspace))
                  (knowledge-diagnosis-p (getf properties :diagnosis))
                  (typep (getf properties :time) 'timestamp))))
+         ((:schema-retired :contract-retired :diagnosis-retired)
+          (let ((properties (rest record)))
+            (and (knowledge--scope-valid-p (getf properties :scope) (getf properties :workspace))
+                 (funcall (if (eq (first record) ':schema-retired) #'predicate-name-p #'rule-name-p)
+                          (getf properties :id))
+                 (typep (getf properties :time) 'timestamp))))
          (:diagnosis-recorded
           (let* ((properties (rest record))
                  (case       (getf properties :case)))
@@ -461,13 +472,12 @@ by a newer generation stays readable after a rollback."
            (setf (getf entry :forgotten-at) (getf properties :time)
                  (gethash identifier (knowledge-base-claims base)) entry)))
         (:schema-defined
-         (let* ((schema   (getf properties :schema))
-                (key      (list (getf properties :scope)
-                                (getf properties :workspace)
-                                (schema-predicate schema)))
-                (previous (gethash key (knowledge-base-schemas base))))
-           (setf (gethash key (knowledge-base-schemas base))
-                 (list schema (if previous (1+ (second previous)) 1)))))
+         (let* ((schema  (getf properties :schema))
+                (key     (list (getf properties :scope)
+                               (getf properties :workspace)
+                               (schema-predicate schema)))
+                (version (knowledge--schema-version base key)))
+           (setf (gethash key (knowledge-base-schemas base)) (list schema (1+ version)))))
         (:evidence
          (setf (gethash (getf properties :id) (knowledge-base-evidence base))
                (copy-list properties)))
@@ -554,7 +564,9 @@ by a newer generation stays readable after a rollback."
                 ;; An unadmitted proposal cannot retire a local authorization or
                 ;; move the local version backwards when importing older history.
                 (version   (max (or (getf properties :contract-version) 1)
-                                (or (getf previous :contract-version) 1)))
+                                (or (getf previous :contract-version) 1)
+                                (1+ (gethash (cons ':contract-retired key)
+                                             (knowledge-base-retired-definition-versions base) 0))))
                 (admission (or (getf properties :admission)
                                (getf previous :admission))))
            (unless (or (null admission)
@@ -588,6 +600,20 @@ by a newer generation stays readable after a rollback."
                        :scope     (getf properties :scope)
                        :workspace (getf properties :workspace)
                        :time      (getf properties :time)))))
+        ((:schema-retired :contract-retired :diagnosis-retired)
+         (let* ((kind  (first record))
+                (key   (list (getf properties :scope) (getf properties :workspace) (getf properties :id)))
+                (table (knowledge--retirement-table base kind))
+                (entry (gethash key table)))
+           (when entry
+             (let ((version (case kind
+                              (:schema-retired
+                               (second entry))
+                              (:contract-retired
+                               (getf entry :contract-version)))))
+               (when version
+                 (setf (gethash (cons kind key) (knowledge-base-retired-definition-versions base)) version)))
+             (remhash key table))))
         (:diagnosis-recorded
          (let ((cases (cons (append (getf properties :case)
                                     (list :time         (getf properties :time)
@@ -624,6 +650,8 @@ into the copy leaves BASE, which readers may still be using, unchanged."
           (knowledge-base-archived-supports copy) (knowledge-base-archived-supports base)
           (knowledge-base-archived-claims copy)   (knowledge-base-archived-claims base))
     (loop for (source target) in (list (list #'knowledge-base-schemas #'knowledge-base-schemas)
+                                       (list #'knowledge-base-retired-definition-versions
+                                             #'knowledge-base-retired-definition-versions)
                                        (list #'knowledge-base-evidence #'knowledge-base-evidence)
                                        (list #'knowledge-base-supports #'knowledge-base-supports)
                                        (list #'knowledge-base-claims #'knowledge-base-claims)
@@ -1123,6 +1151,12 @@ predicates, version 0, are visible everywhere."
                 :revision (knowledge-base-revision base))
                nil)))))
 
+(-> knowledge--schema-version (knowledge-base list) (integer 0))
+(defun knowledge--schema-version (base key)
+  "Return the last assigned schema version at KEY, or zero."
+  (or (second (gethash key (knowledge-base-schemas base)))
+      (gethash (cons ':schema-retired key) (knowledge-base-retired-definition-versions base) 0)))
+
 (-> knowledge--plan-schema-definition
     (knowledge-base list &key (:scope knowledge-scope) (:workspace (option string))
                              (:source-conversation (option string)))
@@ -1152,7 +1186,7 @@ predicates, version 0, are visible everywhere."
                              :schema              schema
                              :time                (get-universal-time)
                              :source-conversation source-conversation))
-                 schema (if version (1+ version) 1) t))))))
+                 schema (1+ (knowledge--schema-version base (list scope workspace predicate))) t))))))
 
 (-> knowledge-define-schema
     (configuration list &key (:scope knowledge-scope) (:source-conversation (option string)))
@@ -1172,6 +1206,88 @@ predicate is refused, because those claims would no longer fit."
             (knowledge--plan-schema-definition base schema :scope scope :workspace workspace
                                                            :source-conversation source-conversation)
           (values records (list defined version) write-p)))))))
+
+(-> knowledge--retirement-table (knowledge-base keyword) hash-table)
+(defun knowledge--retirement-table (base kind)
+  "Return the active definition table for retirement record KIND."
+  (ecase kind
+    (:schema-retired
+     (knowledge-base-schemas base))
+    (:contract-retired
+     (knowledge-base-contracts-table base))
+    (:diagnosis-retired
+     (knowledge-base-diagnoses-table base))))
+
+(-> knowledge--schema-dependency (knowledge-base list) (option string))
+(defun knowledge--schema-dependency (base key)
+  "Describe a live reference to the exact scoped predicate at KEY, if any."
+  (destructuring-bind (scope workspace predicate) key
+    (labels ((uses-schema-p (viewer)
+               (if (eq scope ':workspace)
+                   (equal viewer workspace)
+                   (not (and viewer (gethash (list ':workspace viewer predicate)
+                                             (knowledge-base-schemas base))))))
+
+             (pattern-uses-p (pattern)
+               (equal predicate (first (rule-premise-atom pattern))))
+
+             (contract-uses-p (contract)
+               (let ((properties (rest contract)))
+                 (or (some #'pattern-uses-p (getf properties :requires))
+                     (some #'pattern-uses-p (getf properties :effects))
+                     (find predicate (getf properties :observes) :test #'equal
+                           :key                                        (lambda (item) (getf item :predicate)))))))
+      (or (loop for id in (knowledge-base-claims-with-predicate base predicate)
+                for claim = (gethash id (knowledge-base-claims base))
+                when (and claim (not (getf claim :forgotten-at))
+                          (uses-schema-p (getf claim :workspace))
+                          (some (lambda (support-id)
+                                  (let ((support (knowledge-base-support base support-id)))
+                                    (and support (null (getf support :retracted-at)))))
+                                (getf claim :supports)))
+                  return (format nil "fact ~A" id))
+          (loop for entry being the hash-values of (knowledge-base-rules base)
+                for version = (getf entry :active)
+                for rule = (and version (getf (knowledge-rule-entry-version entry version) :rule))
+                when (and rule (uses-schema-p (getf entry :workspace))
+                          (or (equal predicate (rule-conclusion-predicate rule))
+                              (member predicate (rule-premise-predicates rule) :test #'equal)))
+                  return (format nil "rule ~A" (getf entry :id)))
+          (loop for entry being the hash-values of (knowledge-base-contracts-table base)
+                for contract = (getf entry :contract)
+                when (and (uses-schema-p (getf entry :workspace))
+                          (or (contract-uses-p contract)
+                              (contract-uses-p (getf (getf entry :admission) :contract))))
+                  return (format nil "contract ~A" (getf (rest contract) :id)))
+          (loop for entry being the hash-values of (knowledge-base-diagnoses-table base)
+                for diagnosis = (rest (getf entry :diagnosis))
+                when (and (uses-schema-p (getf entry :workspace))
+                          (some (lambda (hypothesis) (some #'pattern-uses-p (getf hypothesis :predicts)))
+                                (getf diagnosis :hypotheses)))
+                  return (format nil "diagnosis ~A" (getf diagnosis :id)))))))
+
+(-> knowledge-retire-definition
+    (configuration keyword string &key (:scope knowledge-scope) (:source-conversation (option string))
+                                     (:guard (option function)))
+    string)
+(defun knowledge-retire-definition (configuration kind id &key (scope ':workspace) source-conversation guard)
+  "Retire the exact scoped definition ID. GUARD checks an observed entry at publication."
+  (let* ((workspace (knowledge--owner configuration scope))
+         (key       (list scope workspace id)))
+    (knowledge-transact
+     configuration
+     (lambda (base)
+       (let ((entry (gethash key (knowledge--retirement-table base kind))))
+         (when guard (funcall guard entry))
+         (unless entry
+           (knowledge--fail ':unknown-definition id "No ~(~A~) definition named ~A exists for ~(~A~)."
+                            scope id kind))
+         (when (eq kind ':schema-retired)
+           (when-let ((dependency (knowledge--schema-dependency base key)))
+             (knowledge--fail ':schema-in-use id "Cannot retire predicate ~A: ~A uses it." id dependency)))
+         (values (list (list kind :version *knowledge-format-version* :scope scope :workspace workspace
+                                 :id id :time (get-universal-time) :source-conversation source-conversation))
+                 id t))))))
 
 (-> knowledge-make-evidence
     (&key (:source list) (:workspace (option string)) (:digest (option string))

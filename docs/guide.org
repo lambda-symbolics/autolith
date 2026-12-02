@@ -548,6 +548,16 @@ With active knowledge, read =fact:predicates=, =fact:rules=, =fact:contracts=,
 =predicate-define= on =fact:relevant=. During ordinary requests, the agent receives
 ranked catalogs of procedures, active rules, predicates and saved diagnoses.
 
+To retire one definition, use =predicate-retire= (with =predicate=),
+=contract-retire= (with =id=), or =diagnosis-retire= (with =id=) on
+=fact:relevant=. These edits need no collection revision. Omit =scope= for a
+workspace definition, or set it to =global= for the global definition.
+Retirement removes the definition from lookup and catalogs and records the
+change in the log. Before retiring a predicate, remove references from rules,
+contracts, saved diagnoses and facts with unretracted supports. Historical
+references alone do not block retirement. Approve =contract.retire= to remove
+an admitted contract and stop applying its requirements and effects.
+
 Set =knowledge-mode= in =(settings)= or through =AUTOLITH_KNOWLEDGE=. Use
 =active= to record and recall knowledge, =passive= to record without giving
 facts to the model, or =off= to stop recording. The default is =active=. To

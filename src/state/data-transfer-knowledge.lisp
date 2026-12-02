@@ -115,6 +115,10 @@
               (or (in-workspace-p properties)
                   (and (eq (getf properties :scope) ':global)
                        (gethash (schema-predicate (getf properties :schema)) predicates))))
+             (:schema-retired
+              (or (in-workspace-p properties)
+                  (and (eq (getf properties :scope) ':global)
+                       (gethash (getf properties :id) predicates))))
              (otherwise
               (in-workspace-p properties)))))
        records))))
@@ -139,19 +143,39 @@
       (:support-retracted
        (list ':retraction (getf properties :support))))))
 
-(-> data-transfer--fold-facts (list pathname keyword) knowledge-base)
-(defun data-transfer--fold-facts (records pathname reason)
-  "Check that RECORDS fold into a standalone ledger."
+(-> data-transfer--check-retirement (knowledge-base list pathname &key (:reason keyword)) null)
+(defun data-transfer--check-retirement (base record pathname &key reason)
+  "Refuse imported retirements that would remove a local admission or live schema."
+  (let* ((properties (rest record))
+         (id         (getf properties :id))
+         (key        (list (getf properties :scope) (getf properties :workspace) id)))
+    (case (first record)
+      (:contract-retired
+       (when (getf (gethash key (knowledge-base-contracts-table base)) :admission)
+         (data-transfer--fail pathname reason (format nil "Import cannot retire admitted contract ~A." id))))
+      (:schema-retired
+       (when (and (gethash key (knowledge-base-schemas base)) (knowledge--schema-dependency base key))
+         (data-transfer--fail pathname reason (format nil "Import cannot retire predicate ~A while it is in use." id))))))
+  nil)
+
+(-> data-transfer--fold-facts (list pathname keyword &key (:imported list)) knowledge-base)
+(defun data-transfer--fold-facts (records pathname reason &key imported)
+  "Check that RECORDS and any IMPORTED additions fold into one ledger."
   (handler-case
       (let ((base   (make-instance 'knowledge-base))
-            (events (make-hash-table :test #'equal)))
-        (dolist (record records base)
-          (when-let ((key (data-transfer--fact-event-key record)))
-            (when-let ((previous (gethash key events)))
-              (unless (equal previous record)
-                (data-transfer--fail pathname reason (format nil "Fact ledger event ~S has different content." key))))
-            (setf (gethash key events) record))
-          (knowledge--reduce pathname base record)))
+            (events (make-hash-table :test #'equal))
+            (local  (length records)))
+        (loop for record in (append records imported)
+              for index from 0
+              do (when-let ((key (data-transfer--fact-event-key record)))
+                   (when-let ((previous (gethash key events)))
+                     (unless (equal previous record)
+                       (data-transfer--fail pathname reason (format nil "Fact ledger event ~S has different content." key))))
+                   (setf (gethash key events) record))
+                 (when (and (>= index local) (member (first record) '(:contract-retired :schema-retired)))
+                   (data-transfer--check-retirement base record pathname :reason reason))
+                 (knowledge--reduce pathname base record)
+              finally (return base)))
     (knowledge-error (condition)
       (data-transfer--fail pathname reason (autolith-error-message condition)))))
 
@@ -265,6 +289,15 @@
       (when (member (first record) '(:fact-updated :fact-forgotten))
         (push record (gethash (data-transfer--record-fact-id record) histories))))))
 
+(-> data-transfer--without-contract-admission (list) list)
+(defun data-transfer--without-contract-admission (record)
+  "Return RECORD with any local contract admission removed."
+  (if (eq (first record) ':contract-defined)
+      (let ((copy (copy-tree record)))
+        (remf (rest copy) :admission)
+        copy)
+      record))
+
 (-> data-transfer--merge-facts (list list pathname) list)
 (defun data-transfer--merge-facts (existing imported pathname)
   "Plan new ledger events, rejecting divergent durable identities and stripping foreign admissions."
@@ -287,14 +320,11 @@
              (data-transfer--fact-revisions imported))
     (dolist (record existing)
       (setf (gethash record seen) t)
+      (setf (gethash (data-transfer--without-contract-admission record) seen) t)
       (when-let ((key (data-transfer--fact-event-key record)))
         (setf (gethash key events) record)))
     (dolist (source imported)
-      (let* ((record (if (eq (first source) ':contract-defined)
-                         (let ((copy (copy-tree source)))
-                           (remf (rest copy) :admission)
-                           copy)
-                         source))
+      (let* ((record (data-transfer--without-contract-admission source))
              (key    (data-transfer--fact-event-key record))
              (match  (and key (gethash key events))))
         (when (and match (not (equal match record)))
@@ -304,5 +334,5 @@
           (setf (gethash record seen) t)
           (when key (setf (gethash key events) record)))))
     (setf added (nreverse added))
-    (data-transfer--fold-facts (append existing added) pathname ':conflict)
+    (data-transfer--fold-facts existing pathname ':conflict :imported added)
     added))

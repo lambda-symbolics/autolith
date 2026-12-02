@@ -569,5 +569,20 @@ With WIRE-NAMES-P, probe tools have separate canonical and display names."
                              (search "✓ remote-service service=billing → stale-endpoint" listing)
                              (search "repair: Update its endpoint with service.update-endpoint." listing)
                              (search "ruled out unavailable: " listing))
-                        "(diagnoses) shows the cause found, its repair, and what ruled out the rest"))))))
+                        "(diagnoses) shows the cause found, its repair, and what ruled out the rest"))
+         (let* ((context (make-instance 'tool-context :configuration configuration :worker nil
+                                        :conversation (conversation-create configuration)))
+                (result  (test-resource-call (make-default-tool-registry) context
+                                            :namespace "resource" :name "edit"
+                                            :arguments (list "uri" "fact:relevant" "operations"
+                                                             (vector (json-object "op" "diagnosis-retire"
+                                                                                  "id" "remote-service")))))
+                (base    (knowledge-base-read configuration))
+                (listing (text (application-diagnoses-entry application))))
+           (test-assert (and (tool-result-success-p result)
+                             (null (knowledge-base-diagnosis base "remote-service"
+                                                            :workspace (knowledge--workspace configuration)))
+                             (search "0 saved · 1 recent case" listing)
+                             (search "✓ remote-service service=billing → stale-endpoint" listing))
+                        "retirement removes a saved diagnosis from lookup but preserves recent cases"))))))
   nil)

@@ -847,6 +847,51 @@ never the time a later assertion cites it."
        :source-conversation (conversation-identifier (tool-context-conversation context)))
     (format nil "Defined rule ~A version ~D." id version)))
 
+(-> fact-knowledge--retire (tool-context hash-table string) string)
+(defun fact-knowledge--retire (context operation name)
+  "Retire one named definition in its exact scope, authorizing removal of an admitted contract."
+  (let* ((kind  (cond
+                  ((string= name "predicate-retire")
+                   ':schema-retired)
+                  ((string= name "contract-retire")
+                   ':contract-retired)
+                  (t
+                   ':diagnosis-retired)))
+         (field (if (eq kind ':schema-retired) "predicate" "id")))
+    (fact-knowledge--fields operation name :allowed (list "op" field "scope") :required (list field))
+    (let* ((id            (gethash field operation))
+           (scope         (fact-knowledge--scope operation))
+           (configuration (tool-context-configuration context))
+           (conversation  (tool-context-conversation context))
+           (guard         nil))
+      (unless (funcall (if (eq kind ':schema-retired) #'predicate-name-p #'rule-name-p) id)
+        (fact-resource--fail "~A needs a valid ~A." name field))
+      (when (eq kind ':contract-retired)
+        (let* ((key   (list scope (knowledge--owner configuration scope) id))
+               (entry (copy-tree (gethash key (knowledge-base-contracts-table (knowledge-base-read configuration))))))
+          (when-let ((admission (getf entry :admission)))
+            (when (eq ':deny (tool-context-authorize-command
+                              context
+                              (with-standard-io-syntax
+                                (format nil "contract.retire -- ~(~A~) ~A v~D: ~S"
+                                        scope id (getf entry :contract-version) (getf admission :contract)))
+                              (config :working-directory configuration)))
+              (error 'tool-authority-denied :tool-name "resource.edit" :message "Contract retirement was declined.")))
+          (setf guard (lambda (current)
+                        (unless (knowledge--contract-data-equal-p entry current)
+                          (fact-resource--fail "Contract ~A changed before retirement. Try again." id))))))
+      (knowledge-retire-definition configuration kind id :scope scope :guard guard
+                                   :source-conversation (conversation-identifier conversation))
+      (format nil "Retired ~(~A~) ~A ~A." scope
+              (ecase kind
+                (:schema-retired
+                 "predicate")
+                (:contract-retired
+                 "contract")
+                (:diagnosis-retired
+                 "diagnosis"))
+              id))))
+
 (-> fact-resource--apply-collection (fact-resource tool-context hash-table) string)
 (defun fact-resource--apply-collection (resource context operation)
   "Apply one assertion or admitted definition in RESOURCE's scope."
@@ -861,8 +906,10 @@ never the time a later assertion cites it."
        (fact-knowledge--define-rule context operation))
       ((and definitions-p (equal name "contract-define"))
        (fact-knowledge--define-contract context operation))
+      ((and definitions-p (member name '("predicate-retire" "contract-retire" "diagnosis-retire") :test #'equal))
+       (fact-knowledge--retire context operation name))
       (t
-       (fact-resource--fail "~A accepts fact-assert~:[~;, predicate-define, rule-define and contract-define~]."
+       (fact-resource--fail "~A accepts fact-assert~:[~;, predicate-define, rule-define, contract-define, predicate-retire, contract-retire and diagnosis-retire~]."
                             (resource-uri resource) definitions-p)))))
 
 (-> fact-resource--apply-item (fact-resource tool-context hash-table &key (:observation fact-observation)) string)

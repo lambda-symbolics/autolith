@@ -223,6 +223,11 @@ and papercut resources. KNOWLEDGE-P enables typed propositions and definitions."
             "scope" (fact-scope-property))
           '("predicate" "arguments"))
          (operation-schema
+          "predicate-retire"
+          (json-object "predicate" (tool-string-property "Name of an unused predicate to retire.")
+                       "scope" (fact-scope-property))
+          '("predicate"))
+         (operation-schema
           "rule-define"
           (json-object
            "id" (tool-string-property "Workspace rule name; defining it again replaces it after validation.")
@@ -261,7 +266,17 @@ and papercut resources. KNOWLEDGE-P enables typed propositions and definitions."
                                   "description" "Bases requirements may rest on; default observation and user-assertion. Add model-proposal to let earlier calls' predicted effects count.")
            "description" (tool-string-property "What the contract states.")
             "scope" (fact-scope-property))
-          '("id" "tool"))))
+          '("id" "tool"))
+         (operation-schema
+          "contract-retire"
+          (json-object "id" (tool-string-property "Contract to retire. An admitted contract requires approval.")
+                       "scope" (fact-scope-property))
+          '("id"))
+         (operation-schema
+          "diagnosis-retire"
+          (json-object "id" (tool-string-property "Saved diagnosis to retire.")
+                       "scope" (fact-scope-property))
+          '("id"))))
       (vector
        (operation-schema
         "replace-lines"

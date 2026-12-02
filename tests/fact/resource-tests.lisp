@@ -1206,6 +1206,26 @@
         (test-assert (search "event.start(event entity, time instant) v1 workspace key event"
                              (content (read-resource "fact:predicates")))
                      "fact:predicates lists the vocabulary")
+        (let ((blocked (edit (json-object "op" "predicate-retire" "predicate" "event.start"))))
+          (test-assert (and (not (tool-result-success-p blocked))
+                            (search "uses it" (content blocked)))
+                       "a predicate with a live fact or rule cannot retire"))
+        (edit (define "event.old" '(("event" "entity"))))
+        (let* ((asserted  (edit (json-object "op" "fact-assert" "predicate" "event.old" "arguments" #("review"))))
+               (uri       (fact-resource-tests--receipt-uri asserted "Asserted"))
+               (forgotten (fact-resource-tests--edit
+                           registry context :uri uri :revision (test-resource-field (content (read-resource uri)) "Revision: ")
+                           :operation (json-object "op" "fact-retract")))
+               (retired   (fact-resource-tests--edit
+                           registry context :uri "fact:relevant"
+                           :operation            (json-object "op" "predicate-retire" "predicate" "event.old")))
+               (base      (knowledge-base-read configuration)))
+          (test-assert (and (tool-result-success-p forgotten)
+                            (tool-result-success-p retired)
+                            (not (search "event.old" (content (read-resource "fact:predicates"))))
+                            (null (knowledge-base-schema base "event.old" :workspace (knowledge--workspace configuration)))
+                            (knowledge-base-claim-history base (fact-resource-tests--uri-identifier uri)))
+                       "historical references do not pin a predicate or disappear on retirement"))
         (test-assert (search "Only fact collections search"
                              (content (read-resource "fact:predicates" "query" "release")))
                      "a query on a view that cannot search is ignored with a note")

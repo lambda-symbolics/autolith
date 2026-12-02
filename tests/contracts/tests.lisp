@@ -147,16 +147,7 @@
                   registry context
                   :namespace "resource"
                   :name      "edit"
-                  :arguments (list "uri" "fact:relevant"
-                                   "base-revision" (test-resource-field
-                                                    (tool-result-content
-                                                     (test-resource-call
-                                                      registry context
-                                                      :namespace "resource"
-                                                      :name      "read"
-                                                      :arguments (list "uri" "fact:relevant")))
-                                                    "Revision: ")
-                                   "operations" (vector operation))))
+                  :arguments (list "uri" "fact:relevant" "operations" (vector operation))))
 
                (matches ()
                  "Return runtime contracts for the read."
@@ -219,7 +210,23 @@
                                    :requires #(#("report.ready" "missing-report")))
         (fact-knowledge--define-contract context (contract-tests--operation "report-43"))
         (test-assert (knowledge-contract-refusal configuration (matches))
-                     "a denied proposal cannot remove previously admitted call requirements"))))
+                     "a denied proposal cannot remove previously admitted call requirements")
+        (let ((retirement (json-object "op" "contract-retire" "id" "report-read"))
+              (version    (getf (contract-tests--entry configuration) :contract-version)))
+          (test-assert (and (not (tool-result-success-p (propose retirement)))
+                            (search "contract.retire" (first requests))
+                            (knowledge-contract-refusal configuration (matches)))
+                       "declining retirement preserves the admitted requirements")
+          (setf decision ':sandboxed)
+          (test-assert (and (tool-result-success-p (propose retirement))
+                            (null (matches))
+                            (null (contract-tests--entry configuration)))
+                       "approved retirement removes the proposal and its admission")
+          (setf decision ':deny)
+          (propose (contract-tests--operation "report-43"))
+          (test-assert (and (> (getf (contract-tests--entry configuration) :contract-version) version)
+                            (null (matches)))
+                       "redefining a retired contract assigns a fresh version and needs admission")))))
   nil)
 
 (-> test-contract-admission-reload () null)
@@ -351,6 +358,15 @@
                (version   (getf entry :contract-version))
                (pathname  (configuration-fact-path configuration))
                (existing  (data-transfer--fact-records configuration)))
+          (test-assert (test-data-transfer--fails-p
+                        (lambda ()
+                          (data-transfer--merge-facts
+                           existing
+                           (list (list :contract-retired :scope ':workspace
+                                       :workspace        (knowledge--workspace configuration)
+                                       :id "report-read" :time (get-universal-time)))
+                           pathname)))
+                       "an imported retirement cannot revoke a local admission")
           (knowledge-transact
            configuration
            (lambda (base)
