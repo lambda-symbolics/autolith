@@ -1,23 +1,37 @@
 (in-package #:autolith)
+
 ;;;; -- Persistent Facts --
+
+(defparameter *knowledge-format-version* 1
+  "The readable knowledge log format version.")
+
+(defparameter *knowledge-reason-limit* 400
+  "The maximum characters of a retraction reason.")
 
 (defparameter *fact-title-limit* 200
   "The maximum characters in one fact title.")
+
 (defparameter *fact-tag-count-limit* 16
   "The maximum tags attached to one fact.")
+
 (defparameter *fact-tag-limit* 80
   "The maximum characters in one fact tag.")
+
 (defparameter *fact-search-term-limit* 24
   "The maximum distinct terms considered by one fact query.")
+
 (defparameter *fact-search-term-punctuation* ".,;:!?\"'`()[]{}<>"
   "Characters stripped from both ends of a fact search term.
 
 Ordinary prose wraps words in punctuation, as in \"how do I deploy?\", while
 names such as release-prod or config.toml keep their inner punctuation.")
+
 (defparameter *fact-short-identifier-length* 8
   "The identifier prefix shown to people for one fact.")
+
 (defparameter *fact-owner* nil
   "The durable participant whose personal facts are visible in this operation.")
+
 (defclass fact-match ()
   ((fact
     :initarg       :fact

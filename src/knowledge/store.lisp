@@ -17,14 +17,8 @@
 ;;; resident", never "missing": a record that refers to archived data restores
 ;;; it from the log.
 
-(defparameter *knowledge-format-version* 1
-  "The readable knowledge log format version.")
-
 (defparameter *knowledge-excerpt-limit* 400
   "The maximum characters of evidence text retained in the log.")
-
-(defparameter *knowledge-reason-limit* 400
-  "The maximum characters of a retraction reason.")
 
 (defparameter *knowledge-diagnosis-case-limit* 20
   "The most recent diagnosis cases kept per workspace for listing.")
