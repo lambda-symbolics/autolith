@@ -422,10 +422,10 @@ exist yet, and is only put in directory form."
 (define-setting :annealing-p (boolean-setting)
   :label                     "Annealing"
   :group                     :behavior
-  :documentation             "Whether to record experience and review procedures and derivation rules in the background."
+  :documentation             "Whether to record experience and review procedures and derivation rules in the background. Experimental reviews use additional model tokens."
   :scope                     :durable
   :environment               "AUTOLITH_ANNEALING"
-  :default                   t)
+  :default                   nil)
 
 (define-setting :diagnosis-p (boolean-setting)
   :label                     "Diagnostic probes"

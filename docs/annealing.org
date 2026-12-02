@@ -114,8 +114,9 @@ Annealing is a background review for improving *workspace procedures and rules*.
 - *Run now:* =(anneal)=.
 - *Disable:* =(settings :annealing-p nil)=. Stop capture, maturity credit and
   review and request cancellation of an active review.
-- *Enable:* =(settings :annealing-p t)=. Annealing is enabled by default.
-- *Disable at startup:* set =AUTOLITH_ANNEALING= to =off=.
+- *Enable:* =(settings :annealing-p t)=. Annealing is experimental and off by default.
+- *Enable at startup:* set =AUTOLITH_ANNEALING= to =on=.
+- *Token use:* background reviews use additional model tokens.
 - *See progress:* read the modeline. The colored =◈ annealing= completion
   entry contains the changes or the no-change result.
 

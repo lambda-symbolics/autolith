@@ -6,6 +6,7 @@
 (defun test-annealing-empty-review ()
   "Test review triggers and durable publication of pending traces alongside a range."
   (with-test-configuration (configuration)
+    (setf (config :annealing-p configuration) t)
     (let ((*annealing-jobs*     (make-hash-table :test #'equal))
           (*annealing-progress* (make-hash-table :test #'equal))
           (conversation         (conversation-create configuration)))
@@ -37,6 +38,7 @@
                               (= (1+ (getf range :through)) (getf next :through)))
                          "The next range starts after the last reviewed sequence."))))))
   (with-test-configuration (configuration)
+    (setf (config :annealing-p configuration) t)
     (let ((conversation                            (conversation-create configuration))
           (*annealing-conversation-turn-threshold* 2)
           (*annealing-base-turns*                  1)
@@ -91,7 +93,7 @@
 (defun test-annealing-forced-submission ()
   "Test that a review can gather evidence but only a valid native submission publishes it."
   (with-test-configuration (base root)
-    (let* ((configuration (configuration-copy base :working-directory root))
+    (let* ((configuration (configuration-copy base :working-directory root :annealing-p t))
            (conversation  (conversation-create configuration))
            (identifier    (conversation-identifier conversation))
            (registry      (make-default-tool-registry :configuration configuration))
@@ -127,8 +129,10 @@
                     :usage (json-object "input_tokens" 15000 "output_tokens" 1)))
 
                  (review (provider)
+                   ;; Restricted frame requests still run the background scheduler hook.
                    (test-call-with-function-replacements
-                    (list (list 'rlm--environment (lambda () (values provider configuration)))
+                    (list (list 'annealing-start (constantly nil))
+                          (list 'rlm--environment (lambda () (values provider configuration)))
                           (list 'rlm--environment-registry (lambda () registry)))
                     (lambda () (annealing-review configuration snapshot))))
 
@@ -223,7 +227,7 @@
 (defun test-annealing-pending-and-conflict ()
   "Exercise bounded trace selection, no-change consumption, and stale-source conflicts."
   (with-test-configuration (base root)
-    (let* ((configuration               (configuration-copy base :working-directory root))
+    (let* ((configuration               (configuration-copy base :working-directory root :annealing-p t))
            (*annealing-trace-threshold* 15)
            (*annealing-trace-limit*     14)
            (now                         (get-universal-time)))
@@ -277,7 +281,7 @@
 (defun test-annealing-due-lifecycle ()
   "Exercise age-scaled review thresholds, replay and turns arriving during review."
   (with-test-configuration (base root)
-    (let* ((configuration          (configuration-copy base :working-directory root))
+    (let* ((configuration          (configuration-copy base :working-directory root :annealing-p t))
            (workspace              (knowledge--workspace configuration))
            (conversation           (conversation-identifier (conversation-create configuration)))
            (*annealing-base-turns* 7))
@@ -315,7 +319,7 @@
 (defun test-annealing-worker-verification ()
   "Verify publication of an independent procedure while a failed due revision can be retried."
   (with-test-configuration (base root)
-    (let* ((configuration (configuration-copy base :working-directory root))
+    (let* ((configuration (configuration-copy base :working-directory root :annealing-p t))
            (workspace     (knowledge--workspace configuration))
            (conversation  (conversation-identifier (conversation-create configuration)))
            (old-source    "(lambda nil \"Return an amount.\" 1)")
@@ -366,7 +370,7 @@
 (defun test-annealing-background-scheduler ()
   "Exercise real background scheduling, single-flight completion and failure retry backoff."
   (with-test-configuration (base root)
-    (let* ((configuration               (configuration-copy base :working-directory root))
+    (let* ((configuration               (configuration-copy base :working-directory root :annealing-p t))
            (conversation                (conversation-create configuration))
            (workspace                   (knowledge--workspace configuration))
            (*annealing-trace-threshold* 1)
@@ -467,7 +471,8 @@
   (with-test-configuration (base root)
     (let* ((configuration (configuration-copy base :working-directory root))
            (application   (make-instance 'application :configuration configuration)))
-      (test-assert (config :annealing-p configuration) "annealing is enabled by default")
+      (test-assert (not (config :annealing-p configuration)) "Annealing requires explicit opt-in.")
+      (application-apply-setting application ':annealing-p t)
       (experience--record configuration
                           (list (experience-tests--record configuration "settings/1" "Finish the task.")))
       (let ((read-base           (symbol-function 'knowledge-base-read))
@@ -543,6 +548,7 @@
 (defun test-annealing-rule-boundaries ()
   "Test rejection and retry of a proposed rule that conflicts with current facts."
   (with-test-configuration (configuration)
+    (setf (config :annealing-p configuration) t)
     (dolist (predicate '("person.eligible" "person.approved"))
       (knowledge-define-schema configuration
                                (knowledge-make-schema :predicate predicate
@@ -572,6 +578,7 @@
 (defun test-annealing-rule-lifecycle ()
   "Test that computed conclusions follow the active revision and disappear on retirement."
   (with-test-configuration (configuration)
+    (setf (config :annealing-p configuration) t)
     (dolist (predicate '("item.input" "item.output"))
       (knowledge-define-schema configuration
                                (knowledge-make-schema :predicate predicate
@@ -624,6 +631,7 @@
 (defun test-annealing-rule-proposals ()
   "Test atomic predicate proposals, freshness and isolation of invalid rules."
   (with-test-configuration (configuration)
+    (setf (config :annealing-p configuration) t)
     (dolist (predicate '("item.input" "item.other" "unused.schema"))
       (knowledge-define-schema configuration
                                (knowledge-make-schema :predicate predicate
@@ -676,6 +684,7 @@
                           (view-holds (knowledge-tests--view configuration) '("item.output" "A" 6)))
                      "A concurrent fact that does not cause a conflict permits publication."))))
   (with-test-configuration (configuration)
+    (setf (config :annealing-p configuration) t)
     (dolist (predicate '("signal.state" "signal.ready"))
       (knowledge-define-schema configuration
                                (knowledge-make-schema :predicate predicate

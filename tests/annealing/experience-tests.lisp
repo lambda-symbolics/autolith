@@ -52,7 +52,7 @@
 (defun test-experience-compaction-recovery ()
   "Exercise delayed indexing, failed-write retry, replay deduplication and carried evidence."
   (with-test-configuration (base root)
-    (let* ((configuration                   (configuration-copy base :working-directory root))
+    (let* ((configuration                   (configuration-copy base :working-directory root :annealing-p t))
            (conversation                    (conversation-create configuration))
            (workspace                       (knowledge--workspace configuration))
            (*experience-recovery-positions* (make-hash-table :test #'equal))

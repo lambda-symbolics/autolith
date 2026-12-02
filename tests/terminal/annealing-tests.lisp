@@ -6,6 +6,7 @@
 (defun test-annealing-review-progress ()
   "Exercise animated idle-client progress while a real review waits for inference."
   (with-test-configuration (configuration)
+    (setf (config :annealing-p configuration) t)
     (let* ((*annealing-progress* (make-hash-table :test #'equal))
            (host                 (channel-presentation-create :rows 24 :columns 80))
            (client               (terminal-ui-create :terminal (make-instance 'recording-terminal))))

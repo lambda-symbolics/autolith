@@ -558,7 +558,7 @@ after a day. Observe it again to renew it.
 With active knowledge, read =fact:predicates=, =fact:rules=, =fact:contracts=,
 =fact:procedures=, =fact:diagnoses= and =fact:changes=. Define vocabulary with
 =predicate-define= on =fact:relevant=. During ordinary requests, the agent receives
-ranked catalogs of procedures, active rules, predicates and saved diagnoses.
+alphabetical catalogs of procedures, active rules, predicates, admitted tool preconditions and saved diagnoses.
 
 To retire one definition, use =predicate-retire= (with =predicate=),
 =contract-retire= (with =id=), or =diagnosis-retire= (with =id=) on
@@ -646,10 +646,16 @@ structured knowledge.
 
 *** Annealing
 
-Annealing is enabled by default. Use =(settings :annealing-p nil)= to disable
-experience capture, maturity credit and reviews and request cancellation of an
-active review. Use =(settings :annealing-p t)= to re-enable annealing, or set
-=AUTOLITH_ANNEALING= to =off= to disable it at startup.
+Annealing is a background review of experience to develop and maintain reusable procedures and derivation rules.
+Annealing is experimental and off by default.
+Background reviews use additional model tokens.
+Use =(settings :annealing-p t)= to enable it, or set =AUTOLITH_ANNEALING= to =on= at startup.
+Use =(settings :annealing-p nil)= to disable experience capture, maturity credit and reviews.
+An active review is cancelled if you disable annealing.
+
+During later reviews, Autolith can revise or retire procedures and rules.
+Enable it to develop symbolic knowledge through repeated work.
+Active rules are evaluated locally without model calls.
 
 During compaction, the model can record up to seven experience traces. Each
 has its own ID, a conversation range, and any cited references. Pending traces

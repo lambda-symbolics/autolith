@@ -496,12 +496,47 @@ Inspect the sources before relying on a recalled fact.
 
 @@brand:read the evidence -> record it -> recheck when it changes@@
 
+* Learn from experience through annealing
+:PROPERTIES:
+:ID: annealing
+:VERSION: 1
+:END:
+*Annealing* is an experimental background review of your work.
+It uses additional model tokens.
+It is off by default.
+
+Enable it with =(settings :annealing-p t)=.
+Use =(settings :annealing-p nil)= to turn it off.
+
+During annealing, Autolith can learn reusable procedures and rules from experience.
+Enable it to develop and maintain symbolic knowledge through repeated work.
+
+* Review learned knowledge
+:PROPERTIES:
+:ID: annealing-review
+:VERSION: 1
+:END:
+During later reviews, Autolith can revise or retire procedures and rules.
+Proposals are checked before publication.
+
+When annealing is enabled, use =(anneal)= to request a review before the automatic threshold.
+Follow the progress in the blue *ANNEALING* bar.
+Channels in the same workspace share that review.
+
+Inspect the published definitions with =(procedures)= and =(rules)=.
+Use =(why "ID")= to inspect the evidence behind derived facts.
+
 * Follow facts through rules
 :PROPERTIES:
 :ID: symbolic-rules
-:VERSION: 4
+:VERSION: 5
 :END:
-New *rules* are published through annealing. Facts are derived locally from active rules. If you update a meeting fact, the calculated departure time is recomputed locally.
+During annealing, Autolith can propose new *rules*.
+Rules describe how to derive conclusions from facts.
+For example, you can calculate a departure time from a meeting time and a travel duration.
+
+Once rules are active, their conclusions are recomputed locally if you change the premises.
+These calculations use no model tokens.
 
 =(rules)=                   inspect latest and active versions
 =(retire-rule "departure")= stop a rule deriving facts
