@@ -25,8 +25,9 @@
   :version                 (:read-file-line "VERSION")
   :default-component-class autolith-source-file
   :serial                  t
-  :depends-on              (#:argo
-                            #:autolith-protocol
+    :depends-on              (#:argo
+                              #:autolith-asdf
+                              #:autolith-protocol
                             #:cl-base64
                             #:cl+ssl
                             #:cl-colorist
@@ -274,6 +275,8 @@
                                                          (:file "store")
                                                          (:file "lock")
                                                          (:file "layers")
+                                                         (:file "git")
+                                                         (:file "preflight")
                                                          (:file "tools")))
                                           (:file "self/status")
                                           (:file "self/discard")
@@ -573,6 +576,8 @@
                                            (:file "lode-tests")
                                            (:file "lode-declaration-tests")
                                            (:file "lode-status-tests")
+                                           (:file "lode-git-tests")
+                                           (:file "lode-preflight-tests")
                                           (:file "interpreter/discipline-tests")
                                           (:file "resume/context-tests")
                                           (:file "self/review-tests")
