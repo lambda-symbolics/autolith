@@ -143,7 +143,7 @@
              (AND (TYPEP INPUT 'USER-MESSAGE-INPUT)
                   (PROBE-FILE
                    (FIRST (USER-MESSAGE-INPUT-IMAGE-PATHNAMES INPUT)))
-                  (SEARCH "[Image #1]" (USER-MESSAGE-INPUT-TEXT INPUT)))
+                  (SEARCH "diagram" (USER-MESSAGE-INPUT-TEXT INPUT)))
              "persisted inbox images survive removal of the original source")
             (LET* ((OPERATION
                     (APPLICATION-OPERATION-FIND APPLICATION "channel.send"))

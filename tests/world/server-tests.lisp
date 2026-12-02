@@ -3380,9 +3380,9 @@ the version the client says it is, when it says one."
            (application-input-controller-begin-external-work controller)
            (unwind-protect
                 (test-call-with-function-replacements
-                 (list (list 'world-server-wake-channel
-                             (lambda (candidate identifier)
-                               (declare (ignore candidate identifier))
+                  (list (list 'world-message-notify
+                              (lambda (candidate identifiers)
+                                (declare (ignore candidate identifiers))
                                nil))
                        (list 'application--pick-channel
                              (lambda (application)
