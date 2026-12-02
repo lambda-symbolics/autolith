@@ -61,7 +61,6 @@ Tool closures are not serialized and cannot be replayed."
                 (session-job-completion-owner-conversation job)
                 :completion-owner-participant
                 (session-job-completion-owner-participant job)
-                :completion-policy     (session-job-completion-policy job)
                 :completion-mission-id (session-job-completion-mission-id job)
                 :detached-p            (session-job-detached-p job)
                :created-at             (get-universal-time)
@@ -278,7 +277,6 @@ The result is a list of at most one entry, so callers can append scans."
            :root-conversation             (getf record :root-conversation)
            :owners (getf record :owners) :created-at (getf record :created-at)
            :completion-owner-conversation (getf record :completion-owner-conversation)
-           :completion-policy             (getf record :completion-policy)
            :completion-mission-id         (getf record :completion-mission-id)
            :completion-route
            (when (getf record :detached-p)

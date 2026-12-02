@@ -388,7 +388,7 @@ CACHE, when supplied, belongs to one caller snapshot, including negative reads."
     (append
      (list :id (or (getf result :id) (getf snapshot :job-id)) :execution-id (getf snapshot :execution-id)
            :type :task :state state :detached (and (getf snapshot :detached) t) :owner
-           (getf snapshot :owner) :completion-policy (getf snapshot :completion-policy)
+           (getf snapshot :owner)
            :result result-record :cleanup-descendants
            (getf snapshot :cleanup-descendants) :cleanup-worktree
            (getf snapshot :cleanup-worktree) :cleanup-tool-waves
@@ -454,7 +454,6 @@ CACHE, when supplied, belongs to one caller snapshot, including negative reads."
            :state               (getf snapshot :state)
            :detached            (and (getf snapshot :detached) t)
            :owner               (getf snapshot :owner)
-           :completion-policy   (getf snapshot :completion-policy)
            :shell-logs
            (getf (shell-log-job-metadata (agent-configuration viewer) job) :shell-logs)
            :result
@@ -647,17 +646,13 @@ poll a job whose completion will wake it."
       ((not (task-completion-wakeup-connected-p viewer))
        (format nil "Job ~A runs in the background. This interface has no automatic wakeup; use job.get when you need its result."
                identifier))
-      ((eq (session-job-completion-policy job) ':notify)
-       (format nil "Job ~A runs in the background. Its completion notice arrives with your next turn; do not poll it."
-               identifier))
       (t
        (format nil "Job ~A runs in the background. When it finishes, its result preview wakes you as new input. Continue independent work or end your turn."
                identifier)))))
 
 (defmethod tool-execution-invoke
     ((runtime task-orchestrator) parent
-     &key tool-name description summary operation-function async-p parent-call-id
-       (completion-policy ':continue))
+     &key tool-name description summary operation-function async-p parent-call-id)
   "Run one operation exactly once, returning quickly or handing off its same job."
   (unless (typep parent 'agent)
     (error 'tool-error
@@ -667,16 +662,15 @@ poll a job whose completion will wake it."
          (job
            (task-orchestrator-start-execution-job
             runtime parent
-            :tool-name         tool-name
-            :description       description
-            :summary           summary
+            :tool-name      tool-name
+            :description    description
+            :summary        summary
             :operation-function
             (lambda ()
               (let ((*tool-result-overflow-function* overflow-function))
                 (funcall operation-function)))
-            :detached-p        async-p
-            :completion-policy completion-policy
-            :parent-call-id    parent-call-id)))
+            :detached-p     async-p
+            :parent-call-id parent-call-id)))
     (if async-p
         (task--tool-execution-handoff-result job parent ':requested)
         (multiple-value-bind (snapshot terminal-p)

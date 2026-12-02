@@ -305,7 +305,6 @@ pool's own JOB-TERMINAL-P."
     (list :job-id              (session-job-identifier job)
           :execution-id        (session-job-execution-identifier job)
           :owner               (session-job-completion-owner-conversation job)
-          :completion-policy   (session-job-completion-policy job)
           :type                :tool
           :owners              (copy-list (job-owner-identifiers job))
           :root-conversation   (session-job-root-conversation-identifier job)

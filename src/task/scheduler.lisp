@@ -169,7 +169,6 @@ The parent waits only its own cleanup budget; this execution remains running."
        (:summary string)
        (:operation-function function)
        (:detached-p boolean)
-       (:completion-policy (member :notify :continue))
        (:parent-call-id (option string))
        (:terminal-result-function function))
     tool-execution-job)
@@ -177,7 +176,6 @@ The parent waits only its own cleanup budget; this execution remains running."
     (orchestrator parent-agent
      &key tool-name description summary operation-function detached-p
        parent-call-id
-      (completion-policy ':continue)
       (terminal-result-function
        (lambda (job state result report)
          (tool-execution-job--terminal-record job :state  state
@@ -191,7 +189,6 @@ condition report, and terminal state, as TOOL-EXECUTION-JOB--TERMINAL-RECORD doe
   (check-type tool-name non-empty-string)
   (check-type description (option string))
   (check-type summary string)
-  (check-type completion-policy (member :notify :continue))
   (check-type operation-function function)
   (let* ((publications *shell-log-publications*)
          (publication  nil)
@@ -264,7 +261,6 @@ condition report, and terminal state, as TOOL-EXECUTION-JOB--TERMINAL-RECORD doe
                        (conversation-identifier (agent-conversation parent-agent))
                        :completion-owner-participant
                        (conversation-adopted-participant (agent-conversation parent-agent))
-                       :completion-policy    completion-policy
                        :completion-mission-id
                        (task-completion-mission-identifier parent-agent)
                        :parent-call-id       parent-call-id

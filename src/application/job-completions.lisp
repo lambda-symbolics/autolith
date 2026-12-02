@@ -19,7 +19,7 @@ A completion for a different owner is recorded without starting a turn."
                   (conversation-identifier conversation))
            (equal (getf notice :owner-participant)
                   (conversation-adopted-participant conversation))
-           (eq (getf notice :completion-policy) ':continue)
+           (task-completion--can-resume-p notice)
            (application-world-agent-present-p application)
            (cond
              (mission-id
@@ -45,12 +45,11 @@ Without a connected wakeup, no completion turn is expected."
              (application-job-completions--notice-admissible-p application notice)))
       (and (typep agent 'agent)
            (task-completion-wakeup-connected-p agent)
-           (or (some #'admissible-p (task-completion-pending agent :continuation-only-p t))
+           (or (some #'admissible-p (task-completion-pending agent))
                (some (lambda (job)
                        (admissible-p
                         (list :owner-conversation (session-job-completion-owner-conversation job)
                               :owner-participant  (session-job-completion-owner-participant job)
-                              :completion-policy  (session-job-completion-policy job)
                               :mission-id         (session-job-completion-mission-id job))))
                      (task-completion-awaited-jobs agent :include-terminal-p include-terminal-p)))
            t))))
@@ -91,7 +90,7 @@ Persistence and follow-up editing restrict inference, not terminal presentation.
   "Snapshot unfinished jobs with authority to wake this primary conversation.
 
 Pending outcomes are deliberately excluded: they no longer represent running
-work. Admission uses the same owner, policy, mission and controller authority as
+work. Admission uses the same owner, mission and controller authority as
 completion dispatch. Both tool executions and child tasks use this job registry."
   (let ((agent      (and (slot-boundp application 'agent) (application-agent application)))
         (controller (application-input-controller application)))
@@ -105,7 +104,6 @@ completion dispatch. Both tool executions and child tasks use this job registry.
             application
             (list :owner-conversation (session-job-completion-owner-conversation job)
                   :owner-participant  (session-job-completion-owner-participant job)
-                  :completion-policy  (session-job-completion-policy job)
                   :mission-id         (session-job-completion-mission-id job))))
          (task-completion-awaited-jobs agent))
         0)))
@@ -136,7 +134,7 @@ snapshot cannot change the meaning of an already finalized transcript entry."
                          (lambda (notice)
                             (or (application-job-completions--notice-admissible-p application notice)
                                 (application-job-completions--terminal-notice-p application notice :ready-p nil)))
-                         (task-completion-pending agent :continuation-only-p t))))
+                         (task-completion-pending agent))))
       (when notices
         (reduce #'min notices :key (lambda (notice) (getf notice :ready-at)))))))
 
@@ -147,7 +145,7 @@ snapshot cannot change the meaning of an already finalized transcript entry."
    (null
     (and (equal (getf notice :owner-conversation)
                 (conversation-identifier (application-conversation application)))
-         (eq (getf notice :completion-policy) ':continue)
+         (task-completion--can-resume-p notice)
          (member (getf notice :state) '(:completed :failed :aborted))
          (or (not ready-p) (<= (getf notice :ready-at) (get-universal-time)))
          (not (task-completion--delivered-p (application-conversation application) (getf notice :id)))
@@ -271,7 +269,7 @@ snapshot cannot change the meaning of an already finalized transcript entry."
            (agent       (application-agent application)))
       (let ((notices (remove-if-not
                       (lambda (notice) (application-job-completions--terminal-notice-p application notice))
-                      (task-completion-pending agent :continuation-only-p t))))
+                      (task-completion-pending agent))))
         (when notices
           (return-from application-job-completions--take-maintenance
             (list ':job-completion-maintenance
@@ -365,8 +363,7 @@ as ordinary controller admission, without recursively locking the session."
              (notices     (remove-if-not
                            (lambda (notice)
                              (application-job-completions--notice-admissible-p application notice))
-                           (task-completion-pending (application-agent application)
-                                                    :continuation-only-p t))))
+                           (task-completion-pending (application-agent application)))))
         (when notices
           (list ':job-completion
                 (list :conversation (conversation-identifier (application-conversation application))
@@ -388,7 +385,7 @@ as ordinary controller admission, without recursively locking the session."
               (lambda (notice)
                 (and (member (getf notice :id) (getf ticket :events) :test #'equal)
                      (application-job-completions--notice-admissible-p application notice)))
-              (task-completion-pending agent :continuation-only-p t))))
+              (task-completion-pending agent))))
          (mission-authorized-p (some (lambda (notice) (getf notice :mission-id)) notices)))
     (when notices
       (when mission-authorized-p

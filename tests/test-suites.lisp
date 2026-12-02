@@ -487,11 +487,6 @@
   test-onboarding-openai-api
   test-onboarding-authentication-pending)
 
-(define-test-suite job-completion-policy
-  test-job-completion-policy-normalization
-  test-job-completion-policy-schema-invocation
-  test-job-completion-policy-transport)
-
 (define-test-suite job-completion-delivery
   test-job-cancellation-warning-once
   test-job-cancellation-warning-controller
@@ -521,7 +516,7 @@
   test-job-completion-controller-ticket-delivery
   test-job-completion-yield-presentation
   test-automatic-work-provider-failure
-  test-job-completion-controller-notify-and-busy
+  test-job-completion-controller-busy
   test-job-completion-controller-pause-and-switch
   test-job-completion-controller-mission-admission
   test-job-completion-controller-real-runtime

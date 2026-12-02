@@ -260,8 +260,8 @@ the workspace and temporary directories.
 a background job at once. Without it, fast operations return normally;
 after the default 10s grace, the job is handed off instead of rerun.
 
-A finished job with =completion-policy: continue= wakes its owning channel
-when the interface can start a turn. The result preview arrives as new input.
+A finished job wakes its owning channel when the interface can start a turn.
+The result preview arrives as new input.
 Continue independent work or end your turn rather than polling. Read =job.get=
 or the job's logs when the preview is not enough. In an interface without an
 automatic controller, read the result on a later turn. =job.cancel= stops a job.

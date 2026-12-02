@@ -237,9 +237,7 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
                  arguments "separate-output" :tool-name "shell.run")))
          (async-p
            (tool-boolean-argument
-            arguments "async" :tool-name "shell.run"))
-         (completion-policy
-           (tool-completion-policy-argument arguments :tool-name "shell.run")))
+            arguments "async" :tool-name "shell.run")))
     (unless (non-empty-string-p command)
       (error 'tool-error
              :message   "shell.run requires a non-empty command."
@@ -260,9 +258,9 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
             (tool-execution-invoke
              (tool-context-execution-runtime context)
              (tool-context-agent context)
-             :tool-name         "shell.run"
-             :description       description
-             :summary           (format nil "~A in ~A" command directory)
+             :tool-name      "shell.run"
+             :description    description
+             :summary        (format nil "~A in ~A" command directory)
              :operation-function
              (lambda ()
                (flet ((run (policy environment)
@@ -280,6 +278,5 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
                       :writable-roots (task-worktree-command-writable-roots context)))
                    (:full-access
                     (run (external-sandbox-policy) nil)))))
-             :async-p           async-p
-             :completion-policy completion-policy
-             :parent-call-id    (tool-context-call-id context)))))))
+             :async-p        async-p
+             :parent-call-id (tool-context-call-id context)))))))

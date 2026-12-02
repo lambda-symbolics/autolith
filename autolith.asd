@@ -584,7 +584,6 @@
                                           (:file "cache/review-tests")
                                           (:file "inference/tests")
                                           (:file "task/support")
-                                          (:file "jobs/completion/policy-tests")
                                           (:file "jobs/completion/delivery-tests")
                                           (:file "task/continuity-tests")
                                           (:file "mission/review-tests")

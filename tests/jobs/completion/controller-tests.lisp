@@ -3,13 +3,13 @@
 ;;;; -- Completion Controller Admission --
 
 (-> job-completion-controller-tests--notice
-    (application string &key (:policy keyword) (:ready-at integer) (:mission-id (option string))) list)
+    (application string &key (:ready-at integer) (:mission-id (option string))) list)
 (defun job-completion-controller-tests--notice
-    (application id &key (policy ':continue) (ready-at (1- (get-universal-time))) mission-id)
+    (application id &key (ready-at (1- (get-universal-time))) mission-id)
   "Create one bounded completion owned by the fixture's exact conversation."
   (list :id id :job-id id :execution-id id
         :owner-conversation (conversation-identifier (application-conversation application))
-        :completion-policy policy :mission-id mission-id :ready-at ready-at
+        :mission-id mission-id :ready-at ready-at
         :state ':completed :outcome ':success :summary "completed fixture" :artifact-path nil))
 
 (-> job-completion-controller-tests--fixture
@@ -27,13 +27,9 @@
            (test-call-with-function-replacements
             (list
              (list 'task-completion-pending
-                   (lambda (agent &key continuation-only-p)
+                   (lambda (agent)
                      (declare (ignore agent))
-                     (remove-if-not
-                      (lambda (notice)
-                        (or (not continuation-only-p)
-                            (eq (getf notice :completion-policy) ':continue)))
-                      notices)))
+                     notices))
              (list 'task-completion-deliver
                     (lambda (agent &key (identifiers nil identifiers-p))
                       (let ((delivered (if identifiers-p
@@ -210,20 +206,16 @@
                      (mission-test--result "continued")))))
   nil)
 
-(-> test-job-completion-controller-notify-and-busy () null)
-(defun test-job-completion-controller-notify-and-busy ()
-  "Notify-only waits for a user turn; busy-boundary delivery suppresses a redundant idle turn."
+(-> test-job-completion-controller-busy () null)
+(defun test-job-completion-controller-busy ()
+  "Busy-boundary delivery suppresses a redundant idle turn."
   (job-completion-controller-tests--fixture
    (lambda (application controller notices)
-     (funcall notices (list (job-completion-controller-tests--notice application "notify" :policy ':notify)))
-     (test-assert (null (application-job-completions--take-work controller)) "notify-only never starts work")
-     (agent-run-user-turn (application-agent application) "Inspect outcomes")
-     (test-assert (null (funcall notices)) "next ordinary user turn delivers notify-only data")
      (funcall notices (list (job-completion-controller-tests--notice application "busy")))
      (let ((ticket (second (application-job-completions--take-work controller))))
        (agent--apply-steering-input (application-agent application) (make-instance 'agent-observer) 1)
        (application-job-completions-run controller ticket)
-       (test-assert (= 1 (length (scripted-provider-input-snapshots (application-provider application))))
+       (test-assert (null (scripted-provider-input-snapshots (application-provider application)))
                     "busy delivery consumes a queued idle wake without another provider turn")))))
 
 (-> test-job-completion-controller-pause-and-switch () null)
@@ -320,9 +312,8 @@
 
 (-> test-job-completion-controller-mixed-overflow () null)
 (defun test-job-completion-controller-mixed-overflow ()
-  "Publish an eligible continuation behind notify-only or stale-mission capacity without user input."
-  (dolist (mode '(:notify :stale-mission))
-    (with-test-configuration (configuration root)
+  "Publish an eligible continuation behind stale-mission capacity without user input."
+  (with-test-configuration (configuration root)
       (setf configuration (configuration-copy configuration :working-directory root))
       (let* ((*task-completion-capacity*           2)
              (*task-completion-history-limit*      4)
@@ -336,41 +327,35 @@
         (unwind-protect
              (progn
                (conversation-append-user-message (agent-conversation parent) "Start asynchronous work.")
-               (when (eq mode ':stale-mission)
-                 (application-mission-start application (mission-test--specification)))
-               (dotimes (index 2)
-                 (declare (ignorable index))
-                 (job-completion-tests--start parent runtime :policy (if (eq mode ':notify) ':notify ':continue)))
-               (when (eq mode ':stale-mission)
-                 (application-mission-start application (mission-test--specification)))
-               (let* ((job          (task-orchestrator-start-execution-job
-                                     runtime parent :tool-name "completion.fixture" :summary "eligible overflow"
-                                     :operation-function (lambda () (tool-success "done")) :detached-p t))
-                      (subscription (task-completion-service-subscription (task-completion--service parent))))
-                 (task-completion-watch job parent)
-                 (session-job-await job 5)
-                 (task-completion--try-publish (lambda () (cl-jobpond:completion-subscription-refresh subscription)))
-                 (test-assert (null (application-job-completions--take-work controller))
-                              "the eligible result initially sits behind bounded notification pressure")
-                 (let ((work (application-input-controller--next-work controller)))
-                   (test-assert (eq (first work) ':job-completion-maintenance)
-                                "normal controller selects bounded metadata maintenance")
-                   (application-input-controller--run-work controller work))
-                 (test-assert (null (scripted-provider-input-snapshots (application-provider application)))
-                              "notify and stale mission drainage never invoke the model")
-                 (let ((work (application-input-controller--next-work controller)))
-                   (test-assert (and (eq (first work) ':job-completion)
-                                     (member (session-job-execution-identifier job)
-                                             (getf (second work) :events) :test #'equal))
-                                "eligible publication schedules itself without unrelated user input")
-                   (when (eq mode ':notify)
-                     (application-input-controller--run-work controller work)
-                     (test-assert (= 1 (length (scripted-provider-input-snapshots (application-provider application))))
-                                  "overflow recovery grants exactly one ordinary continuation")))))
+              (application-mission-start application (mission-test--specification))
+              (dotimes (index 2)
+                (declare (ignorable index))
+                (job-completion-tests--start parent runtime))
+              (application-mission-start application (mission-test--specification))
+              (let* ((job          (task-orchestrator-start-execution-job
+                                    runtime parent :tool-name "completion.fixture" :summary "eligible overflow"
+                                    :operation-function (lambda () (tool-success "done")) :detached-p t))
+                     (subscription (task-completion-service-subscription (task-completion--service parent))))
+                (task-completion-watch job parent)
+                (session-job-await job 5)
+                (task-completion--try-publish (lambda () (cl-jobpond:completion-subscription-refresh subscription)))
+                (test-assert (null (application-job-completions--take-work controller))
+                             "the eligible result initially sits behind bounded notification pressure")
+                (let ((work (application-input-controller--next-work controller)))
+                  (test-assert (eq (first work) ':job-completion-maintenance)
+                               "normal controller selects bounded metadata maintenance")
+                  (application-input-controller--run-work controller work))
+                (test-assert (null (scripted-provider-input-snapshots (application-provider application)))
+                             "stale mission drainage does not invoke the model")
+                (let ((work (application-input-controller--next-work controller)))
+                  (test-assert (and (eq (first work) ':job-completion)
+                                    (member (session-job-execution-identifier job)
+                                            (getf (second work) :events) :test #'equal))
+                               "eligible publication schedules itself without unrelated user input"))))
           (application-input-controller-stop controller)
           (setf (application-input-controller application) nil)
           (task-orchestrator-close runtime)
-          (terminal-ui-stop (application-ui application))))))
+          (terminal-ui-stop (application-ui application)))))
   nil)
 
 (-> test-job-completion-controller-after-terminal-mission () null)
@@ -434,18 +419,17 @@
      (let ((current-id (task-completion-mission-identifier (application-agent application))))
        (dolist (status '(:active :paused :verified :failed :cancelled :exhausted :blocked))
          (setf (getf (application-goal application) :status) status)
-         (dolist (row (list (list nil ':continue nil (not (eq status ':active)))
-                            (list current-id ':continue nil (eq status ':active))
-                            (list "another-mission" ':continue nil nil)
-                            (list nil ':notify nil nil)
-                            (list nil ':continue t nil)))
-           (destructuring-bind (mission-id policy foreign-p expected) row
+         (dolist (row (list (list nil nil (not (eq status ':active)))
+                            (list current-id nil (eq status ':active))
+                            (list "another-mission" nil nil)
+                            (list nil t nil)))
+           (destructuring-bind (mission-id foreign-p expected) row
              (let ((notice (job-completion-controller-tests--notice
-                            application "authority" :mission-id mission-id :policy policy)))
-               (when foreign-p
-                 (setf (getf notice :owner-conversation) "another-conversation"))
-               (test-assert (eq expected (application-job-completions--notice-admissible-p application notice))
-                            "only current owned completion authority permits a wakeup")))))
+                            application "authority" :mission-id mission-id)))
+              (when foreign-p
+                (setf (getf notice :owner-conversation) "another-conversation"))
+              (test-assert (eq expected (application-job-completions--notice-admissible-p application notice))
+                           "only current owned completion authority permits a wakeup")))))
        (funcall notices (list (job-completion-controller-tests--notice application "paused")))
        (setf (application-input-controller-queued-work-paused-p controller) t)
        (test-assert (null (application-job-completions--take-work controller))
@@ -479,7 +463,7 @@
            (release   (sb-thread:make-semaphore))
            (held-jobs nil))
       (declare (ignore registry))
-      (labels ((hold-job (owner &key (policy ':continue))
+      (labels ((hold-job (owner)
                  "Start and watch one real job held until fixture cleanup."
                  (let ((job
                         (task-orchestrator-start-execution-job runtime owner :tool-name
@@ -490,9 +474,7 @@
                                                                  (sb-thread:wait-on-semaphore
                                                                   release)
                                                                  (tool-success "done"))
-                                                               :detached-p t
-                                                               :completion-policy
-                                                               policy)))
+                                                               :detached-p t)))
                    (task-completion-watch job owner)
                    (push job held-jobs)
                    job))
@@ -508,7 +490,6 @@
                 (test-assert (job-terminal-p finished)
                              "a published outcome is already terminal"))
              (hold-job parent)
-             (hold-job parent :policy ':notify)
              (hold-job
               (make-instance 'agent :configuration configuration :conversation
                              (conversation-create configuration) :provider
@@ -516,7 +497,7 @@
                              (application-tool-registry application)))
              (hold-job parent)
              (test-assert (= 2 (application-job-completions-awaited-count application))
-                          "only the two owned continue jobs are unfinished wakeups")
+                          "only the two owned jobs are unfinished wakeups")
              (recording-terminal-reset terminal)
              (application-run-message application "Wait for asynchronous work.")
              (let* ((record (first (yield-records)))

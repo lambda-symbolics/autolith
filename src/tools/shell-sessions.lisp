@@ -329,15 +329,14 @@
     (tool-execution-invoke
      (tool-context-execution-runtime context) (tool-context-agent context)
      :tool-name "shell.run" :description (tool-argument arguments "description")
-     :summary           (format nil "~A in shell ~A" command name)
+     :summary (format nil "~A in shell ~A" command name)
      :operation-function
      (lambda ()
       (shell-session--execute session context command :directory directory :authorization authorization
                                :merge-output-p     (not (tool-boolean-argument arguments "separate-output" :tool-name "shell.run"))
                                :output-limit       *shell-maximum-output-characters*
                                :change-directory-p (not (null explicit-directory))))
-     :async-p           (tool-boolean-argument arguments "async" :tool-name "shell.run")
-     :completion-policy (tool-completion-policy-argument arguments :tool-name "shell.run"))))
+     :async-p (tool-boolean-argument arguments "async" :tool-name "shell.run"))))
 
 (defmethod tool-execute ((tool shell-session-tool) (context tool-context) (arguments hash-table))
   "Inspect shells or explicitly close/reset one owned shell."

@@ -44,7 +44,6 @@
            "repl" (tool-string-property
                    "The persistent REPL name; defaults to default.")
             "host-tools" (default-tools--worker-host-tools-property)
-           "completion-policy" (tool-completion-policy-property)
            "async" (tool-boolean-property
                     "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))))
     (tool-object-schema properties '("forms"))))
@@ -59,7 +58,6 @@
            "An optional path to the exact ASD file defining the system.")
     "repl" (tool-string-property
             "The persistent REPL name; defaults to default.")
-    "completion-policy" (tool-completion-policy-property)
     "async" (tool-boolean-property
              "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))
    '("system")))
@@ -498,7 +496,6 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
             "description" (tool-string-property "An optional short description used to label the live command row.")
             "directory" (tool-string-property "The working directory; defaults to the workspace.")
             "separate-output" (tool-boolean-property "Capture stdout/stderr separately; defaults to false (merged output). Separate streams have no reconstructed interleaving.")
-            "completion-policy" (tool-completion-policy-property)
             "async" (tool-boolean-property "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))))
     (when supported-p
       (setf (gethash "session" properties)
@@ -845,7 +842,6 @@ them."
              "repl" (tool-string-property
                      "The persistent REPL name; defaults to default.")
              "host-tools" (default-tools--worker-host-tools-property)
-             "completion-policy" (tool-completion-policy-property)
              "async" (tool-boolean-property
                       "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))
             '("path")))

@@ -2060,14 +2060,12 @@ cannot be reopened from leftover history.
 
 ** Completion-driven turns
 
-Set =completion-policy= on an asynchronous tool. The same policy applies if
-a synchronous call outlasts the blocking grace period.
-
-- =continue= is the default. In a terminal or ACP channel with an input
-  controller, idle completions in a one-second window share one automatic turn.
-  If a turn is busy, results arrive at the next safe request boundary.
-- With =notify=, results arrive on the next ordinary turn. Interfaces without
-  an input controller also deliver results on ordinary turns.
+When an asynchronous job finishes in a terminal or ACP channel with an input
+controller, idle completions in a one-second window share one automatic turn.
+If a turn is busy, results arrive at the next safe request boundary.
+The same behavior applies when a synchronous call outlasts the blocking
+grace period. Interfaces without an input controller deliver results on
+ordinary turns.
 
 Continue independent work while jobs run. Yield the turn if all you need is
 the results. An empty reply shows a yield notice that counts the unfinished

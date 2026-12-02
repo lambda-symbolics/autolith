@@ -135,6 +135,11 @@
   "Test durable receipt history, including receipts retained through compaction."
   (conversation-pending-input-identifier-p conversation (task-completion--receipt identifier)))
 
+(-> task-completion--can-resume-p (list) boolean)
+(defun task-completion--can-resume-p (record)
+  "Accept new completion records and legacy continuation records, not legacy notify records."
+  (eq (getf record :completion-policy ':continue) ':continue))
+
 (-> task-completion--metadata (list &key (:directory pathname) (:result list)
                                   (:state keyword)) list)
 (defun task-completion--metadata (record &key directory result state)
@@ -150,7 +155,6 @@
            :execution-id       (getf record :execution-id)
            :owner-conversation (getf record :completion-owner-conversation)
            :owner-participant  (getf record :completion-owner-participant)
-           :completion-policy  (getf record :completion-policy)
            :mission-id         (getf record :completion-mission-id)
            :state              state
            :summary            (task--compact-native-value preview *task-completion-summary-limit*)
@@ -299,11 +303,11 @@
   "Record detached JOB's completion as outstanding before its continuity says so.
 
 Callers hold JOB's orchestrator artifact lock and publish the detached
-continuity record right after this returns, so every detached record with a
-deliverable policy is indexed. A note into a missing or unreadable index starts
+continuity record right after this returns, so every owned detached record is
+indexed. A note into a missing or unreadable index starts
 an incomplete one, which the next restore completes with one full scan."
   (let ((owner (session-job-completion-owner-conversation job)))
-    (when (and owner (member (session-job-completion-policy job) '(:notify :continue)))
+    (when owner
       (let* ((root        (task--artifact-group-root
                            configuration (session-job-root-conversation-identifier job)))
              (path        (task-completion--index-path root owner))
@@ -346,7 +350,7 @@ an incomplete one, which the next restore completes with one full scan."
   (list :path   (getf entry :path)
         :record (loop for key in '(:kind :tool :job-id :execution-id :root-conversation
                                    :completion-owner-conversation :completion-owner-participant
-                                   :completion-policy :completion-mission-id :detached-p :created-at)
+                                   :completion-mission-id :detached-p :created-at)
                       append (list key (getf (getf entry :record) key)))))
 
 (-> task-completion--outstanding-entries (agent task-orchestrator) list)
@@ -377,7 +381,7 @@ Only identity and routing fields are retained for pending notifications."
                    (push identifier settled))
                  (when (and (getf record :detached-p)
                             (equal owner (getf record :completion-owner-conversation))
-                            (member (getf record :completion-policy) '(:notify :continue))
+                            (task-completion--can-resume-p record)
                             (not (task-completion--delivered-p conversation identifier)))
                    (push (task-completion--entry-summary entry) outstanding)))))
            (when complete-p (list :execution-ids indexed)))
@@ -406,7 +410,6 @@ Only identity and routing fields are retained for pending notifications."
                      (identifier (getf record :execution-id)))
                 (when (and record (getf record :detached-p)
                            (equal owner (getf record :completion-owner-conversation))
-                           (member (getf record :completion-policy) '(:notify :continue))
                            (not (member identifier known :test #'equal))
                            (not (task-completion--delivered-p conversation identifier)))
                   (unless
@@ -427,30 +430,21 @@ Only identity and routing fields are retained for pending notifications."
             (setf (task-completion-service-deferred-p service) (not complete-p)))))))
   nil)
 
-(-> task-completion-pending (agent &key (:continuation-only-p boolean)) list)
-(defun task-completion-pending (agent &key continuation-only-p)
-  "Inspect undelivered owned notices; optional filtering selects continuation policy."
+(-> task-completion-pending (agent) list)
+(defun task-completion-pending (agent)
+  "Inspect undelivered owned notices."
   (when-let ((service (task-completion--service agent)))
     (let ((conversation (agent-conversation agent)))
       (append
        (with-lock-held ((task-completion-service-delivery-lock service))
          (remove-if (lambda (notice)
-                      (or (task-completion--delivered-p conversation (getf notice :id))
-                          (and continuation-only-p
-                               (not (eq (getf notice :completion-policy) ':continue)))))
+                      (task-completion--delivered-p conversation (getf notice :id)))
                     (copy-list (task-completion-service-cancellation-notices service))))
        (loop for message in (task-completion--messages service)
             for notice = (task-completion--notice message)
             when (and (member (getf message :state) '(:queued :delivered :unknown))
-                      (not (task-completion--delivered-p conversation (getf message :id)))
-                      (or (not continuation-only-p)
-                          (eq (getf notice :completion-policy) ':continue)))
+                      (not (task-completion--delivered-p conversation (getf notice :id))))
               collect notice)))))
-
-(-> task-completion-next-time (agent) (option integer))
-(defun task-completion-next-time (agent)
-  "Return the fixed universal-time deadline of the oldest pending continuation batch."
-  (when-let ((notices (task-completion-pending agent :continuation-only-p t))) (reduce #'min notices :key (lambda (notice) (getf notice :ready-at)))))
 
 (-> task-completion-maintenance-needed-p (agent) boolean)
 (defun task-completion-maintenance-needed-p (agent)
@@ -520,6 +514,7 @@ appended notices after it returns. Publication and wake callbacks run outside it
                                    (task--write-readable-sexp
                                     (let ((model-notice (copy-list notice)))
                                       (remf model-notice :transcript-shell)
+                                      (remf model-notice :completion-policy)
                                       model-notice)
                                     :pretty-p t))
                           :automatic-p              t
@@ -707,7 +702,6 @@ bound. The supported cancellation accessors do not change native job policy."
                                 :execution-id           (session-job-execution-identifier job)
                                 :owner-conversation     (session-job-completion-owner-conversation job)
                                 :owner-participant      (session-job-completion-owner-participant job)
-                                :completion-policy      (session-job-completion-policy job)
                                 :mission-id             (session-job-completion-mission-id job)
                                 :ready-at               (get-universal-time)
                                 :outcome ':cancellation-pending :state (job-state job)

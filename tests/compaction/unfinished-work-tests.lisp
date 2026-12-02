@@ -236,7 +236,7 @@
                           (task-orchestrator-start-execution-job
                            runtime parent :tool-name "test.block" :summary "held tool"
                            :operation-function (lambda () (tool-execute barrier context (json-object)))
-                           :detached-p t :completion-policy ':continue))
+                            :detached-p        t))
                    (test-assert
                     (task-tests--wait-until
                      (lambda ()
@@ -253,7 +253,7 @@
                                *platform*
                                "while [ ! -f compaction-release ]; do sleep 0.02; done; printf 'shell-once\\n' >> compaction-effects; printf shell-finished"
                                "while (!(Test-Path compaction-release)) { Start-Sleep -Milliseconds 20 }; Add-Content compaction-effects shell-once; [Console]::Write('shell-finished')")
-                              "async" t "completion-policy" "continue")))
+                              "async" t)))
                           (record (getf (rest (tool-result-details result)) :job)))
                      (setf shell (task-orchestrator-find-visible-job runtime (getf record :id)
                                                                      :viewer    parent
@@ -387,7 +387,7 @@
                              *platform*
                              "while [ ! -f during-request-release ]; do sleep 0.02; done; printf completed-during-request"
                              "while (!(Test-Path during-request-release)) { Start-Sleep -Milliseconds 20 }; [Console]::Write('completed-during-request')")
-                            "async" t "completion-policy" "continue")))
+                            "async" t)))
             (record       (getf (rest (tool-result-details result)) :job))
             (job          (task-orchestrator-find-visible-job runtime (getf record :id)
                                                               :viewer    parent

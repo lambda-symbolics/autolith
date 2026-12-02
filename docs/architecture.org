@@ -486,7 +486,7 @@ values retain source access state before ordered moves remove their source paths
   bounded outcomes and reconciles mailbox claims with durable conversation receipts.
   =src/application/job-completions.lisp= admits coalesced primary continuations
   through the ordinary input controller. Bounded metadata-only controller work
-  frees mailbox capacity occupied by notify-only or inadmissible outcomes.
+  frees mailbox capacity occupied by inadmissible outcomes.
   Producer callbacks only signal its condition variable; provider requests occur
   on the normal turn path.
 - =src/task/unfinished-work.lisp= reads owned durable continuity and exact-owner

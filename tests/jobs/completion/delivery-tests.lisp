@@ -19,13 +19,13 @@
   nil)
 
 (-> job-completion-tests--start
-    (agent task-orchestrator &key (:policy keyword) (:operation function)) tool-execution-job)
+    (agent task-orchestrator &key (:operation function)) tool-execution-job)
 (defun job-completion-tests--start
-    (parent runtime &key (policy ':continue) (operation (lambda () (tool-success "completed"))))
+    (parent runtime &key (operation (lambda () (tool-success "completed"))))
   "Submit and watch a real tool job, with an optional deterministic outcome."
   (let ((job (task-orchestrator-start-execution-job
               runtime parent :tool-name "completion.fixture" :summary "completion acceptance"
-              :operation-function operation :detached-p t :completion-policy policy)))
+              :operation-function operation :detached-p t)))
     (task-completion-watch job parent)
     (session-job-await job 5)
     ;; Await publication's notification callback, not merely its terminal state.
@@ -191,7 +191,7 @@
         (list :version 1 :job-id "interrupted" :execution-id identifier
               :root-conversation owner :owners nil :kind ':tool
               :created-at (get-universal-time) :detached-p t
-              :completion-owner-conversation owner :completion-policy ':continue))
+              :completion-owner-conversation owner))
        (let ((fresh (job-completion-tests--fresh-agent parent configuration)))
          (unwind-protect
               (progn
@@ -231,7 +231,7 @@
             (list :version 1 :job-id "unindexed" :execution-id unindexed
                   :root-conversation owner :owners nil :kind ':tool
                   :created-at (get-universal-time) :detached-p t
-                  :completion-owner-conversation owner :completion-policy ':continue))
+                  :completion-owner-conversation owner))
            (task-orchestrator-close (task-completion--runtime fresh))
            (let ((again (job-completion-tests--fresh-agent fresh configuration)))
              (unwind-protect
@@ -380,12 +380,12 @@
                           (wait))))
                   (tool-success "released"))
 
-                (start (&key quick-p (policy ':notify))
+                (start (&key quick-p)
                   (let ((job (task-orchestrator-start-execution-job
                               runtime parent :tool-name "cancellation.fixture"
                               :summary                  "held cancellation"
                               :operation-function       (lambda () (hold quick-p))
-                              :detached-p t :completion-policy policy)))
+                              :detached-p               t)))
                     (push job jobs)
                     (task-completion-watch job parent)
                     (test-assert (sb-thread:wait-on-semaphore entered :timeout 5)
@@ -448,18 +448,18 @@
     (job-completion-tests--held-cancellation
      (lambda (parent controller start)
        (declare (ignore parent))
-       (let ((job (funcall start :policy ':continue)) (presented nil))
-         (session-job-cancel job ':controller)
-         (setf (getf (session-job-cancellation-observation job) :at) (- (get-internal-real-time) internal-time-units-per-second)
-               (slot-value controller slot) (if (eq slot 'follow-up-edit-index) 0 nil))
-         (test-call-with-function-replacements
-           (list (list 'application-present (lambda (owner entry &key identifier) (declare (ignore owner identifier)) (push entry presented))))
-          (lambda ()
-            (let ((ticket (second (application-job-completions--take-maintenance controller))))
-              (test-assert (getf ticket :cancellation-scan-p) "inference guard permits terminal ticket")
-              (application-job-completions-maintain controller ticket)
-              (test-assert (= 1 (length presented)) "inference guard permits presentation")
-              (test-assert (null (application-job-completions--take-work controller)) "inference guard denies turn"))))))))
+       (let ((job (funcall start)) (presented nil))
+        (session-job-cancel job ':controller)
+        (setf (getf (session-job-cancellation-observation job) :at) (- (get-internal-real-time) internal-time-units-per-second)
+              (slot-value controller slot) (if (eq slot 'follow-up-edit-index) 0 nil))
+        (test-call-with-function-replacements
+          (list (list 'application-present (lambda (owner entry &key identifier) (declare (ignore owner identifier)) (push entry presented))))
+         (lambda ()
+           (let ((ticket (second (application-job-completions--take-maintenance controller))))
+             (test-assert (getf ticket :cancellation-scan-p) "inference guard permits terminal ticket")
+             (application-job-completions-maintain controller ticket)
+             (test-assert (= 1 (length presented)) "inference guard permits presentation")
+             (test-assert (null (application-job-completions--take-work controller)) "inference guard denies turn"))))))))
   nil)
 
 (-> test-job-cancellation-presentation-boundaries () null)
@@ -512,8 +512,7 @@
                 (close-boundary nil)
                 (application-job-completions-maintain controller ticket)
                 (application-job-completions-maintain controller ticket)
-                (test-assert (= 1 (length presented)) "reopening presents exactly once")
-                (test-assert (null (application-job-completions--take-work controller)) "notify reopening grants no inference")))))))))
+                (test-assert (= 1 (length presented)) "reopening presents exactly once")))))))))
   nil)
 
 (-> test-job-cancellation-selected-delivery-presentation () null)
@@ -521,7 +520,7 @@
   "Own selected-delivery publication, interrupted output and independent retained model receipt."
   (job-completion-tests--held-cancellation
    (lambda (parent controller start)
-     (let* ((job (funcall start)) (other (job-completion-tests--start parent (session-job-orchestrator job) :policy ':notify))
+     (let* ((job (funcall start)) (other (job-completion-tests--start parent (session-job-orchestrator job)))
             (presented nil) (ticket (list :conversation (conversation-identifier (agent-conversation parent)) :cancellation-scan-p t)))
        (session-job-cancel job ':selected)
        (setf (getf (session-job-cancellation-observation job) :at) (- (get-internal-real-time) internal-time-units-per-second))
@@ -614,7 +613,7 @@
                 (with-lock-held ((task-completion-service-delivery-lock service))
                   (push (list :id identifier :kind ':cancellation-warning
                               :owner-conversation (conversation-identifier (agent-conversation parent))
-                              :completion-policy ':continue :ready-at (get-universal-time)
+                              :ready-at           (get-universal-time)
                               :job-id "prompt-selection" :summary "fixture cancellation pending")
                         (task-completion-service-cancellation-notices service)))
                 (when (eq mode ':raced-warning) (setf raced-warning identifier))))

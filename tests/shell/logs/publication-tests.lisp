@@ -312,8 +312,6 @@
              (task-continuity--write continuity-path continuity))
            (dolist (change '((:detached-p nil)
                              (:detached-p :unknown)
-                             (:completion-policy nil)
-                             (:completion-policy :unknown)
                              (:completion-owner-conversation nil)
                              (:completion-owner-conversation "../foreign")
                              (:version 99)

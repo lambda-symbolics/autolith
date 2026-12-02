@@ -47,7 +47,7 @@
      (declare (ignore configuration))
      (dotimes (index 6)
        (declare (ignorable index))
-       (job-completion-tests--start parent runtime :policy ':notify))
+      (job-completion-tests--start parent runtime))
      (test-assert (= 6 (getf (task-unfinished-work-snapshot parent) :total))
                   "every undelivered job counts before delivery")
      (task-completion-deliver parent)
@@ -61,7 +61,7 @@
       (lambda ()
         (test-assert (zerop (getf (task-unfinished-work-snapshot parent) :total))
                      "a complete index answers without a full scan")
-        (job-completion-tests--start parent runtime :policy ':notify)
+        (job-completion-tests--start parent runtime)
         (test-assert (= 1 (getf (task-unfinished-work-snapshot parent) :total))
                      "admission notes a new job in the index before its record exists")))))
   nil)
@@ -71,10 +71,10 @@
   "Derive outstanding results from authoritative receipts before and after restart."
   (job-completion-tests--fixture
    (lambda (parent runtime configuration)
-     (let* ((job        (job-completion-tests--start parent runtime :policy ':notify))
+     (let* ((job        (job-completion-tests--start parent runtime))
             (identifier (session-job-execution-identifier job))
             (before     (task-unfinished-work-snapshot parent)))
-       (test-assert (= 1 (getf before :total)) "notify-only terminal work awaits delivery")
+       (test-assert (= 1 (getf before :total)) "terminal work awaits delivery")
        (test-assert (eq ':undelivered (getf (first (getf before :jobs)) :delivery))
                     "settled work without an owner receipt is undelivered")
        (let* ((offline  (make-instance 'agent :configuration configuration
@@ -127,7 +127,7 @@
                (merge-pathnames "continuity.sexp" directory)
                (list :version 1 :kind ':tool :job-id "interrupted" :execution-id identifier
                      :root-conversation owner :owners nil :created-at (get-universal-time)
-                     :detached-p t :completion-owner-conversation owner :completion-policy ':continue))
+                      :detached-p t :completion-owner-conversation owner))
               (let* ((before   (conversation-next-sequence (agent-conversation parent)))
                      (snapshot (task-unfinished-work-snapshot parent))
                      (running  (find (session-job-execution-identifier job) (getf snapshot :jobs)

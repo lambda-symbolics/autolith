@@ -258,7 +258,6 @@ Only tools declared by exact name enter the host bridge."
                                     "input" (json-object "description" "Invocation input satisfying the manifest contract.")
                                     "entrypoint" (json-object "type" "string" "enum" (vector "self-test" "verify"))
                                     "asd" (tool-string-property "Optional authorized ASDF definition pathname.")
-                                     "async" (json-object "type" "boolean")
-                                     "completion-policy" (tool-completion-policy-property))
+                                    "async" (json-object "type" "boolean"))
                        (if (eq (second entry) ':invoke) '("name" "input") '("name")))))))
   registry)

@@ -131,8 +131,7 @@ The root context never enters a prompt, but its environment holds it in memory."
   (list
    "async"
    (tool-boolean-property
-    "Run as a background job and return at once. When completion wakes your session, do not poll it. Defaults to false.")
-   "completion-policy" (tool-completion-policy-property)))
+    "Run as a background job and return at once. When completion wakes your session, do not poll it. Defaults to false.")))
 
 (-> rlm--shared-frame-parameters (&optional boolean) list)
 (defun rlm--shared-frame-parameters (&optional nested-p)
@@ -578,7 +577,6 @@ at admission."
    :summary            summary
    :operation-function operation-function
    :async-p            (tool-boolean-argument arguments "async" :tool-name tool-name)
-   :completion-policy  (tool-completion-policy-argument arguments :tool-name tool-name)
    :parent-call-id     (tool-context-call-id context)))
 
 (defmethod tool-execute
