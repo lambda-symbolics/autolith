@@ -461,7 +461,7 @@ exit 1
       (acp-launcher-tests--call-with-roots
        root
        (lambda ()
-         (let ((registry             (format nil "~Acaller//:" root))
+         (let ((registry             (format nil "~Acaller//" root))
                (translations         (format nil "~Acaller//:~Acompiled//" root root))
                (private-registry     (uiop:getenv "CL_SOURCE_REGISTRY"))
                (private-translations (uiop:getenv "ASDF_OUTPUT_TRANSLATIONS")))
