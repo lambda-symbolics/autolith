@@ -18,6 +18,7 @@ git agentcomms https://github.com/lambda-symbolics/agentcomms.git :ref 8ff323fc6
 git fetch-gist https://github.com/lambda-symbolics/fetch-gist.git :ref d1ce830ef9b53c57b9c40a80b028ba8f2b2e3292
 git cl-colorist https://github.com/lambda-symbolics/cl-colorist.git :ref ea7dc43e58a5bf5c9ccb1288298ac666973ec8a0
 git cl+ssl https://github.com/cl-plus-ssl/cl-plus-ssl.git :ref d7a92f9ed0cbae10f07b1b9a9c3c5cc179798748
+git cl-jpeg https://github.com/lambda-symbolics/cl-jpeg.git :ref 37deb8024011ca648ca926a5a4dda60ed6bb5df8
 git clinedi https://github.com/lambda-symbolics/clinedi.git :ref ee42e984709d1280b8240c957a999f01435724bf
 git clermaid https://github.com/lambda-symbolics/clermaid.git :ref 7a4497aff7514134dd69ab28b7d07c06335b7852
 git cl-jobpond https://github.com/lambda-symbolics/cl-jobpond.git :ref 8ded14b514b4abd21b889cdd6e01c22fdab47990
@@ -59,5 +60,5 @@ git prezdivka https://github.com/lambda-symbolics/prezdivka.git :ref f85ce29c7f7
 git sito https://github.com/lambda-symbolics/sito.git :ref 4095dc225f96d11cf6ab541dac60d3c0935245bf
 git setinka https://github.com/lambda-symbolics/setinka.git :ref a9983699c933d5fd9a287c939b199c2099e037ea
 git lambda-debugger https://github.com/lambda-symbolics/lambda-debugger.git :ref 12497fd9be66b4ebfec5a8270302cd8d9d40948e
-git yolokuva https://github.com/lambda-symbolics/yolokuva.git :ref b1d03c9104eacd97caffa513c3e9fdbd277f27bf
+git yolokuva https://github.com/lambda-symbolics/yolokuva.git :ref f81d8306d6ce1797031c45280a99a40fb09d53c5
 git defingerprinter https://github.com/chakanysystems/defingerprinter.git :ref 20ff2c26a89ce18fad0dc8bb4fdfd97f3d98327d

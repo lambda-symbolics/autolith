@@ -78,6 +78,10 @@
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/cl-plus-ssl/cl-plus-ssl.git" :ref "d7a92f9ed0cbae10f07b1b9a9c3c5cc179798748")
   :version "git-d7a92f9ed0cbae10f07b1b9a9c3c5cc179798748"))
+("cl-jpeg" .
+ (:class qlot/source/git:source-git
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-jpeg.git" :ref "37deb8024011ca648ca926a5a4dda60ed6bb5df8")
+  :version "git-37deb8024011ca648ca926a5a4dda60ed6bb5df8"))
 ("clinedi" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/clinedi.git" :ref "ee42e984709d1280b8240c957a999f01435724bf")
@@ -244,8 +248,8 @@
   :version "git-12497fd9be66b4ebfec5a8270302cd8d9d40948e"))
 ("yolokuva" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/yolokuva.git" :ref "b1d03c9104eacd97caffa513c3e9fdbd277f27bf")
-  :version "git-b1d03c9104eacd97caffa513c3e9fdbd277f27bf"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/yolokuva.git" :ref "f81d8306d6ce1797031c45280a99a40fb09d53c5")
+  :version "git-f81d8306d6ce1797031c45280a99a40fb09d53c5"))
 ("defingerprinter" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/chakanysystems/defingerprinter.git" :ref "20ff2c26a89ce18fad0dc8bb4fdfd97f3d98327d")

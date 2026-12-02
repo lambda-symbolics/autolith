@@ -56,7 +56,7 @@ let
   # instead of quietly shipping a release that never loaded it.
   qlotLibrariesWithBuildMetadata = [
     "agentcomms" "argo" "cl+ssl" "cl-colorist" "cl-exec-sandbox" "cl-hashline" "cl-jobpond"
-    "cl-llm-provider-api" "cl-lsp" "cl-resources" "cl-rfc8252" "cl-rfc8628"
+    "cl-jpeg" "cl-llm-provider-api" "cl-lsp" "cl-resources" "cl-rfc8252" "cl-rfc8628"
     "cl-skills" "cl-termdown" "cl-worktree" "clasted" "clermaid" "clifff" "clinedi"
     "clinker-transcript" "colordiff" "colorlisp" "daphne" "datalisp" "defingerprinter" "fetch-gist"
     "idsmall" "image-daemon" "lambda-debugger" "lisp-em" "llh2" "ls-compat" "ls-flock" "mcparen"
@@ -66,12 +66,15 @@ let
   qlotSourcesWithoutBuildMetadata =
     lib.subtractLists qlotLibrariesWithBuildMetadata (builtins.attrNames qlotGitSources);
 
-  # Override the package scope so Dexador and every other transitive consumer
-  # use the locked CL+SSL source, rather than a second Quicklisp copy.
+  # Use the locked sources throughout the Lisp package scope.
   lispPackages = pkgs.sbclPackages.overrideScope (final: previous: {
     cl_plus_ssl = previous.cl_plus_ssl.overrideAttrs {
       version = qlotVersion "cl+ssl";
       src = qlotSource "cl+ssl";
+    };
+    cl-jpeg = previous.cl-jpeg.overrideAttrs {
+      version = qlotVersion "cl-jpeg";
+      src = qlotSource "cl-jpeg";
     };
   });
 
