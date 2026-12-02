@@ -166,14 +166,13 @@
            (when define-p
              (setf rule (annealing--rule-source source)))
            (setf cases (annealing--rule-cases exercise)))
-          (define-p
-           (procedure-form source)
-           (unless (non-empty-string-p exercise)
-             (knowledge--fail ':invalid-review entry "Give an exercise for the procedure definition.")))
-          ((plusp (length exercise))
-           (knowledge--fail ':invalid-review entry "This decision does not take an exercise.")))
+          (t
+           (when define-p
+             (procedure-form source))
+           (when (plusp (length exercise))
+             (knowledge--fail ':invalid-review entry "This decision does not take an exercise."))))
         (push key seen)
-        (push (list :id identifier :kind kind :action action :source source :exercise exercise
+        (push (list :id identifier :kind kind :action action :source source
                     :rule rule :cases cases :verified-p nil :supported-p supported-p :reason reason
                     :evidence evidence :review-basis (and (null evidence) basis))
               decisions)))
@@ -181,62 +180,28 @@
       (knowledge--fail ':invalid-review value "Give a decision for each due procedure and rule."))
     (nreverse decisions)))
 
-(-> call-with-tool-stubs (list function) t)
-(defun call-with-tool-stubs (stubs function)
-  "Call FUNCTION with temporary global tool STUBS and return all values.
-
-STUBS contains (SYMBOL FUNCTION) pairs for dotted names in package AUTOLITH.
-Restore all bindings on normal and nonlocal exits, including unbound names."
-  (dolist (stub stubs)
-    (unless (and (proper-list-p stub) (= 2 (length stub))
-                 (symbolp (first stub))
-                 (eq (symbol-package (first stub)) (find-package '#:autolith))
-                 (find #\. (symbol-name (first stub)))
-                 (functionp (second stub)))
-      (knowledge--fail ':invalid-exercise stub "Tool stubs need (AUTOLITH::TOOL.NAME FUNCTION) pairs.")))
-  (let ((originals (loop for stub in stubs
-                         for name = (first stub)
-                         collect (cons name (function-binding-snapshot name)))))
-    (unwind-protect
-         (progn
-           (dolist (stub stubs)
-             (setf (symbol-function (first stub)) (second stub)))
-           (funcall function))
-      (dolist (original originals)
-        (function-binding-restore (first original) (rest original))))))
-
 (-> annealing-verify-procedure
     (configuration list &key (:authority-function (option function))) boolean)
 (defun annealing-verify-procedure (configuration decision &key authority-function)
-  "Compile and exercise a procedure in a disposable worker under current full-access authority."
+  "Compile a procedure in a disposable worker under current full-access authority."
   (unless (and authority-function (funcall authority-function))
     (knowledge--fail ':verification-authority-required (getf decision :id)
                      "Procedure verification requires the current full-access Lisp execution grant."))
-  (let* ((source   (procedure-form (getf decision :source)))
-         (exercise (self-read-form (getf decision :exercise) :read-eval nil))
-         (worker   (lisp-worker-create configuration :name "annealing-verification")))
-    (unless (and (proper-list-p exercise) (eq (first exercise) 'lambda)
-                 (proper-list-p (second exercise)) (= (length (second exercise)) 1)
-                 (symbolp (first (second exercise))) (>= (length exercise) 3))
-      (knowledge--fail ':invalid-review exercise "An exercise must be a lambda of one procedure argument."))
+  (let* ((source (procedure-form (getf decision :source)))
+         (worker (lisp-worker-create configuration :name "annealing-verification")))
     (unwind-protect
          (let* ((*package* (find-package '#:autolith))
                 (form      (write-to-string
                             `(multiple-value-bind (procedure warnings failure)
                                  (compile nil ',source)
-                               (declare (ignore warnings))
+                               (declare (ignore procedure warnings))
                                (assert (not failure))
-                               (multiple-value-bind (exercise warnings failure)
-                                   (compile nil ',exercise)
-                                 (declare (ignore warnings))
-                                 (assert (not failure))
-                                 (assert (funcall exercise procedure)))
                                t)))
                 (response  (lisp-worker-request worker ':eval
                                                 (list :package "AUTOLITH" :forms (list form)))))
            (unless (eq (getf (rest response) :status) ':ok)
              (knowledge--fail ':verification-failed (getf decision :id)
-                              "The procedure exercise failed: ~A"
+                              "Procedure compilation failed: ~A"
                               (bounded-string (or (getf (rest response) :message) "worker failure")
                                               :limit 1024)))
            t)
@@ -295,7 +260,7 @@ Restore all bindings on normal and nonlocal exits, including unbound names."
   "Passively retain a due procedure when verification is unauthorized; omit a new proposal."
   (when (annealing--find-object (annealing--key decision) (getf snapshot :objects))
     (list :id (getf decision :id) :kind ':procedure :action "retain"
-          :source "" :exercise "" :supported-p nil :verified-p nil
+          :source "" :supported-p nil :verified-p nil
           :evidence (getf decision :evidence)
           :reason "Procedure revision deferred because verification requires full-access authority.")))
 

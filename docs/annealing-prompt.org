@@ -31,7 +31,7 @@ supported. Passive retention is useful when evidence is inconclusive. Use empty
 =source= and =exercise= strings for retirement and passive retention. Finish
 with one =annealing.submit= call by itself.
 
-* Exercise a procedure
+* Compile a procedure
 
 Check =:procedure-verification-p= in the snapshot. If it is false, passively
 retain due procedures and omit new procedure definitions. You can still review
@@ -39,14 +39,8 @@ rules. If authority is revoked before verification starts, due revisions receive
 passive retention and new definitions are omitted.
 
 For a new or revised procedure, give =source= as =(lambda (&key ...) "documentation" ...)=
-in package =AUTOLITH=. Give =exercise= as a lambda that takes the compiled
-procedure and returns true after checking its behavior. Use
-=(call-with-tool-stubs STUBS THUNK)= for tool stand-ins. Supply pairs such as
-=(list 'shell.run (lambda (&key command) (length command)))= in =STUBS=.
-Calls from the compiled procedure use these temporary global bindings.
-Bindings are restored on all exits. Keep the exercise self-contained in the
-worker, without network access or changes to the host.
-For a retained procedure, leave both strings empty.
+in package =AUTOLITH=. The procedure must compile successfully in a disposable
+worker. Leave =exercise= empty. For a retained procedure, leave =source= empty too.
 
 * Exercise a rule
 

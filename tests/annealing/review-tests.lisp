@@ -301,32 +301,11 @@
   (with-test-configuration (base root)
     (let* ((configuration               (configuration-copy base :working-directory root))
            (*annealing-trace-threshold* 1)
-           (source                      "(lambda (&key (amount 0)) \"Increase AMOUNT through a tool.\" (shell.run :command (write-to-string amount)))")
-           (good-exercise
-             "(lambda (procedure)
-                (let ((original (function-binding-snapshot 'shell.run))
-                      (stub (lambda (&key command) (1+ (parse-integer command)))))
-                  (and (catch 'stopped
-                         (call-with-tool-stubs
-                          (list (list 'shell.run stub))
-                          (lambda ()
-                            (assert (= 4 (funcall procedure :amount 3)))
-                            (throw 'stopped t))))
-                       (equal original (function-binding-snapshot 'shell.run))
-                       (call-with-tool-stubs
-                        (list (list 'shell.run stub))
-                        (lambda () (= 4 (funcall procedure :amount 3))))
-                       (equal original (function-binding-snapshot 'shell.run)))))")
-           (exercise
-             "(lambda (procedure)
-                (call-with-tool-stubs
-                 (list (list 'shell.run (lambda (&key command) (declare (ignore command)) 0)))
-                 (lambda () (= 5 (funcall procedure :amount 3)))))"))
+           (source                      "(lambda nil \"Return an amount.\" (if))"))
       (test-assert
        (handler-case
            (progn
-             (annealing-verify-procedure configuration
-                                        (list :id "increment" :source source :exercise good-exercise))
+             (annealing-verify-procedure configuration (list :id "increment" :source source))
              nil)
          (knowledge-error () t))
        "raw verification requires an explicit current execution grant")
@@ -341,7 +320,7 @@
                               (list :array
                                     (list :object
                                           (list "id" "increment") (list "action" "define")
-                                          (list "source" source) (list "exercise" exercise)
+                                          (list "source" source) (list "exercise" "")
                                           (list "supported" t) (list "reason" "Reuse the observed operation.")
                                           (list "evidence" (list :array "worker/1"))))))
                   "test-trace" 0)))
@@ -352,16 +331,16 @@
               (handler-case
                   (progn (annealing-review configuration snapshot :authority-function (constantly t)) nil)
                 (knowledge-error () t))
-              "a false exercise fails in the worker before publication")
+              "a compilation failure prevents publication")
              (test-assert
               (and (null (knowledge-base-procedure (knowledge-base-read configuration)
                                                    (knowledge--workspace configuration) "increment"))
                    (annealing-snapshot configuration))
               "verification failure leaves the procedure absent and the trace pending")
-             (setf exercise good-exercise)
+             (setf source "(lambda nil \"Signal an error when called.\" (error \"Procedure called.\"))")
              (test-assert (eq ':published
                               (annealing-review configuration snapshot :authority-function (constantly t)))
-                          "a behaviorally successful compiled exercise permits publication")
+                          "successful compilation permits publication without calling the procedure")
              (let* ((base      (knowledge-tests--reread configuration))
                     (workspace (knowledge--workspace configuration))
                     (entry     (knowledge-base-procedure base workspace "increment"))
@@ -392,7 +371,7 @@
                         '(:object ("decisions" (:array
                                                (:object ("id" "amount") ("kind" "procedure") ("action" "define")
                                                 ("source" "(lambda nil \"Return an amount.\" 2)")
-                                                ("exercise" "(lambda (procedure) (= 2 (funcall procedure)))")
+                                                ("exercise" "")
                                                 ("supported" nil) ("reason" "Reuse the revised amount operation.")
                                                 ("evidence" (:array "rule-review/1"))))))
                         "test-trace" 0)))
@@ -808,7 +787,7 @@
                (unverified
                  '(:object ("id" "unverified") ("kind" "procedure") ("action" "define")
                    ("source" "(lambda nil \"Return a value.\" 1)")
-                   ("exercise" "(lambda (procedure) (= 1 (funcall procedure)))")
+                   ("exercise" "")
                    ("supported" nil) ("reason" "Reuse the observed operation.")
                    ("evidence" (:array "rule-review/1")))))
           (test-assert

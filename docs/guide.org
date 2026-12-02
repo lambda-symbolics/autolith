@@ -637,7 +637,7 @@ revision and increases on supported retention. A definition or rule
 dependency change can make a tracked object due earlier. Rule dependencies
 include predicate schemas and upstream rule definitions.
 
-New and revised procedures are compiled and exercised in a disposable worker
+New and revised procedures must compile successfully in a disposable worker
 under the current full-access grant. If authority is unavailable when verification
 starts, due procedure revisions are deferred through passive retention. New
 procedure proposals are omitted. Independent rule decisions can still publish.

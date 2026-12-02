@@ -22,7 +22,7 @@ Annealing is a background review for improving *workspace procedures and rules*.
    - Propose up to *four additional definitions*.
    - Support changes with selected traces or an applicable rule dependency
      change. Retention can be supported or passive.
-5. *Verify.* Compile and exercise proposed procedures in a disposable SBCL
+5. *Verify.* Compile proposed procedures in a disposable SBCL
    worker. Check proposed rules against grounded positive and negative cases.
 6. *Publish atomically.* Recheck the snapshot, then write definitions and
    review metadata in one knowledge-log transaction.
@@ -65,7 +65,7 @@ Annealing is a background review for improving *workspace procedures and rules*.
 
 * Verification and publication
 
-- *Procedures:* compilation must succeed and the exercise must return non-NIL.
+- *Procedures:* compilation must succeed.
   Review context includes =:procedure-verification-p=. The observer must have
   full-access Lisp authority when verification starts. If authority is unavailable
   or revoked before verification, passively retain due revisions with a reason
