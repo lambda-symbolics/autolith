@@ -66,6 +66,10 @@
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/agentcomms.git" :ref "8775539a26ce125dc60899c1bed3f95a3f468a94")
   :version "git-8775539a26ce125dc60899c1bed3f95a3f468a94"))
+("autolith-asdf" .
+ (:class qlot/source/git:source-git
+  :initargs (:remote-url "https://github.com/lambda-symbolics/autolith-asdf.git" :ref "402bc90446b3a651df722b1a666434f24bd764a2")
+  :version "git-402bc90446b3a651df722b1a666434f24bd764a2"))
 ("fetch-gist" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/fetch-gist.git" :ref "d1ce830ef9b53c57b9c40a80b028ba8f2b2e3292")

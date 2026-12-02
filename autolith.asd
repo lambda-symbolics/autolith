@@ -27,6 +27,7 @@
   :serial                  t
   :depends-on              (#:agentcomms
                             #:argo
+                            #:autolith-asdf
                             #:cl-base64
                             #:cl+ssl
                             #:cl-colorist
@@ -272,6 +273,8 @@
                                                         (:file "store")
                                                         (:file "lock")
                                                         (:file "layers")
+                                                        (:file "git")
+                                                        (:file "preflight")
                                                         (:file "tools")))
                                           (:file "state/generations")
                                           (:file "self/status")
@@ -522,6 +525,8 @@
                                           (:file "lode-tests")
                                           (:file "lode-declaration-tests")
                                           (:file "lode-status-tests")
+                                          (:file "lode-git-tests")
+                                          (:file "lode-preflight-tests")
                                           (:file "saved/context-rule-tests")
                                           (:file "interpreter/discipline-tests")
                                           (:file "resume/context-tests")

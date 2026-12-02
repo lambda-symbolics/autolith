@@ -420,7 +420,15 @@
   test-lode-status-duplicates
   test-lode-status-without-discovery
   test-lode-status-shared-projection
-  test-lode-read-surfaces)
+  test-lode-read-surfaces
+  test-lode-git-source-validation
+  test-lode-git-resolve-refs
+  test-lode-git-fetch-and-store
+  test-lode-preflight-valid-manifest
+  test-lode-preflight-invalid-manifests
+  test-lode-preflight-worker-failures
+  test-lode-preflight-active-image-isolation
+  test-lode-preflight-record-validation)
 
 (define-test-suite fullscreen
   test-fullscreen-transcript-residency
