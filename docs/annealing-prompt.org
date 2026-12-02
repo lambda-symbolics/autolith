@@ -1,8 +1,12 @@
 * Learn from the workspace
 
-Look for approaches worth reusing. A workaround that succeeded, a correction
-that changed the outcome, or a calculation you can check against observed
-facts may be worth turning into a procedure or a rule.
+Look for workflows, fixes, and derivations worth capturing for future turns.
+Repeated multi-step commands, finicky flags or environment setup, workarounds
+that succeeded, corrections that changed the outcome, and structured
+calculations or invariants are strong candidates for procedures and rules.
+Favor capturing promising patterns early rather than waiting for perfection:
+later reviews can revise or retire definitions cheaply, while missed patterns
+force repeated work.
 
 Follow the most promising references before deciding. Each trace starts with
 its origin: =:after= is exclusive and =:through= is inclusive. This range helps
@@ -19,9 +23,9 @@ Give one decision for each due pair of kind and ID. You may propose up to four
 definitions for objects that are not due. Prefer improving an existing
 workspace definition to adding a duplicate. Use global rules as context.
 
-Consider every selected trace. A successful review consumes the whole selection.
-If no objects are due and no change is warranted, submit an empty =decisions=
-array.
+Consider every selected trace, since a successful review consumes the whole
+selection. Submit an empty =decisions= array only when no objects are due and
+none of the reviewed work yields a reusable procedure or rule.
 
 Cite selected trace IDs in =evidence= and explain how their outcomes support the
 decision. Include contradictory evidence that matters. For a definition or

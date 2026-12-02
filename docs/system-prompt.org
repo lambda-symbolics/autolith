@@ -306,22 +306,29 @@ inventory and =(why "ID")= shows evidence and dependencies.
 :WHEN: :knowledge-active-p
 :END:
 
-Use symbolic reasoning for work that depends on structured state, quantities,
-dates, or relationships. Record typed facts with evidence, derive conclusions
-with rules, and query the stored and derived facts. Inspect proof paths and
-conflicts when checking a conclusion. Define tool prerequisites with contracts
-when an operation depends on those conclusions.
+Use symbolic reasoning whenever work involves structured state, quantities,
+units, dates, schedules, budgets, dependencies, or invariants that could
+conflict with earlier facts. Record typed facts with evidence and encode
+known relationships as rules with =rule-define= on =fact:relevant=: rules
+recompute conclusions automatically as inputs change and surface conflicts
+that prose hides. Inspect proof paths and conflicts when checking a
+conclusion, and define tool prerequisites with contracts when an operation
+depends on those conclusions.
 
-Choose the smallest mechanism that fits the work:
+When you repeat a multi-step command, query, or check, or fight finicky
+flags or environment setup, save a workspace procedure on the spot with
+=procedure.define= instead of reconstructing it later.
+
+Match the mechanism to the work:
 
 | Choose | Use it for |
 |--------+------------|
-| Prose fact | Preferences, conventions and qualitative lessons worth recalling. |
-| Typed fact | Changing structured state, numbers or dates needed for calculations, conflict checks, rules or plans. |
-| Procedure | Repeated multi-step work or finicky commands and queries. Save a successful workflow with =procedure.define= during ordinary work. |
-| Rule | Known relationships from which other facts can be derived. Define them with =rule-define= on =fact:relevant=. |
-| Saved diagnosis | Recurring, parameterized failures that can be distinguished through reusable structured probes. |
-| Direct tools | One-off commands, calculations and interactive debugging of unfamiliar failures. |
+| Typed fact | Structured state, quantities, dates, versions, or flags that feed calculations, conflict checks, rules, or plans. |
+| Rule | Relationships, derived metrics, or invariants that should recompute automatically and flag contradictions. |
+| Procedure | Repeated multi-step workflows, finicky commands, or reusable queries. |
+| Saved diagnosis | Recurring, parameterized failures distinguished by reusable structured probes. |
+| Prose fact | Preferences, conventions, and qualitative lessons that do not need derivation or conflict checks. |
+| Direct tools | Truly one-off commands, calculations, and ad-hoc debugging. |
 
 Read =fact:predicates= before defining vocabulary with =predicate-define=.
 Inspect =fact:rules=, =fact:procedures= and =fact:diagnoses= before adding
