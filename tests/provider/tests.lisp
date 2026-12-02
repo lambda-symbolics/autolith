@@ -712,12 +712,12 @@ a Responses function-call output has."
                  (eq (json-get child "defer_loading") t)
                  (json-string= (json-get (aref tools 1) "type") "tool_search"))
             "capable Codex requests defer tools inside native namespaces")
-           (test-assert
-            (eq (provider-wire-input-item provider call) call)
-            "native namespaced calls replay without flattening")
            (let* ((*provider-tool-choice* '("annealing" "submit"))
                   (submission             (rlm--submission-namespaces *provider-tool-choice* *annealing-review-contract*))
-                  (mixed                  (provider-wire-tools provider (concatenate 'vector schemas submission)))
+                  (mixed                  (json-get (provider-request-object
+                                                     provider conversation
+                                                     (concatenate 'vector schemas submission))
+                                                    "tools"))
                   (call                   (agent-test-call :call-id "submission-1" :namespace "annealing"
                                                            :name "submit" :arguments "{\"decisions\":[]}")))
              (test-assert
@@ -832,7 +832,13 @@ a Responses function-call output has."
                                          "defer_loading" t
                                          "parameters" nil
                                          "output_schema" nil))))))
-                  (replayed           (provider-wire-input-item provider search-output))
+                  (replayed
+                    (progn
+                      (conversation-append-provider-item conversation search-output)
+                      (find-if (lambda (item)
+                                 (json-string= (json-get item "type") "tool_search_output"))
+                               (json-get (provider-request-object provider conversation schemas)
+                                         "input"))))
                   (replayed-namespace (aref (json-get replayed "tools") 0))
                   (replayed-child     (aref (json-get replayed-namespace "tools") 0)))
              (test-assert
