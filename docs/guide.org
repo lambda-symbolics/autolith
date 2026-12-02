@@ -27,8 +27,7 @@ brew tap lambda-symbolics/autolith https://github.com/lambda-symbolics/autolith
 brew install autolith
 #+END_SRC
 
-Update it with =brew upgrade autolith=. Do not run =(autolith update)=, which
-installs a separate copy outside the Homebrew prefix.
+Use =brew upgrade autolith= to update this installation.
 
 ** Linux, macOS, and BSD
 :PROPERTIES:
