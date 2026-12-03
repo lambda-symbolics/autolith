@@ -133,12 +133,8 @@
     (edit-proposal-call-with-observations
      context proposal
      (lambda ()
-       (sb-sys:without-interrupts
-         (let ((set (cl-resources:change-set-stage (list (structural--request proposal)) context)))
-           (unwind-protect
-                (sb-sys:with-local-interrupts (cl-resources:change-set-abort set))
-             (when (eq (cl-resources:change-set-state set) ':staged)
-               (cl-resources:change-set-abort set)))))))
+       (cl-resources:call-with-staged-change-set
+        (list (structural--request proposal)) context #'cl-resources:change-set-abort)))
     (edit-proposal-retain state context proposal)))
 
 (-> structural--apply

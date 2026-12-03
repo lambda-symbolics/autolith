@@ -27,7 +27,7 @@ git cl-rfc8252 https://github.com/lambda-symbolics/cl-rfc8252.git :ref 74b0c72b3
 git cl-rfc8628 https://github.com/lambda-symbolics/cl-rfc8628.git :ref 3785e2583468ae094086df225776df9d80a4d7b4
 git cl-llm-provider-api https://github.com/lambda-symbolics/cl-llm-provider-api.git :ref d28741a6aed6e4ce97d24dfe7a2a7f85f128bd07
 git cl-lsp https://github.com/lambda-symbolics/cl-lsp.git :ref cf57c465dcd0b489f5e91e2bfca8bec545d5ba92
-git cl-resources https://github.com/lambda-symbolics/cl-resources.git :ref d17ecf154443fae229e4218120f995efa78a3c6e
+git cl-resources https://github.com/lambda-symbolics/cl-resources.git :ref bde6e38c031a994f31a8e1bac4ecc1d61d294b30
 git clasted https://github.com/lambda-symbolics/clasted.git :ref 06ef23e675164b14044d5af0802f7f06789dc0be
 git daphne https://github.com/lambda-symbolics/daphne.git :ref 3c043bdb691d1ef5fb0c7d2b72cc5c10a465357c
 git datalisp https://github.com/lambda-symbolics/datalisp.git :ref 35addf6946467bf5bed5b3d50e1944c9b166fd7b

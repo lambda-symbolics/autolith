@@ -116,8 +116,8 @@
   :version "git-cf57c465dcd0b489f5e91e2bfca8bec545d5ba92"))
 ("cl-resources" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-resources.git" :ref "d17ecf154443fae229e4218120f995efa78a3c6e")
-  :version "git-d17ecf154443fae229e4218120f995efa78a3c6e"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-resources.git" :ref "bde6e38c031a994f31a8e1bac4ecc1d61d294b30")
+  :version "git-bde6e38c031a994f31a8e1bac4ecc1d61d294b30"))
 ("clasted" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/clasted.git" :ref "06ef23e675164b14044d5af0802f7f06789dc0be")

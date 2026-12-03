@@ -314,19 +314,11 @@
 
 (-> workspace-change-set-apply (tool-context list) list)
 (defun workspace-change-set-apply (context requests)
-  "Apply revisioned REQUESTS through the staged cl-resources transaction protocol.
+  "Apply revisioned REQUESTS in CONTEXT and return the published observations.
 
 Backend publication is atomic per file. If undo or cleanup fails,
-CL-RESOURCES:CHANGE-SET-ERROR retains the change set for explicit recovery.
-Defer interruption until ownership of the staged change set has transferred;
-interrupted commits are compensated under the library lifecycle protocol."
-  (sb-sys:without-interrupts
-    (let ((set (cl-resources:change-set-stage requests context)))
-      (unwind-protect
-           (sb-sys:with-local-interrupts
-             (multiple-value-bind (committed observations)
-                 (cl-resources:change-set-commit set)
-               (declare (ignore committed))
-               observations))
-        (when (eq (cl-resources:change-set-state set) ':staged)
-          (cl-resources:change-set-abort set))))))
+CL-RESOURCES:CHANGE-SET-ERROR contains the set for recovery."
+  (cl-resources:call-with-staged-change-set
+   requests context
+   (lambda (set)
+     (nth-value 1 (cl-resources:change-set-commit set)))))
