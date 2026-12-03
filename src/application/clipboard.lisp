@@ -16,11 +16,9 @@
 
 (-> terminal-ui-copy-text (terminal-ui string) boolean)
 (defun terminal-ui-copy-text (ui text)
-  "Copy TEXT for UI's user and report how, returning whether any route accepted it.
-
-The host clipboard and the terminal's OSC 52 route both receive TEXT, since
-only the terminal reaches the user's own machine over SSH. A notice names
-the route that worked, or the host failure."
+  "Copy TEXT to the host clipboard and the terminal of UI.
+Return whether either request succeeded, and show a notice with the outcome.
+Only report a host clipboard failure if neither request succeeded."
   (let ((lines (1+ (count #\Newline (string-right-trim '(#\Newline) text)))))
     (multiple-value-bind (host-p terminal-p host-condition)
         (clipboard-copy-text text :terminal-writer (terminal-ui-clipboard-writer ui))
@@ -30,7 +28,7 @@ the route that worked, or the host failure."
          (host-p
           (format nil "copied ~D line~:P to the clipboard" lines))
          (terminal-p
-          (format nil "sent ~D line~:P to the terminal's clipboard; ~A" lines host-condition))
+          (format nil "sent ~D line~:P to the terminal clipboard" lines))
          (t
           (format nil "nothing copied: ~A" host-condition))))
       (or host-p terminal-p))))

@@ -8773,7 +8773,7 @@
       (let ((sophisticated-clipboard:*clipboard-backend*
               (make-instance 'sophisticated-clipboard:terminal-backend :writer (constantly nil))))
         (terminal-ui-transcript-action (application-ui application) (list ':copy "solo")))
-      (test-assert (uiop:string-prefix-p "· sent 1 line to the terminal's clipboard"
+      (test-assert (uiop:string-prefix-p "· sent 1 line to the terminal clipboard"
                                          (terminal-ui-notice active))
                    "a host clipboard failure still reports the terminal request")
       (let ((opened nil))
