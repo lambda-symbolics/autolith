@@ -493,7 +493,9 @@
 (defun client-history-tests--settle (view)
   "Read a transport barrier and apply all preceding presentation to VIEW."
   (channel-subscription-call view ':state)
-  (channel-view--drain-events view)
+  (loop until (with-lock-held ((channel-view-queue-lock view))
+                (deque-empty-p (channel-view-events view)))
+        do (channel-view--drain-events view))
   nil)
 
 (-> test-channel-view-durable-history () null)
