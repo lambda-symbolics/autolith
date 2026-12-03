@@ -92,32 +92,6 @@
    :connect-timeout
    (mcp-http-configuration-connect-timeout-seconds transport)))
 
-(-> acp-mcp--pair-field (hash-table string) t)
-(defun acp-mcp--pair-field (object name)
-  "Require a literal pair member, leaving present values to the pair check."
-  (let ((value (json-get object name :absent)))
-    (when (eq value :absent)
-      (agentcomms:acp-invalid-params "MCP server field ~A is required." name))
-    value))
-
-(-> acp-mcp--pairs (t string) list)
-(defun acp-mcp--pairs (entries label)
-  "Validate literal ACP name/value entries and copy their strings."
-  (unless (or (null entries) (vectorp entries) (listp entries))
-    (agentcomms:acp-invalid-params "MCP ~A must be an array." label))
-  (loop for entry in (if (vectorp entries) (coerce entries 'list) entries)
-        collect
-        (progn
-          (unless (json-object-p entry)
-            (agentcomms:acp-invalid-params
-             "Each MCP ~A entry must be an object." label))
-          (let ((name  (acp-mcp--pair-field entry "name"))
-                (value (acp-mcp--pair-field entry "value")))
-            (unless (and (non-empty-string-p name) (stringp value))
-              (agentcomms:acp-invalid-params
-               "MCP ~A entries must contain string name and value." label))
-            (cons (copy-seq name) (copy-seq value))))))
-
 (-> acp-mcp--server (hash-table) mcp-server-configuration)
 (defun acp-mcp--server (server)
   "Attach ephemeral literal bindings to native policy for a validated declaration."
@@ -140,9 +114,13 @@
                (transport     (mcp-server-configuration-transport configuration)))
           (if (eq kind ':stdio)
               (change-class transport 'acp-mcp-stdio-transport-configuration
-                            :environment-values (acp-mcp--pairs (json-get server "env") "environment"))
+                            :environment-values
+                            (agentcomms:acp-name-value-pairs (json-get server "env")
+                                                           :strict-p t :label "environment"))
               (change-class transport 'acp-mcp-http-transport-configuration
-                            :header-values (acp-mcp--pairs (json-get server "headers") "headers")))
+                            :header-values
+                            (agentcomms:acp-name-value-pairs (json-get server "headers")
+                                                           :strict-p t :label "headers")))
           configuration)
       (mcp-configuration-error ()
         (agentcomms:acp-invalid-params "Invalid MCP configuration for ~A." name)))))
