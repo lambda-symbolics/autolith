@@ -42,6 +42,18 @@
      :context-window 1048576)
     (:name           "gemini-2.5-flash-lite"
      :description    "Gemini 2.5 Flash Lite through a Google Code Assist subscription."
+     :context-window 1048576)
+    (:name           "gemini-4-neon"
+     :description    "Gemini 4 Neon."
+     :context-window 1048576)
+    (:name           "gemini-4-hydrogen"
+     :description    "Gemini 4 Hydrogen."
+     :context-window 1048576)
+    (:name           "gemini-4-carbon"
+     :description    "Gemini 4 Carbon."
+     :context-window 1048576)
+    (:name           "gemini-4-argon"
+     :description    "Gemini 4 Argon."
      :context-window 1048576))
   "Known Code Assist models exposed when no model-list RPC exists.")
 

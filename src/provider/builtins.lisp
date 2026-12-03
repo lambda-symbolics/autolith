@@ -293,7 +293,11 @@ efforts until upstream publishes its entry.")
  :family      ':gemini
  :protocol    ':gemini-generate-content
  :models      '((:name "gemini-3.5-flash" :context-window 1048576)
-                (:name "gemini-3.1-pro-preview" :context-window 1048576))
+                (:name "gemini-3.1-pro-preview" :context-window 1048576)
+                (:name "gemini-4-neon" :context-window 1048576)
+                (:name "gemini-4-hydrogen" :context-window 1048576)
+                (:name "gemini-4-carbon" :context-window 1048576)
+                (:name "gemini-4-argon" :context-window 1048576))
  :factory     #'vertex-gemini-provider-create
  :endpoint    "https://aiplatform.googleapis.com"
  :source      ':builtin)
