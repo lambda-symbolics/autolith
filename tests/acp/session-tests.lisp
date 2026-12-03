@@ -606,6 +606,73 @@
                             (format nil "~S returns ~S, expected ~S" text result expected)))))))))
   nil)
 
+(-> test-acp-session-literal-presentations () null)
+(defun test-acp-session-literal-presentations ()
+  "Protect literal Lisp output and side statuses at the live and replayed ACP boundary."
+  (labels ((agent-texts (client)
+             (loop for update in (reverse (acp-session-test-updates client))
+                   when (eq ':agent-message-chunk (agentcomms:acp-update-kind update))
+                     collect (agentcomms:acp-content-text
+                              (agentcomms:json-get update "content"))))
+
+           (literal-body (text)
+             (let* ((start   (position #\` text))
+                    (end     (and start (position-if-not (lambda (character) (char= character #\`))
+                                                        text :start start)))
+                    (fence   (and end (subseq text start end)))
+                    (newline (and end (position #\Newline text :start end)))
+                    (closing (and fence (search (format nil "~%~A~2%" fence) text :from-end t)))
+                    (body    (and newline closing (< newline closing)
+                                  (subseq text (1+ newline) (1+ closing)))))
+               (test-assert (and (uiop:string-prefix-p (format nil "~2%") text)
+                                fence (>= (length fence) 3) body
+                                (not (search fence body)))
+                            "literal ACP output has a separated code fence that its body cannot close")
+               body)))
+    (with-test-configuration (configuration root)
+      (let ((identifier nil)
+            (source     "(progn (write-line \"```\") (list \"a*b*c\" \"*lonely*\" \"x * y\" '*package*))")
+            (status     (format nil "side: *earmuffed*~%```~%a*b*c~%")))
+        (acp-session-test--call-with-client
+         configuration
+         (lambda (service client)
+           (setf identifier (agentcomms:client-new-session client (namestring root)))
+           (test-assert
+            (eq ':end-turn
+                (agentcomms:client-prompt client identifier (list (agentcomms:acp-text-content source))))
+            "the Lisp form evaluates successfully")
+           (let ((bodies (mapcar #'literal-body (agent-texts client))))
+             (test-assert (some (lambda (body) (search source body)) bodies)
+                          "the submitted Lisp form is displayed literally")
+             (test-assert (some (lambda (body) (search "(\"a*b*c\" \"*lonely*\" \"x * y\" *PACKAGE*)" body))
+                               bodies)
+                          "the evaluated strings and earmuffed symbol are displayed literally")
+             (test-assert (some (lambda (body) (member "```" (uiop:split-string body :separator '(#\Newline))
+                                                     :test #'equal))
+                               bodies)
+                          "a printed backtick fence is inside the literal output"))
+           (application-side-status-present
+            (acp-session-test--application (acp-service--session service identifier))
+            "literal output" (list (terminal-span ':plain status)))
+           (test-assert (task-tests--wait-until
+                         (lambda () (some (lambda (text) (search status text)) (agent-texts client))) 5)
+                        "the live side status reaches the editor")
+           (test-assert (equal status (literal-body (find-if (lambda (text) (search status text))
+                                                           (agent-texts client))))
+                        "the live side status is literal")
+           (world-channel-register configuration identifier :workspace (world-workspace-name root))
+           (agentcomms:client-close-session client identifier)))
+        (acp-session-test--call-with-client
+         configuration
+         (lambda (service client)
+           (declare (ignore service))
+           (agentcomms:client-load-session client identifier (namestring root))
+           (let ((text (find-if (lambda (text) (search status text)) (agent-texts client))))
+             (test-assert text "the durable side status is replayed")
+             (test-assert (equal status (literal-body text))
+                          "the replayed side status is literal")))))))
+  nil)
+
 (-> test-acp-session-busy-nonprose-prompts () null)
 (defun test-acp-session-busy-nonprose-prompts ()
   "Complete responsive input immediately and defer held or boundary input until execution."

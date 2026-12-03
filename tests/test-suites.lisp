@@ -1892,6 +1892,7 @@
   test-acp-session-wire-new-prompt-replay-close
   test-acp-session-submission-sources
   test-acp-session-nonprose-prompts
+  test-acp-session-literal-presentations
   test-acp-session-busy-nonprose-prompts
   test-acp-session-cancel-blocked-provider-and-reuse
   test-acp-session-cwd-mode-and-unsupported-content

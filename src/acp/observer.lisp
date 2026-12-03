@@ -85,6 +85,17 @@
 
 ;;;; -- Sending --
 
+(-> acp-plain-text->markdown (string) string)
+(defun acp-plain-text->markdown (text)
+  "Fence literal terminal TEXT for Markdown clients, including adjacent chunks."
+  (let ((run          0)
+        (fence-length 3))
+    (loop for character across text
+          do (setf run (if (char= character #\`) (1+ run) 0)
+                   fence-length (max fence-length (1+ run))))
+    (let ((fence (make-string fence-length :initial-element #\`)))
+      (format nil "~2%~Atext~%~A~&~A~2%" fence text fence))))
+
 (-> acp-session--send (acp-session hash-table) null)
 (defun acp-session--send (session update)
   "Send one session UPDATE to the editor, coalescing thoughts."
@@ -201,8 +212,10 @@
        (let ((text (getf fields :text)))
          (when (non-empty-string-p text)
            (with-lock-held ((channel-subscription-lock session))
-             (acp-session--send session
-                                (agentcomms:acp-update-agent-message (agentcomms:acp-text-content text)))))))
+             (acp-session--send
+              session
+              (agentcomms:acp-update-agent-message
+               (agentcomms:acp-text-content (acp-plain-text->markdown text))))))))
       (:record
        (acp-session--record session (getf fields :record)))
       (:approval

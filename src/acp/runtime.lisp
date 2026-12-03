@@ -101,7 +101,8 @@ subsequent events after its bounded history snapshot."
        (lambda ()
          (agentcomms:acp-update-agent-message
           (agentcomms:acp-text-content
-           (format nil "~{~A~}" (mapcar #'terminal-span-text (getf fields :spans)))))))
+           (acp-plain-text->markdown
+            (format nil "~{~A~}" (mapcar #'terminal-span-text (getf fields :spans))))))))
       (:provider-item
        (let* ((item (json-decode (getf fields :wire-json)))
               (type (json-get item "type")))

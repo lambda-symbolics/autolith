@@ -59,15 +59,18 @@
              (application-clients-publish application (list :present :text after))
              (test-assert
               (task-tests--wait-until
-               (lambda () (member after (acp-reconnect-test--texts client) :test #'equal)) 10)
+               (lambda () (member (acp-plain-text->markdown after) (acp-reconnect-test--texts client)
+                                  :test #'equal)) 10)
               "the resumed subscription receives new output")))
          (agentcomms:client-prompt client identifier (list (agentcomms:acp-text-content "continue")))
          (test-assert (task-tests--wait-until
                        (lambda () (member "delta" (acp-reconnect-test--texts client) :test #'equal)) 2)
                       "the completed prompt's output reaches the editor")
          (let ((texts (acp-reconnect-test--texts client)))
-           (dolist (text '("before-restart" "during-restart" "after-restart"
-                           "during-failed-restart" "after-failed-restart" "delta"))
+           (dolist (text (append (mapcar #'acp-plain-text->markdown
+                                        '("before-restart" "during-restart" "after-restart"
+                                          "during-failed-restart" "after-failed-restart"))
+                                 '("delta")))
              (test-assert (= 1 (count text texts :test #'equal))
                           (format nil "~S is delivered exactly once, received ~S" text texts))))))
      :results (list (acp-session-test-text-result "delta"))))
@@ -269,9 +272,11 @@
             (application-clients-publish application (list :present :text "after-race"))
             (test-assert
              (task-tests--wait-until
-              (lambda () (member "after-race" (acp-reconnect-test--texts client) :test #'equal)) 2)
+              (lambda () (member (acp-plain-text->markdown "after-race") (acp-reconnect-test--texts client)
+                                 :test #'equal)) 2)
              "the replacement receives live output")
-            (test-assert (= 1 (count "second-checkpoint" (acp-reconnect-test--texts client) :test #'equal))
+            (test-assert (= 1 (count (acp-plain-text->markdown "second-checkpoint")
+                                     (acp-reconnect-test--texts client) :test #'equal))
                          "cursor replay includes the event retained during the second checkpoint once")))))))
   nil)
 
