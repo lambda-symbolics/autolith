@@ -849,7 +849,7 @@ are request-scoped and included in transport and result redaction."))
                  (when (and delivery event-callback)
                    (context-delivery-notify delivery event-callback))
                 (let ((result
-                        (cl-llm-provider-api::provider-execute-request
+                        (cl-llm-provider-api:provider-execute-request
                          adapter request :secrets *provider-active-credential-values*
                          :event-callback          event-callback
                          :transport               (lambda (request)
