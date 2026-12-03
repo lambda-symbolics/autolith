@@ -11,9 +11,11 @@
 (defparameter *telemetry-upload-span-limit* 512
   "Maximum spans in one Seismograph request.")
 
-(-> telemetry--take-upload-body (telemetry-controller) (option string))
+(-> telemetry--take-upload-body (telemetry-controller) (values (option string) list))
 (defun telemetry--take-upload-body (controller)
-  "Take a FIFO prefix bounded by encoded envelope bytes and span count under the lock."
+  "Take spans from the front of the queue. The caller must hold the controller lock.
+Apply the limits on encoded bytes and number of spans. Return the encoded body
+and the spans in queue order. Return NIL if no spans fit."
   (let* ((queue       (telemetry-controller-queue controller))
          (empty-bytes (length (json-encode-utf8 (telemetry--envelope controller nil))))
          (bytes       empty-bytes)
@@ -36,7 +38,9 @@
                 (setf bytes next-bytes queue (rest queue)))))
     (setf (telemetry-controller-queue controller) queue)
     (when queue (setf (telemetry-controller-upload-now-p controller) t))
-    (when spans (json-encode (telemetry--envelope controller (nreverse spans))))))
+    (when spans
+      (let ((ordered (nreverse spans)))
+        (values (json-encode (telemetry--envelope controller ordered)) ordered)))))
 
 (-> telemetry--upload-context (telemetry-controller) telemetry-run)
 (defun telemetry--upload-context (controller)
@@ -44,19 +48,44 @@
   (telemetry--make-run :controller controller :epoch (telemetry-controller-epoch controller)
                        :active t :upload-p t))
 
+(-> telemetry--requeue-spans (telemetry-run list) null)
+(defun telemetry--requeue-spans (context spans)
+  "Put SPANS back at the front of the queue if consent is valid and the epoch in
+CONTEXT matches the current epoch. Drop SPANS if the controller is closing or
+if the queue would exceed *TELEMETRY-QUEUE-LIMIT*. Only clear the flag for
+immediate upload if SPANS are requeued."
+  (let ((controller (telemetry-run-controller context)))
+    (bt:with-lock-held ((telemetry-controller-lock controller))
+      (let ((queue (telemetry-controller-queue controller)))
+        (when (and (telemetry--live-p context)
+                   (not (telemetry-controller-closing controller))
+                   (<= (+ (length spans) (length queue)) *telemetry-queue-limit*))
+          ;; Return to the normal wait. A flush can still wake the uploader.
+          (setf (telemetry-controller-queue controller) (append spans queue)
+                (telemetry-controller-upload-now-p controller) nil)))))
+  nil)
+
 (-> telemetry--upload-batch (telemetry-run) null)
 (defun telemetry--upload-batch (context)
-  "Take one bounded FIFO snapshot; discard upload failures without retrying it."
+  "Upload one batch in queue order. Try to requeue the batch if the worker
+limit was reached. Drop the batch on other upload failures."
   (let* ((controller (telemetry-run-controller context))
+         (spans      nil)
          (request
            (bt:with-lock-held ((telemetry-controller-lock controller))
              (when (telemetry--live-p context)
-               (when-let ((body (telemetry--take-upload-body controller)))
-                 (list :upload (config :telemetry-endpoint (telemetry-controller-owner controller))
-                       body))))))
+               (multiple-value-bind (body taken) (telemetry--take-upload-body controller)
+                 (when body
+                   (setf spans taken)
+                   (list :upload (config :telemetry-endpoint (telemetry-controller-owner controller))
+                         body)))))))
     (when request
-      ; mallet:suppress no-ignore-errors -- a failed upload is discarded without retrying it
-      (ignore-errors (telemetry--process context request))))
+      (multiple-value-bind (result outcome)
+          ; mallet:suppress no-ignore-errors -- Drop the batch if the upload signals an error.
+          (ignore-errors (telemetry--process context request))
+        (declare (ignore result))
+        (when (eq outcome ':refused)
+          (telemetry--requeue-spans context spans)))))
   nil)
 
 (-> telemetry--upload-loop (telemetry-run (option function)) null)

@@ -178,6 +178,7 @@
   test-telemetry-background-retirement
   test-telemetry-background-shutdown
   test-telemetry-background-handoff
+  test-telemetry-refused-upload-requeue
   test-telemetry-default-on
   test-telemetry-disabled
   test-telemetry-do-not-track
