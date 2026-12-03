@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $log = Join-Path $Root 'sandbox.log'
 try {
+  'The standard-account sandbox checks have started.' >> $log
   $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
   $principal = [Security.Principal.WindowsPrincipal]::new($identity)
   if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Sandbox test account is elevated.' }
@@ -25,6 +26,7 @@ try {
   $powershell = if ($env:POWERSHELL) { $env:POWERSHELL } else { 'powershell.exe' }
   $bundleGate = Join-Path $Release 'libexec\autolith\script\check-windows-sandbox-bundle.ps1'
   $bundleGateRoot = Join-Path $Root 'packaged-bundle-gate'
+  'The packaged sandbox root and environment are being checked.' >> $log
   & $powershell -NoProfile -ExecutionPolicy Bypass -File $bundleGate -Root $bundleGateRoot >> $log 2>&1
   if ($LASTEXITCODE -ne 0) { throw 'Packaged sandbox root and environment gate failed.' }
   # Exercise a fresh packaged launch with Git but without native compilers in PATH.
@@ -36,10 +38,12 @@ try {
   Get-Command powershell.exe -CommandType Application -ErrorAction Stop | Out-Null
   & git.exe --version >> $log 2>&1
   if ($LASTEXITCODE -ne 0) { throw 'Git is unavailable in the compiler-free test environment.' }
+  'The packaged launcher is being checked without a compiler.' >> $log
   & (Join-Path $Release 'bin\autolith.ps1') --version >> $log 2>&1
   if ($LASTEXITCODE -ne 0) { throw 'Standard-user packaged launcher failed without a toolchain.' }
   $source = Join-Path $Release 'libexec\autolith'
   Set-Location $source
+  'The packaged shell containment checks are running.' >> $log
   & (Join-Path $source 'script\check.ps1') --suite windows-sandbox --jobs 1 --timeout 120 >> $log 2>&1
   if ($LASTEXITCODE -ne 0) { throw 'Packaged shell.run containment failed.' }
   'Packaged Autolith shell.run sandbox passed under a standard Windows account.' >> $log
