@@ -1033,7 +1033,7 @@
               (test-assert (= 1 (occurrences output command))
                            (format nil "Direct ~S prints the exact reopen command once" reason)))
             (let ((output (exit-output empty (copy-tree events) :reason reason)))
-              (test-assert (not (search "autolith open" output))
+              (test-assert (not (search (channel-open-command (conversation-identifier empty)) output))
                            (format nil "Direct ~S gives no reopen command for an empty channel" reason))
               (test-assert (not (conversation-storage-occupied-p (conversation-pathname empty)))
                            (format nil "Direct ~S does not persist an empty conversation" reason))))))))
