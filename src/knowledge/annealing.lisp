@@ -1,7 +1,7 @@
 (in-package #:autolith)
 
-(defparameter *annealing-base-turns* 684
-  "The model turns before review at age one, twice the original baseline.")
+(defparameter *annealing-base-turns* 750
+  "The model turns before review at age one.")
 
 ;;;; -- Review State --
 
@@ -11,10 +11,10 @@
 (defparameter *annealing-cold-start-trace-threshold* 10
   "The pending traces needed for review without active workspace procedures or rules.")
 
-(defparameter *annealing-conversation-turn-threshold* 42
+(defparameter *annealing-conversation-turn-threshold* 80
   "The unreviewed model turns needed to review an uncompacted conversation.")
 
-(defparameter *annealing-trace-limit* 42
+(defparameter *annealing-trace-limit* 21
   "The most independent traces selected for one review.")
 
 (defparameter *annealing-object-limit* 8
@@ -180,6 +180,11 @@
   "Return the metadata for IDENTIFIER of KIND in STATE."
   (annealing--find-object (list kind identifier) (getf state :objects)))
 
+(-> annealing--redefinition-age (list) (integer 1))
+(defun annealing--redefinition-age (metadata)
+  "Return the age after redefinition, reduced by one with a minimum of one."
+  (max 1 (1- (getf metadata :age 1))))
+
 (-> annealing-sync (configuration &key (:now timestamp)) null)
 (defun annealing-sync (configuration &key (now (get-universal-time)))
   "Persist a changed annealing setting at NOW."
@@ -223,10 +228,10 @@
                                  (object   (if (equal revision (getf prior :revision))
                                                (copy-list prior)
                                                (list :kind kind :id (getf entry :id) :revision revision
-                                                     :age 1 :turns 0
+                                                     :age (annealing--redefinition-age prior) :turns 0
                                                      :dependencies (and (eq kind ':rule)
                                                                         (annealing--dependencies base workspace entry))
-                                                     :urgent-p     (and prior t)))))
+                                                     :urgent-p     (and prior (eq kind ':rule))))))
                             (incf (getf object :turns 0) turns)
                             (save-object object))))
 
@@ -267,6 +272,21 @@
     (knowledge-digest-identifier #\a (list (getf entry :source) (getf entry :retired-p)
                                           (getf entry :time)))))
 
+(-> annealing-procedure-definition-apply (knowledge-base string list) null)
+(defun annealing-procedure-definition-apply (base workspace entry)
+  "Reduce the age and reset turn credit for a revised procedure ENTRY in BASE."
+  (let* ((state    (copy-list (annealing--state base workspace)))
+         (prior    (annealing--object-state state (getf entry :id)))
+         (revision (annealing-procedure-revision entry)))
+    (when (and prior (not (equal revision (getf prior :revision))))
+      (let ((object (list :kind ':procedure :id (getf entry :id) :revision revision
+                          :age (annealing--redefinition-age prior) :turns 0)))
+        (setf (getf state :objects)
+              (cons object (remove (annealing--key object) (getf state :objects)
+                                   :key #'annealing--key :test #'equal))
+              (gethash workspace (knowledge-base-annealing-table base)) state))))
+  nil)
+
 (-> annealing--object (knowledge-base string keyword &key (:entry list) (:state list)) list)
 (defun annealing--object (base workspace kind &key entry state)
   "Describe ENTRY of KIND and the corresponding metadata from STATE."
@@ -278,9 +298,9 @@
 
 (-> annealing--urgent-p (list) boolean)
 (defun annealing--urgent-p (object)
-  "Return true if OBJECT has a changed definition or dependency."
+  "Return true if OBJECT is a rule with a changed definition or dependency."
   (let ((metadata (getf object :metadata)))
-    (and metadata
+    (and (eq (annealing--kind object) ':rule) metadata
          (or (getf metadata :urgent-p)
              (not (equal (getf object :revision) (getf metadata :revision)))
              (not (equal (getf object :dependencies) (getf metadata :dependencies))))
@@ -378,7 +398,7 @@ review before the trace threshold. FORCE-P bypasses thresholds."
                       (loop for (kind . entry) in entries
                             collect (cons (list kind (getf entry :id))
                                           (annealing--revision kind entry)))
-                      :catalog (subseq objects 0 (min (length objects) 32)))))))))
+                      :catalog (subseq objects 0 (min (length objects) 16)))))))))
 
 
 ;;;; -- Rule Verification --
@@ -563,7 +583,13 @@ review before the trace threshold. FORCE-P bypasses thresholds."
          (retained-p (equal (getf decision :action) "retain"))
          (same-p     (and retained-p (equal revision (getf prior :revision)))))
     (list :kind kind :id (second key) :revision revision
-          :age          (+ (if same-p (getf prior :age 1) 1)
+          :age          (+ (cond
+                             (same-p
+                              (getf prior :age 1))
+                             ((equal (getf decision :action) "retire")
+                              1)
+                             (t
+                              (annealing--redefinition-age prior)))
                            (if (and retained-p (getf decision :supported-p)) 1 0))
           :turns        (if same-p (max 0 (- (getf prior :turns 0) (getf captured :turns 0))) 0)
           :reviewed-at  now

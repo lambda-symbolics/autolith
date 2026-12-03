@@ -590,7 +590,9 @@ by a newer generation stays readable after a rollback."
          (let ((key (list (getf properties :workspace) (getf properties :id))))
            (when-let ((entry (procedure-entry-reduce
                               (gethash key (knowledge-base-procedures-table base)) record)))
-             (setf (gethash key (knowledge-base-procedures-table base)) entry))))
+              (setf (gethash key (knowledge-base-procedures-table base)) entry)
+              (when (eq (first record) ':lisp-procedure-defined)
+                (annealing-procedure-definition-apply base (first key) entry)))))
         (:diagnosis-defined
          (let ((diagnosis (getf properties :diagnosis)))
            (setf (gethash (list (getf properties :scope) (getf properties :workspace)

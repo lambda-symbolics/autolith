@@ -666,18 +666,19 @@ Diagnostics for those omissions are recorded in the provider metadata.
 At 30 pending traces, Autolith starts a background review of experience,
 Lisp procedures and derivation rules. The threshold is 10 if the workspace
 has no active procedures or rules. A due procedure or rule also triggers
-review. Below the trace threshold, automatic discovery starts after 42 completed
+review. Below the trace threshold, automatic discovery starts after 80 completed
 model rounds in the unreviewed, uncompacted conversation range. Due objects can
 use that range earlier. Both triggers include pending traces alongside the range.
 
 Each completed ordinary model request/response round receives maturity credit
 once its output has been persisted, independently of compaction. Credit is
 recovered after a restart and deduplicated by conversation and sequence.
-A procedure or rule becomes due after =684 × age= credited model turns, even
-if no experience traces were captured. Age starts at one at definition or
-revision and increases on supported retention. A definition or rule
-dependency change can make a tracked object due earlier. Rule dependencies
-include predicate schemas and upstream rule definitions.
+A procedure or rule becomes due after =750 × age= credited model turns, even
+if no experience traces were captured. Age starts at one and increases by one
+on supported retention. Redefinition reduces age to =max(1, age - 1)= and
+resets turn credit. Changing stored procedures does not trigger review by
+itself. Rule definition and dependency changes can make tracked rules due
+earlier. Rule dependencies include predicate schemas and upstream rule definitions.
 
 New and revised procedures must compile successfully in a disposable worker.
 Verification does not call the compiled procedure or require full access.
@@ -689,8 +690,10 @@ Invalid decisions do not block independently valid ones. A failed due revision
 keeps the previous definition and remains due.
 A running procedure call uses its captured source, and a later call uses the
 newly published source. Published rules use the ordinary derivation engine.
-Reviews select the oldest pending traces first. Decisions can cite only traces
-selected for that review. Successful publication consumes every selected trace,
+Reviews select up to 21 of the oldest pending traces, plus an uncompacted
+conversation range if needed. The review catalog contains up to 16 definitions.
+Decisions can only cite traces selected for that review.
+Successful publication consumes every selected trace,
 even if no definition changes are warranted. For conversation ranges, the
 reviewed cursor is saved in the same transaction and recovered after restart.
 A review that fails, conflicts or rejects every decision consumes no evidence.

@@ -280,7 +280,7 @@
 
 (-> test-annealing-due-lifecycle () null)
 (defun test-annealing-due-lifecycle ()
-  "Exercise age-scaled review thresholds, replay and turns arriving during review."
+  "Test that turn credit and redefinition age survive review and replay."
   (with-test-configuration (base root)
     (let* ((configuration          (configuration-copy base :working-directory root :annealing-p t))
            (workspace              (knowledge--workspace configuration))
@@ -289,10 +289,20 @@
       (flet ((compact (sequence turns)
                "Credit one committed compaction for the fixture conversation."
                (annealing-note-compaction configuration :conversation conversation :sequence sequence :turns turns))
+
              (metadata ()
-               "Read the procedure's review metadata from the durable log."
+               "Read the procedure review metadata from the durable log."
                (annealing--object-state (annealing--state (knowledge-tests--reread configuration) workspace)
-                                        "amount")))
+                                        "amount"))
+
+             (retain ()
+               "Publish supported retention of the due procedure."
+               (test-assert
+                (eq ':published
+                    (annealing-publish configuration (annealing-snapshot configuration)
+                                       (list (list :id "amount" :action "retain" :supported-p t
+                                                   :reason "Observed successful behavior."))))
+                "Supported retention publishes the due procedure.")))
         (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 1)")
         (compact 1 6)
         (test-assert (null (annealing-snapshot configuration)) "six turns are not enough at age one")
@@ -313,7 +323,36 @@
         (test-assert (null (annealing-snapshot configuration)) "thirteen turns are not enough at age two")
         (compact 5 1)
         (test-assert (= 1 (length (getf (annealing-snapshot configuration) :objects)))
-                     "fourteen turns make the retained procedure due again"))))
+                     "fourteen turns make the retained procedure due again")
+        (retain)
+        (compact 6 21)
+        (let ((snapshot (annealing-snapshot configuration)))
+          (compact 7 2)
+          (test-assert
+           (eq ':published
+               (annealing-publish configuration snapshot
+                                  (list (list :id "amount" :action "define" :verified-p t
+                                              :source "(lambda nil \"Return an amount.\" 2)"
+                                              :reason "Revise the amount operation."))))
+           "A verified redefinition publishes after more turns arrive."))
+        (let ((object (metadata)))
+          (test-assert (and (= 2 (getf object :age)) (zerop (getf object :turns)))
+                       "Redefinition reduces age once and clears all old-revision credit."))
+        (compact 8 14)
+        (retain)
+        (compact 9 20)
+        (loop for value from 3
+              for age in '(2 1 1)
+              do (procedure-define configuration "amount" (format nil "(lambda nil ~S ~D)" "Return an amount." value))
+                 (let ((object (metadata)))
+                   (test-assert (and (= age (getf object :age)) (zerop (getf object :turns)))
+                                "Consecutive stored revisions reduce age to at least one and reset credit after replay.")))
+        (compact 10 7)
+        (let ((object (first (getf (annealing-snapshot configuration) :objects))))
+          (test-assert (and (equal "amount" (getf object :id))
+                            (= 1 (getf (getf object :metadata) :age))
+                            (= 7 (getf (getf object :metadata) :turns)))
+                       "New-revision credit reaches the age-scaled review threshold.")))))
   nil)
 
 (-> test-annealing-worker-verification () null)
