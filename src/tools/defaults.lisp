@@ -183,7 +183,6 @@ and papercut resources. KNOWLEDGE-P enables typed propositions and definitions."
                                 "enum" (vector name)))
              (let ((schema (tool-object-schema properties (cons "op" required))))
                (when any-required
-                 ;; Fireworks requires an explicit object type in each anyOf variant.
                  (setf (gethash "anyOf" schema)
                        (map 'vector
                             (lambda (field)

@@ -28,15 +28,6 @@
   (declare (ignore reasoning-summaries-p))
   (provider-family-create ':nous configuration))
 
-(-> provider--fireworks-registration-factory
-    (configuration &key (:reasoning-summaries-p boolean))
-    model-provider)
-(defun provider--fireworks-registration-factory
-    (configuration &key reasoning-summaries-p)
-  "Create the built-in Fireworks provider."
-  (declare (ignore reasoning-summaries-p))
-  (provider-family-create ':fireworks configuration))
-
 (-> provider--opencode-registration-factory
     (configuration &key (:reasoning-summaries-p boolean))
     model-provider)
@@ -180,21 +171,6 @@ efforts until upstream publishes its entry.")
  :model-discovery-endpoint          (nous-models-endpoint)
  :model-discovery-endpoint-resolver #'nous-models-endpoint
  :source                            ':builtin)
-
-(register-provider
- "fireworks"
- :description "Fireworks AI"
- :family      ':fireworks
- :protocol    ':responses
- :models      '((:name           "accounts/fireworks/models/kimi-k3"
-                 :context-window 1048576)
-                ;; Fireworks advertises a 262k token context window.
-                (:name              "accounts/fireworks/models/qwen3p7-plus"
-                 :context-window    262144
-                 :reasoning-efforts ("none")))
- :factory     #'provider--fireworks-registration-factory
- :endpoint    *fireworks-responses-endpoint*
- :source      ':builtin)
 
 (register-provider
  "anthropic"

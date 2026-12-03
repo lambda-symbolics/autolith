@@ -1190,13 +1190,6 @@
   copilot-test--auto-session-boundary
   copilot-test--request-failure-context)
 
-(define-test-suite fireworks-provider
-  fireworks-provider-test--selection
-  fireworks-provider-test--credential-source
-  fireworks-provider-test--request-shape
-  fireworks-provider-test--reasoning-omission
-  fireworks-provider-test--inherited-terminal-routing)
-
 (define-test-suite opencode-provider
   opencode-provider-test--selection
   opencode-provider-test--credential-source
@@ -1224,7 +1217,6 @@
 
 (define-test-suite resource
   test-resource-protocol
-  test-resource-edit-operation-schema
   test-resource-tool-descriptions-follow-registry)
 
 (define-test-suite workspace-resource

@@ -652,8 +652,7 @@ a Responses function-call output has."
                    ("gpt-5." . nil)
                    ("gpt-" . nil)
                    ("gpt-x-sol" . nil)
-                   ("grok-4.5" . nil)
-                   ("accounts/fireworks/models/kimi-k3" . nil)))
+                   ("grok-4.5" . nil)))
     (test-assert
      (eq (provider-deferred-tool-model-p (first entry)) (rest entry))
      (format nil "model ~A ~:[keeps eager tools~;defers tool loading~]"
@@ -2436,7 +2435,6 @@ a Responses function-call output has."
               (dolist (thunk
                        (list
                         (lambda () (anthropic-validate-api-key "key"))
-                        (lambda () (fireworks-validate-api-key "key"))
                         (lambda () (openrouter-validate-api-key "key"))
                         (lambda () (mistral-validate-api-key "key"))
                         (lambda ()

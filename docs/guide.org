@@ -1603,8 +1603,8 @@ on =localhost:1455= or =localhost:1457= by default. Use
 =autolith auth chatgpt device= to select the device-code flow instead. The
 browser authorization URL is always printed for manual use. Grok and Nous
 Research use browser device flows.
-Use an API key for Anthropic, Fireworks, OpenCode, OpenRouter, Mistral, OpenAI
-API and custom OpenAI-compatible providers.
+Use an API key for Anthropic, OpenCode, OpenRouter, Mistral, OpenAI API and
+custom OpenAI-compatible providers.
 
 The direct Anthropic catalog includes =claude-fable-5-2=, =claude-opus-5-5=,
 =claude-sonnet-5-5= and =claude-haiku-5-5= with one-million-token context windows.

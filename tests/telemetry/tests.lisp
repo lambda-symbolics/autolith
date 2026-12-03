@@ -375,7 +375,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                (declare (ignore run))
                (test-model-catalog--fixture
                 '("gpt-6.1-sol" "gpt-5.4" "claude-opus-5"
-                  "gemini-3.5-flash" "grok-4.7" "accounts/fireworks/models/kimi-k3")))))
+                  "gemini-3.5-flash" "grok-4.7")))))
        (telemetry-attach configuration)
        (test-model-catalog--await *telemetry-controller*))
      (let ((bodies nil)
@@ -384,7 +384,6 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                      ("claude-opus-5" "claude-opus-5" t)
                      ("gemini-3.5-flash" "gemini-3.5-flash" t)
                      ("grok-4.7" "grok-4.7" t)
-                     ("accounts/fireworks/models/kimi-k3" "accounts/fireworks/models/kimi-k3" t)
                      ("private-local-model" "local-public-alias" t)
                      (nil nil nil)
                      ("" nil nil)

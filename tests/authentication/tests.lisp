@@ -350,11 +350,11 @@
 (-> authentication-tests--test-provider-api-key-prompts () null)
 (defun authentication-tests--test-provider-api-key-prompts ()
   "Test built-in API-key providers use the shared hidden prompt and secret scope."
-  (let* ((configuration                 (test-configuration))
-         (root                          (test-configuration-root configuration))
-         (calls                         nil)
-         (fireworks-secret-use-active-p nil)
-         (fireworks-input-descriptor    nil))
+  (let* ((configuration       (test-configuration))
+         (root                (test-configuration-root configuration))
+         (calls               nil)
+         (secret-use-active-p nil)
+         (input-descriptor    nil))
     (unwind-protect
          (test-call-with-function-replacements
           (list
@@ -362,46 +362,35 @@
                  (lambda (provider-name
                           &key input input-file-descriptor stream note)
                    (declare (ignore input stream))
-                   (when (string= provider-name "Fireworks")
-                     (setf fireworks-input-descriptor input-file-descriptor))
+                   (setf input-descriptor input-file-descriptor)
                    (push (list provider-name note) calls)
                    (format nil "~A-test-key" (string-downcase provider-name))))
            (list 'anthropic-validate-api-key
                  (lambda (key)
                    (declare (ignore key))
-                   nil))
-           (list 'fireworks-validate-api-key
-                 (lambda (key)
-                   (declare (ignore key))
-                   (setf fireworks-secret-use-active-p
-                         (secret-use-active-p))
+                   (setf secret-use-active-p (secret-use-active-p))
                    nil)))
           (lambda ()
             (anthropic-api-key-login
              (anthropic-credential-manager-create configuration)
-             :stream (make-string-output-stream))
-            (fireworks-api-key-login
-             (fireworks-credential-manager-create configuration)
              :stream                (make-string-output-stream)
              :input                 (make-string-input-stream "")
              :input-file-descriptor 17)))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))
     (test-assert
-     (and
-      (find "Anthropic" calls :key #'first :test #'string=)
-      (find "Fireworks" calls :key #'first :test #'string=)
-      (every (lambda (call)
-               (search "overrides the stored key" (second call)))
-             calls))
-     "Anthropic and Fireworks use the shared labeled prompt with override guidance")
+     (and (find "Anthropic" calls :key #'first :test #'string=)
+          (every (lambda (call)
+                   (search "overrides the stored key" (second call)))
+                 calls))
+     "Anthropic uses the shared labeled prompt with override guidance")
     (test-assert
-     (and fireworks-secret-use-active-p
-          (= fireworks-input-descriptor 17)
+     (and secret-use-active-p
+          (= input-descriptor 17)
           (not (secret-use-active-p)))
-     "Fireworks forwards its descriptor, validates in secret scope, and releases it"))
-  (let* ((configuration                 (test-configuration))
-         (root                          (test-configuration-root configuration))
-         (fireworks-secret-use-active-p nil))
+     "API-key login forwards its descriptor, validates in secret scope, and releases it"))
+  (let* ((configuration       (test-configuration))
+         (root                (test-configuration-root configuration))
+         (secret-use-active-p nil))
     (unwind-protect
          (test-call-with-function-replacements
           (list
@@ -410,31 +399,30 @@
                           &key input input-file-descriptor stream note)
                    (declare
                     (ignore provider-name input input-file-descriptor stream note))
-                   "fireworks-test-key"))
-           (list 'fireworks-validate-api-key
+                   "anthropic-test-key"))
+           (list 'anthropic-validate-api-key
                  (lambda (key)
                    (declare (ignore key))
-                   (setf fireworks-secret-use-active-p
-                         (secret-use-active-p))
+                   (setf secret-use-active-p (secret-use-active-p))
                    (error 'authentication-error
-                          :message "synthetic Fireworks validation failure"))))
+                          :message "synthetic API-key validation failure"))))
           (lambda ()
             (test-assert
              (handler-case
                  (progn
-                   (fireworks-api-key-login
-                    (fireworks-credential-manager-create configuration)
+                   (anthropic-api-key-login
+                    (anthropic-credential-manager-create configuration)
                     :stream (make-string-output-stream)
                     :input  (make-string-input-stream ""))
                    nil)
                (authentication-error ()
                  t))
-             "Fireworks login propagates validation failure")))
+             "API-key login propagates validation failure")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))
     (test-assert
-     (and fireworks-secret-use-active-p
+     (and secret-use-active-p
           (not (secret-use-active-p)))
-     "Fireworks validation failure releases its secret scope"))
+     "API-key validation failure releases its secret scope"))
   nil)
 
 (-> authentication-tests--test-api-key-store () null)
@@ -879,7 +867,6 @@
            (dolist (specification '(("chatgpt" chatgpt-oauth-login)
                                     ("grok" device-authentication-login)
                                     ("nous" device-authentication-login)
-                                    ("fireworks" fireworks-api-key-login)
                                     ("anthropic" anthropic-api-key-login)
                                     ("openai-api" openai-compatible--authenticate)
                                     ("opencode-go" opencode-api-key-login)

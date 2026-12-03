@@ -926,11 +926,6 @@ selects its own registration, rather than inheriting the previous provider."
   "Return Autolith's private OpenAI-compatible API-key pathname."
   (merge-pathnames "api-keys.sexp" (config :state-root configuration)))
 
-(-> configuration-fireworks-auth-path (configuration) pathname)
-(defun configuration-fireworks-auth-path (configuration)
-  "Return Autolith's private Fireworks API key credential pathname."
-  (merge-pathnames "fireworks-auth.sexp" (config :state-root configuration)))
-
 (-> configuration-opencode-auth-path (configuration) pathname)
 (defun configuration-opencode-auth-path (configuration)
   "Return Autolith's private OpenCode API key credential pathname."
@@ -965,18 +960,6 @@ selects its own registration, rather than inheriting the previous provider."
     (cond
       ((string= (config :model configuration) "grok-4.7")
        effort)
-      ((member effort '("none" "low") :test #'string=)
-       "low")
-      ((string= effort "medium")
-       "medium")
-      (t
-       "high"))))
-
-(-> configuration-fireworks-wire-effort (configuration) string)
-(defun configuration-fireworks-wire-effort (configuration)
-  "Return the Fireworks provider effort, clamped to the low, medium, high scale."
-  (let ((effort (config :reasoning-effort configuration)))
-    (cond
       ((member effort '("none" "low") :test #'string=)
        "low")
       ((string= effort "medium")

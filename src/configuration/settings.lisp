@@ -131,17 +131,6 @@
   "Return the configured Nous model discovery endpoint."
   (concatenate 'string (nous-inference-base-url) "/models"))
 
-;; The public Fireworks Responses API, verified against
-;; accounts/fireworks/models/kimi-k3 on 2026-08-06: the endpoint accepts the
-;; standard streaming Responses dialect with function tools, reasoning
-;; effort, store=false, and prompt_cache_key.
-(defparameter *fireworks-responses-endpoint*
-  "https://api.fireworks.ai/inference/v1/responses"
-  "The Fireworks AI Responses API endpoint.")
-
-(defparameter *default-fireworks-model* "accounts/fireworks/models/kimi-k3"
-  "The Fireworks model identifier offered by default.")
-
 ;; The public Anthropic Messages API, verified against claude-haiku-4-5 on
 ;; 2026-08-08: the endpoint accepts the streaming Messages dialect with a
 ;; top-level system field, strictly alternating user/assistant messages,
@@ -237,8 +226,7 @@
 ;; the very model the image is running on.
 (defvar *supported-models*
   '("gpt-6.1-sol" "gpt-6.1-terra" "gpt-6-sol" "gpt-6-luna" "gpt-6-astra"
-    "gpt-5.6-sol" "gpt-5.6-luna" "gpt-5.6-terra" "grok-4.5"
-    "accounts/fireworks/models/kimi-k3")
+    "gpt-5.6-sol" "gpt-5.6-luna" "gpt-5.6-terra" "grok-4.5")
   "The model identifiers offered by the interactive model picker.")
 
 ;; Fast capability metadata from https://github.com/openai/codex
@@ -279,8 +267,7 @@ gpt-6.1-terra is assumed to support it, like gpt-5.6-terra, until upstream lists
     ("gpt-5.6-sol"   . 272000)
     ("gpt-5.6-luna"  . 272000)
     ("gpt-5.6-terra" . 272000)
-    ("grok-4.5"      . 500000)
-    ("accounts/fireworks/models/kimi-k3" . 1048576))
+    ("grok-4.5"      . 500000))
   "Provider context window sizes in tokens for known models.")
 
 (-> model-family (string &optional (option string)) keyword)
@@ -291,8 +278,6 @@ gpt-6.1-terra is assumed to support it, like gpt-5.6-terra, until upstream lists
       (cond
         ((uiop:string-prefix-p "grok" model)
          ':grok)
-        ((uiop:string-prefix-p "accounts/fireworks/models/" model)
-         ':fireworks)
         (t
          ':codex))))
 
@@ -467,7 +452,6 @@ gpt-6.1-terra is assumed to support it, like gpt-5.6-terra, until upstream lists
 AUTOLITH_PROVIDER_ENDPOINT overrides the Codex family endpoint,
 AUTOLITH_GROK_PROVIDER_ENDPOINT overrides the Grok family endpoint,
 AUTOLITH_NOUS_PROVIDER_ENDPOINT overrides the Nous family endpoint,
-AUTOLITH_FIREWORKS_PROVIDER_ENDPOINT overrides the Fireworks family endpoint,
 AUTOLITH_OPENCODE_PROVIDER_ENDPOINT overrides the OpenCode family endpoint,
 AUTOLITH_OPENROUTER_PROVIDER_ENDPOINT overrides the OpenRouter family endpoint,
 and AUTOLITH_MISTRAL_PROVIDER_ENDPOINT overrides the Mistral family endpoint."
@@ -486,8 +470,6 @@ and AUTOLITH_MISTRAL_PROVIDER_ENDPOINT overrides the Mistral family endpoint."
                   (concatenate 'string
                                (string-right-trim '(#\/) base)
                                "/chat/completions"))))
-             (:fireworks
-              (configuration-environment-value "AUTOLITH_FIREWORKS_PROVIDER_ENDPOINT"))
              (:opencode
               (configuration-environment-value "AUTOLITH_OPENCODE_PROVIDER_ENDPOINT"))
              (:opencode-zen
@@ -508,8 +490,6 @@ and AUTOLITH_MISTRAL_PROVIDER_ENDPOINT overrides the Mistral family endpoint."
            *grok-responses-endpoint*)
           (:nous
            (nous-chat-completions-endpoint))
-          (:fireworks
-           *fireworks-responses-endpoint*)
           (:opencode
            *opencode-chat-completions-endpoint*)
 

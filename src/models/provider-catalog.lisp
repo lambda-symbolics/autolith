@@ -6,7 +6,6 @@
   '(("chatgpt" "openai" "")
     ("grok" "xai" "")
     ("anthropic" "anthropic" "")
-    ("fireworks" "fireworks-ai" "")
     ("opencode-go" "opencode-go" "opencode/")
     ("opencode-zen" "opencode" "opencode-zen/")
     ("openrouter" "openrouter" "openrouter/")

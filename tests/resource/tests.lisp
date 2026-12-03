@@ -163,31 +163,6 @@
                                       :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-resource-edit-operation-schema () null)
-(defun test-resource-edit-operation-schema ()
-  "Check resource.edit variants against provider validator limits.
-
-Bare {\"required\": [...]} anyOf variants carry no type declaration, and the
-Fireworks JSON Schema validator rejects them with \"could not understand the
-instance\", failing the entire request before the model runs. Every anyOf
-variant must therefore declare its object type explicitly."
-  (let* ((schema   (default-tools--resource-operation-schema))
-         (variants (json-get schema "oneOf")))
-    (test-assert (and (vectorp variants) (plusp (length variants)))
-                 "resource.edit operations offer one closed variant per operation")
-    (loop for variant across variants
-          for any-of = (and (json-object-p variant) (json-get variant "anyOf"))
-          when any-of
-          do (loop for entry across any-of
-                   do (test-assert
-                       (string= (or (json-get entry "type") "") "object")
-                       "anyOf variants declare their object type for provider validators")
-                      (test-assert
-                       (and (vectorp (json-get entry "required"))
-                            (plusp (length (json-get entry "required"))))
-                       "anyOf variants retain their required-field constraint"))))
-  nil)
-
 (-> test-resource-tool-descriptions-follow-registry () null)
 (defun test-resource-tool-descriptions-follow-registry ()
   "Resource tool descriptions document exactly the schemes their registry resolves."

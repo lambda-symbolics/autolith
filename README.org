@@ -95,7 +95,6 @@ autolith auth copilot
 autolith auth grok
 autolith auth nous
 autolith auth anthropic
-autolith auth fireworks
 autolith auth opencode
 autolith auth openrouter
 autolith auth mistral
