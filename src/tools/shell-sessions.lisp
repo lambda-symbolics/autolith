@@ -138,22 +138,8 @@
 (defun shell-session--await-native-cleanup (session condition)
   "Retain native cleanup ownership inside the sandbox scope until reaping is proved."
   (setf (shell-session-cleanup-condition session) condition)
-  (let ((owner    (cl-exec-sandbox:sandbox-process-cleanup-error-cleanup-thread condition))
-        (retry    (cl-exec-sandbox:sandbox-process-cleanup-error-cleanup-retry condition))
-        (readers  (cl-exec-sandbox:sandbox-process-cleanup-error-cleanup-readers condition))
-        (reaped-p nil))
-    (loop
-      (unless (or owner reaped-p)
-        (when retry
-          (handler-case (setf owner (funcall retry))
-            (error () nil))))
-      (when (and owner (not (thread-alive-p owner)))
-        (setf reaped-p (handler-case (not (null (join-thread owner)))
-                         (error () nil))
-              owner nil))
-      (when (and reaped-p (notany #'thread-alive-p readers))
-        (return))
-      (sleep 0.01)))
+  (cl-exec-sandbox:sandbox-cleanup-wait
+   (cl-exec-sandbox:sandbox-process-cleanup-error-owner condition))
   (setf (shell-session-cleanup-condition session) nil)
   nil)
 
