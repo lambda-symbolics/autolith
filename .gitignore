@@ -3,7 +3,6 @@ result
 *.core
 .cache/
 .qlot/
-.autolith-toolchain
 .bundle-libs/
 dist/
 var/

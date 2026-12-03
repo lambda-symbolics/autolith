@@ -61,6 +61,21 @@
             meta.description = "Run Autolith";
           };
 
+          devShells.default = pkgs.mkShell {
+            inputsFrom = [ autolith.autolithSystem autolith.fffLibrary ];
+            packages = [ pkgs.sbcl pkgs.just ]
+              ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.bubblewrap ];
+            buildInputs = [ pkgs.openssl ];
+            AUTOLITH_SBCL = "${pkgs.sbcl}/bin/sbcl";
+            AUTOLITH_SBCL_SOURCE_ROOT = "${autolith.sbclSource}";
+            # Nix and host SBCL can share a version but use different collectors.
+            ASDF_OUTPUT_TRANSLATIONS = ''
+              (:output-translations
+                (t (:user-cache "autolith-nix" "${builtins.baseNameOf (toString pkgs.sbcl)}"))
+                :ignore-inherited-configuration)
+            '';
+          };
+
           checks = {
             image-validation = autolith.imageValidation;
 

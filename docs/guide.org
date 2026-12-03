@@ -110,6 +110,15 @@ git -C ~/quicklisp/local-projects/cl-plus-ssl checkout --detach d7a92f9ed0cbae10
 If you already have a local =cl+ssl= checkout, use a revision that supports
 OpenSSL 4 there instead.
 
+For source development on supported Nix hosts, run =nix develop= for the
+compiler and native build dependencies from the pinned flake. Install
+Quicklisp as described above before bootstrapping.
+
+Run =just --list= to see the optional Unix shortcuts. Use =just setup= to
+bootstrap the checkout. If Nix is on =PATH=, all recipes run inside the
+developer shell. Otherwise, they use the native environment. Pass command
+arguments after the recipe name, for example =just run --eval '(+ 1 2)'=.
+
 During bootstrap, follow the progress bar for the current build step. Output
 from successful steps is hidden. If a step fails, read its captured output and
 exit status below the progress bar.
