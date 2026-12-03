@@ -29,7 +29,7 @@
                               (search "file contents" (json-encode body))
                               (not (json-get body "session_id"))
                               (not (json-get body "request")))
-                         "Vertex replays tool history without a Code Assist envelope"))
+                         "Vertex sends tool history in the native request body"))
           (let ((updated (provider-with-configuration
                           provider (configuration-copy configuration :vertex-location "us-east5"))))
             (test-assert (and (equal (provider-session-id provider) (provider-session-id updated))

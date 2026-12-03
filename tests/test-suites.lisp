@@ -25,8 +25,7 @@
   test-context-admission-mission-wire-ceiling
   test-context-admission-mission-explicit-policy
   test-context-admission-mission-copy-protocol
-  test-context-admission-mission-code-assist-envelope
-  test-context-admission-code-assist-first-setup
+  test-context-admission-mission-generate-content
   test-context-admission-mission-final-recheck
   test-context-admission-mission-reviewer
   test-context-admission-mission-refusal-settlement
@@ -863,7 +862,6 @@
   test-prompt-cache-prefix-progression
   test-prompt-cache-request-observation
   test-prompt-cache-one-response-prefix
-  test-prompt-cache-wire-plan
   test-prompt-cache-miss-notices)
 
 (define-test-suite idle-compaction
@@ -1087,9 +1085,6 @@
 (define-test-suite chatgpt-authentication
   run-chatgpt-authentication-tests)
 
-(define-test-suite gemini-authentication
-  run-gemini-authentication-tests)
-
 (define-test-suite grok-authentication
   test-grok-authentication)
 
@@ -1161,13 +1156,6 @@
   test-openai-compatible-provider-registration-identity
   test-openai-compatible-provider-request-headers
   test-openai-compatible-provider)
-
-(define-test-suite gemini-code-assist-provider
-  gemini-code-assist-test--builtin-registration
-  gemini-code-assist-test--request-conversion
-  gemini-code-assist-test--stream-fixture
-  gemini-code-assist-test--credential-redaction
-  gemini-code-assist-test--setup-adapter)
 
 (define-test-suite anthropic-provider
   anthropic-provider-test--selection

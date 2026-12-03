@@ -1602,8 +1602,7 @@ on =localhost:1455= or =localhost:1457= by default. Use
 =(auth "chatgpt" :device-code)= or
 =autolith auth chatgpt device= to select the device-code flow instead. The
 browser authorization URL is always printed for manual use. Grok and Nous
-Research use browser device flows. Gemini uses Google installed-application
-OAuth with a local loopback callback.
+Research use browser device flows.
 Use an API key for Anthropic, Fireworks, OpenCode, OpenRouter, Mistral, OpenAI
 API and custom OpenAI-compatible providers.
 
@@ -1730,15 +1729,6 @@ provider item.
 The expansion replays intact in every later request. This keeps those tools
 loaded and the prompt prefix cacheable. Other models and providers receive the
 complete eager tool array.
-
-Authenticate Gemini with =autolith auth gemini= or
-=(auth "gemini")=. Autolith stores its Google OAuth credentials separately at
-=gemini-auth.sexp= under the state root. The provider uses the Gemini CLI Code
-Assist subscription service directly, including streaming text and thinking,
-tool calls, token usage, account onboarding, and managed companion projects.
-=AUTOLITH_GEMINI_OAUTH_CLIENT_ID= may replace the public installed-application
-client ID; =AUTOLITH_GEMINI_OAUTH_CLIENT_SECRET= supplies a client secret when a
-deployment requires one.
 
 Use =vertex-gemini= or =vertex-anthropic= for paid Google Vertex AI access.
 Create local application default credentials with gcloud:

@@ -200,8 +200,7 @@ A result is its own Responses item, a tool_result block or a function
 response. The form is :IS-ERROR or :ERROR for a failed result, NIL for a plain
 one, and the list of unexpected field names for an item with more fields than
 a Responses function-call output has."
-  (let* ((request (provider-request-object provider conversation (json-array)))
-         (body    (or (json-get request "request") request)))
+  (let ((body (provider-request-object provider conversation (json-array))))
     (flet ((parts (messages field)
              "Return every element of FIELD across MESSAGES."
              (loop for message across messages
@@ -231,7 +230,7 @@ a Responses function-call output has."
             (list (list (anthropic-provider-create
                          (configuration-copy configuration :model "claude-haiku-4-5-20251001"))
                         ':is-error nil)
-                  (list (gemini-code-assist-test--provider) ':error t)
+                  (list (test-vertex-gemini-provider configuration) ':error t)
                   (list (provider-create configuration) nil t))))
       (loop for (provider failed forced-p) in cases
             do (let* ((configuration (provider-configuration provider))
@@ -292,12 +291,9 @@ a Responses function-call output has."
                              (lambda (request)
                                (json-get (json-get request "tool_choice") "type")))
                        (list "GenerateContent"
-                             (gemini-code-assist-provider-create
-                              configuration
-                              :credential-manager (credential-manager-create configuration))
+                             (test-vertex-gemini-provider configuration)
                              (lambda (request)
-                               (let ((tool-configuration
-                                       (json-get (json-get request "request") "toolConfig")))
+                               (let ((tool-configuration (json-get request "toolConfig")))
                                  (if tool-configuration
                                      (string-downcase
                                       (json-get (json-get tool-configuration
@@ -2445,9 +2441,6 @@ a Responses function-call output has."
                         (lambda () (mistral-validate-api-key "key"))
                         (lambda ()
                           (chatgpt-oauth--request
-                           :url "https://provider.invalid/oauth" :content ""))
-                        (lambda ()
-                          (gemini-oauth--request
                            :url "https://provider.invalid/oauth" :content ""))))
                 (test-assert (signals-type-p thunk 'authentication-error)
                              "authentication response deadlines map to typed failures"))

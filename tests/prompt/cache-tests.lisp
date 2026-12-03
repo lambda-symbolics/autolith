@@ -355,9 +355,7 @@
                                      :reasoning-parameter nil
                                      :stream-usage-p      t)
                       (anthropic-provider-create configuration)
-                      (gemini-code-assist-provider-create
-                       configuration :credential-manager
-                       (credential-manager-create configuration))))
+                      (test-vertex-gemini-provider configuration)))
          (let ((conversation (conversation-create configuration)))
            (labels ((project ()
                       "Return the observed prefix and actual request for this conversation."
@@ -367,13 +365,8 @@
                                (lambda (value) (setf prefix value)))
                              (request                         (provider-request-object
                                                                provider conversation #() :goal-context "temporary")))
-                        (provider-cache-prefix-observe provider request)                        (values prefix request)))
-
-                    (request-text (request)
-                      "Serialize REQUEST without Code Assist's generated envelope identifier."
-                      (let ((copy (json-object-copy request)))
-                        (remhash "user_prompt_id" copy)
-                        (json-encode copy)))
+                        (provider-cache-prefix-observe provider request)
+                        (values prefix request)))
 
                     (assistant (text)
                       "Append a durable assistant message that may merge with a tool call."
@@ -394,14 +387,14 @@
               :persistence ':next-response)
               ;; Repeated text belongs to distinct durable history items.
              (assistant "Working.")
-             (let ((expected (request-text (provider-request-object
+             (let ((expected (json-encode (provider-request-object
                                             provider conversation #() :goal-context "temporary"))))
                (multiple-value-bind (previous observed-request) (project)
                  (test-assert
-                  (and (string= expected (request-text observed-request))
+                  (and (string= expected (json-encode observed-request))
                        (string= expected
-                                (request-text (provider-request-object
-                                               provider conversation #() :goal-context "temporary"))))
+                                (json-encode (provider-request-object
+                                              provider conversation #() :goal-context "temporary"))))
                   (format nil "~A cache measurement preserves the payload and conversation input"
                           (class-name (class-of provider))))
                  (test-assert
@@ -418,20 +411,6 @@
                          (null (getf change :first-changed-item)))
                     (format nil "~A omits one-response exchanges without mutating its reusable prefix"
                              (class-name (class-of provider))))))))))))
-  nil)
-
-(-> test-prompt-cache-wire-plan () null)
-(defun test-prompt-cache-wire-plan ()
-  "Measure the declared Code Assist envelope through its generic wire body."
-  (let ((contents #("a" "b" "c")))
-    (test-assert
-     (equal (provider-cache-wire-plan
-             (make-instance 'cl-llm-provider-api:gemini-generate-content-provider)
-             (json-object "contents" contents))
-            (provider-cache-wire-plan
-             (make-instance 'gemini-code-assist-provider)
-             (json-object "project" "p" "request" (json-object "contents" contents))))
-     "a declared Code Assist envelope is measured through its GenerateContent body"))
   nil)
 
 (-> test-prompt-cache-miss-notices () null)

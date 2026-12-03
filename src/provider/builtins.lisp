@@ -19,15 +19,6 @@
   (declare (ignore reasoning-summaries-p))
   (provider-family-create ':grok configuration))
 
-(-> provider--gemini-registration-factory
-    (configuration &key (:reasoning-summaries-p boolean))
-    model-provider)
-(defun provider--gemini-registration-factory
-    (configuration &key reasoning-summaries-p)
-  "Create the built-in Gemini Code Assist subscription provider."
-  (declare (ignore reasoning-summaries-p))
-  (gemini-code-assist-provider-create configuration))
-
 (-> provider--nous-registration-factory
     (configuration &key (:reasoning-summaries-p boolean))
     model-provider)
@@ -165,16 +156,6 @@ efforts until upstream publishes its entry.")
  :model-discovery-endpoint "https://api.openai.com/v1/models"
  :factory                  #'openai-api--registration-factory
  :source                   ':builtin)
-
-(register-provider
- "gemini"
- :description "Gemini Code Assist subscription"
- :family      ':gemini-code-assist
- :protocol    ':gemini-code-assist
- :models      *gemini-code-assist-models*
- :factory     #'provider--gemini-registration-factory
- :endpoint    *gemini-code-assist-endpoint*
- :source      ':builtin)
 
 (register-provider
  "grok"

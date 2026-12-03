@@ -4,7 +4,6 @@
 
 (defparameter *provider-catalog-sources*
   '(("chatgpt" "openai" "")
-    ("gemini" "google" "")
     ("grok" "xai" "")
     ("anthropic" "anthropic" "")
     ("fireworks" "fireworks-ai" "")
@@ -94,7 +93,7 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
                    catalog source
                    :allowed-models
                    (when (member (provider-registration-name registration)
-                                 '("chatgpt" "gemini" "grok") :test #'string=)
+                                 '("chatgpt" "grok") :test #'string=)
                      (mapcar #'provider-model-name (provider-registration-models registration))))))
       (when (member *provider-cache-selection-hint-model*
                     (provider-registration-discovered-models registration) :test #'eq)

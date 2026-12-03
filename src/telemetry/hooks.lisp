@@ -51,7 +51,7 @@
      ':openai)
     (:anthropic
      ':anthropic)
-    ((:gemini :gemini-code-assist :google)
+    ((:gemini :google)
      ':google)
     ((:grok :xai)
      ':xai)

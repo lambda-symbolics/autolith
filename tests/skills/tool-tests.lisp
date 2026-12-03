@@ -36,7 +36,7 @@
                                (openai-compatible-provider-create
                                 configuration :name "skill-test" :family ':skill-test)
                                (anthropic-provider-create configuration)
-                               (gemini-code-assist-provider-create configuration))))
+                               (test-vertex-gemini-provider configuration))))
       (skill-tool-tests--write
        (skill-global-root configuration) "probe/SKILL.sexp"
        (skill-tests--definition "probe" "Probe request-local injection." body))

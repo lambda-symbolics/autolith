@@ -878,7 +878,6 @@
       (unwind-protect
            (dolist (specification '(("chatgpt" chatgpt-oauth-login)
                                     ("grok" device-authentication-login)
-                                    ("gemini" gemini-oauth-login)
                                     ("nous" device-authentication-login)
                                     ("fireworks" fireworks-api-key-login)
                                     ("anthropic" anthropic-api-key-login)

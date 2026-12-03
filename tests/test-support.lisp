@@ -68,6 +68,14 @@
   "Call FUNCTION while REPLACEMENTS temporarily replace global functions."
   (surgeon:call-with-function-replacements replacements function))
 
+(-> test-vertex-gemini-provider (configuration) vertex-gemini-provider)
+(defun test-vertex-gemini-provider (configuration)
+  "Create a Vertex provider for GenerateContent tests that do not send requests."
+  (vertex-gemini-provider-create
+   (configuration-copy configuration :model          "gemini-3.5-flash"
+                                     :model-provider "vertex-gemini"
+                                     :vertex-project "test-project")))
+
 (-> test-request-history (model-provider json-object) list)
 (defun test-request-history (provider request)
   "Return PROVIDER's declared wire history as serialized items."
@@ -96,25 +104,22 @@ cache. A service renders the parallel call setting into the tool section."
                        (provider-request-object provider conversation tools :compaction-p t)))
          (name       (apply #'provider-wire-tool-name provider *continuation-submit-tool*))
          (encoded    (json-encode compaction)))
-    (flet ((body (request)
-             "Return the object of REQUEST that holds the prompt."
-             (or (json-get request "request") request)))
-      (test-assert (= (if forced-p 2 1)
-                      (loop for start = (search name encoded)
-                              then (search name encoded :start2 (1+ start))
-                            while start
-                            count t))
-                   "a compaction request declares the submit tool and uses the expected tool choice")
-      (test-assert (every (lambda (field)
-                           (string= (json-encode (gethash field (body ordinary)))
-                                    (json-encode (gethash field (body compaction)))))
-                         '("instructions" "system" "systemInstruction" "tools"
-                           "parallel_tool_calls"))
-                   "a compaction request repeats the ordinary instructions, tool declarations and parallel call setting")
-      (let ((shared (1- (length (test-request-history provider compaction)))))
-        (test-assert (equal (subseq (test-request-history provider ordinary) 0 shared)
-                            (subseq (test-request-history provider compaction) 0 shared))
-                     "a compaction request repeats the ordinary history before its own instructions")))
+    (test-assert (= (if forced-p 2 1)
+                    (loop for start = (search name encoded)
+                            then (search name encoded :start2 (1+ start))
+                          while start
+                          count t))
+                 "a compaction request declares the submit tool and uses the expected tool choice")
+    (test-assert (every (lambda (field)
+                          (string= (json-encode (gethash field ordinary))
+                                   (json-encode (gethash field compaction))))
+                        '("instructions" "system" "systemInstruction" "tools"
+                          "parallel_tool_calls"))
+                 "a compaction request repeats the ordinary instructions, tool declarations and parallel call setting")
+    (let ((shared (1- (length (test-request-history provider compaction)))))
+      (test-assert (equal (subseq (test-request-history provider ordinary) 0 shared)
+                          (subseq (test-request-history provider compaction) 0 shared))
+                   "a compaction request repeats the ordinary history before its own instructions"))
     compaction))
 
 (-> test-conversation-with-native-window
