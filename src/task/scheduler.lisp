@@ -246,7 +246,7 @@ condition report, and terminal state, as TOOL-EXECUTION-JOB--TERMINAL-RECORD doe
                            (shell-log--finish-publication publication)
                            ; mallet:suppress no-ignore-errors -- preserve failed terminal publication
                            (ignore-errors (shell-log--finish-publication publication))))))
-                 :parent-job      cl-jobpond::*current-job*
+                 :parent-job      (cl-jobpond:current-job)
                  :name            tool-name
                  :root-identifier (task-parent-root-conversation-identifier parent-agent)
                  :initargs

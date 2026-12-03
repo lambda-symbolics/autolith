@@ -308,7 +308,7 @@ preserving the calling thread's provider bindings and authorization callbacks."
                                             :terminal-retention-limit 1 :start-threads-p nil))
          (job                (first (job-pool-submit-batch
                                      pool (list (list :name name :inline-only-p t
-                                                      :parent-job cl-jobpond::*current-job*
+                                                      :parent-job (cl-jobpond:current-job)
                                                       :function   (lambda (job)
                                                                     (job-check-cancellation job)
                                                                     (handler-case (funcall function)

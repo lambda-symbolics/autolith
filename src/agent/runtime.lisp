@@ -1340,7 +1340,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
                  :terminal-retention-limit count)))
       (with-lock-held (*agent-tool-wave-pool-lock*)
         (setf (gethash pool *agent-tool-wave-pools*)
-              (list :parent cl-jobpond::*current-job* :closing-p nil)))
+              (list :parent (cl-jobpond:current-job) :closing-p nil)))
       pool)))
 
 (-> agent--close-tool-wave-pool (job-pool) null)
@@ -1452,7 +1452,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
                                                  :observer           observer
                                                  :tool-restriction-p tool-restriction-p
                                                  :record-timings-p   record-timings-p))))))
-                                (list :parent-job cl-jobpond::*current-job*
+                                (list :parent-job (cl-jobpond:current-job)
                                       :function   (lambda (job)
                                                     (job-check-cancellation job)
                                                     (funcall function)))))))
