@@ -1,20 +1,20 @@
 (in-package #:autolith)
 
-(defparameter *annealing-base-turns* 342
-  "The model turns before review at age one, three times the measured mean.")
+(defparameter *annealing-base-turns* 684
+  "The model turns before review at age one, twice the original baseline.")
 
 ;;;; -- Review State --
 
-(defparameter *annealing-trace-threshold* 15
+(defparameter *annealing-trace-threshold* 30
   "The number of pending experience traces needed to trigger a review.")
 
-(defparameter *annealing-cold-start-trace-threshold* 5
+(defparameter *annealing-cold-start-trace-threshold* 10
   "The pending traces needed for review without active workspace procedures or rules.")
 
-(defparameter *annealing-conversation-turn-threshold* 21
+(defparameter *annealing-conversation-turn-threshold* 42
   "The unreviewed model turns needed to review an uncompacted conversation.")
 
-(defparameter *annealing-trace-limit* 21
+(defparameter *annealing-trace-limit* 42
   "The most independent traces selected for one review.")
 
 (defparameter *annealing-object-limit* 8

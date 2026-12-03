@@ -227,10 +227,11 @@
 (defun test-annealing-pending-and-conflict ()
   "Exercise bounded trace selection, no-change consumption, and stale-source conflicts."
   (with-test-configuration (base root)
-    (let* ((configuration               (configuration-copy base :working-directory root :annealing-p t))
-           (*annealing-trace-threshold* 15)
-           (*annealing-trace-limit*     14)
-           (now                         (get-universal-time)))
+    (let* ((configuration                          (configuration-copy base :working-directory root :annealing-p t))
+           (*annealing-trace-threshold*            15)
+           (*annealing-cold-start-trace-threshold* 5)
+           (*annealing-trace-limit*                14)
+           (now                                    (get-universal-time)))
       (experience--record configuration
                           (loop for index from 1 to 4
                                 collect (experience-tests--record configuration (format nil "trace-~2,'0D" index)

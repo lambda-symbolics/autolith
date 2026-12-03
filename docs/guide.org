@@ -663,17 +663,17 @@ survive compaction and restart in the fact store.
 Invalid traces are omitted without rejecting a valid compaction checkpoint.
 Diagnostics for those omissions are recorded in the provider metadata.
 
-At 15 pending traces, Autolith starts a background review of experience,
-Lisp procedures and derivation rules. The threshold is five if the workspace
+At 30 pending traces, Autolith starts a background review of experience,
+Lisp procedures and derivation rules. The threshold is 10 if the workspace
 has no active procedures or rules. A due procedure or rule also triggers
-review. Below the trace threshold, automatic discovery starts after 21 completed
+review. Below the trace threshold, automatic discovery starts after 42 completed
 model rounds in the unreviewed, uncompacted conversation range. Due objects can
 use that range earlier. Both triggers include pending traces alongside the range.
 
 Each completed ordinary model request/response round receives maturity credit
 once its output has been persisted, independently of compaction. Credit is
 recovered after a restart and deduplicated by conversation and sequence.
-A procedure or rule becomes due after =342 × age= credited model turns, even
+A procedure or rule becomes due after =684 × age= credited model turns, even
 if no experience traces were captured. Age starts at one at definition or
 revision and increases on supported retention. A definition or rule
 dependency change can make a tracked object due earlier. Rule dependencies

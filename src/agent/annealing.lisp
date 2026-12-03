@@ -2,7 +2,7 @@
 
 ;;;; -- Background Annealing --
 
-(defparameter *annealing-retry-seconds* 300
+(defparameter *annealing-retry-seconds* 600
   "The minimum delay before retrying an automatic review or a deferred due object.")
 
 (defparameter *annealing-review-submission-tool* '("annealing" "submit")

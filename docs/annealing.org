@@ -11,10 +11,10 @@ Annealing is a background review for improving *workspace procedures and rules*.
 1. *Capture experience.* During compaction, the model records attempts,
    corrections and outcomes, with references to the conversation.
 2. *Select a batch.* At a request boundary, start a review if there are
-   *15 pending traces* or *a due procedure or rule*. Use *five traces* if the
+   *30 pending traces* or *a due procedure or rule*. Use *10 traces* if the
    workspace has no active procedures or rules. Below that trace threshold,
-   start discovery after *21 unreviewed ordinary model turns* in the current
-   uncompacted conversation. Select up to *21 stored traces* and *eight due objects*.
+   start discovery after *42 unreviewed ordinary model turns* in the current
+   uncompacted conversation. Select up to *42 stored traces* and *eight due objects*.
 3. *Investigate.* A background reviewer retrieves supporting passages using
    read-only tools. Ordinary channel work continues.
 4. *Decide.* Submit one =annealing.submit= call:
@@ -44,7 +44,7 @@ Annealing is a background review for improving *workspace procedures and rules*.
   trigger a review of both pending traces and the range since the last compaction
   or successful range review.
 - Allow *one active review per workspace* in the process.
-- Retry failures, conflicts and deferred due objects after at least *300 seconds*,
+- Retry failures, conflicts and deferred due objects after at least *600 seconds*,
   at request boundaries.
 - =(anneal)= selects pending traces and the unreviewed conversation range without
   waiting for either threshold or the retry delay. It does not make immature
@@ -52,9 +52,10 @@ Annealing is a background review for improving *workspace procedures and rules*.
 
 * When a procedure or rule becomes due
 
-- An object is due after =342 × age= credited model turns. This baseline is
-  three times the measured mean of about 113.69 model turns per compaction,
-  rounded up (1,096 complete intervals across 15 root conversations).
+- An object is due after =684 × age= credited model turns. This baseline is
+  twice the original 342-turn interval. The original interval was three times
+  the measured mean of about 113.69 model turns per compaction, rounded up
+  (1,096 complete intervals across 15 root conversations).
 - A model turn is one completed ordinary provider request and response. Credit
   it after the response has been persisted, independently of compaction and
   experience traces. Recover credit from durable provider metadata after restart.
