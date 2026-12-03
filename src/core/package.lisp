@@ -303,6 +303,7 @@
                 #:credential-source-pathname
                 #:credential-source-save
                 #:credentials-needs-refresh-p
+                #:device-authentication-await-poll
                 #:device-authentication-client
                 #:device-authentication-client-browser-function
                 #:device-authentication-client-clock-function

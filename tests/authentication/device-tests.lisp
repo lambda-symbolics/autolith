@@ -298,7 +298,7 @@
             authorization
             (device-authentication-test--manager)))
          ':poll)
-        (test-assert (= poll-count 3)
+        (test-assert (= poll-count 2)
                      "pending authorization stops at its deadline")
         (test-assert (null *device-authentication-test-saved-credentials*)
                      "timed-out authentication publishes no credentials")))

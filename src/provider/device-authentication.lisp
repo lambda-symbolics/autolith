@@ -209,14 +209,11 @@
                               :authorization-code authorization-code
                               :code-verifier      code-verifier))))
           ((member status '(403 404))
-           (let ((now (funcall clock)))
-             (when (>= now deadline)
-               (device-authentication-fail
-                :stage   ':poll
-                :message "Device authentication timed out after 15 minutes."))
-             (funcall (device-authentication-client-sleep-function client)
-                      (min (device-authorization-poll-interval authorization)
-                           (max 0 (- deadline now))))))
+           (unless (device-authentication-await-poll
+                    client deadline (device-authorization-poll-interval authorization))
+             (device-authentication-fail
+              :stage   ':poll
+              :message "Device authentication timed out after 15 minutes.")))
           (t
            (let ((code
                    (device-authentication-error-code-of-body
