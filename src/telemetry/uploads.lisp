@@ -11,9 +11,10 @@
 (defparameter *telemetry-upload-span-limit* 512
   "Maximum spans in one Seismograph request.")
 
-(-> telemetry--take-upload-body (telemetry-controller) (option string))
+(-> telemetry--take-upload-body (telemetry-controller) (values (option string) list))
 (defun telemetry--take-upload-body (controller)
-  "Take a FIFO prefix bounded by encoded envelope bytes and span count under the lock."
+  "Take a FIFO prefix bounded by encoded envelope bytes and span count under the lock.
+Return the encoded body and the taken spans in queue order."
   (let* ((queue       (telemetry-controller-queue controller))
          (empty-bytes (length (json-encode-utf8 (telemetry--envelope controller nil))))
          (bytes       empty-bytes)
@@ -36,7 +37,9 @@
                 (setf bytes next-bytes queue (rest queue)))))
     (setf (telemetry-controller-queue controller) queue)
     (when queue (setf (telemetry-controller-upload-now-p controller) t))
-    (when spans (json-encode (telemetry--envelope controller (nreverse spans))))))
+    (when spans
+      (let ((ordered (nreverse spans)))
+        (values (json-encode (telemetry--envelope controller ordered)) ordered)))))
 
 (-> telemetry--upload-context (telemetry-controller) telemetry-run)
 (defun telemetry--upload-context (controller)
@@ -44,19 +47,44 @@
   (telemetry--make-run :controller controller :epoch (telemetry-controller-epoch controller)
                        :active t :upload-p t))
 
+(-> telemetry--requeue-spans (telemetry-run list) null)
+(defun telemetry--requeue-spans (context spans)
+  "Put SPANS back at the head of the queue for the next upload tick.
+Drop them when CONTEXT's consent has ended, the controller is closing, or the
+queue would grow past *TELEMETRY-QUEUE-LIMIT*. Clearing the immediate-upload
+flag makes the uploader wait one interval instead of retrying at once."
+  (let ((controller (telemetry-run-controller context)))
+    (bt:with-lock-held ((telemetry-controller-lock controller))
+      (let ((queue (telemetry-controller-queue controller)))
+        (when (and (telemetry--live-p context)
+                   (not (telemetry-controller-closing controller))
+                   (<= (+ (length spans) (length queue)) *telemetry-queue-limit*))
+          (setf (telemetry-controller-queue controller) (append spans queue)
+                (telemetry-controller-upload-now-p controller) nil)))))
+  nil)
+
 (-> telemetry--upload-batch (telemetry-run) null)
 (defun telemetry--upload-batch (context)
-  "Take one bounded FIFO snapshot; discard upload failures without retrying it."
+  "Take one bounded FIFO snapshot and upload it.
+A launch refused by the worker limit puts the batch back for the next tick; any
+other failure discards it without retrying."
   (let* ((controller (telemetry-run-controller context))
+         (spans      nil)
          (request
            (bt:with-lock-held ((telemetry-controller-lock controller))
              (when (telemetry--live-p context)
-               (when-let ((body (telemetry--take-upload-body controller)))
-                 (list :upload (config :telemetry-endpoint (telemetry-controller-owner controller))
-                       body))))))
+               (multiple-value-bind (body taken) (telemetry--take-upload-body controller)
+                 (when body
+                   (setf spans taken)
+                   (list :upload (config :telemetry-endpoint (telemetry-controller-owner controller))
+                         body)))))))
     (when request
-      ; mallet:suppress no-ignore-errors -- a failed upload is discarded without retrying it
-      (ignore-errors (telemetry--process context request))))
+      (multiple-value-bind (result outcome)
+          ; mallet:suppress no-ignore-errors -- a failed upload is discarded without retrying it
+          (ignore-errors (telemetry--process context request))
+        (declare (ignore result))
+        (when (eq outcome ':refused)
+          (telemetry--requeue-spans context spans)))))
   nil)
 
 (-> telemetry--upload-loop (telemetry-run (option function)) null)

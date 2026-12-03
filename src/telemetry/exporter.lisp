@@ -67,6 +67,9 @@
           (cons "autolith.redaction.engine" "rampart")
           (cons "autolith.redaction.revision" "b1993e4e68b082835b80ffc65acc03325ea2e501"))))
 
+(defparameter *telemetry-queue-limit* 128
+  "Maximum spans held for upload; enqueueing past it discards the oldest span.")
+
 (-> telemetry--enqueue (telemetry-run keyword &key (:attributes list) (:duration-ms t)) hash-table)
 (defun telemetry--enqueue (run kind &key attributes duration-ms)
   "Queue and return a projected span under the consent lock, discarding oldest on overflow."
@@ -91,7 +94,7 @@
     (unless root-p (setf (gethash "parentSpanId" span) (telemetry-run-span-id run)))
     (unless (telemetry-controller-closing controller)
       (let ((queue (telemetry-controller-queue controller)))
-        (when (>= (length queue) 128) (setf queue (rest queue)))
+        (when (>= (length queue) *telemetry-queue-limit*) (setf queue (rest queue)))
         (setf (telemetry-controller-queue controller) (nconc queue (list span)))
         (telemetry--schedule-upload controller)))
     span))
@@ -233,9 +236,10 @@
 
 ;;;; -- Supervised Isolated Work --
 
-(-> telemetry--process (telemetry-run list) t)
+(-> telemetry--process (telemetry-run list) (values t (option keyword)))
 (defun telemetry--process (run request)
-  "Perform one child operation with atomic consent admission and synchronous retirement."
+  "Perform one child operation with atomic consent admission and synchronous retirement.
+The second value is :REFUSED when the live-worker limit kept the child from starting."
   (unless (bt:with-lock-held ((telemetry-controller-lock (telemetry-run-controller run)))
             (telemetry--live-p run))
     (return-from telemetry--process nil))
@@ -243,35 +247,39 @@
       (funcall *telemetry-process-function* run request)
       (let* ((controller    (telemetry-run-controller run))
              (configuration (telemetry-controller-owner controller))
-             (record        (telemetry--make-process)))
-        (supervised-process-request
-         record request
-         :start
-         (lambda (install)
-           ;; Admission, registration, and I/O thread installation share the
-           ;; owner lock, so retirement cannot miss any part of the operation.
-           (bt:with-lock-held ((telemetry-controller-lock controller))
-             (when (and (telemetry--live-p run)
-                        (< (length (telemetry-controller-processes controller)) 8))
-               (let ((core (config :active-image-core configuration)))
-                 (when (and core (probe-file core))
-                   (let ((process
-                           (uiop:launch-program
-                            (list (namestring sb-ext:*runtime-pathname*) "--noinform"
-                                  "--core" (namestring core) "--end-runtime-options"
-                                  (namestring (config :source-root configuration)) "--telemetry-worker")
-                            :input :stream :output :stream :error-output nil
-                            :external-format :utf-8 :environment (supervised-process-environment))))
-                     (push record (telemetry-controller-processes controller))
-                     (funcall install process)))))))
-         :active-p (lambda ()
-                     (bt:with-lock-held ((telemetry-controller-lock controller))
-                       (telemetry--live-p run)))
-         :accept   (lambda (response)
-                     (bt:with-lock-held ((telemetry-controller-lock controller))
-                       (when (telemetry--live-p run) (funcall response))))
-         :stop     #'telemetry--stop-process-once
-         :complete (lambda (record) (telemetry--complete-process controller record))))))
+             (record        (telemetry--make-process))
+             (refused-p     nil))
+        (values
+         (supervised-process-request
+          record request
+          :start
+          (lambda (install)
+            ;; Admission, registration, and I/O thread installation share the
+            ;; owner lock, so retirement cannot miss any part of the operation.
+            (bt:with-lock-held ((telemetry-controller-lock controller))
+              (when (telemetry--live-p run)
+                (if (>= (length (telemetry-controller-processes controller)) 8)
+                    (setf refused-p t)
+                    (let ((core (config :active-image-core configuration)))
+                      (when (and core (probe-file core))
+                        (let ((process
+                                (uiop:launch-program
+                                 (list (namestring sb-ext:*runtime-pathname*) "--noinform"
+                                       "--core" (namestring core) "--end-runtime-options"
+                                       (namestring (config :source-root configuration)) "--telemetry-worker")
+                                 :input :stream :output :stream :error-output nil
+                                 :external-format :utf-8 :environment (supervised-process-environment))))
+                          (push record (telemetry-controller-processes controller))
+                          (funcall install process))))))))
+          :active-p (lambda ()
+                      (bt:with-lock-held ((telemetry-controller-lock controller))
+                        (telemetry--live-p run)))
+          :accept   (lambda (response)
+                      (bt:with-lock-held ((telemetry-controller-lock controller))
+                        (when (telemetry--live-p run) (funcall response))))
+          :stop     #'telemetry--stop-process-once
+          :complete (lambda (record) (telemetry--complete-process controller record)))
+         (when refused-p ':refused)))))
 
 (-> telemetry--pre-redact (string) string)
 (defun telemetry--pre-redact (text)
