@@ -1182,103 +1182,52 @@ Never read the current file as a revision-gated preimage."
                                           selected-lines
                                           (zerop (length (lastcar selected-lines))))))))))))
 
-(-> application--workspace-resource-operation-set-valid-p
+(-> application--workspace-resource-edit-plan
     (application vector &key (:uri string) (:revision string))
-    boolean)
-(defun application--workspace-resource-operation-set-valid-p
-    (application operations &key uri revision)
-  "Return whether OPERATIONS are valid against the exact observed workspace file."
-  (when (plusp (length operations))
-    (nth-value 0
-      (application--call-with-observation-state
-       application uri revision
-       :state-class       'text-resource-observation-state
-       :observation-class 'text-resource-observation
-       :function          (lambda (state observation)
-                            (handler-case
-                                (progn
-                                  (cl-hashline:edit-text
-                                   (resource-observation-content observation)
-                                   (map 'list #'text-resource--json-operation operations)
-                                   :visible-lines         (text-resource-observation-state-visible-ranges state)
-                                   :split-lines           #'text--split-lines
-                                   :anchor-maximum-offset *workspace-file-resource-anchor-maximum-offset*)
-                                  t)
-                              (error ()
-                                nil)))))))
-
-(-> application--workspace-resource-added-start-lines
-    (application vector &key (:uri string) (:revision string))
-    vector)
-(defun application--workspace-resource-added-start-lines
-    (application operations &key uri revision)
-  "Return exact resulting first-line coordinates for valid added content."
-  (let ((starts      (make-array (length operations) :initial-element nil))
-        (coordinates nil))
-    (block nil
-      (unless (application--workspace-resource-operation-set-valid-p
-               application operations :uri uri :revision revision)
-        (return starts))
-      (loop for operation across operations
-            for index from 0
-            do
-               (let* ((kind    (resource-edit-kind (json-get operation "op")))
-                      (start   (json-get operation "start-line"))
-                      (end     (json-get operation "end-line"))
-                      (line    (json-get operation "line"))
-                      (content (json-get operation "content"))
-                      (added-count
-                        (and (stringp content)
-                             (length (text--split-lines content)))))
-                 (case kind
-                   (:replace-lines
-                    (push (list index
-                                start
-                                start
-                                (- added-count (1+ (- end start))))
-                          coordinates))
-                   (:delete-lines
-                    (push (list index
-                                start
-                                nil
-                                (- (1+ (- end start))))
-                          coordinates))
-                   ((:insert-before :insert-after)
-                    (push (list index
-                                line
-                                (+ line
-                                   (if (eq kind ':insert-after) 1 0))
-                                added-count)
-                          coordinates))
-                   (:replace-empty
-                    (push (list index 0 1 added-count) coordinates)))))
-      (loop with delta = 0
-            for coordinate in (stable-sort coordinates #'< :key #'second)
-            for index = (first coordinate)
-            for new-base = (third coordinate)
-            do (when new-base
-                 (setf (aref starts index) (+ new-base delta)))
-               (incf delta (fourth coordinate)))
-      starts)))
+    (option vector))
+(defun application--workspace-resource-edit-plan (application operations &key uri revision)
+  "Return normalized operations in input order for the exact observed workspace file."
+  (nth-value 0
+    (application--call-with-observation-state
+     application uri revision
+     :state-class       'text-resource-observation-state
+     :observation-class 'text-resource-observation
+     :function          (lambda (state observation)
+                          (handler-case
+                              (let ((normalized
+                                      (nth-value 1
+                                        (cl-hashline:edit-text
+                                         (resource-observation-content observation)
+                                         (map 'list #'text-resource--json-operation operations)
+                                         :visible-lines         (text-resource-observation-state-visible-ranges state)
+                                         :split-lines           #'text--split-lines
+                                         :anchor-maximum-offset *workspace-file-resource-anchor-maximum-offset*
+                                         :include-coordinates-p t)))
+                                    (plan (make-array (length operations))))
+                                (dolist (entry normalized plan)
+                                  (setf (aref plan (getf entry :input-index)) entry)))
+                            (error ()
+                              nil))))))
 
 (-> application--workspace-resource-operation-change-rows
     (application json-object
                  &key (:uri string) (:revision string) (:path string)
-                      (:new-start-line (option integer)))
+                       (:normalized list))
     (option list))
 (defun application--workspace-resource-operation-change-rows
-    (application operation &key uri revision path new-start-line)
+    (application operation &key uri revision path normalized)
   "Return source-change rows for one workspace resource edit OPERATION.
 
-When exact resulting coordinates are unavailable, added rows fall back to
-OPERATION's own declared target line so they stay numbered."
+Use resolved coordinates from NORMALIZED. If NORMALIZED is NIL, use the
+declared operation coordinates."
   (let* ((kind    (resource-edit-kind (json-get operation "op")))
-         (start   (json-get operation "start-line"))
-         (end     (json-get operation "end-line"))
+         (start   (if normalized (getf normalized :start) (json-get operation "start-line")))
+         (end     (if normalized (getf normalized :end) (json-get operation "end-line")))
          (line    (json-get operation "line"))
          (content (json-get operation "content"))
          (new-start-line
-           (or new-start-line
+           (if normalized
+               (getf normalized :added-start)
                (cond
                  ((and (eq kind ':insert-after)
                        (integerp line))
@@ -1340,22 +1289,21 @@ OPERATION's own declared target line so they stay numbered."
 (defun application--workspace-resource-operation-rows
     (application operations &key uri revision path)
   "Return syntax-highlighted line changes for workspace resource OPERATIONS."
-  (let ((new-start-lines
-          (and (vectorp operations)
-               (not (stringp operations))
-               (plusp (length operations))
-               (application--workspace-resource-added-start-lines
-                application operations :uri uri :revision revision))))
+  (let ((plan (and (vectorp operations)
+                   (not (stringp operations))
+                   (plusp (length operations))
+                   (application--workspace-resource-edit-plan
+                    application operations :uri uri :revision revision))))
     (application--resource-operation-rows
      application operations
      :change-rows-function
      (lambda (operation index)
        (application--workspace-resource-operation-change-rows
         application operation
-        :uri            uri
-        :revision       revision
-        :path           path
-        :new-start-line (aref new-start-lines index))))))
+        :uri        uri
+        :revision   revision
+        :path       path
+        :normalized (and plan (aref plan index)))))))
 
 (-> application--resource-operation-rows
     (application t &key (:change-rows-function (option function)))

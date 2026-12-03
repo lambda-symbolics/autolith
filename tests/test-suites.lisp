@@ -1693,6 +1693,7 @@
 (define-test-suite application-tool-outcomes
   test-application-tool-outcomes-interleaved
   test-application-resource-edit-failure-placement
+  test-application-resource-edit-resolved-preview
   test-application-tool-outcomes-scoped-identities
   test-application-tool-outcomes-success-visibility
   test-application-tool-outcomes-background-lifecycle

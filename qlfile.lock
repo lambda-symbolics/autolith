@@ -148,8 +148,8 @@
   :version "git-5011603d22fc742df0b29aa23d865772803d3d91"))
 ("cl-hashline" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-hashline.git" :ref "582986f8ccbd0bd206dde022f9f65837ae82357c")
-  :version "git-582986f8ccbd0bd206dde022f9f65837ae82357c"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-hashline.git" :ref "d1914f6f69eb26f25f6fdc551c3f9e6927edee74")
+  :version "git-d1914f6f69eb26f25f6fdc551c3f9e6927edee74"))
 ("clifff" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/clifff.git" :ref "2aead7330a342965e3f6edfd8c08a96862b63154")

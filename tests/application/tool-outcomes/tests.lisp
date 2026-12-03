@@ -238,6 +238,47 @@
                      "the rest of the failed operation and summary use the failure color"))))
   nil)
 
+(-> test-application-resource-edit-resolved-preview () null)
+(defun test-application-resource-edit-resolved-preview ()
+  "Test that anchored edits use resolved lines and retain input group order."
+  (with-test-configuration (configuration)
+    (let* ((application (application-tool-outcome-tests--application configuration))
+           (uri         "workspace:example.txt")
+           (observation (make-instance 'text-resource-observation
+                                       :uri             uri
+                                       :revision        "snapshot"
+                                       :content         (format nil "alpha~%bravo~%charlie~%delta~%echo")
+                                       :line-ending     (string #\Newline)
+                                       :final-newline-p nil))
+           (state       (resource-observation-state-ensure
+                         (application-conversation application) observation
+                         :visible-ranges (structlisp:make-integer-interval-set :intervals '((1 . 6)))))
+           (operations  (json-array
+                         (json-object "op" "insert-after" "line" 2
+                                      "anchor" (cl-hashline:line-anchor "echo") "content" "inserted")
+                         (json-object "op" "replace-lines" "start-line" 4 "end-line" 4
+                                      "start-anchor" (cl-hashline:line-anchor "bravo")
+                                      "end-anchor" (cl-hashline:line-anchor "bravo")
+                                      "content" (format nil "replacement~%second"))))
+           (rows        (application--workspace-resource-operation-rows
+                          application operations
+                          :uri      uri
+                          :revision (resource-observation-state-alias state)
+                          :path     "example.txt"))
+           (text        (loop for row in rows
+                              collect (format nil "~{~A~}" (mapcar #'terminal-span-text row))))
+           (inserted    (position-if (lambda (row) (search "inserted" row)) text))
+           (removed     (position-if (lambda (row) (search "bravo" row)) text))
+           (replaced    (position-if (lambda (row) (search "replacement" row)) text)))
+      (test-assert (and inserted removed replaced (< inserted removed replaced))
+                   "the resolved preimage appears in input operation order")
+      (test-assert (and inserted (search "7" (nth inserted text)))
+                   "the insertion uses the resolved target plus the shift from the earlier replacement")
+      (test-assert (and removed (search "2" (nth removed text))
+                        replaced (search "2" (nth replaced text)))
+                   "the replacement starts at the resolved line on both sides")))
+  nil)
+
 (-> test-application-tool-outcomes-interleaved () null)
 (defun test-application-tool-outcomes-interleaved ()
   "Associate same-name calls by ID, preserving arguments and railed failure output."
