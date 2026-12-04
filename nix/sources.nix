@@ -55,7 +55,7 @@
         rev = "402bc90446b3a651df722b1a666434f24bd764a2";
         hash = "sha256-mwfWsckzfA98I4uoefuHeEy7wcx8gYBURFa0fLPnf/I=";
       };
-      systems = [ "autolith-asdf" ];
+      systems = [ "autolith-asdf" "autolith-manager" ];
       lispLibs = [ ];
     };
     "autolith-protocol" = {

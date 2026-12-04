@@ -4,6 +4,7 @@
   ()
   (:documentation "An Autolith source file, loaded without SBCL's self-redeclaration reports."))
 
+; TODO workaround for 'no lode owns this load'
 (defmethod asdf:perform :around ((operation asdf:load-op) (component autolith-source-file))
   "Load COMPONENT, muffling the report that its -> declarations differ from themselves."
   (handler-bind (#+sbcl
@@ -27,6 +28,7 @@
   :serial                  t
     :depends-on              (#:argo
                               #:autolith-asdf
+                              #:autolith-manager
                               #:autolith-protocol
                             #:cl-base64
                             #:cl+ssl
@@ -270,6 +272,7 @@
                                             :serial     t
                                             :components ((:file "identity")
                                                          (:file "source")
+                                                         (:file "fetch")
                                                          (:file "declaration")
                                                          (:file "status")
                                                          (:file "store")
@@ -277,7 +280,9 @@
                                                          (:file "layers")
                                                          (:file "git")
                                                          (:file "preflight")
-                                                         (:file "tools")))
+                                                         (:file "tools")
+                                                         (:file "installation")
+                                                         (:file "runtime")))
                                           (:file "self/status")
                                           (:file "self/discard")
                                           (:file "self/exercise")
@@ -578,6 +583,7 @@
                                            (:file "lode-status-tests")
                                            (:file "lode-git-tests")
                                            (:file "lode-preflight-tests")
+                                           (:file "lode-activation-tests")
                                           (:file "interpreter/discipline-tests")
                                           (:file "resume/context-tests")
                                           (:file "self/review-tests")
