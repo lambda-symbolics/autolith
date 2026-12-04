@@ -21,29 +21,27 @@
     (&key (:identifier string) (:introduction string) (:rows list) (:resource string))
     (option context-contribution))
 (defun knowledge-catalog--contribution (&key identifier introduction rows resource)
-  "Return a bounded anchored catalog of ROWS with a complete RESOURCE reference."
+  "Return a bounded catalog of ROWS and a reference to the full RESOURCE."
   (when rows
-    (change-class
-     (make-context-contribution
-      :identifier        identifier
-      :instruction
-      (with-output-to-string (stream)
-        (format stream "~A~2%" introduction)
-        (loop for row in rows
-              repeat *knowledge-catalog-entry-limit*
-              do (format stream "- ~A~A~%"
-                         (subseq row 0 (min (length row)
-                                            *knowledge-catalog-entry-character-limit*))
-                         (if (> (length row) *knowledge-catalog-entry-character-limit*)
-                             "..." "")))
-        (when (> (length rows) *knowledge-catalog-entry-limit*)
-          (format stream "~D more definitions omitted.~%"
-                  (- (length rows) *knowledge-catalog-entry-limit*)))
-        (format stream "Full definitions: ~A (resource.read)." resource))
-      :priority          800
-      :class             ':mandatory
-      :deduplication-key identifier)
-     'anchored-context-contribution)))
+    (make-context-contribution
+     :identifier        identifier
+     :instruction
+     (with-output-to-string (stream)
+       (format stream "~A~2%" introduction)
+       (loop for row in rows
+             repeat *knowledge-catalog-entry-limit*
+             do (format stream "- ~A~A~%"
+                        (subseq row 0 (min (length row)
+                                          *knowledge-catalog-entry-character-limit*))
+                        (if (> (length row) *knowledge-catalog-entry-character-limit*)
+                            "..." "")))
+       (when (> (length rows) *knowledge-catalog-entry-limit*)
+         (format stream "~D more definitions omitted.~%"
+                 (- (length rows) *knowledge-catalog-entry-limit*)))
+       (format stream "Full definitions: ~A (resource.read)." resource))
+     :priority          800
+     :class             ':mandatory
+     :deduplication-key identifier)))
 
 (-> procedure-catalog-context (request-context) (option context-contribution))
 (defun procedure-catalog-context (request)

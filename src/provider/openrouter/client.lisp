@@ -178,12 +178,6 @@ Claude breakpoints carry the configured cache lifetime when it is not the defaul
                   (json-object "type" "ephemeral" "ttl" ttl)
                   (json-object "type" "ephemeral")))))))
 
-(defmethod openai-compatible-provider-anchored-context-p
-    ((provider openrouter-chat-completions-provider))
-  "Keep anchored context in the cached history; OpenRouter accepts system messages there."
-  (declare (ignore provider))
-  t)
-
 (defmethod provider-request-object :around
     ((provider openrouter-chat-completions-provider)
      (conversation conversation)

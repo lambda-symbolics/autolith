@@ -221,12 +221,6 @@
            (ephemeral-input-entries :initform nil :accessor
             conversation-ephemeral-input-entries :type list :documentation
             "Request-local provider items and owned attachments awaiting one response.")
-           (context-anchors :initform nil :accessor conversation-context-anchors :type
-            list :documentation
-            "Context anchor identities and history boundaries as digests, without instruction bodies.")
-           (context-anchors-loaded-p :initform nil :accessor
-            conversation-context-anchors-loaded-p :type boolean :documentation
-            "Whether the durable context anchors have been read into this object.")
            (failed-call-ids :initform (make-hash-table :test #'equal) :reader
             conversation-failed-call-ids :type hash-table :documentation
             "The call identifiers whose durable tool result failed, for mechanical precompaction.")
@@ -267,9 +261,6 @@ not yet been told that work from the previous process is gone.")
            (resume-note-turn :initform nil :accessor conversation-resume-note-turn :type
             (option (integer 0)) :documentation
             "The user-turn count during which the resume note is being delivered.")
-           (anthropic-request-state :initform nil :accessor
-            conversation-anthropic-request-state :type list :documentation
-            "Transient candidate and dispatched prefix for one uninterrupted Anthropic tool loop.")
            (anthropic-rejected-thinking :initform nil :accessor
             conversation-anthropic-rejected-thinking :type list :documentation
             "At most 32 signature digests specifically rejected by Anthropic prefix binding.")

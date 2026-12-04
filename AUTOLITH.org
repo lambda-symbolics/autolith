@@ -23,6 +23,18 @@ normal startup. The active 0.67.66 heap was not restarted. History, saved
 generations, and the original pointer archived as
 =current-image-commit.retired-17c014d8.sexp= are available for recovery.
 
+** Temporary Codex context-tail placement
+
+- Problem: mutable catalogs and turn-local skills could change earlier wire
+  input and break Codex prompt reuse.
+- Behavior: preserve the supplied history and put all current context after it.
+- Scope and location: private image commit =6860d26d=, private Git =51a18dc=,
+  replaces =context-delivery-project-items= and =context-delivery-rendered-tail=.
+- Verification: active projection and full-tail assertions passed. In an
+  isolated worker, catalog edit and omission preserved 60 serialized history
+  items and selected skill text expired at the end of its turn.
+- Retirement: deselect the two private overrides once the equivalent tracked
+  request projection is active.
 ** Temporary removal of execution timers
 
 - Problem: an uncaught TIMEOUT during tool completion crashed the world server.

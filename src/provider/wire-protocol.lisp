@@ -213,7 +213,7 @@ establish shared history growth, never the provider's token boundary."
 
 (-> provider-cache-prefix--durable-items (list) list)
 (defun provider-cache-prefix--durable-items (items)
-  "Return ITEMS before the first request-local exchange, including anchored context."
+  "Return the prefix of ITEMS before the first request-local exchange."
   (if *provider-cache-volatile-history*
       (loop for item in items
             until (member item *provider-cache-volatile-history* :test #'eq)
@@ -466,7 +466,8 @@ entry with supports_search_tool."
     ((provider responses-function-name-mixin) (item hash-table))
   "Restore encoded Responses calls to their local namespace shape."
   (call-next-method)
-  (when (function-call-item-p item)
+  (when (and (function-call-item-p item)
+             (not (non-empty-string-p (json-get item "namespace"))))
     (multiple-value-bind (namespace name)
         (provider-wire-function-name--decode (json-get item "name"))
       (when (and namespace name)
@@ -534,12 +535,9 @@ NIL leaves the service default in place."))
      &key goal-context compaction-p)
   "Project product history, prompt policy, and context into a Responses request.
 
-Return the request and its context delivery. Only anchored contributions keep a
-place inside the history; the goal and every other contribution follow it, so
-changing one never invalidates a provider's cached prefix of earlier history.
-A compaction request keeps the anchored contributions where ordinary requests
-placed them and ends with the compaction instructions instead of other
-context, so it shares that cached prefix. It delivers no context."
+Ordinary requests put the goal and context after the history and return the
+context delivery as a second value. Compaction requests put the compaction
+instructions after the durable history."
   (let* ((configuration       (provider-configuration provider))
          (hosted-tools
            (unless (and (consp *provider-tool-choice*) (not *provider-hosted-tools-enabled-p*))
@@ -553,21 +551,21 @@ context, so it shares that cached prefix. It delivers no context."
                         (provider-responses-request-namespaces provider request-namespaces)
                         (coerce hosted-tools 'vector)))
          (delivery
-           (context-resolve-request configuration conversation request-namespaces
-                                    :goal-context goal-context
-                                    :compaction-p compaction-p))
+           (unless compaction-p
+             (context-resolve-request configuration conversation request-namespaces
+                                      :goal-context goal-context)))
          (history
            (provider-history-items provider conversation :include-ephemeral-p (not compaction-p))))
-    (multiple-value-bind (items stable-context volatile-context)
-        (context-delivery-project-items delivery conversation history)
+    (multiple-value-bind (turn-context request-context)
+        (context-delivery-suffix delivery)
       (let* ((suffix (if compaction-p
                          (list *compaction-instructions*)
-                         (append (list goal-context) stable-context (list volatile-context))))
+                         (append (list goal-context) turn-context (list request-context))))
              (projection
               (make-instance
                'cl-llm-provider-api:wire-request
                :model  (config :model configuration)
-               :items  items
+               :items  history
                :prefix (list
                         (let ((*system-prompt-hosted-web-search-p*
                                 hosted-web-search-p))

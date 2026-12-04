@@ -211,51 +211,6 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> anthropic-provider-test--anchored-context-prefix () null)
-(defun anthropic-provider-test--anchored-context-prefix ()
-  "Keep an anchored skill body in place before the history cache marker across tool rounds."
-  (let* ((*context-contributors*        nil)
-         (*context-resolver*            (cl-llm-provider-api:make-context-resolver))
-         (*context-last-deliveries*     (make-hash-table :test #'equal))
-         (*context-last-delivery-order* nil)
-         (body                          (concatenate 'string "ANCHORED-SKILL-BODY "
-                                                     (make-string 40000 :initial-element #\s)))
-         (configuration                 (anthropic-provider-test--configuration))
-         (provider                      (anthropic-provider-create configuration))
-         (conversation                  (conversation-create configuration)))
-    (register-context-contributor
-     "anthropic-anchor-test"
-     (lambda (context)
-       (declare (ignore context))
-       (list (change-class (make-context-contribution :identifier "skill" :instruction body
-                                                          :class      ':mandatory)
-                           'anchored-context-contribution)
-             (make-context-contribution :identifier "state" :instruction "Mutable state."))))
-    (conversation-append-user-message conversation "Use the skill.")
-    (flet ((placement ()
-             "Return the index of the skill body's message and of the history cache marker."
-             (let ((messages (json-get (provider-request-object provider conversation #())
-                                       "messages")))
-               (values (position-if (lambda (message) (search "ANCHORED-SKILL-BODY"
-                                                              (json-encode message)))
-                                    messages)
-                       (position-if (lambda (message) (search "cache_control"
-                                                              (json-encode message)))
-                                    messages :from-end t)))))
-      (multiple-value-bind (body-index marker-index) (placement)
-        (conversation-append-provider-item
-         conversation (json-object "type" "function_call" "name" "sample"
-                                   "call_id" "anchor-round" "arguments" "{}"))
-        (conversation-append-provider-item
-         conversation (json-object "type" "function_call_output"
-                                   "call_id" "anchor-round" "output" "done"))
-        (multiple-value-bind (next-body-index next-marker-index) (placement)
-          (test-assert (and body-index marker-index (<= body-index marker-index)
-                            (eql body-index next-body-index)
-                            (< next-body-index next-marker-index))
-                       "the skill body keeps its message inside the cached history")))))
-  nil)
-
 (-> anthropic-provider-test--inherited-reference-order () null)
 (defun anthropic-provider-test--inherited-reference-order ()
   "Test that a child-reference boundary retains its transcript position."
@@ -596,7 +551,7 @@
 
 (-> anthropic-provider-test--tool-prefix () null)
 (defun anthropic-provider-test--tool-prefix ()
-  "Preserve dispatched prefixes across tools, input and context changes with bounded markers."
+  "Dispatch current context after canonical history across tool rounds, replacement and expiry."
   (dolist (signed-p '(nil t))
     (let ((*context-contributors*        nil)
           (*context-resolver*            (cl-llm-provider-api:make-context-resolver))
@@ -609,50 +564,50 @@
          "anthropic-tool-prefix-test"
          (lambda (context)
            (declare (ignore context))
-           (list (make-context-contribution :identifier "temporary" :instruction body))))
+           (when body
+             (list (make-context-contribution :identifier "temporary" :instruction body)))))
         (let* ((provider     (anthropic-provider-create configuration))
                (conversation (conversation-create configuration))
                (credentials  (make-instance 'oauth-credentials :access-token "fixture-key"))
                (tools        (continuation-tool-namespaces))
-               (previous     nil)
                (sent         nil))
-            (labels ((unmarked (messages)
-                       "Copy wire messages without cache placement metadata independently."
-                       (let ((copy (json-normalize messages)))
-                         (loop for message across copy
-                               do (loop for block across (json-get message "content")
-                                        do (remhash "cache_control" block)))
-                         copy))
-
-                     (build ()
-                       "Build and dispatch one request, checking the prior wire prefix and marker budget."
+            (labels ((build ()
+                       "Dispatch one request and return its marked durable blocks and header."
                        (let* ((*provider-context-request* (list :conversation conversation))
-                              (request                    (provider-request-object provider conversation tools))
-                              (messages                   (unmarked (json-get request "messages")))
-                              (markers
-                                (+ (loop for key in '("system" "tools")
-                                         sum (count-if (lambda (block) (json-get block "cache_control"))
-                                                       (or (json-get request key) #())))
-                                   (loop for message across (json-get request "messages")
-                                         sum (count-if (lambda (block) (json-get block "cache_control"))
-                                                       (json-get message "content"))))))
-                         (when previous
-                           (test-assert (and (<= (length previous) (length messages))
-                                             (equalp previous (subseq messages 0 (length previous))))
-                                        "Every dispatched message is an exact prefix across append-only changes"))
-                         (test-assert (<= markers 4) "The complete request uses at most four cache breakpoints")
-                         (test-assert
-                          (cl-llm-provider-api:wire-request-suffix
-                           (getf *provider-context-request* :projection))
-                          "Internal canonical projection preserves ordinary admission evidence")
-                         (let ((*provider-mission-output-allowance* 128))
-                           (provider-open-response-stream provider request :credentials credentials
-                                                                          :conversation conversation))
+                              (request                    (provider-request-object provider conversation tools)))
+                         (let* ((*provider-mission-output-allowance* 128)
+                                (stream                              (provider-open-response-stream provider request
+                                                                                                   :credentials  credentials
+                                                                                                   :conversation conversation)))
+                           (close stream))
                          (test-assert (and (= (json-get sent "max_tokens") 128)
                                            (> (json-get request "max_tokens") 128))
-                                      "Admission dispatches a capped copy without changing the built request")
-                         (setf previous messages)
-                         request))
+                                      "Dispatch caps the copy without changing the built request")
+                         (let* ((system (json-get sent "system"))
+                                (tools  (json-get sent "tools"))
+                                (blocks (loop for message across (json-get sent "messages")
+                                              append (coerce (json-get message "content") 'list)))
+                                (marked (position-if (lambda (block) (json-get block "cache_control"))
+                                                     blocks :from-end t))
+                                (wire   (json-encode sent)))
+                           (test-assert (and marked
+                                             (<= (+ (loop for block across system
+                                                          count (json-get block "cache_control"))
+                                                    (loop for block across tools
+                                                          count (json-get block "cache_control"))
+                                                    (loop for block in blocks
+                                                          count (json-get block "cache_control")))
+                                                 4))
+                                        "Dispatched history is marked within the breakpoint budget")
+                           (test-assert (and (= (if body 1 0)
+                                                (cl-ppcre:count-matches "PREFIX-CONTEXT-" wire))
+                                             (if body
+                                                 (some (lambda (block)
+                                                         (search body (or (json-get block "text") "")))
+                                                       (nthcdr (1+ marked) blocks))
+                                                 (= (1+ marked) (length blocks))))
+                                        "Only the current context appears, strictly after the history marker")
+                           (json-encode (list system tools (subseq blocks 0 (1+ marked)))))))
 
                      (tool-round (index)
                        "Append a complete tool round, optionally with signed thinking."
@@ -677,44 +632,19 @@
               (lambda ()
                 (conversation-append-user-message conversation "Question")
                 (build)
-                (multiple-value-bind (tail matches-p)
-                    (anthropic--appended-messages
-                     (json-array
-                      (json-object "role" "user" "content"
-                                   (json-array (json-object "type" "text" "text" "Same"))))
-                     (json-array
-                      (json-object "role" "user" "content"
-                                   (json-array (json-object "type" "text" "text" "same")))))
-                  (test-assert (and (null matches-p) (zerop (length tail)))
-                               "Changed-case prefix content does not reuse the cache"))
                 (dotimes (index 6)
                   (tool-round index)
-                  (let ((request (build)))
-                    (test-assert (= 1 (cl-ppcre:count-matches "PREFIX-CONTEXT-ONE" (json-encode request)))
-                                 "Unchanged request-local context occurs once across multiple tool rounds")))
-                (setf body "PREFIX-CONTEXT-TWO")
-                (let ((changed (build)))
-                  (test-assert (and (= 1 (cl-ppcre:count-matches "PREFIX-CONTEXT-ONE" (json-encode changed)))
-                                    (= 1 (cl-ppcre:count-matches body (json-encode changed))))
-                               "Changed context is appended once without rewriting the dispatched prefix"))
-                (build)
-                (conversation-append-provider-item
-                 conversation (json-object "type" "message" "role" "assistant"
-                                           "content" (json-array (json-object "type" "output_text" "text" "Answer"))))
+                  (build))
                 (conversation-append-user-message conversation "Fresh user input")
-                (test-assert (search "Fresh user input" (json-encode (build)))
-                             "New user input follows the dispatched context without removing it")
-                (conversation-append-user-message conversation "Additional steering input")
-                (test-assert (search "Additional steering input" (json-encode (build)))
-                             "Consecutive user input extends the wire tail without rewriting an old message")
-                (setf (config :model configuration) "claude-sonnet-5-5"
-                      previous nil)
-                (let ((reset (build)))
-                  (test-assert (and (not (search "PREFIX-CONTEXT-ONE" (json-encode reset)))
-                                    (search body (json-encode reset)))
-                               "Changed request headers start a fresh projection with current context"))
-                (let ((loaded (conversation-load (conversation-pathname conversation))))
-                  (test-assert (and (null (conversation-anthropic-request-state loaded))
-                                    (not (search "PREFIX-CONTEXT" (json-encode (conversation-input-items loaded)))))
-                               "Request-local prefixes are neither durable history nor restart state"))))))))
-   nil))
+                (let ((durable (build)))
+                  (test-assert (and (search "Fresh user input" durable)
+                                    (search "prefix-call-5" durable)
+                                    (or (not signed-p) (search "prefix-signature-5" durable)))
+                               "New input, tool rounds and signed thinking precede the context")
+                  (setf body "PREFIX-CONTEXT-TWO")
+                  (test-assert (string= durable (build))
+                               "Replacing context preserves the dispatched durable blocks and markers")
+                  (setf body nil)
+                  (test-assert (string= durable (build))
+                               "Expiring context preserves the dispatched durable blocks and markers")))))))))
+  nil)

@@ -106,17 +106,16 @@ A cache write costs 1.25 times input for five minutes and twice input for one ho
     ((provider anthropic-product-provider-mixin) (conversation conversation)
      (tool-namespaces vector) &key goal-context compaction-p)
   "Project product prompts and history into the shared Anthropic wire request.
-Return the encoded request and its unconsumed context delivery. A compaction
-request keeps anchored context in its history, ends with the compaction
-instructions and delivers no context."
+Return the encoded request and the context delivery for ordinary requests.
+Compaction requests use the durable history followed by compaction instructions."
   (let* ((configuration   (provider-configuration provider))
          (request-namespaces
            (provider-request-tool-namespaces configuration tool-namespaces))
          (effective-tools (provider-wire-tools provider request-namespaces))
          (delivery
-           (context-resolve-request configuration conversation request-namespaces
-                                    :goal-context goal-context
-                                    :compaction-p compaction-p))
+           (unless compaction-p
+             (context-resolve-request configuration conversation request-namespaces
+                                      :goal-context goal-context)))
          (durable-items
            (conversation-input-items-for-family
             conversation (provider-family provider) :include-ephemeral-p nil))
@@ -127,12 +126,8 @@ instructions and delivers no context."
               (conversation-input-items-for-family
                conversation (provider-family provider) :include-ephemeral-p t))))
          (projection
-           ;; Anchored context joins the durable history before its cache
-           ;; marker; the goal and the rest of the context follow it.
            (multiple-value-bind (shared items)
-               (provider-shared-items-split
-                (context-delivery-project-items delivery conversation durable-items)
-                durable-items)
+               (provider-shared-items-split durable-items durable-items)
              (make-instance
               'cl-llm-provider-api:wire-request
               :model   (config :model configuration)
@@ -143,7 +138,7 @@ instructions and delivers no context."
                         #'non-empty-string-p
                         (if compaction-p
                             (list *compaction-instructions*)
-                            (list goal-context (context-delivery-rendered-tail delivery))))
+                            (list goal-context (and delivery (context-delivery-rendered delivery)))))
               :options (list :shared-items          shared
                              :ephemeral-items       ephemeral-items
                              ;; Forced tools reject thinking on current models and
@@ -160,147 +155,7 @@ instructions and delivers no context."
       (unless (and (json-object-p choice) (json-string= (json-get choice "type") "tool"))
         (anthropic--configure-effort request (config :reasoning-effort configuration))
         (anthropic--apply-binding-policy request conversation))
-      (anthropic--preserve-tool-prefix
-       request conversation :history durable-items
-       :eligible-p                   (and (not compaction-p) (null ephemeral-items))
-       :context                      (vector goal-context (and delivery
-                                                               (context--render (context-delivery-contributions delivery))))
-       :rebuild                      (lambda ()
-                                       (let ((*provider-context-request*       nil)
-                                             (*provider-cache-prefix-function* nil))
-                                         (provider-request-object
-                                          provider
-                                          (make-instance 'cl-llm-provider-api:wire-request
-                                                         :model   (cl-llm-provider-api:wire-request-model projection)
-                                                         :items   (cl-llm-provider-api:wire-request-items projection)
-                                                         :prefix  (cl-llm-provider-api:wire-request-prefix projection)
-                                                         :options (cl-llm-provider-api:wire-request-options projection))
-                                          effective-tools))))
-      (values request (and (not compaction-p) delivery)))))
-
-
-;;;; -- Dispatched Message Prefixes --
-
-(-> anthropic--unmarked-messages (vector) vector)
-(defun anthropic--unmarked-messages (messages)
-  "Copy MESSAGES without cache placement metadata for chronological comparison."
-  (let ((copy (json-normalize messages)))
-    (loop for message across copy
-          do (loop for block across (json-get message "content")
-                   do (remhash "cache_control" block)))
-    copy))
-
-(-> anthropic--appended-messages (vector vector) (values vector boolean))
-(defun anthropic--appended-messages (messages prefix)
-  "Return only MESSAGES appended to unmarked PREFIX, plus whether it matches.
-
-A new item may extend the final same-role message. Return those new blocks as
-an independent message, without mutating a previously dispatched message."
-  (let* ((plain (anthropic--unmarked-messages messages))
-         (count (length prefix)))
-    (cond
-      ((zerop count)
-       (values messages t))
-      ((or (< (length plain) count)
-           (not (loop for index below (1- count)
-                      always (json-value-equal-p (aref plain index) (aref prefix index)))))
-       (values #() nil))
-      (t
-       (let* ((previous (aref prefix (1- count)))
-              (current  (aref plain (1- count)))
-              (before   (json-get previous "content"))
-              (after    (json-get current "content")))
-         (if (and (json-value-equal-p (json-get previous "role") (json-get current "role"))
-                  (<= (length before) (length after))
-                  (json-value-equal-p before (subseq after 0 (length before))))
-             (values
-              (concatenate
-               'vector
-               (when (< (length before) (length after))
-                 (vector (json-object "role" (json-get current "role")
-                                      "content" (subseq (json-get (aref messages (1- count)) "content")
-                                                        (length before)))))
-               (subseq messages count))
-              t)
-             (values #() nil)))))))
-
-(-> anthropic--bound-cache-markers (json-object) null)
-(defun anthropic--bound-cache-markers (request)
-  "Keep at most four explicit breakpoints, favoring the newest message boundaries."
-  (let ((remaining
-          (- 4 (loop for key in '("system" "tools")
-                     sum (count-if (lambda (block) (json-get block "cache_control"))
-                                   (or (json-get request key) #()))))))
-    (loop for message across (reverse (json-get request "messages"))
-          do (loop for block across (reverse (json-get message "content"))
-                   when (json-get block "cache_control")
-                     do (if (plusp remaining)
-                            (decf remaining)
-                            (remhash "cache_control" block)))))
-  nil)
-
-(-> anthropic--preserve-tool-prefix
-    (json-object conversation &key (:history list) (:context t)
-                                  (:eligible-p boolean) (:rebuild function))
-    json-object)
-(defun anthropic--preserve-tool-prefix (request conversation &key history context eligible-p rebuild)
-  "Preserve dispatched messages across append-only history and context updates.
-
-Render new durable blocks and changed request-local context after the dispatched
-prefix. Changed headers, rewritten history, compaction and ephemeral exchanges
-start a fresh projection. Only successful dispatch promotes a candidate; prompt
-text is never persisted. Cache markers may move within the four-breakpoint budget."
-  (let* ((state       (conversation-anthropic-request-state conversation))
-         (prior       (getf state :prefix))
-         (digests     (mapcar #'context-anchors-item-digest history))
-         (context-key (context-anchors-item-digest context))
-         (header      (context-anchors-item-digest
-                       (map 'vector (lambda (key) (json-get request key))
-                            '("model" "system" "tools" "tool_choice" "thinking" "output_config"))))
-         (before      (getf prior :history))
-         (base        (when eligible-p (json-get (funcall rebuild) "messages")))
-         (canonical   (when base (anthropic--unmarked-messages base)))
-         (compatible-p
-           (and eligible-p prior (<= (length before) (length history))
-                (equal before (subseq digests 0 (length before)))
-                (equal header (getf prior :header)))))
-    (when compatible-p
-      (multiple-value-bind (tail matches-p)
-          (anthropic--appended-messages base (getf prior :canonical))
-        (multiple-value-bind (suffix suffix-matches-p)
-            (anthropic--appended-messages (json-get request "messages") canonical)
-          (setf compatible-p (and matches-p suffix-matches-p))
-          (when compatible-p
-            (setf (gethash "messages" request)
-                  (concatenate 'vector
-                               (json-normalize (getf prior :messages))
-                               tail
-                               (unless (equal context-key (getf prior :context)) suffix)))))))
-    (anthropic--bound-cache-markers request)
-    (setf (conversation-anthropic-request-state conversation)
-          (when eligible-p
-            (list :prefix (and compatible-p prior)
-                  :candidate
-                  (list :request request :history digests :context context-key :header header
-                        :canonical canonical
-                        :messages  (json-normalize (json-get request "messages"))))))
-    request))
-
-(-> anthropic--note-dispatched-request (conversation json-object) null)
-(defun anthropic--note-dispatched-request (conversation request)
-  "Promote the dispatched candidate, allowing only admission's output-ceiling change."
-  (let* ((candidate (getf (conversation-anthropic-request-state conversation) :candidate))
-         (built     (getf candidate :request)))
-    (when (and built
-               (json-value-equal-p (getf candidate :messages) (json-get request "messages"))
-               (let ((original   (json-normalize built))
-                     (dispatched (json-normalize request)))
-                 (remhash "max_tokens" original)
-                 (remhash "max_tokens" dispatched)
-                 (json-value-equal-p original dispatched)))
-      (remf candidate :request)
-      (setf (conversation-anthropic-request-state conversation) (list :prefix candidate))))
-  nil)
+      (values request delivery))))
 
 
 ;;;; -- Scoped Thinking Binding Recovery --
@@ -441,15 +296,13 @@ text is never persisted. Cache markers may move within the four-breakpoint budge
                   :headers (anthropic--request-headers credentials request))
                (http-request-failed (condition)
                  (provider-signal-transport-failure provider condition)))))
-    (multiple-value-prog1
-        (handler-case (send)
-          (provider-error (condition)
-            (let ((digest (anthropic--binding-rejected-signature condition request)))
-              (unless (and digest (anthropic--binding-supported-p request)
-                           (or (null (json-get request "thinking"))
-                               (not (json-get (json-get request "thinking") "block_binding"))))
-                (error condition))
-              (anthropic--note-binding-rejection conversation digest)
-              (anthropic--apply-binding-policy request conversation)
-              (send))))
-      (anthropic--note-dispatched-request conversation request))))
+    (handler-case (send)
+      (provider-error (condition)
+        (let ((digest (anthropic--binding-rejected-signature condition request)))
+          (unless (and digest (anthropic--binding-supported-p request)
+                       (or (null (json-get request "thinking"))
+                           (not (json-get (json-get request "thinking") "block_binding"))))
+            (error condition))
+          (anthropic--note-binding-rejection conversation digest)
+          (anthropic--apply-binding-policy request conversation)
+          (send))))))

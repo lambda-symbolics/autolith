@@ -285,9 +285,9 @@ Regenerable provider metadata uses =CACHE/provider-models.sexp=. Conversation pi
 search, and input-history payloads use
 =CACHE/conversation-picker/<SHA256 of absolute source directory>/=. Pathname-only
 readers share a narrow source-root/cache-root registration; separate source roots
-receive separate namespaces even when identifiers coincide. Durable context anchors,
-source locks, and source-invalidation revisions retain their DATA paths so old and
-new writers coordinate through the same lock and revision counters.
+receive separate namespaces even when identifiers coincide. Source locks and
+source-invalidation revisions use DATA paths so old and new writers share the
+same locks and revision counters.
 
 The temporary reader for channel deliveries without a =:sender-kind= is due
 for removal by 0.68.0.
@@ -397,22 +397,12 @@ are reported through =preferences-load-warning= during configuration creation.
 - =src/provider/client.lisp= integrates product providers with
   =cl-llm-provider-api= wire clients and request execution. Render semantic stream
   events in the terminal and record projected provider history in conversations.
-- =src/provider/wire-protocol.lisp= anchors Codex's identical, currently supplied
-  goal and remaining developer-context tail before appended assistant/tool
-  rounds, after =context-delivery-project-items= has placed opted-in anchored
-  contributions. Exact suffix validation uses that assembly's actual tail,
-  not the full delivery rendering that also contains anchored blocks.
-  Only the current request's objects are moved; durable history is unchanged.
-  Weak conversation-keyed state retains two positions and case-sensitive
-  SHA-256 digests, not prompt text. Reuse requires the complete preceding
-  history to remain an exact prefix and no intervening user, developer, or
-  system message. Changed, omitted, partially omitted or unrecognized context,
-  rewritten/shortened history, and direct compaction requests reset placement.
-  When compaction uses a detached request view, the original conversation
-  resets on the changed history at its next ordinary request.
-  Compaction wire input itself is unchanged. The placement-state mutex does
-  not serialize conversation mutation or network requests: concurrent
-  constructors can reset cache continuity, but each uses only its own context.
+- =src/provider/wire-protocol.lisp= puts the current goal and context after the
+  history in Responses requests. Catalog edits and skill expiry therefore do
+  not alter the wire history. Compaction requests omit ordinary context.
+  The provider library encodes historical tool calls independently of the
+  current forced choice. Changes to tool declarations can still invalidate
+  the cached prefix.
 - Tools have metadata, namespaces, validation, and a result for every
   call, including failed ones
 - =src/tools/defaults.lisp= assembles the registry

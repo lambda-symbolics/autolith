@@ -98,9 +98,7 @@ The caller may already hold the extension registry transaction lock."
 (defclass anchored-context-contribution (context-contribution)
   ()
   (:documentation
-   "Current request context projected at its first surviving history boundary.
-Use for large stable blocks whose position can be reused while their current
-activation, contents, and lifetime are checked on every request."))
+   "A compatibility class for contributions that are now sent after the history."))
 
 (defclass context-delivery ()
   ((conversation-identifier
@@ -504,7 +502,7 @@ stays cached across midnight; this separate block carries the change instead."
 
 (defmethod context--copy-contribution
     ((contribution anchored-context-contribution) contributor source)
-  "Preserve anchored placement while attaching registration provenance."
+  "Preserve the compatibility class while adding contributor and source metadata."
   (change-class (call-next-method) 'anchored-context-contribution))
 
 (defmethod context-contribution-provider-event ((contribution context-contribution))
@@ -611,98 +609,19 @@ new retained history here; admission replaces temporary context when encoding."
                                (context-contribution-evidence contribution)))))
                ordered)))))
 
-(-> context-delivery-rendered-tail ((option context-delivery)) (option string))
-(defun context-delivery-rendered-tail (delivery)
-  "Render DELIVERY's unanchored contributions as one block, or NIL when there are none.
-
-Requests that place all context after their last cache marker use this beside
-CONTEXT-DELIVERY-PROJECT-ITEMS, which already put the anchored blocks in history."
-  (and delivery
-       (context--render (remove-if (lambda (contribution)
-                                     (typep contribution 'anchored-context-contribution))
-                                   (context-delivery-contributions delivery)))))
-
-(-> context-delivery-project-items
-    ((option context-delivery) conversation list)
-    (values list list (option string)))
-(defun context-delivery-project-items (delivery conversation items)
-  "Return ITEMS with active anchored context, the stable context tail, and the volatile one.
-
-Only identities and history boundaries survive assembly. Render current selected
-contributions afresh, dropping inactive blocks and relocating anchors whose
-history was removed or compacted. Never append context to durable history.
-
-The second value renders each remaining contribution that outlives one request
-as its own block, in priority order, so an unchanged block can keep its place
-in a provider's cached prefix while another changes. The third value renders
-the one-request contributions together: they change on every delivery."
-  (unless delivery
-    (return-from context-delivery-project-items (values items nil nil)))
-  (let* ((contributions (context-delivery-contributions delivery))
-         (anchored      (stable-sort
-                         (remove-if-not
-                          (lambda (contribution)
-                            (typep contribution 'anchored-context-contribution))
-                          contributions)
-                         #'< :key #'context-contribution-priority))
-         (trailing      (remove-if
-                         (lambda (contribution)
-                           (typep contribution 'anchored-context-contribution))
-                         contributions)))
-    (with-recursive-lock-held ((conversation-append-lock conversation))
-      (let ((previous  (context-anchors-current conversation))
-            (history   (coerce items 'simple-vector))
-            (groups    (make-hash-table :test #'eq))
-            (anchors   nil)
-            (projected nil))
-        (dolist (contribution anchored)
-          (let* ((key   (context-anchors-key-digest
-                         (list (context-contribution-contributor contribution)
-                               (context-contribution-source contribution)
-                               (context-contribution-identifier contribution))))
-                 (old   (find key previous :key  (lambda (anchor) (getf anchor :key))
-                                           :test #'equal))
-                 ;; A boundary survives while the item at its index is unchanged,
-                 ;; across tool rounds, user messages and resumed conversations.
-                 (index (cond
-                          ((and old (null (getf old :index)))
-                           nil)
-                          ((and old
-                                (< (getf old :index) (length history))
-                                (equal (getf old :item)
-                                       (context-anchors-item-digest
-                                        (aref history (getf old :index)))))
-                           (getf old :index))
-                          ((plusp (length history))
-                           (1- (length history)))
-                          (t
-                           nil)))
-                 (after (and index (aref history index))))
-            (push (list :key   key
-                        :index index
-                        :item  (and after (context-anchors-item-digest after)))
-                  anchors)
-            ;; A typed message, so every provider's history serializer keeps it.
-            (push (responses-developer-message (context--render (list contribution)))
-                  (gethash after groups))))
-        (dolist (message (reverse (gethash nil groups)))
-          (push message projected))
-        (dolist (item items)
-          (push item projected)
-          (dolist (message (reverse (gethash item groups)))
-            (push message projected)))
-        (context-anchors-update conversation (nreverse anchors))
-        (values (nreverse projected)
-                (mapcar (lambda (contribution)
-                          (context--render (list contribution)))
-                        (stable-sort (remove ':next-request trailing
-                                             :key #'context-contribution-lifetime)
-                                     #'< :key #'context-contribution-priority))
-                (context--render (remove-if-not
-                                  (lambda (contribution)
-                                    (eq (context-contribution-lifetime contribution)
-                                        ':next-request))
-                                  trailing)))))))
+(-> context-delivery-suffix ((option context-delivery)) (values list (option string)))
+(defun context-delivery-suffix (delivery)
+  "Return the longer-lived contributions as separate blocks and one-request contributions as one block."
+  (let ((contributions (and delivery (context-delivery-contributions delivery))))
+    (values (mapcar (lambda (contribution)
+                      (context--render (list contribution)))
+                    (stable-sort (remove ':next-request (copy-list contributions)
+                                         :key #'context-contribution-lifetime)
+                                 #'< :key #'context-contribution-priority))
+            (context--render (remove-if-not (lambda (contribution)
+                                              (eq (context-contribution-lifetime contribution)
+                                                  ':next-request))
+                                            contributions)))))
 
 (-> context--invoke-contributors
     (request-context list)
@@ -830,8 +749,6 @@ that differs only in its model."
      &key goal-context compaction-p (participant *request-context-participant*))
   "Collect product context, resolve generic contributions, and render the request.
 
-A compaction request resolves context only to repeat what ordinary requests
-anchored in the history, so its delivery is not remembered for diagnostics.
 An ordinary request reuses the delivery a soft compaction check captured for
 the same context in *CONTEXT-PREPARED-DELIVERY*, so contributors run once per
 sent request."

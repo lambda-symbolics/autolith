@@ -713,13 +713,19 @@ a Responses function-call output has."
                                                      provider conversation
                                                      (concatenate 'vector schemas submission))
                                                     "tools"))
-                  (call                   (agent-test-call :call-id "submission-1" :namespace "annealing"
-                                                           :name "submit" :arguments "{\"decisions\":[]}")))
+                  (call
+                    (provider-normalize-output-item
+                     provider (json-object "type" "function_call" "call_id" "submission-1"
+                                           "name" (json-get (aref mixed 2) "name")
+                                           "arguments" "{\"decisions\":[]}"))))
              (test-assert
               (and (equal (map 'list (lambda (tool) (json-get tool "type")) mixed)
                           '("namespace" "tool_search" "function"))
                    (eq (json-get (aref (json-get (aref mixed 0) "tools") 0) "defer_loading") t))
               "an explicitly forced namespace is eager while other namespaces are deferred")
+             (test-assert (and (equal (json-get call "namespace") "annealing")
+                               (equal (json-get call "name") "submit"))
+                          "a flat response normalizes to the current dispatch name")
              (conversation-append-provider-item conversation call)
              (conversation-append-tool-result conversation "submission-1" :output "Correct the submission.")
              (let* ((request   (provider-request-object provider conversation submission))
@@ -808,14 +814,14 @@ a Responses function-call output has."
                      "execution" "client"
                      "tools" (json-array
                               (json-object
-                               "type" "namespace"
-                               "name" "plan"
-                               "description" "Plans."
+                                "type" "namespace"
+                                "name" "resource"
+                                "description" "Resources."
                                "tools" (json-array
                                         (json-object
                                          "type" "function"
-                                         "name" "update"
-                                         "description" "Update the plan."
+                                           "name" "read"
+                                           "description" "Read a resource."
                                          "defer_loading" t
                                          "parameters"
                                          (json-object "type" "object"
@@ -827,31 +833,75 @@ a Responses function-call output has."
                                          "defer_loading" t
                                          "parameters" nil
                                          "output_schema" nil))))))
-                  (replayed
-                    (progn
-                      (conversation-append-provider-item conversation search-output)
-                      (find-if (lambda (item)
-                                 (json-string= (json-get item "type") "tool_search_output"))
-                               (json-get (provider-request-object provider conversation schemas)
-                                         "input"))))
-                  (replayed-namespace (aref (json-get replayed "tools") 0))
-                  (replayed-child     (aref (json-get replayed-namespace "tools") 0)))
-             (test-assert
-              (and (json-string= (json-get replayed "type") "tool_search_output")
-                   (= (length (json-get replayed "tools")) 1)
-                   (= (length (json-get replayed-namespace "tools")) 1)
-                   (json-string= (json-get replayed-child "name") "update")
-                   (eq (json-get replayed-child "defer_loading") t)
-                   (not (nth-value 1 (json-get-present replayed-child "output_schema")))
-                   (nth-value 1 (json-get-present replayed-child "strict"))
-                   (json-object-p (json-get replayed-child "parameters")))
-              "tool search expansions replay intact in the deferred wire shape")
-             (test-assert
-              (and (family-private-item-p search-output)
-                   (family-private-item-p
-                    (json-object "type" "tool_search_call"
-                                 "status" "completed")))
-              "tool search items never replay into another provider family")))
+                  (search-call (json-object "type" "tool_search_call" "call_id" "search-1"
+                                            "execution" "client" "status" "completed"
+                                            "arguments" (json-object "query" "resource read")))
+                  (namespaces  (concatenate 'vector schemas (continuation-tool-namespaces))))
+              (conversation-append-provider-item conversation search-call)
+              (conversation-append-provider-item conversation search-output)
+              (conversation-append-provider-item conversation (provider-normalize-output-item provider call))
+              (conversation-append-tool-result conversation "call-1" :output "Read result.")
+              (labels ((build (conversation offered &key choice compaction-p)
+                         "Build an encoded request with the current declarations."
+                         (let ((*provider-tool-choice* choice))
+                           (provider-request-object provider conversation offered :compaction-p compaction-p)))
+
+                       (exchange (request)
+                         "Encode the historical search and the native and flat calls from REQUEST."
+                         (json-encode (remove-if-not
+                                       (lambda (item)
+                                         (member (json-get item "call_id")
+                                                 '("search-1" "call-1" "submission-1") :test #'equal))
+                                       (json-get request "input")))))
+                (let* ((ordinary           (build conversation namespaces))
+                       (baseline           (exchange ordinary))
+                       (replayed           (find "tool_search_output" (json-get ordinary "input")
+                                                 :test #'equal :key (lambda (item) (json-get item "type"))))
+                       (replayed-namespace (aref (json-get replayed "tools") 0))
+                       (replayed-child     (aref (json-get replayed-namespace "tools") 0)))
+                  (test-assert
+                   (and (= (length (json-get replayed "tools")) 1)
+                        (= (length (json-get replayed-namespace "tools")) 1)
+                        (json-string= (json-get replayed-child "name") "read")
+                        (eq (json-get replayed-child "defer_loading") t)
+                        (not (nth-value 1 (json-get-present replayed-child "output_schema")))
+                        (nth-value 1 (json-get-present replayed-child "strict"))
+                        (json-object-p (json-get replayed-child "parameters")))
+                   "stored search expansions replay in the deferred wire shape")
+                  (let ((native (find "call-1" (json-get ordinary "input") :test #'equal
+                                      :key                                       (lambda (item) (json-get item "call_id")))))
+                    (test-assert (and (search "tool_search_call" baseline)
+                                      (equal (json-get native "namespace") "resource")
+                                      (equal (json-get native "name") "read")
+                                      (search (provider-wire-tool-name provider "annealing" "submit") baseline)
+                                      (not (search "responses_wire_name" baseline)))
+                                 "the wire contains the native search and both call forms"))
+                  (conversation-append-user-message conversation "Continue the task.")
+                  (let* ((loaded (conversation-load (conversation-pathname conversation)))
+                         (edited (json-normalize namespaces)))
+                    (setf (gethash "description" (aref edited 0)) "Updated resource declaration.")
+                    (let ((changed    (build loaded edited))
+                          (forced     (build loaded edited :choice '("resource" "read")))
+                          (compaction (build loaded namespaces :choice       *continuation-submit-tool*
+                                                               :compaction-p t)))
+                      (test-assert (and (string= baseline (exchange changed))
+                                        (string= baseline (exchange forced))
+                                        (string= baseline (exchange compaction)))
+                                   "append, reopen, schema edits and both forced choices preserve all old exchanges")
+                      (test-assert (and (not (equalp (json-get ordinary "tools") (json-get changed "tools")))
+                                        (equal (json-get (json-get forced "tool_choice") "name")
+                                               (provider-wire-tool-name provider "resource" "read"))
+                                        (equalp (json-get ordinary "tools") (json-get compaction "tools")))
+                                   "the edited and forced declarations affect only the current tool offering"))
+                    (let* ((other-configuration
+                             (configuration-copy configuration :model "claude-haiku-5-5"))
+                           (other-provider (anthropic-provider-create other-configuration))
+                           (other-request  (provider-request-object other-provider loaded #()))
+                           (other-wire     (json-encode other-request)))
+                      (test-assert (and (search "submission-1" other-wire)
+                                        (not (search "responses_wire_name" other-wire))
+                                        (not (search "search-1" other-wire)))
+                                   "cross-family wire carries the portable call but no Responses private fields")))))))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -2887,83 +2937,56 @@ a Responses function-call output has."
              "rendered context placement leaves durable history unchanged"))))))
   nil)
 
-(-> test-codex-anchored-contributions-request () null)
-(defun test-codex-anchored-contributions-request ()
-  "Keep anchored context in its history place while the goal and ordinary context follow."
+(-> test-codex-catalog-context-suffix () null)
+(defun test-codex-catalog-context-suffix ()
+  "Change and expire catalog context after the same durable history."
   (with-test-configuration (configuration)
     (let* ((*context-contributors*        nil)
            (*context-resolver*            (cl-llm-provider-api:make-context-resolver))
            (*context-last-deliveries*     (make-hash-table :test #'equal))
            (*context-last-delivery-order* nil)
-           (anchored-p                    t)
-           (tail-text                     "Trailing current block.")
+           (row                           "FIRST-CATALOG-ROW")
+           (legacy-p                      t)
            (conversation                  (conversation-create configuration))
            (provider                      (provider-create configuration)))
       (register-context-contributor
-       "codex-anchored-placement-test"
+       "codex-catalog-test"
        (lambda (context)
          (declare (ignore context))
          (append
-          (when anchored-p
+          (when row
+            (list (knowledge-catalog--contribution
+                   :identifier "procedure-catalog" :introduction "Procedures"
+                   :rows (list row) :resource "fact:procedures")))
+          (when legacy-p
             (list (change-class
-                   (make-context-contribution :identifier  "anchored-block"
-                                              :instruction "Anchored current block.")
-                   'anchored-context-contribution)))
-          (when tail-text
-            (list (make-context-contribution :identifier  "trailing-block"
-                                             :instruction tail-text))))))
-      (conversation-append-user-message conversation "synthetic task")
-      (flet ((input (&optional (goal "current goal"))
-               (json-get (provider-request-object provider conversation #() :goal-context goal)
-                         "input"))
-             (tool-round (call-id)
-               (conversation-append-provider-item
-                conversation (json-object "type" "function_call" "name" "sample"
-                                          "call_id" call-id "arguments" "{}"))
-               (conversation-append-provider-item
-                conversation (json-object "type" "function_call_output"
-                                          "call_id" call-id "output" "one"))))
-        (multiple-value-bind (first delivery)
-            (provider-request-object provider conversation #() :goal-context "current goal")
-          (let ((previous (json-get first "input")))
-            (test-assert
-             (and (= 4 (length previous))
-                  (search "Anchored current block" (json-encode (aref previous 1)))
-                  (equalp (aref previous 2) (responses-developer-message "current goal"))
-                  (search "Trailing current block" (json-encode (aref previous 3)))
-                  (search "Anchored current block" (context-delivery-rendered delivery)))
-             "the anchored block follows its boundary while the goal and tail end the input")
-            (dolist (call-id '("anchored-0" "anchored-1"))
-              (tool-round call-id)
-              (let ((current (input)))
-                (test-assert
-                 (string= (json-encode (subseq previous 0 (- (length previous) 2)))
-                          (json-encode (subseq current 0 (- (length previous) 2))))
-                 "each tool round extends the history through the anchored block")
-                (setf previous current)))
-            (setf tail-text "Changed trailing block.")
-            (let ((changed (input "updated goal")))
-              (test-assert
-               (and (string= (json-encode (subseq previous 0 (- (length previous) 2)))
-                             (json-encode (subseq changed 0 (- (length changed) 2))))
-                    (search "Changed trailing block" (json-encode (aref changed (1- (length changed))))))
-               "changed ordinary context and goal leave every earlier item in place"))
-            (conversation-append-user-message conversation "new instruction")
-            (let ((current (input "updated goal")))
-              (test-assert
-               (and (search "Anchored current block" (json-encode (aref current 1)))
-                    (search "new instruction"
-                            (json-encode (aref current (- (length current) 3)))))
-               "a new user instruction keeps the anchored block and precedes the context"))
-            (let ((history (json-encode (conversation-input-items-for-family
-                                         conversation (provider-family provider)))))
-              (setf anchored-p nil)
-              (test-assert (not (search "Anchored current block" (json-encode (input))))
-                           "omitting anchored context never replays it")
-              (test-assert
-               (string= history (json-encode (conversation-input-items-for-family
-                                              conversation (provider-family provider))))
-               "projection and omission leave durable history untouched")))))))
+                   (make-context-contribution :identifier "legacy" :instruction "LEGACY-BLOCK")
+                   'anchored-context-contribution))))))
+      (dotimes (index 60)
+        (conversation-append-user-message conversation (format nil "History item ~D" index)))
+      (flet ((input ()
+               "Return the final Responses input."
+               (json-get (provider-request-object provider conversation #() :goal-context "goal")
+                         "input")))
+        (let* ((first   (input))
+               (count   60)
+               (history (json-encode (subseq first 0 count))))
+          (test-assert (and (search "History item 59" (json-encode (aref first (1- count))))
+                            (search "FIRST-CATALOG-ROW" (json-encode (subseq first count)))
+                            (search "LEGACY-BLOCK" (json-encode (subseq first count))))
+                       "catalog and legacy contributions follow the last durable item")
+          (setf row "SECOND-CATALOG-ROW" legacy-p nil)
+          (let ((changed (input)))
+            (test-assert (and (string= history (json-encode (subseq changed 0 count)))
+                              (search row (json-encode (subseq changed count)))
+                              (not (test-object-contains-string-p changed "FIRST-CATALOG-ROW"))
+                              (not (test-object-contains-string-p changed "LEGACY-BLOCK")))
+                         "only current context follows byte-identical history"))
+          (setf row nil)
+          (let ((expired (input)))
+            (test-assert (and (string= history (json-encode (subseq expired 0 count)))
+                              (equalp (subseq expired count) (vector (responses-developer-message "goal"))))
+                         "after catalog removal only the goal follows the same history"))))))
   nil)
 
 (defclass test-error-body-character-stream (test-character-input-stream)

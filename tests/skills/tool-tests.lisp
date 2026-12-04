@@ -443,7 +443,7 @@
 
 (-> test-skill-cache-prefix () null)
 (defun test-skill-cache-prefix ()
-  "Exercise stable skill placement, live edits, expiry, and metadata replay."
+  "Test that selected skill bodies follow the history and expire at the end of the turn."
   (with-test-configuration (configuration)
     (let* ((*context-contributors* nil)
            (*context-resolver*     (cl-llm-provider-api:make-context-resolver))
@@ -484,78 +484,39 @@
                       conversation call-id :tool-name "skill.load"
                       :output (tool-result-content result) :success-p t :persistence persistence))))
 
-               (stable-input (request)
-                 "Return REQUEST's input without the deliberately changing mutable-state message."
-                 (remove-if (lambda (item) (search "Mutable state" (json-encode item)))
-                            (json-get request "input")))
-
-               (prefix-p (earlier later)
-                 "Return true when EARLIER's stable input is a prefix of LATER's."
-                 (let ((prefix (stable-input earlier))
-                       (input  (stable-input later)))
-                   (and (<= (length prefix) (length input))
-                        (string= (json-encode prefix)
-                                 (json-encode (subseq input 0 (length prefix))))))))
+               (check-placement (request text)
+                 "Check that TEXT occurs in the suffix after the durable wire history."
+                 (let* ((input         (json-get request "input"))
+                        (compaction    (json-get (provider-request-object provider conversation schemas :compaction-p t)
+                                                 "input"))
+                        (history-count (1- (length compaction))))
+                   (test-assert
+                    (and (string= (json-encode (subseq input 0 history-count))
+                                  (json-encode (subseq compaction 0 history-count)))
+                         (not (search text (json-encode compaction)))
+                         (search text (json-encode (subseq input history-count))))
+                    "ordinary and compaction requests share the history without the skill body"))))
         (conversation-append-user-message conversation "Initial work.")
-        (let ((initial (request)))
-          (call-with-skill-logical-turn
-           (user-message-input-create :text "Load skills.")
-           (lambda ()
-             (select "alpha")
-             (let ((first (request)))
-               (test-assert (prefix-p initial first)
-                            "loading a skill preserves the earlier catalog prefix")
-               (test-assert (search body (json-encode (stable-input first)))
-                            "the reusable input includes the complete large skill body")
-               (conversation-clear-ephemeral-input-items conversation)
-               (conversation-append-user-message conversation "Continue work.")
-               (setf state "Mutable state two.")
-               (let ((second (request)))
-                 (test-assert (prefix-p first second)
-                              "growing history and mutable context do not move selected skills")
-                 (test-assert
-                  (and (string= (json-get first "instructions") (json-get second "instructions"))
-                       (string= (json-encode (json-get first "tools"))
-                                (json-encode (json-get second "tools"))))
-                  "equivalent requests retain stable instruction and tool definitions")
-                 (let ((resumed (conversation-load (conversation-pathname conversation))))
-                   (test-assert
-                    (prefix-p second
-                              (let ((*context-request-contributions*
-                                      (list (make-context-contribution
-                                             :identifier "mutable" :instruction state
-                                             :class      ':mandatory))))
-                                (provider-request-object provider resumed schemas)))
-                    "a resumed conversation keeps selected skills at their boundaries"))
-                 (select "beta")
-                 (test-assert (prefix-p second (request))
-                              "adding a second skill preserves previously projected blocks"))
-               (skill-tool-tests--write
-                (skill-global-root configuration) "alpha/SKILL.sexp"
-                (skill-tests--definition "alpha" "Cache projection fixture." "UPDATED-ALPHA-BODY"))
-               (let ((edited (json-encode (request))))
-                 (test-assert (and (search "UPDATED-ALPHA-BODY" edited) (not (search body edited)))
-                              "anchored skill contents are reread after edits"))
-               (test-assert (not (search "UPDATED-ALPHA-BODY" (json-encode (request #()))))
-                            "tool restrictions remove skill instructions")
-               (request)
-               (let ((ordinary   (json-get (request) "input"))
-                     (compaction (json-get (provider-request-object provider conversation schemas
-                                                                    :compaction-p t)
-                                           "input")))
-                 (test-assert (equal (map 'list #'json-encode
-                                          (subseq ordinary 0 (1- (length compaction))))
-                                     (map 'list #'json-encode
-                                          (subseq compaction 0 (1- (length compaction)))))
-                              "a compaction request repeats anchored skill context where ordinary requests placed it"))
-               (let ((summary (json-object "role" "user" "content" "Compacted work.")))
-                 (setf (conversation-input-items conversation) (list summary))
-                 (incf (conversation-log-generation conversation))
-                 (let ((input (json-get (request) "input")))
-                   (test-assert
-                    (and (search "Compacted work." (json-encode (aref input 0)))
-                         (search "UPDATED-ALPHA-BODY" (json-encode input)))
-                    "removed history boundaries relocate active context after compaction")))))))
+        (call-with-skill-logical-turn
+         (user-message-input-create :text "Load skills.")
+         (lambda ()
+           (select "alpha")
+           (check-placement (request) body)
+           (conversation-clear-ephemeral-input-items conversation)
+           (conversation-append-user-message conversation "Continue work.")
+           (setf state "Mutable state two.")
+           (check-placement (request) body)
+           (select "beta")
+           (skill-tool-tests--write
+            (skill-global-root configuration) "alpha/SKILL.sexp"
+            (skill-tests--definition "alpha" "Cache projection fixture." "UPDATED-ALPHA-BODY"))
+           (let ((edited (request)))
+             (check-placement edited "UPDATED-ALPHA-BODY")
+             (test-assert (and (search "BETA-CACHE-BODY" (json-encode edited))
+                               (not (search body (json-encode edited))))
+                          "the request contains the current body of both selected skills"))
+           (test-assert (not (search "UPDATED-ALPHA-BODY" (json-encode (request #()))))
+                        "tool restrictions remove skill instructions")))
         (let* ((next     (json-encode (request)))
                (loaded   (conversation-load (conversation-pathname conversation)))
                (replayed (json-encode (coerce (conversation-input-items loaded) 'vector))))
@@ -565,14 +526,7 @@
           (test-assert (and (search "select-alpha" replayed) (search "select-beta" replayed)
                             (not (search body replayed))
                             (not (search "UPDATED-ALPHA-BODY" replayed)))
-                       "selection metadata replays without skill bodies")
-          (let ((anchors (uiop:read-file-string
-                          (conversation-context-anchors-pathname
-                           (conversation-pathname conversation)))))
-            (test-assert (and (not (search "ALPHA-CACHE-BODY" anchors))
-                              (not (search "UPDATED-ALPHA-BODY" anchors))
-                              (not (search "Cache projection fixture" anchors)))
-                         "durable anchors hold digests and positions, never context"))))))
+                       "selection metadata replays without skill bodies")))))
   nil)
 
 (-> test-skill-description-resource () null)

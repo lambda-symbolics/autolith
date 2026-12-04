@@ -417,20 +417,18 @@ bundled, then the configured extra skill roots in their given order."
                   (append
                    contributions
                    (list
-                    (change-class
-                     (make-context-contribution
-                      :identifier
-                      (skill--context-identifier
-                       "skill-selected"
-                       (skill-metadata-name metadata))
-                      :instruction instruction
-                      :priority    920
-                      :class       ':mandatory
-                      :deduplication-key
-                      (skill--context-identifier
-                       "skill-selected"
-                       (skill-metadata-name metadata)))
-                     'anchored-context-contribution)))
+                    (make-context-contribution
+                     :identifier
+                     (skill--context-identifier
+                      "skill-selected"
+                      (skill-metadata-name metadata))
+                     :instruction instruction
+                     :priority    920
+                     :class       ':mandatory
+                     :deduplication-key
+                     (skill--context-identifier
+                      "skill-selected"
+                      (skill-metadata-name metadata)))))
                   next-total)))
          (skill-read-error (condition)
            (values
@@ -452,31 +450,29 @@ bundled, then the configured extra skill roots in their given order."
          (selection-names (skill-logical-turn-selection-names)))
     (when (or skills selection-names)
       (let ((contributions
-              (list (change-class
-                     (make-context-contribution
-                      :identifier        "skill-catalog"
-                      :instruction       (skill--catalog-instruction catalog)
-                      :priority          900
-                      :class             ':mandatory
-                      :deduplication-key "skill-catalog")
-                     'anchored-context-contribution)))
+              (list (make-context-contribution
+                     :identifier        "skill-catalog"
+                     :instruction       (skill--catalog-instruction catalog)
+                     :priority          900
+                     :class             ':mandatory
+                     :deduplication-key "skill-catalog")))
             (selected-characters 0))
-          (dolist (name selection-names)
-            (unless (skill-catalog-find catalog name)
-              (setf contributions
-                    (append
-                     contributions
-                     (list (skill--missing-selection-contribution name))))))
-          (dolist (metadata skills)
-            (when (member (skill-metadata-name metadata)
-                          selection-names
-                          :test #'string=)
-              (multiple-value-setq (contributions selected-characters)
-                (skill--append-selected-contribution
-                 catalog
-                 (skill-metadata-name metadata)
-                 :contributions       contributions
-                 :selected-characters selected-characters))))
+        (dolist (name selection-names)
+          (unless (skill-catalog-find catalog name)
+            (setf contributions
+                  (append
+                   contributions
+                   (list (skill--missing-selection-contribution name))))))
+        (dolist (metadata skills)
+          (when (member (skill-metadata-name metadata)
+                        selection-names
+                        :test #'string=)
+            (multiple-value-setq (contributions selected-characters)
+              (skill--append-selected-contribution
+               catalog
+               (skill-metadata-name metadata)
+               :contributions       contributions
+               :selected-characters selected-characters))))
         (skill--bound-warning-contributions contributions)))))
 
 (-> skill-request-contributions
@@ -520,11 +516,9 @@ bundled, then the configured extra skill roots in their given order."
 
 (-> skill-context-contributor (request-context) list)
 (defun skill-context-contributor (request)
-  "Return request-local skill contributions for provider REQUEST.
-
-A compaction request gets them too: they are anchored in the history, and a
-request that left them out would not match the prefix ordinary requests cached."
-  (when (skill--load-tool-visible-p request)
+  "Return skill contributions for ordinary requests that offer skill.load."
+  (when (and (not (request-context-compaction-p request))
+             (skill--load-tool-visible-p request))
     (skill-request-contributions
      (request-context-configuration request)
      (request-context-conversation request))))

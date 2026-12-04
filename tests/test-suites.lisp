@@ -1110,7 +1110,7 @@
   test-codex-context-request
   test-codex-reasoning-context
   test-codex-rendered-context-request
-  test-codex-anchored-contributions-request
+  test-codex-catalog-context-suffix
   test-provider-deferred-tool-models
   test-provider-deferred-tool-loading
   test-provider-request
@@ -1159,7 +1159,6 @@
 
 (define-test-suite anthropic-provider
   anthropic-provider-test--selection
-  anthropic-provider-test--anchored-context-prefix
   anthropic-provider-test--tool-schemas
   anthropic-provider-test--thinking-continuation
   anthropic-provider-test--credential-source
@@ -1209,7 +1208,7 @@
   test-openrouter-provider-routing
   test-openrouter-cache-breakpoints
   test-openrouter-ephemeral-reasoning
-  test-openrouter-anchored-context-prefix
+  test-openrouter-context-suffix
   test-openrouter-routing-environment)
 
 (define-test-suite mistral-provider

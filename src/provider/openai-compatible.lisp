@@ -75,19 +75,6 @@ repeats. NIL leaves caching to the provider's own placement."))
   (declare (ignore provider configuration))
   nil)
 
-(defgeneric openai-compatible-provider-anchored-context-p (provider)
-  (:documentation
-   "Return true when PROVIDER accepts anchored context as system messages inside the history.
-
-Anchored context keeps its place in the cached prefix across requests. Without
-it, the complete rendered context follows the history, as every Chat Completions
-service accepts."))
-
-(defmethod openai-compatible-provider-anchored-context-p ((provider openai-compatible-provider))
-  "Keep all context after the history unless a provider is known to accept it there."
-  (declare (ignore provider))
-  nil)
-
 (defmethod provider-account-label ((provider openai-compatible-provider))
   "Return the configured OpenAI-compatible provider name."
   (openai-compatible-provider-display-name provider))
@@ -410,14 +397,10 @@ be overridden. Model discovery uses only HEADERS."
          (request-namespaces
           (provider-request-tool-namespaces configuration tool-namespaces))
          (effective-tools (openai-compatible--wire-tools request-namespaces))
-         ;; A compaction request needs context only to repeat what ordinary
-         ;; requests anchored in the history.
          (delivery
-          (when (or (not compaction-p)
-                    (openai-compatible-provider-anchored-context-p provider))
+          (unless compaction-p
             (context-resolve-request configuration conversation request-namespaces
-                                     :goal-context goal-context :compaction-p
-                                     compaction-p)))
+                                     :goal-context goal-context)))
          (durable-history
           (conversation-input-items-for-family conversation (provider-family provider)
                                                :include-ephemeral-p nil))
@@ -430,13 +413,9 @@ be overridden. Model discovery uses only HEADERS."
          (cache-fields    (openai-compatible-provider-cache-breakpoint-fields provider configuration))
          (projection
           ;; Project the complete exchange; the wire encoder chooses whole-message cache boundaries.
-          (multiple-value-bind (items context)
-              (if (openai-compatible-provider-anchored-context-p provider)
-                  (values (context-delivery-project-items delivery conversation history)
-                          (context-delivery-rendered-tail delivery))
-                  (values history (and delivery (context-delivery-rendered delivery))))
-            (multiple-value-bind (shared items)
-                (provider-shared-items-split items durable-history)
+          (multiple-value-bind (shared items)
+              (provider-shared-items-split history durable-history)
+            (let ((context (and delivery (context-delivery-rendered delivery))))
               (make-instance
                'cl-llm-provider-api:wire-request
                :model  (config :model configuration)
@@ -461,11 +440,7 @@ be overridden. Model discovery uses only HEADERS."
                      (openai-compatible-provider-output-ceiling-field provider)
                      :cache-breakpoint-fields cache-fields
                      :durable-items
-                     (if ephemeral-p
-                         (if (openai-compatible-provider-anchored-context-p provider)
-                             (context-delivery-project-items delivery conversation durable-history)
-                             durable-history)
-                         (append shared items)))))))
+                     (if ephemeral-p durable-history (append shared items)))))))
          (request         (provider-request-object provider projection effective-tools)))
     (values request (and (not compaction-p) delivery))))
 
