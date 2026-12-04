@@ -129,7 +129,7 @@
                                              :if-does-not-exist ':create :external-format ':utf-8)
              (write-string text stream))
            (platform-make-private *platform* temporary)
-           (uiop:rename-file-overwriting-target temporary path))
+           (platform-replace-file *platform* temporary path))
       (platform-shell-session-delete-directory *platform* directory)))
   nil)
 
