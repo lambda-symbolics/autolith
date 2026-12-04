@@ -44,16 +44,30 @@
     :accessor      world-sidebar-shown-p
     :type          boolean
     :documentation "Whether the person wants the sidebar beside the session, kept across the terminal's attachments.")
-   (entries
+   (index
     :initform      nil
-    :accessor      world-sidebar-entries
-    :type          list
-    :documentation "The home, workspace and channel entries shown, built from INPUTS and the filter.")
+    :accessor      world-sidebar-index
+    :documentation "The current catalogue, in ranking and tree order.")
+   (result
+    :initform      #()
+    :accessor      world-sidebar-result
+    :type          vector
+    :documentation "The current filter or fold result, with line offsets for navigation.")
+   (result-lines
+    :initform      0
+    :accessor      world-sidebar-result-lines
+    :type          (integer 0)
+    :documentation "The total lines in RESULT.")
+   (result-revision
+    :initform      0
+    :accessor      world-sidebar-result-revision
+    :type          (integer 0)
+    :documentation "Changes when the visible result changes, without keeping it alive in the paint cache.")
    (inputs
     :initform      nil
     :accessor      world-sidebar-inputs
     :type          list
-    :documentation "The world as last gathered, the keyword arguments of `world-sidebar--entries', so a click rebuilds the entries at once.")
+    :documentation "The latest accepted observation, used to rebuild the index on a channel change.")
    (rendered
     :initform      nil
     :accessor      world-sidebar-rendered
@@ -325,13 +339,74 @@
   "A channel, the inbox included, is its identifier."
   (list ':channel (sidebar-entry-identifier entry)))
 
-(-> sidebar-entry-equal-p (sidebar-entry sidebar-entry) boolean)
-(defun sidebar-entry-equal-p (left right)
-  "Return whether LEFT and RIGHT are entries of one class that show the same values."
-  (and (eq (class-of left) (class-of right))
-       (loop for slot in (class-slots (class-of left))
-             for name = (slot-definition-name slot)
-             always (equal (slot-value left name) (slot-value right name)))))
+(defstruct sidebar-node
+  "One indexed home, workspace or channel. Descendant totals exclude the node itself."
+  (type 'sidebar-channel :type symbol)
+  (key nil :type list)
+  (arguments nil :type list)
+  (fields nil :type list)
+  (depth 0 :type (integer 0))
+  (children nil :type list)
+  (nested 0 :type (integer 0))
+  (hidden-unread 0 :type (integer 0))
+  (hidden-mentions 0 :type (integer 0))
+  (contains-current-p nil :type boolean))
+
+(defstruct sidebar-index
+  "The accepted current channel, catalogue order for ranking, and roots for tree traversal."
+  (current nil :type (option string))
+  (channels nil :type list)
+  (roots nil :type list))
+
+(defstruct sidebar-item
+  "A node's position and folding state in the current result."
+  (node (make-sidebar-node) :type sidebar-node)
+  (line 0 :type (integer 0))
+  (height 1 :type (integer 1 2))
+  (open-p nil :type boolean)
+  (filtered-p nil :type boolean))
+
+(-> sidebar-item-equal-p (sidebar-item sidebar-item) boolean)
+(defun sidebar-item-equal-p (left right)
+  "Return whether two result items present the same entry."
+  (let ((a (sidebar-item-node left))
+        (b (sidebar-item-node right)))
+    (and (equal (sidebar-node-key a) (sidebar-node-key b))
+         (eq (sidebar-node-type a) (sidebar-node-type b))
+         (equal (sidebar-node-arguments a) (sidebar-node-arguments b))
+         (eql (sidebar-item-filtered-p left) (sidebar-item-filtered-p right))
+         (or (sidebar-item-filtered-p left)
+             (and (= (sidebar-node-depth a) (sidebar-node-depth b))
+                  (eql (not (sidebar-node-children a)) (not (sidebar-node-children b)))
+                  (= (sidebar-node-nested a) (sidebar-node-nested b))
+                  (eql (sidebar-item-open-p left) (sidebar-item-open-p right))
+                  (or (sidebar-item-open-p left)
+                      (and (= (sidebar-node-hidden-unread a) (sidebar-node-hidden-unread b))
+                           (= (sidebar-node-hidden-mentions a) (sidebar-node-hidden-mentions b)))))))))
+
+(-> sidebar-item-entry (sidebar-item) sidebar-entry)
+(defun sidebar-item-entry (item)
+  "Materialize ITEM for painting, activation or inspection."
+  (let* ((node  (sidebar-item-node item))
+         (entry (apply #'make-instance (sidebar-node-type node) (sidebar-node-arguments node))))
+    (unless (sidebar-item-filtered-p item)
+      (when (typep entry 'sidebar-channel)
+        (setf (slot-value entry 'depth) (sidebar-node-depth node)))
+      (when (sidebar-node-children node)
+        (setf (sidebar-fold-children-p entry) t
+              (sidebar-fold-open-p entry) (sidebar-item-open-p item)
+              (sidebar-fold-nested entry) (sidebar-node-nested node))
+        (unless (sidebar-item-open-p item)
+          (setf (sidebar-fold-hidden-unread entry) (sidebar-node-hidden-unread node)
+                (sidebar-fold-hidden-mentions entry) (sidebar-node-hidden-mentions node)))))
+    entry))
+
+(-> world-sidebar--item (world-sidebar (integer 0)) (option sidebar-item))
+(defun world-sidebar--item (sidebar index)
+  "Return SIDEBAR's result item at INDEX, or NIL outside the result."
+  (let ((result (world-sidebar-result sidebar)))
+    (when (< index (length result))
+      (aref result index))))
 
 
 ;;;; -- Gathering --
@@ -360,12 +435,19 @@
     (when thread
       (when connection
         (world-terminal-client-close connection))
-      (sb-thread:join-thread thread :default nil)
-      (with-lock-held ((world-sidebar-lock sidebar))
-        (when (eq thread (world-sidebar-gatherer sidebar))
-          (setf (world-sidebar-gatherer sidebar) nil
-                (world-sidebar-observation sidebar) nil
-                (world-sidebar-observation-pending-p sidebar) nil)))))
+      (sb-thread:join-thread thread :default nil))
+    (with-lock-held ((world-sidebar-lock sidebar))
+      (when (eq thread (world-sidebar-gatherer sidebar))
+        (setf (world-sidebar-gatherer sidebar) nil
+              (world-sidebar-observation sidebar) nil
+              (world-sidebar-observation-pending-p sidebar) nil
+              (world-sidebar-inputs sidebar) nil
+              (world-sidebar-index sidebar) nil
+              (world-sidebar-result sidebar) #()
+              (world-sidebar-result-lines sidebar) 0
+              (world-sidebar-rendered sidebar) nil
+              (world-sidebar-actions sidebar) #()
+              (world-sidebar-refreshed-at sidebar) nil))))
   nil)
 
 (-> world-sidebar--invalidate (world-sidebar list) null)
@@ -512,52 +594,64 @@
 
 (-> world-sidebar--take (world-sidebar list) boolean)
 (defun world-sidebar--take (sidebar inputs)
-  "Rebuild SIDEBAR's entries from INPUTS, keeping the selected entry; return whether they differ."
-  (let* ((previous (world-sidebar-entries sidebar))
-         (selected (nth (world-sidebar-selected sidebar) previous))
-         (entries  (apply (if (plusp (length (world-sidebar-filter sidebar)))
-                              #'world-sidebar--matches
-                              #'world-sidebar--entries)
-                          sidebar inputs)))
-    (setf (world-sidebar-inputs sidebar) inputs)
-    ;; Entries that show the same keep their objects, so rows rendered from
-    ;; them stay valid.
-    (unless (and (= (length entries) (length previous))
-                 (every #'sidebar-entry-equal-p entries previous))
-      (setf (world-sidebar-entries sidebar) entries
-            (world-sidebar-selected sidebar)
-            (or (and selected
-                     (position (sidebar-entry-key selected) entries
-                               :test #'equal :key #'sidebar-entry-key))
-                0))
-      t)))
+  "Publish INPUTS and the corresponding result, preserving selection by key.
+
+The caller holds the sidebar lock when the gatherer is active."
+  (let* ((previous (world-sidebar-result sidebar))
+         (selected (world-sidebar--item sidebar (world-sidebar-selected sidebar)))
+         (current  (world-sidebar-current sidebar))
+         (index    (world-sidebar-index sidebar)))
+    (unless (and index (eq inputs (world-sidebar-inputs sidebar))
+                 (equal current (sidebar-index-current index)))
+      (setf index (apply #'world-sidebar--index sidebar inputs)))
+    (multiple-value-bind (result lines) (world-sidebar--result sidebar index)
+      (setf (world-sidebar-inputs sidebar) inputs
+            (world-sidebar-index sidebar) index
+            (world-sidebar-result sidebar) result
+            (world-sidebar-result-lines sidebar) lines)
+      (unless (and (= (length result) (length previous))
+                   (every #'sidebar-item-equal-p result previous))
+        (setf (world-sidebar-selected sidebar)
+              (or (and selected
+                       (position (sidebar-node-key (sidebar-item-node selected)) result
+                                 :test #'equal
+                                 :key  (lambda (item) (sidebar-node-key (sidebar-item-node item)))))
+                  0))
+        (incf (world-sidebar-result-revision sidebar))
+        t))))
 
 (-> world-sidebar--toggle (world-sidebar sidebar-fold) null)
 (defun world-sidebar--toggle (sidebar node)
-  "Open tree NODE in SIDEBAR when it shows closed, or close it, and rebuild the entries.
-
-The choice stays when the terminal moves to another channel."
-  (setf (gethash (second (sidebar-entry-key node)) (world-sidebar-toggled sidebar))
-        (if (sidebar-fold-open-p node) ':closed ':open))
-  (world-sidebar--take sidebar (world-sidebar-inputs sidebar))
+  "Open or close NODE, retaining the choice when the terminal switches channels."
+  (with-lock-held ((world-sidebar-lock sidebar))
+    (setf (gethash (second (sidebar-entry-key node)) (world-sidebar-toggled sidebar))
+          (if (sidebar-fold-open-p node) ':closed ':open))
+    (world-sidebar--take sidebar (world-sidebar-inputs sidebar)))
   nil)
 
 (-> world-sidebar-set-filter (world-sidebar string) null)
 (defun world-sidebar-set-filter (sidebar filter)
   "Narrow SIDEBAR to the channels FILTER matches, or show the tree again for an empty one."
-  (setf (world-sidebar-filter sidebar)
-        (subseq filter 0 (min (length filter) *world-sidebar-filter-character-limit*))
-        (world-sidebar-selected sidebar) 0
-        (world-sidebar-scroll-offset sidebar) 0)
-  (world-sidebar--take sidebar (world-sidebar-inputs sidebar))
+  (with-lock-held ((world-sidebar-lock sidebar))
+    (setf (world-sidebar-filter sidebar)
+          (subseq filter 0 (min (length filter) *world-sidebar-filter-character-limit*))
+          (world-sidebar-scroll-offset sidebar) 0)
+    (world-sidebar--take sidebar (world-sidebar-inputs sidebar))
+    (setf (world-sidebar-selected sidebar) 0))
   nil)
 
 (-> world-sidebar-tree (world-sidebar) list)
 (defun world-sidebar-tree (sidebar)
-  "Return SIDEBAR's complete gathered tree, including descendants of closed nodes.
+  "Materialize SIDEBAR's complete gathered tree, including descendants of closed nodes."
+  (with-lock-held ((world-sidebar-lock sidebar))
+    (when-let ((index (world-sidebar-index sidebar)))
+      (let ((result (world-sidebar--result sidebar index :include-closed-p t)))
+        (map 'list #'sidebar-item-entry result)))))
 
-Folding describes this terminal's view; clients may fold independently."
-  (apply #'world-sidebar--entries sidebar :include-closed-p t (world-sidebar-inputs sidebar)))
+(-> world-sidebar-entries (world-sidebar) list)
+(defun world-sidebar-entries (sidebar)
+  "Materialize all entries in the current filter or fold result for inspection."
+  (map 'list #'sidebar-item-entry (world-sidebar-result sidebar)))
 
 (-> world-sidebar-agent-name (world-sidebar string) (option string))
 (defun world-sidebar-agent-name (sidebar identifier)
@@ -573,195 +667,154 @@ has not seen yet; check the durable world in that case."
         (autolith-error ()
           nil))))
 
-(-> world-sidebar--channel-entry-function
-    (world-sidebar &key (:names list) (:statuses list) (:pending list) (:runtime-unknown-p boolean))
-    function)
-(defun world-sidebar--channel-entry-function (sidebar &key names statuses pending runtime-unknown-p)
-  "Return a function of a channel and its depth that builds the channel's entry.
-
-NAMES and PENDING pair channel identifiers with agent names and waiting
-deliveries; STATUSES are the hosted channels' status plists, which a
-RUNTIME-UNKNOWN-P observation replaces with an unknown state."
-  (flet ((table (pairs)
-           (let ((table (make-hash-table :test #'equal)))
-             (loop for (identifier . value) in pairs
-                   do (setf (gethash identifier table) value))
-             table)))
-    (let ((names    (table names))
-          (pending  (table pending))
-          (statuses (table (loop for status in statuses
-                                 for identifier = (getf status :session-id)
-                                 when (stringp identifier)
-                                   collect (cons identifier status)))))
-      (lambda (channel depth)
-        (let ((identifier (channel-identifier channel)))
-          (world-sidebar--channel-entry sidebar channel
-                                        :depth   depth
-                                        :name    (gethash identifier names)
-                                        :status  (if runtime-unknown-p
-                                                     (list :state ':unknown)
-                                                     (gethash identifier statuses))
-                                        :pending (gethash identifier pending)))))))
-
-(-> world-sidebar--fold (sidebar-fold list &key (:open-p boolean)) boolean)
-(defun world-sidebar--fold (node entries &key open-p)
-  "Record on NODE the ENTRIES nesting below it and whether they show; return OPEN-P.
-
-A closed node carries their unread messages and mentions, so nothing new below
-it goes unseen."
-  (let ((channels (remove-if-not (lambda (entry) (typep entry 'sidebar-channel)) entries)))
-    (setf (sidebar-fold-children-p node) t
-          (sidebar-fold-open-p node) open-p
-          (sidebar-fold-nested node) (length channels)
-          (sidebar-fold-hidden-unread node)
-          (if open-p 0 (reduce #'+ channels :key #'sidebar-entry-unread))
-          (sidebar-fold-hidden-mentions node)
-          (if open-p 0 (reduce #'+ channels :key #'sidebar-channel-mentions))))
-  open-p)
-
-(-> world-sidebar--entries
-    (world-sidebar &key (:inbox (option channel)) (:channels list) (:groups list)
-                       (:names list) (:statuses list) (:pending list) (:include-closed-p boolean)
-                       (:runtime-unknown-p boolean))
-    list)
-(defun world-sidebar--entries
-    (sidebar &key inbox channels groups names statuses pending include-closed-p runtime-unknown-p)
-  "Return the home INBOX entry, then the workspace and channel entries that nest below it.
-
-The inbox's unread count is what waits in it for the person, so it stays true
-across clients and restarts. CHANNELS arrive latest touched first. The group of
-the current channel comes first, then the others in that order. Within a group,
-channels nest under their parents. Home and the first group are open, and a
-channel when the current one nests below it, unless the person opened or closed
-them. INCLUDE-CLOSED-P retains every descendant for structured clients."
-  (let ((current (world-sidebar-current sidebar))
-        (entry   (world-sidebar--channel-entry-function
-                  sidebar :names names :statuses statuses :pending pending
-                          :runtime-unknown-p runtime-unknown-p)))
-    (labels ((open-p (key default-p)
-               "Return whether tree node KEY is open: as the person last set it, or else DEFAULT-P."
-               (ecase (gethash key (world-sidebar-toggled sidebar) ':default)
-                 (:open
-                  t)
-                 (:closed
-                  nil)
-                 (:default
-                  default-p)))
-
-             (forest-entries (trees depth)
-               "Return the shown entries of TREES at DEPTH and all of their entries."
-               (loop for tree in trees
-                     for (tree-shown tree-all) = (multiple-value-list (tree-entries tree depth))
-                     nconc tree-shown into shown
-                     nconc tree-all into all
-                     finally (return (values shown all))))
-
-             (tree-entries (tree depth)
-               "Return the shown entries of TREE at DEPTH and all of its entries."
-               (let ((node (funcall entry (first tree) depth)))
-                 (if (null (rest tree))
-                     (values (list node) (list node))
-                     (multiple-value-bind (shown all) (forest-entries (rest tree) (1+ depth))
-                       (let ((open-p (world-sidebar--fold
-                                      node all
-                                      :open-p (open-p (sidebar-entry-identifier node)
-                                                      (and (find current all
-                                                                 :key  #'sidebar-entry-identifier
-                                                                 :test #'equal)
-                                                           t)))))
-                         (values (cons node (and (or include-closed-p open-p) shown))
-                                 (cons node all)))))))
-
-             (group-entries (group first-p)
-               "Return the shown entries of GROUP's workspace and all of its entries."
-               (multiple-value-bind (shown all)
-                   (forest-entries (world-channel-forest (world-repository-group-channels group)) 0)
-                 (let* ((directory (world-repository-group-directory group))
-                        (workspace (make-instance 'sidebar-workspace
-                                                  :key  (world-repository-group-key group)
-                                                  :name (world-workspace-leaf directory)
-                                                  :path (world-sidebar--short-path directory)))
-                        (open-p    (world-sidebar--fold
-                                    workspace all
-                                    :open-p (open-p (sidebar-workspace-key workspace) first-p))))
-                   (values (cons workspace (and (or include-closed-p open-p) shown))
-                           (cons workspace all))))))
-      (multiple-value-bind (shown all)
-          (loop for group in (world-repository-current-groups
-                              (or groups (world-repository-workspace-groups channels current))
-                              current)
-                for first-p = t then nil
-                for (group-shown group-all) = (multiple-value-list (group-entries group first-p))
-                nconc group-shown into shown
-                nconc group-all into all
-                finally (return (values shown all)))
-        (if inbox
-            (let ((home (make-instance 'sidebar-home
-                                       :identifier (channel-identifier inbox)
-                                       :current-p  (equal (channel-identifier inbox) current)
-                                       :unread     (or (rest (assoc (channel-identifier inbox)
-                                                                    pending
-                                                                    :test #'string=))
-                                                       0))))
-              (cons home
-                    (and all
-                         (or (world-sidebar--fold
-                              home all :open-p (open-p (channel-identifier inbox) t))
-                             include-closed-p)
-                         shown)))
-            shown)))))
-
-(-> world-sidebar--matches
+(-> world-sidebar--index
     (world-sidebar &key (:inbox (option channel)) (:channels list) (:groups list)
                        (:names list) (:statuses list) (:pending list) (:runtime-unknown-p boolean))
-    list)
-(defun world-sidebar--matches
-    (sidebar &key inbox channels groups names statuses pending runtime-unknown-p)
-  "Return the entries of the CHANNELS that SIDEBAR's filter matches, best first, without a tree.
+    sidebar-index)
+(defun world-sidebar--index (sidebar &key inbox channels groups names statuses pending runtime-unknown-p)
+  "Index the newest-first catalogue and its presentation forest before choosing visible entries."
+  (let ((by-id         (make-hash-table :test #'equal))
+        (name-by-id    (make-hash-table :test #'equal))
+        (status-by-id  (make-hash-table :test #'equal))
+        (pending-by-id (make-hash-table :test #'equal))
+        (current       (world-sidebar-current sidebar)))
+    (loop for (identifier . name) in names
+          do (setf (gethash identifier name-by-id) name))
+    (loop for (identifier . count) in pending
+          do (setf (gethash identifier pending-by-id) count))
+    (unless runtime-unknown-p
+      (loop for status in statuses
+            for identifier = (getf status :session-id)
+            when (stringp identifier)
+              do (setf (gethash identifier status-by-id) status)))
+    (labels ((channel-node (channel)
+               "Index CHANNEL and establish its baselines even if it is never displayed."
+               (let* ((identifier (channel-identifier channel))
+                      (current-p  (equal identifier current))
+                      (name       (gethash identifier name-by-id))
+                      (status     (gethash identifier status-by-id))
+                      (title      (channel-title channel))
+                      (path       (world-sidebar--short-path (channel-workspace channel))))
+                 (setf (gethash identifier by-id)
+                       (make-sidebar-node
+                        :key       (list ':channel identifier)
+                        :fields    (list name (conversation-identifier-display identifier) title path)
+                        :arguments (list :identifier identifier :parent (channel-parent channel)
+                                         :name name :title title :path path :depth 0
+                                         :state              (cond (runtime-unknown-p
+                                                                    ':unknown)
+                                                                   (status
+                                                                    (getf status :state))
+                                                                   (t
+                                                                    ':absent))
+                                         :waiting-for-jobs-p (and (getf status :waiting-for-input-p)
+                                                                  (getf status :waiting-for-jobs-p) t)
+                                         :attached-p         (and (getf status :terminal-attached-p) t)
+                                         :current-p          current-p
+                                         :unread             (world-sidebar--unread (world-sidebar-seen sidebar) identifier
+                                                                                    :count       (getf status :message-count)
+                                                                                    :caught-up-p current-p)
+                                         :mentions           (world-sidebar--unread (world-sidebar-mentions-seen sidebar) identifier
+                                                                                    :count       (getf status :mention-count)
+                                                                                    :caught-up-p current-p)
+                                         :pending            (gethash identifier pending-by-id 0))))))
 
-A channel matches by its agent's name, its identifier, its title or its
-workspace, in open and closed groups alike."
-  (declare (ignore inbox groups))
-  (let ((entry (world-sidebar--channel-entry-function
-                sidebar :names names :statuses statuses :pending pending
-                        :runtime-unknown-p runtime-unknown-p)))
-    (sito:rank (world-sidebar-filter sidebar)
-               (mapcar (lambda (channel) (funcall entry channel 0)) channels)
-               :key (lambda (entry)
-                      (list (sidebar-entry-name entry)
-                            (conversation-identifier-display (sidebar-entry-identifier entry))
-                            (sidebar-channel-title entry)
-                            (sidebar-channel-path entry))))))
+             (nest (node children)
+               "Set NODE's children and sum each child's subtree once, after its own children."
+               (setf (sidebar-node-children node) children)
+               (dolist (child children node)
+                 (let ((arguments (sidebar-node-arguments child)))
+                   (incf (sidebar-node-nested node)
+                         (+ (sidebar-node-nested child) (if (eq (sidebar-node-type child) 'sidebar-channel) 1 0)))
+                   (incf (sidebar-node-hidden-unread node)
+                         (+ (sidebar-node-hidden-unread child) (getf arguments :unread 0)))
+                   (incf (sidebar-node-hidden-mentions node)
+                         (+ (sidebar-node-hidden-mentions child) (getf arguments :mentions 0)))
+                   (when (or (getf arguments :current-p) (sidebar-node-contains-current-p child))
+                     (setf (sidebar-node-contains-current-p node) t)))))
 
-(-> world-sidebar--channel-entry
-    (world-sidebar channel &key (:depth (integer 0)) (:name (option string)) (:status (option list))
-                           (:pending (option integer)))
-    sidebar-channel)
-(defun world-sidebar--channel-entry (sidebar channel &key (depth 0) name status pending)
-  "Return the entry of CHANNEL at DEPTH, whose agent is NAME, with its hosted STATUS and PENDING deliveries."
-  (let* ((identifier (channel-identifier channel))
-         (current-p  (equal identifier (world-sidebar-current sidebar))))
-    (make-instance
-     'sidebar-channel
-     :identifier         identifier
-     :parent             (channel-parent channel)
-     :name               name
-     :title              (channel-title channel)
-     :path               (world-sidebar--short-path (channel-workspace channel))
-     :depth              depth
-     :state              (if status (getf status :state) ':absent)
-     :waiting-for-jobs-p (and (getf status :waiting-for-input-p)
-                              (getf status :waiting-for-jobs-p)
-                              t)
-     :attached-p         (and status (getf status :terminal-attached-p) t)
-     :current-p          current-p
-     :unread             (world-sidebar--unread (world-sidebar-seen sidebar) identifier
-                                                :count       (and status (getf status :message-count))
-                                                :caught-up-p current-p)
-     :mentions           (world-sidebar--unread (world-sidebar-mentions-seen sidebar) identifier
-                                                :count       (and status (getf status :mention-count))
-                                                :caught-up-p current-p)
-     :pending            (or pending 0))))
+             (tree-node (tree depth)
+               "Link the indexed nodes in TREE and assign their tree depths."
+               (let ((node (gethash (channel-identifier (first tree)) by-id)))
+                 (setf (sidebar-node-depth node) depth)
+                 (nest node (loop for child in (rest tree) collect (tree-node child (1+ depth))))))
+
+             (group-node (group)
+               "Index GROUP's workspace heading and its channel forest."
+               (let* ((directory (world-repository-group-directory group))
+                      (key       (world-repository-group-key group))
+                      (node      (make-sidebar-node
+                                  :type      'sidebar-workspace
+                                  :key       (list ':workspace key)
+                                  :arguments (list :key key :name (world-workspace-leaf directory)
+                                                   :path (world-sidebar--short-path directory)))))
+                 (nest node (loop for tree in (world-channel-forest (world-repository-group-channels group))
+                                  collect (tree-node tree 0))))))
+      (let* ((ranked (mapcar #'channel-node channels))
+             (roots  (mapcar #'group-node
+                             (world-repository-current-groups
+                              (or groups (world-repository-workspace-groups channels current)) current))))
+        (when inbox
+          (let ((identifier (channel-identifier inbox)))
+            (setf roots
+                  (list (nest (make-sidebar-node
+                               :type      'sidebar-home
+                               :key       (list ':channel identifier)
+                               :arguments (list :identifier identifier :current-p (equal identifier current)
+                                                :unread (or (rest (assoc identifier pending :test #'string=)) 0)))
+                              roots)))))
+        (make-sidebar-index :current current :channels ranked :roots roots)))))
+
+(-> world-sidebar--result (world-sidebar sidebar-index &key (:include-closed-p boolean))
+    (values vector (integer 0)))
+(defun world-sidebar--result (sidebar index &key include-closed-p)
+  "Project INDEX into lightweight entries for navigation; return them and their total line count."
+  (let* ((filter     (world-sidebar-filter sidebar))
+         (filtered-p (and (not include-closed-p) (plusp (length filter))))
+         (line       0)
+         (items      (make-array 0 :adjustable t :fill-pointer 0)))
+    (labels ((emit (node open-p)
+               "Record NODE's line and height without materializing its row object."
+               (let* ((arguments (sidebar-node-arguments node))
+                      (height    (if (and (eq (sidebar-node-type node) 'sidebar-channel)
+                                          (or filtered-p (and (getf arguments :name) (getf arguments :title))))
+                                     2
+                                     1)))
+                 (vector-push-extend (make-sidebar-item :node node :line line :height height
+                                                        :open-p open-p :filtered-p filtered-p)
+                                     items)
+                 (incf line height)))
+
+             (visit (node first-group-p)
+               "Emit NODE and descend only into the requested branches."
+               (let* ((children (sidebar-node-children node))
+                      (open-p   (and children
+                                     (ecase (gethash (second (sidebar-node-key node))
+                                                     (world-sidebar-toggled sidebar) ':default)
+                                       (:open
+                                        t)
+                                       (:closed
+                                        nil)
+                                       (:default
+                                        (ecase (sidebar-node-type node)
+                                          (sidebar-home
+                                           t)
+                                          (sidebar-workspace
+                                           first-group-p)
+                                          (sidebar-channel
+                                           (sidebar-node-contains-current-p node))))))))
+                 (emit node open-p)
+                 (when (or open-p include-closed-p)
+                   (loop for child in children
+                         for first-p = t then nil
+                         do (visit child first-p))))))
+      (if filtered-p
+          (dolist (node (sito:rank filter (sidebar-index-channels index) :key #'sidebar-node-fields))
+            (emit node nil))
+          (loop for root in (sidebar-index-roots index)
+                for first-p = t then nil
+                do (visit root first-p))))
+    (values items line)))
 
 (-> world-sidebar--gather
     (world-sidebar &key (:domains list) (:previous list)) list)

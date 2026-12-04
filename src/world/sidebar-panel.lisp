@@ -30,30 +30,35 @@
 A started sidebar's thread gathers; without one the panel gathers itself when
 a refresh is due."
   (if (world-sidebar-gatherer panel)
-      (when-let ((observation (with-lock-held ((world-sidebar-lock panel))
-                                (when (shiftf (world-sidebar-observation-pending-p panel) nil)
-                                  (world-sidebar-observation panel)))))
-        (destructuring-bind (inputs time failure) observation
-          (cond
-            (failure
-             (world-sidebar--mark-stale panel failure (or inputs (world-sidebar-inputs panel))))
-            (t
-             (world-sidebar--accept panel inputs time)))))
+      (with-lock-held ((world-sidebar-lock panel))
+        (unless (world-sidebar-stopping-p panel)
+          (if-let ((observation (and (shiftf (world-sidebar-observation-pending-p panel) nil)
+                                     (world-sidebar-observation panel))))
+            (destructuring-bind (inputs time failure) observation
+              (if failure
+                  (world-sidebar--mark-stale panel failure (or inputs (world-sidebar-inputs panel)))
+                  (world-sidebar--accept panel inputs time)))
+            (when-let ((index (world-sidebar-index panel)))
+              (unless (equal (sidebar-index-current index) (world-sidebar-current panel))
+                (world-sidebar--take panel (world-sidebar-inputs panel)))))))
       (let ((now  (funcall (world-sidebar-clock-function panel)))
             (last (world-sidebar-refreshed-at panel)))
-        (if (and last
-                 (< (- now last) (* *world-sidebar-refresh-seconds* internal-time-units-per-second)))
-            nil
-            (progn
-              (setf (world-sidebar-refreshed-at panel) now)
-              (handler-case
-                  (world-sidebar--accept panel (world-sidebar--gather panel))
-                (error (condition)
-                  (world-sidebar--mark-stale panel (world-sidebar--failure-name condition)))))))))
+        (unless (and last
+                     (< (- now last) (* *world-sidebar-refresh-seconds* internal-time-units-per-second)))
+          (setf (world-sidebar-refreshed-at panel) now)
+          (handler-case
+              (let ((inputs (world-sidebar--gather panel)))
+                (with-lock-held ((world-sidebar-lock panel))
+                  (world-sidebar--accept panel inputs)))
+            (error (condition)
+              (with-lock-held ((world-sidebar-lock panel))
+                (world-sidebar--mark-stale panel (world-sidebar--failure-name condition)))))))))
 
 (defmethod screen-panel-focus ((panel world-sidebar))
   "Start at the channel this terminal shows."
-  (when-let ((current (position-if #'sidebar-entry-current-p (world-sidebar-entries panel))))
+  (when-let ((current (position-if (lambda (item)
+                                    (getf (sidebar-node-arguments (sidebar-item-node item)) :current-p))
+                                  (world-sidebar-result panel))))
     (setf (world-sidebar-selected panel) current))
   nil)
 
@@ -152,20 +157,6 @@ a refresh is due."
   (when (plusp count)
     (terminal-span style (format nil control count))))
 
-(defgeneric sidebar-entry-height (entry filter-p)
-  (:documentation "Return how many rows ENTRY takes, in the tree or among the matches of a filter."))
-
-(defmethod sidebar-entry-height ((entry sidebar-entry) filter-p)
-  "The home channel and a workspace take one row."
-  (declare (ignore filter-p))
-  1)
-
-(defmethod sidebar-entry-height ((entry sidebar-channel) filter-p)
-  "A channel takes a second row for its title, or for its identifier and path while filtering."
-  (if (or filter-p (and (sidebar-entry-name entry) (sidebar-channel-title entry)))
-      2
-      1))
-
 (defgeneric sidebar-entry-rows (entry width &key filter-p)
   (:documentation "Return ENTRY's rows of styled spans for a sidebar WIDTH cells wide.
 
@@ -262,26 +253,31 @@ the title beside the name and the identifier and workspace on the second row."
   "Return whether SIDEBAR shows the matches of a filter instead of the tree."
   (plusp (length (world-sidebar-filter sidebar))))
 
-(-> world-sidebar--entry-line (world-sidebar integer) (integer 0))
-(defun world-sidebar--entry-line (sidebar index)
-  "Return the tree line where SIDEBAR's entry INDEX starts, or the line count for the entry count."
-  (loop with filter-p = (world-sidebar--filter-p sidebar)
-        for entry in (world-sidebar-entries sidebar)
-        repeat index
-        sum (sidebar-entry-height entry filter-p)))
+(-> world-sidebar--first-ending-after (vector integer) (integer 0))
+(defun world-sidebar--first-ending-after (result line)
+  "Return the first entry whose exclusive end exceeds LINE, or the result count."
+  (loop with low = 0
+        with high = (length result)
+        while (< low high)
+        for middle = (floor (+ low high) 2)
+        for item = (aref result middle)
+        do (if (<= (+ (sidebar-item-line item) (sidebar-item-height item)) line)
+               (setf low (1+ middle))
+               (setf high middle))
+        finally (return low)))
 
 (-> world-sidebar--reveal-selection (world-sidebar) null)
 (defun world-sidebar--reveal-selection (sidebar)
   "Clamp SIDEBAR's selection and scroll its viewport so every row of the selected entry shows."
-  (let* ((entries  (world-sidebar-entries sidebar))
+  (let* ((result   (world-sidebar-result sidebar))
          (height   (world-sidebar-viewport-height sidebar))
-         (selected (min (world-sidebar-selected sidebar) (max 0 (1- (length entries)))))
-         (lines    (world-sidebar--entry-line sidebar (length entries)))
+         (selected (min (world-sidebar-selected sidebar) (max 0 (1- (length result)))))
+         (lines    (world-sidebar-result-lines sidebar))
          (offset   (min (world-sidebar-scroll-offset sidebar) (max 0 (- lines height)))))
-    (when (and entries (plusp height))
-      (let* ((start (world-sidebar--entry-line sidebar selected))
-             (end   (+ start (sidebar-entry-height (nth selected entries)
-                                                   (world-sidebar--filter-p sidebar)))))
+    (when (and (plusp (length result)) (plusp height))
+      (let* ((item  (aref result selected))
+             (start (sidebar-item-line item))
+             (end   (+ start (sidebar-item-height item))))
         (setf offset (cond
                        ((< start offset)
                         start)
@@ -300,27 +296,27 @@ the title beside the name and the identifier and workspace on the second row."
 
 Only the entries in view are laid out. The selected entry is highlighted while
 the sidebar is FOCUSED-P."
-  (let ((filter-p (world-sidebar--filter-p sidebar))
-        (offset   (world-sidebar-scroll-offset sidebar))
-        (line     0)
-        (rows     nil)
-        (indices  nil))
-    (loop for entry in (world-sidebar-entries sidebar)
-          for index from 0
-          for height = (sidebar-entry-height entry filter-p)
-          while (< line (+ offset limit))
-          do (when (> (+ line height) offset)
-               (loop for spans in (sidebar-entry-rows entry width :filter-p filter-p)
+  (let* ((filter-p (world-sidebar--filter-p sidebar))
+         (offset   (world-sidebar-scroll-offset sidebar))
+         (end      (+ offset limit))
+         (result   (world-sidebar-result sidebar))
+         (rows     nil)
+         (indices  nil))
+    (when (plusp limit)
+      (loop for index from (world-sidebar--first-ending-after result offset) below (length result)
+            for item = (aref result index)
+            for line = (sidebar-item-line item)
+            while (< line end)
+            do (loop for spans in (sidebar-entry-rows (sidebar-item-entry item) width :filter-p filter-p)
                      for row-line from line
-                     when (and (>= row-line offset) (< row-line (+ offset limit)))
+                     when (and (>= row-line offset) (< row-line end))
                        do (push (if (and focused-p (= index (world-sidebar-selected sidebar)))
                                     (list (terminal-span ':selected
                                                          (terminal-ui--raw-spans-text
                                                           (termdown:pad-spans spans width))))
                                     spans)
                                 rows)
-                          (push index indices)))
-             (incf line height))
+                          (push index indices))))
     (when (and filter-p (null rows) (plusp limit))
       (push (list (terminal-span ':hint " no channel matches")) rows)
       (push nil indices))
@@ -380,7 +376,7 @@ when the last gather could not reach the server."
   (list height width focused-p
         (terminal-styled-p terminal)
         *terminal-theme*
-        (world-sidebar-entries sidebar)
+        (world-sidebar-result-revision sidebar)
         (world-sidebar-selected sidebar)
         (world-sidebar-scroll-offset sidebar)
         (world-sidebar-filter sidebar)
@@ -484,15 +480,16 @@ COLUMN is where a click landed, or NIL for Enter."))
                               (second action))))
          (and button (list ':channel-command (getf button :command)))))
       (:entry
-       (setf (world-sidebar-selected panel) (second action))
-       (sidebar-entry-activate (nth (second action) (world-sidebar-entries panel)) panel column))
+       (when-let ((item (world-sidebar--item panel (second action))))
+         (setf (world-sidebar-selected panel) (second action))
+         (sidebar-entry-activate (sidebar-item-entry item) panel column)))
       (otherwise
        ':redraw))))
 
 (-> world-sidebar--move (world-sidebar keyword) null)
 (defun world-sidebar--move (sidebar event)
   "Move SIDEBAR's selection as the navigation EVENT says, wrapping at the ends for single steps."
-  (let* ((count   (length (world-sidebar-entries sidebar)))
+  (let* ((count   (length (world-sidebar-result sidebar)))
          (current (world-sidebar-selected sidebar))
          (page    (max 1 (floor (world-sidebar-viewport-height sidebar) 2))))
     (when (plusp count)
@@ -515,30 +512,24 @@ COLUMN is where a click landed, or NIL for Enter."))
 (-> world-sidebar--scroll (world-sidebar integer) null)
 (defun world-sidebar--scroll (sidebar lines)
   "Scroll SIDEBAR's tree LINES down, moving the selection to an entry that still shows."
-  (let* ((height   (world-sidebar-viewport-height sidebar))
-         (entries  (world-sidebar-entries sidebar))
-         (filter-p (world-sidebar--filter-p sidebar))
-         (total    (world-sidebar--entry-line sidebar (length entries)))
-         (offset   (max 0 (min (max 0 (- total height))
-                               (+ (world-sidebar-scroll-offset sidebar) lines))))
-         (visible  (loop for entry in entries
-                         for index from 0
-                         for line = 0 then end
-                         for end = (+ line (sidebar-entry-height entry filter-p))
-                         when (and (>= line offset) (<= end (+ offset height)))
-                           collect index)))
+  (let* ((height (world-sidebar-viewport-height sidebar))
+         (result (world-sidebar-result sidebar))
+         (total  (world-sidebar-result-lines sidebar))
+         (offset (max 0 (min (max 0 (- total height))
+                             (+ (world-sidebar-scroll-offset sidebar) lines))))
+         (first  (loop for index from (world-sidebar--first-ending-after result offset) below (length result)
+                       for item = (aref result index)
+                       when (>= (sidebar-item-line item) offset)
+                         return index))
+         (last   (1- (world-sidebar--first-ending-after result (+ offset height)))))
     (setf (world-sidebar-scroll-offset sidebar) offset)
-    (when visible
-      (setf (world-sidebar-selected sidebar)
-            (max (first visible)
-                 (min (world-sidebar-selected sidebar) (first (last visible)))))))
+    (when (and first (<= first last))
+      (setf (world-sidebar-selected sidebar) (clamp (world-sidebar-selected sidebar) first last))))
   nil)
 
 (defmethod screen-panel-event ((panel world-sidebar) event)
   "Navigate, fold, filter and activate the entries with the keyboard and the wheel."
-  (let* ((entries  (world-sidebar-entries panel))
-         (selected (nth (world-sidebar-selected panel) entries))
-         (filter   (world-sidebar-filter panel)))
+  (let ((filter (world-sidebar-filter panel)))
     (cond
       ((typep event '(cons (eql :scroll) (cons integer null)))
        (world-sidebar--scroll panel (* (second event) *world-sidebar-scroll-lines*))
@@ -556,10 +547,11 @@ COLUMN is where a click landed, or NIL for Enter."))
           (world-sidebar--move panel (if (eq event ':scroll-top) ':home ':end))
           ':redraw)
          ((:left :right)
-          (when (and (typep selected 'sidebar-fold)
-                     (sidebar-fold-children-p selected)
-                     (not (eq (sidebar-fold-open-p selected) (eq event ':right))))
-            (world-sidebar--toggle panel selected))
+          (when-let ((item (world-sidebar--item panel (world-sidebar-selected panel))))
+            (when (and (not (sidebar-item-filtered-p item))
+                       (sidebar-node-children (sidebar-item-node item))
+                       (not (eq (sidebar-item-open-p item) (eq event ':right))))
+              (world-sidebar--toggle panel (sidebar-item-entry item))))
           ':redraw)
          (:backspace
           (when (plusp (length filter))
@@ -575,10 +567,12 @@ COLUMN is where a click landed, or NIL for Enter."))
                 ':redraw)
               ':dismiss))
          (:submit
-          (and selected
-               (sidebar-entry-activate selected panel nil)))
-         (:delete
-          (and (typep selected 'sidebar-channel)
-               (list ':channel-command ':delete (sidebar-entry-identifier selected))))
-         (otherwise
-          nil))))))
+          (when-let ((item (world-sidebar--item panel (world-sidebar-selected panel))))
+            (sidebar-entry-activate (sidebar-item-entry item) panel nil)))
+        (:delete
+         (when-let ((item (world-sidebar--item panel (world-sidebar-selected panel))))
+           (let ((node (sidebar-item-node item)))
+             (when (eq (sidebar-node-type node) 'sidebar-channel)
+               (list ':channel-command ':delete (second (sidebar-node-key node)))))))
+        (otherwise
+         nil))))))
