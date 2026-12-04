@@ -123,34 +123,35 @@ file.
 
 #+begin_src lisp
 (defskill "code-review"
-  :description "Review a change for defects."
-  :instructions "Read the diff. Report defects with file and line."
-  :links ("testing"))
+  "Review a change for defects."
+  "Read the diff. Report defects with file and line."
+  :related ("testing"))
 #+end_src
 
 =defskill= records a =SkillDefinition= with a name, a description, the
-instruction text and links.
+instruction text and related links.
 
 ** defcommand
 
 #+begin_src lisp
-(defcommand "format-file"
-  :description "Format one source file."
-  :usage "(format-file PATH)"
-  :handler (lambda (arguments) ...)
-  :links ("lint"))
+(defcommand format-file
+  "Format one source file."
+  "(format-file PATH)"
+  ()
+  (arguments)
+  ...)
 #+end_src
 
 =defcommand= records a =ToolDefinition= with a name, a description, usage text,
-a handler function and links. The name =defcommand= does not create an
+a handler function and related links. The name =defcommand= does not create an
 interactive-command capability.
 
 ** defcontext
 
 #+begin_src lisp
 (defcontext "release-notes"
-  :description "Release note conventions."
-  :links ("changelog"))
+  "Release note conventions."
+  :related ("changelog"))
 #+end_src
 
 =defcontext= records a =ContextDefinition= with a name, a description and
@@ -160,8 +161,8 @@ links. The exact authoring form is an open question in the specification.
 
 - One registry is keyed by lode and name. A definition name is unique within
   one lode across all three kinds.
-- The registry answers queries by name and by link.
-- A link with no matching definition in the lode is reported at load.
+- The registry answers queries by name and by related link.
+- A related name with no matching definition in the lode is reported at load.
 - An undeclared definition kind fails the load.
 - A declared kind with no recorded definition at the end of the load produces
   a warning.
