@@ -40,10 +40,12 @@ generations, and the original pointer archived as
 
 - Problem: checking the supplied title did not verify the committed message.
 - Behavior: =repository-commit-reviewed-files= compares the complete commit
-  message with the reviewed title before returning the new HEAD.
+  message bytes with the reviewed title plus one LF before returning the new HEAD.
 - Scope and location: a workspace-local saved procedure. Only this ledger entry
   is tracked.
-- Verification: the guard passed for =4326c44f= before its push.
+- Verification: repaired Lisp-to-shell newline escaping. Captured command
+  generation passed. Raw-byte checks accepted the exact message and rejected
+  an extra LF or byte.
 - Retirement: replace it when the native commit workflow enforces this policy.
 
 ** Temporary Codex context-tail placement
