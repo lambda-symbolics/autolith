@@ -66,6 +66,9 @@
             packages = [ pkgs.sbcl pkgs.just ]
               ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.bubblewrap ];
             buildInputs = [ pkgs.openssl ];
+            shellHook = pkgs.lib.optionalString pkgs.stdenv.isLinux ''
+              export CL_EXEC_SANDBOX_BWRAP="''${CL_EXEC_SANDBOX_BWRAP:-${pkgs.bubblewrap}/bin/bwrap}"
+            '';
             AUTOLITH_SBCL = "${pkgs.sbcl}/bin/sbcl";
             AUTOLITH_SBCL_SOURCE_ROOT = "${autolith.sbclSource}";
             # Nix and host SBCL can share a version but use different collectors.
