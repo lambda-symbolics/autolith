@@ -199,6 +199,44 @@ can assert on the exact failure message through the second return value."
    :output nil)
   nil)
 
+(-> release-script-tests--host-tool (string) string)
+(defun release-script-tests--host-tool (name)
+  "Find NAME on PATH and return its absolute path quoted for a fixture shell."
+  ;; Keep the name found on PATH so multicall tools dispatch to the right command.
+  (test-fixture-shell-quote
+   *platform*
+   (release-script-tests--run
+    (list "/bin/sh" "-c"
+          "path=$(command -v \"$1\") || exit
+case $path in
+  /*) printf '%s' \"$path\" ;;
+  *) printf '%s/%s' \"$PWD\" \"$path\" ;;
+esac"
+          "sh" name))))
+
+(-> release-script-tests--fixture-chmod () string)
+(defun release-script-tests--fixture-chmod ()
+  "Return a chmod shim that strips the option separator before calling host chmod."
+  (format nil "#!/bin/sh
+recursive=
+if [ \"${1:-}\" = -R ]; then
+  recursive=-R
+  shift
+fi
+mode=$1
+shift
+if [ \"${1:-}\" = -- ]; then
+  shift
+fi
+if [ -n \"$recursive\" ]; then
+  set -- \"$recursive\" \"$mode\" \"$@\"
+else
+  set -- \"$mode\" \"$@\"
+fi
+exec ~A \"$@\"
+"
+          (release-script-tests--host-tool "chmod")))
+
 (-> release-script-tests--record
     (pathname string &key (:platform (option string)))
     pathname)
@@ -255,24 +293,10 @@ printf '~A\\n'
     (test-write-text bwrap "#!/bin/sh
 exit 0
 ")
-    (test-write-text chmod "#!/bin/sh
-recursive=
-if [ \"${1:-}\" = -R ]; then
-  recursive=-R
-  shift
-fi
-mode=$1
-shift
-if [ \"${1:-}\" = -- ]; then
-  shift
-fi
-if [ -n \"$recursive\" ]; then
-  exec /bin/chmod \"$recursive\" \"$mode\" \"$@\"
-else
-  exec /bin/chmod \"$mode\" \"$@\"
-fi
-")
-    (test-write-text move "#!/bin/sh
+    (test-write-text chmod (release-script-tests--fixture-chmod))
+    (test-write-text
+     move
+     (format nil "#!/bin/sh
 force=
 no_target=false
 case ${1:-} in
@@ -284,14 +308,15 @@ if [ \"${1:-}\" = -- ]; then
   shift
 fi
 if [ \"$no_target\" = true ]; then
-  /bin/rm -f \"$2\"
+  ~A -f \"$2\"
 fi
 if [ -n \"$force\" ]; then
-  exec /bin/mv -f \"$@\"
-else
-  exec /bin/mv \"$@\"
+  set -- -f \"$@\"
 fi
-")
+exec ~A \"$@\"
+"
+             (release-script-tests--host-tool "rm")
+             (release-script-tests--host-tool "mv")))
     (dolist (pathname (list uname ldd bwrap chmod move))
       (release-script-tests--chmod "755" pathname))
     directory))
@@ -1812,24 +1837,10 @@ exit 0
                 "exit 0")
                (:failed
                 "exit 1"))))
-    (test-write-text chmod "#!/bin/sh
-recursive=
-if [ \"${1:-}\" = -R ]; then
-  recursive=-R
-  shift
-fi
-mode=$1
-shift
-if [ \"${1:-}\" = -- ]; then
-  shift
-fi
-if [ -n \"$recursive\" ]; then
-  exec /bin/chmod \"$recursive\" \"$mode\" \"$@\"
-else
-  exec /bin/chmod \"$mode\" \"$@\"
-fi
-")
-    (test-write-text move "#!/bin/sh
+    (test-write-text chmod (release-script-tests--fixture-chmod))
+    (test-write-text
+     move
+     (format nil "#!/bin/sh
 force=
 if [ \"${1:-}\" = -f ]; then
   force=-f
@@ -1839,11 +1850,11 @@ if [ \"${1:-}\" = -- ]; then
   shift
 fi
 if [ -n \"$force\" ]; then
-  exec /bin/mv -f \"$@\"
-else
-  exec /bin/mv \"$@\"
+  set -- -f \"$@\"
 fi
-")
+exec ~A \"$@\"
+"
+             (release-script-tests--host-tool "mv")))
     (dolist (command (list uname sysctl chmod move))
       (release-script-tests--chmod "755" command))
     directory))
@@ -2606,13 +2617,14 @@ esac
     (sb-posix:symlink (namestring adapter-target) (namestring adapter))
     (test-write-text
      fake-readlink
-     "#!/bin/sh
+     (format nil "#!/bin/sh
 set -eu
 case ${1-} in
   -f|--) exit 64 ;;
 esac
-exec /usr/bin/readlink \"$@\"
-")
+exec ~A \"$@\"
+"
+             (release-script-tests--host-tool "readlink")))
     (release-script-tests--chmod "755" fake-readlink)
     (test-write-text
      fake-curl
@@ -3407,8 +3419,9 @@ esac
          (ldd          (merge-pathnames "ldd" bin))
          (bash         (release-archive--command-pathname "bash"))
          (script       (merge-pathnames "script/build-release-runtime" source-root))
-         (path         (format nil "~A:/bin:/usr/bin"
-                               (string-right-trim "/" (namestring bin)))))
+         (path         (format nil "~A:~A"
+                               (string-right-trim "/" (namestring bin))
+                               (uiop:getenv "PATH"))))
     (uiop:ensure-all-directories-exist (list bin installation))
     (release-script-tests--write-uname bin "FreeBSD" "amd64")
     (test-write-text
