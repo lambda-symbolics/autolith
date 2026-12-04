@@ -23,6 +23,19 @@ normal startup. The active 0.67.66 heap was not restarted. History, saved
 generations, and the original pointer archived as
 =current-image-commit.retired-17c014d8.sexp= are available for recovery.
 
+** Focused procedure inspection
+
+- Problem: the full procedure catalog exceeded the tool-result limit, and
+  collection search did not select individual procedure definitions.
+- Behavior: inspect one saved definition with =workspace-procedure-source=,
+  passing its name to =procedure.run=.
+- Scope and location: a workspace-local saved procedure, using the caller's
+  existing tool context and knowledge store. Only this ledger entry is tracked.
+- Verification: retrieved the complete test-probe and reviewed Git workflow
+  definitions without executing them.
+- Retirement: replace it when the resource interface supports exact procedure
+  lookup.
+
 ** Temporary Codex context-tail placement
 
 - Problem: mutable catalogs and turn-local skills could change earlier wire
