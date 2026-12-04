@@ -140,10 +140,6 @@ open through JOIN and retain SBCL's timer-thread binding and error semantics."
   (handle win32-handle) (milliseconds win32-dword))
 (win32--define win32--release-mutex "ReleaseMutex" win32-bool
   (handle win32-handle))
-(win32--define win32--create-file "CreateFileW" win32-handle
-  (name win32-wide-string) (access win32-dword) (share win32-dword)
-  (security (* t)) (disposition win32-dword) (flags win32-dword)
-  (template win32-handle))
 (win32--define win32--get-file-attributes "GetFileAttributesW" win32-dword
   (name win32-wide-string))
 (win32--define win32--create-directory "CreateDirectoryW" win32-bool
@@ -165,29 +161,14 @@ open through JOIN and retain SBCL's timer-thread binding and error semantics."
 
 ;;;; -- Win32 Constants --
 
-(defparameter *win32-invalid-handle* -1
-  "The handle value CreateFileW and FindFirstFileW return on failure.")
-
 (defparameter *win32-generic-read* #x80000000
   "GENERIC_READ, which includes READ_CONTROL for security queries.")
-
-(defparameter *win32-generic-write* #x40000000
-  "GENERIC_WRITE, which includes READ_CONTROL for security queries.")
-
-(defparameter *win32-share-all* 7
-  "FILE_SHARE_READ, FILE_SHARE_WRITE, and FILE_SHARE_DELETE together.")
 
 (defparameter *win32-open-existing* 3
   "The CreateFileW disposition that fails when the file is absent.")
 
-(defparameter *win32-create-new* 1
-  "The CreateFileW disposition that exclusively creates an absent file.")
-
 (defparameter *win32-file-attribute-directory* #x10
   "FILE_ATTRIBUTE_DIRECTORY.")
-
-(defparameter *win32-file-attribute-normal* #x80
-  "FILE_ATTRIBUTE_NORMAL.")
 
 (defparameter *win32-file-flag-backup-semantics* #x02000000
   "FILE_FLAG_BACKUP_SEMANTICS, required to open a directory handle.")
@@ -256,20 +237,9 @@ open through JOIN and retain SBCL's timer-thread binding and error semantics."
        (win32--fail ':create directory)))))
 
 (defmethod platform-open-new-file ((platform win32-platform) pathname)
-  "Create a staging file through Win32 so creation errors retain their native code."
-  (let ((handle (win32--create-file (win32--namestring pathname)
-                                   *win32-generic-write* *win32-share-all* nil
-                                   *win32-create-new* *win32-file-attribute-normal* 0)))
-    (when (= handle *win32-invalid-handle*)
-      (win32--fail ':open pathname))
-    (unwind-protect
-         (prog1 (sb-sys:make-fd-stream handle :output t
-                                     :element-type    '(unsigned-byte 8)
-                                     :file            (win32--namestring pathname)
-                                     :pathname pathname :auto-close t)
-           (setf handle nil))
-      (when handle
-        (win32--close-handle handle)))))
+  "Create PATHNAME exclusively and return a binary output stream."
+  (win32--call-metadata ':open
+                        (lambda () (ls-compat.posix:open-new-file pathname))))
 
 (-> win32--failure-reason (integer) platform-failure-reason)
 (defun win32--failure-reason (code)

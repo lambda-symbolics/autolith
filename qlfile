@@ -43,7 +43,7 @@ git parenchek https://github.com/lambda-symbolics/parenchek.git :ref 747c3f189bb
 git org-templater https://github.com/lambda-symbolics/org-templater.git :ref e51a0a6f4ee8ee59a4b8294f0712622c10c50599
 git image-daemon https://github.com/lambda-symbolics/image-daemon.git :ref 69e2867ecca76a7baaaa1eb14a73f6f43fe1513d
 git lisp-em https://github.com/lambda-symbolics/lisp-em.git :ref c949c9a25589b4b8bd09862a326c17e262399b44
-git ls-compat https://github.com/lambda-symbolics/ls-compat.git :ref 7219ac3fffecc37de977fcbd143c33bb7703ade4
+git ls-compat https://github.com/lambda-symbolics/ls-compat.git :ref e21e2ead2dc8e7d839cb5e207680e564817d34f2
 git ls-flock https://github.com/lambda-symbolics/ls-flock.git :ref 944d1dfd50597150f1fc4cd887e9bf4237aabf2c
 git idsmall https://github.com/lambda-symbolics/idsmall.git :ref 09d098b458134008620b81f9e6e507a56cb0c40c
 git mcparen https://github.com/lambda-symbolics/mcparen.git :ref a5b3e33d54cb709c2038bb5367a21b0dbcb89a23

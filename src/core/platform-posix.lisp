@@ -78,21 +78,9 @@
                   (lambda () (sb-posix:mkdir (posix--namestring directory) #o777))))))
 
 (defmethod platform-open-new-file ((platform posix-platform) pathname)
-  "Create a staging file through POSIX so creation errors retain their errno."
-  (posix--call
-   ':open pathname
-   (lambda ()
-     (let ((descriptor (sb-posix:open (posix--namestring pathname)
-                                     (logior sb-posix:o-wronly sb-posix:o-creat sb-posix:o-excl)
-                                     #o666)))
-       (unwind-protect
-            (prog1 (sb-sys:make-fd-stream descriptor :output t
-                                        :element-type        '(unsigned-byte 8)
-                                        :file                (posix--namestring pathname)
-                                        :pathname pathname :auto-close t)
-              (setf descriptor nil))
-         (when descriptor
-           (sb-posix:close descriptor)))))))
+  "Create PATHNAME exclusively and return a binary output stream."
+  (posix--call ':open pathname
+               (lambda () (ls-compat.posix:open-new-file pathname))))
 
 
 ;;;; -- Capabilities and Processes --
