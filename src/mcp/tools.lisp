@@ -1369,6 +1369,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
            :message   "An MCP result contains a value where an array is required."
            :tool-name "mcp"))
   (coerce value 'list))
+
 (-> mcp-tools--mime-extension (string) (option string))
 (defun mcp-tools--mime-extension (mime-type)
   "Return a supported temporary image extension for MIME-TYPE."
