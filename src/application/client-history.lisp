@@ -52,9 +52,11 @@
               outcomes sources (min start before-sequence)))))
 
 (-> application-client-history-page
-    (application integer &key (:character-limit (integer 0)) (:initial-p boolean)) (values list list))
+    (application integer &key (:character-limit (integer 0)) (:initial-p boolean)
+                              (:record-limit (option (integer 1)))) (values list list))
 (defun application-client-history-page
-    (application before-sequence &key (character-limit *application-client-history-character-limit*) initial-p)
+    (application before-sequence &key (character-limit *application-client-history-character-limit*)
+                                      initial-p record-limit)
   "Return a bounded chronological page of durable and retained local output.
 
   Call under the presentation and conversation append locks. A local publication
@@ -63,10 +65,11 @@
   (let* ((conversation (application-conversation application))
          (ui           (application-presentation application))
          (identifier   (conversation-identifier conversation))
-         (limit        (if initial-p
-                           (min (application--history-page-size)
-                                (max 1 (terminal-rows (terminal-ui-terminal ui))))
-                           (application--history-page-size))))
+         (page-size    (application--history-page-size))
+         (limit        (min page-size
+                            (if initial-p
+                                (max 1 (terminal-rows (terminal-ui-terminal ui)))
+                                (or record-limit page-size)))))
     (multiple-value-bind (records candidate-count outcomes sources initial-floor)
         (if initial-p
             (application-client-history--initial-records application before-sequence limit)
@@ -249,8 +252,9 @@
                   (list (list* :ui :operation ':transcript-history fields)) state)))
       (channel-presentation-replay presentation)))
 
-(-> application-client-history-load (application &key (:conversation string) (:before-sequence integer)) list)
-(defun application-client-history-load (application &key conversation before-sequence)
+(-> application-client-history-load
+    (application &key (:conversation string) (:before-sequence integer) (:record-limit (option (integer 1)))) list)
+(defun application-client-history-load (application &key conversation before-sequence record-limit)
   "Return one bounded durable page in a correlated reply, outside the view's event queue.
 
 An operation overridden since attachment is declined without executing the pager."
@@ -269,7 +273,7 @@ An operation overridden since attachment is declined without executing the pager
                 (let ((before (min before-sequence (application-client-history--cut application))))
                   (multiple-value-bind (events fields)
                       (application-client-history-page
-                       application before :character-limit
+                        application before :record-limit record-limit :character-limit
                        (max 0 (min *application-client-history-character-limit*
                                    (- image-daemon:*daemon-packet-character-limit* 1024)
                                    (- (floor image-daemon:*attachment-queue-character-limit* 2) 1024))))

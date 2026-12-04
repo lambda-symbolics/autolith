@@ -819,9 +819,13 @@ starts the session."
     (unwind-protect
          (progn
            (setf (channel-view-notes view) (list :notice notice :client-version client-version))
-           (if wait-function
-               (funcall wait-function (lambda () (channel-subscription-attach view)))
-               (channel-subscription-attach view))
+           (flet ((attach ()
+                    "Attach VIEW and prepare the transcript for the first paint."
+                    (channel-subscription-attach view)
+                    (channel-view--fill-initial-history view)))
+             (if wait-function
+                 (funcall wait-function #'attach)
+                 (attach)))
            (unless (channel-view--server-version view)
              (channel-view--present-notes view))
            ;; The terminal reads keys one at a time from here on, and says when its size changes.

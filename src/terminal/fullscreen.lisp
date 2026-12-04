@@ -410,9 +410,9 @@ The first rows of a transcript that evicted output also say how to load it."
       (subseq visible 0 count))))
 
 (-> terminal-ui-fullscreen--frame (fullscreen-terminal-ui (option real))
-    (values list integer integer))
+    (values list integer integer (integer 0)))
 (defun terminal-ui-fullscreen--frame (ui status-now)
-  "Compose scrollable transcript output above pinned activity and input rows."
+  "Return the frame rows, cursor row and column, and the number of visible transcript rows."
   (let* ((terminal (terminal-ui-terminal ui))
          (width    (max 1 (terminal-columns terminal)))
          (height   (max 1 (terminal-rows terminal))))
@@ -469,7 +469,7 @@ The first rows of a transcript that evicted output also say how to load it."
                 (values
                  (append visible (make-list (max 0 (- space (length visible))) :initial-element "")
                          prefix composer)
-                 (+ space (length prefix) cursor-row) cursor-column)))))))))
+                 (+ space (length prefix) cursor-row) cursor-column (min total space))))))))))
 
 
 ;;;; -- Physical Frames and Navigation --

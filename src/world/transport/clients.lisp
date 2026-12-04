@@ -406,12 +406,16 @@ whatever would change the channel."
         (:transcript-history
          (unless (typep attachment 'channel-client-transport)
            (refuse "Transcript history requires a presenting client attachment."))
-         (let ((client (channel-client-transport-client attachment)))
+         (let ((client (channel-client-transport-client attachment))
+               (limit  (getf arguments :limit)))
            (unless (channel-client-presents-p client)
              (refuse "Transcript history requires a presenting client."))
+           (unless (typep limit '(or null (integer 1)))
+             (refuse "A transcript history limit must be a positive integer."))
            (application-client-history-load
-             application :conversation    (getf arguments :conversation)
-                         :before-sequence (getf arguments :before-sequence))))
+            application :conversation    (getf arguments :conversation)
+                        :before-sequence (getf arguments :before-sequence)
+                        :record-limit    limit)))
         (:settings
          (list :result (application-client-run application :settings)))
         (:set-setting
