@@ -35,6 +35,22 @@ generations, and the original pointer archived as
   items and selected skill text expired at the end of its turn.
 - Retirement: deselect the two private overrides once the equivalent tracked
   request projection is active.
+
+** Temporary provider wire replay
+
+- Problem: forced tool selection could change historical call names, and cached
+  Anthropic request bodies retained obsolete assembled context.
+- Behavior: retain family-specific historical wire names and rebuild Anthropic
+  requests from canonical history and current context.
+- Scope and location: selected private image commit =9c6b7d31=, private Git
+  =220d5bf2=, adds ten provider definitions and inherits =6860d26d='s two
+  context-tail overrides.
+- Verification: the exact artifact passed isolated old-caller, native/flat,
+  cross-family, context replacement/expiry and thinking-continuation checks.
+  Active replay assertions and the private clean-process replay check passed.
+- Retirement: deselect the ten definitions after the equivalent pinned library
+  and tracked provider adapters are active in the running image.
+
 ** Temporary removal of execution timers
 
 - Problem: an uncaught TIMEOUT during tool completion crashed the world server.
