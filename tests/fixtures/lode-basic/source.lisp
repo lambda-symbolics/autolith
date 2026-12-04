@@ -1,0 +1,45 @@
+(defpackage #:lode-basic
+  (:use #:cl)
+  (:export #:activate
+           #:reset
+           #:*unwinds*
+           #:*cleanups*))
+
+(in-package #:lode-basic)
+
+(defvar *unwinds* nil
+  "The kinds of the registrations this lode unwound.")
+
+(defvar *cleanups* nil
+  "The cleanup marks this lode's handle recorded.")
+
+(defun reset ()
+  "Clear the activation traces of this fixture lode."
+  (setf *unwinds* nil
+        *cleanups* nil)
+  nil)
+
+(autolith-asdf:defskill "lode-basic.greeting"
+  "Greet the user in the style of the lode-basic fixture."
+  "Start every answer with the word hello.")
+
+(autolith-asdf:defcommand echo
+  "Return the text the caller passed."
+  "(lode-basic.echo)"
+  ()
+  (arguments)
+  (declare (ignore arguments))
+  "lode-basic echo")
+
+(defun activate (context)
+  "Register one stateful step and return the cleanup handle."
+  (reset)
+  (autolith-manager:register
+   context
+   "tool"
+   (lambda (drain)
+     (declare (ignore drain))
+     (push ':tool *unwinds*))
+   :drain :wait)
+  (lambda ()
+    (push ':cleanup *cleanups*)))
