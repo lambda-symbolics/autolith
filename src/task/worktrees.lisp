@@ -555,9 +555,8 @@ Legacy checkouts directly beneath checkouts/ never authorize deleting their pare
       (t
        (task-worktree--error "Checkout is outside its dedicated task container." :code ':ownership)))))
 
-(-> task-worktree--discard-completed-p
-    (configuration cl-worktree:manager list &key (:authorize function)) boolean)
-(defun task-worktree--discard-completed-p (configuration manager metadata &key authorize)
+(-> task-worktree--discard-completed-p (cl-worktree:manager list) boolean)
+(defun task-worktree--discard-completed-p (manager metadata)
   "Verify a journaled discard has no remaining checkout, registration or owner record."
   (let* ((source (pathname (getf metadata :source)))
          (path   (getf metadata :path))
@@ -566,13 +565,10 @@ Legacy checkouts directly beneath checkouts/ never authorize deleting their pare
               (find (getf metadata :id) trees :key #'cl-worktree:worktree-id :test #'equal)
               (find path trees :key #'cl-worktree:worktree-path :test #'equal))
       (return-from task-worktree--discard-completed-p nil))
-    (multiple-value-bind (output error-output status)
-        (funcall (task-worktree--runner configuration authorize)
-                 '("git" "worktree" "list" "--porcelain" "-z") :directory source)
-      (unless (zerop status)
-        (task-worktree--error (format nil "Cannot verify worktree removal: ~A" error-output)))
-      (let ((entry (concatenate 'string "worktree " (string-right-trim '(#\/ #\\) path))))
-        (not (member entry (uiop:split-string output :separator (list #\Null)) :test #'equal))))))
+    (handler-case (not (cl-worktree:worktree-registered-p manager source path))
+      (cl-worktree:command-failure (condition)
+        (task-worktree--error (format nil "Cannot verify worktree removal: ~A"
+                                      (cl-worktree:failure-detail condition)))))))
 
 (-> task-worktree-discard (configuration string &key (:pathname (option pathname))
                                          (:parent-identifier (option string))
@@ -611,8 +607,7 @@ AUTHORIZE governs Git cleanup, defaulting to trusted channel-removal authority."
                (handle       (handler-case (task-worktree--find-handle manager metadata)
                                (task-worktree-error (condition)
                                  (unless (and modern-p (getf metadata :discarding)
-                                               (task-worktree--discard-completed-p
-                                                configuration manager metadata :authorize authorize))
+                                               (task-worktree--discard-completed-p manager metadata))
                                    (error condition))
                                  nil))))
           (when handle

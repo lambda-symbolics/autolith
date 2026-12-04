@@ -140,8 +140,8 @@
   :version "git-15ac4180f82a774fa154471e44dfd578a74f17e4"))
 ("cl-worktree" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-worktree.git" :ref "28fd18d9c50faf783390b0c1246f8dc7950a2aea")
-  :version "git-28fd18d9c50faf783390b0c1246f8dc7950a2aea"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-worktree.git" :ref "96808fe8f011b2de85bbfd145fa7d1589dd44f19")
+  :version "git-96808fe8f011b2de85bbfd145fa7d1589dd44f19"))
 ("cl-exec-sandbox" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/cl-exec-sandbox.git" :ref "5011603d22fc742df0b29aa23d865772803d3d91")
