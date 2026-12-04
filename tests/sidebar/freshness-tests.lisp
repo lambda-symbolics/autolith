@@ -6,17 +6,22 @@
   (with-test-configuration (configuration)
     (world-tests--persisted-conversation configuration "bfirst1" 1000)
     (world-server--reconcile configuration)
-    (let* ((clock   0)
-           (fail-p  nil)
-           (sidebar (world-sidebar-create configuration :clock-function (lambda () clock))))
+    (let* ((clock    0)
+           (fail-p   nil)
+           (hosted-p nil)
+           (sidebar  (world-sidebar-create configuration :clock-function (lambda () clock))))
       (setf (world-sidebar-viewport-height sidebar) 10)
       (test-call-with-function-replacements
        (list (list 'world-sidebar--statuses
                    (lambda (candidate)
                      (declare (ignore candidate))
                      (when fail-p (error "private-response-payload"))
-                     (values (list (list :session-id "bfirst1" :state ':idle
-                                         :terminal-attached-p t :message-count 5)) t))))
+                    (values (list* (list :session-id "bfirst1" :state ':idle
+                                         :terminal-attached-p t :message-count 5)
+                                   (when hosted-p
+                                     (list (list :session-id "bnewhost" :state ':idle
+                                                 :cwd (namestring (config :working-directory configuration))))))
+                            t))))
        (lambda ()
          ;; Simulate a long-lived panel whose formerly hosted channels were removed.
          (loop for n below 256
@@ -35,6 +40,7 @@
            (test-assert position "the durable channel is present")
            (setf (world-sidebar-selected sidebar) position
                  fail-p t)
+           (setf (gethash "retired" (world-sidebar-toggled sidebar)) ':closed)
            (incf clock (* 2 internal-time-units-per-second))
            (test-assert (screen-panel-refresh sidebar) "a failed gather changes runtime availability")
            (let ((row (nth position (world-sidebar-entries sidebar))))
@@ -42,19 +48,26 @@
                                (eq (sidebar-channel-state row) ':unknown)
                                (not (sidebar-channel-attached-p row))
                                (= position (world-sidebar-selected sidebar))
+                               (gethash "retired" (world-sidebar-toggled sidebar))
                                (= 0 (world-sidebar-last-success-at sidebar))
                                (world-sidebar-failure sidebar)
                                (not (search "payload" (world-sidebar-failure sidebar))))
                           "stale rows retain identity without claiming live attachment or exposing response data"))
-           (setf fail-p nil)
+           (setf fail-p nil hosted-p t)
            (incf clock (* 2 internal-time-units-per-second))
-           (test-assert (screen-panel-refresh sidebar) "a later successful gather restores runtime state")
-           (let ((row (nth position (world-sidebar-entries sidebar))))
+           (test-assert (world-sidebar--accept sidebar
+                                               (world-sidebar--gather sidebar :domains '(:status)
+                                                                      :previous        (world-sidebar-inputs sidebar)))
+                        "A status event recovers an unknown catalogue")
+           (let ((row (world-sidebar-tests--entry sidebar "bfirst1")))
              (test-assert (and (eq (sidebar-channel-state row) ':idle)
                                (sidebar-channel-attached-p row)
                                (= clock (world-sidebar-last-success-at sidebar))
-                               (null (world-sidebar-failure sidebar)))
-                          "successful observations clear failure provenance")))))))
+                               (null (world-sidebar-failure sidebar))
+                               (null (gethash "retired" (world-sidebar-toggled sidebar)))
+                               (find "bnewhost" (getf (world-sidebar-inputs sidebar) :channels)
+                                     :key #'channel-identifier :test #'equal))
+                          "Recovery restores live status and hosted rows, and prunes retired fold choices")))))))
   (with-test-configuration (configuration root)
     (let* ((workspace (merge-pathnames "reused-workspace/" root))
            (admin-a   (merge-pathnames "repository-a/" root))
@@ -123,16 +136,20 @@
   "Follow durable changes, cross-process invalidations, inbox transitions and reconnection in two clients."
   (world-server-tests--call
    (lambda (server configuration root)
-     (declare (ignore server))
-     (let* ((home         (world-ensure-inbox configuration))
-            (person       (world-human-participant (world-load configuration)))
-            (channel      (world-channel-create configuration :owner (participant-identifier person)
-                                                :workspace           (world-tests--workspace root "reactive-sidebar")
-                                                :title               "Initial request"))
-            (identifier   (channel-identifier channel))
-            (sidebars     (list (world-sidebar-create configuration) (world-sidebar-create configuration)))
-            (observe      (symbol-function 'world-server--channel-snapshots))
-            (observations 0))
+     (let* ((feed             (world-server-change-feed server))
+            (home             (world-ensure-inbox configuration))
+            (person           (world-human-participant (world-load configuration)))
+            (channel          (world-channel-create configuration :owner (participant-identifier person)
+                                                    :workspace           (world-tests--workspace root "reactive-sidebar")
+                                                    :title               "Initial request"))
+            (identifier       (channel-identifier channel))
+            (sidebars         (list (world-sidebar-create configuration) (world-sidebar-create configuration)))
+            (observe          (symbol-function 'world-server--channel-snapshots))
+            (gather-catalogue (symbol-function 'world-channel-catalogue))
+            (locate-history   (symbol-function 'conversation-pathnames-for-ids))
+            (count-inboxes    (symbol-function 'world-sidebar--pending))
+            (catalogues (list 0)) (histories (list 0)) (inboxes (list 0))
+            (observations     0))
        (labels ((caught-up-p (title)
                   "Take pending observations until both clients show TITLE."
                   (every (lambda (sidebar)
@@ -153,7 +170,19 @@
           (list (list 'world-server--channel-snapshots
                       (lambda (candidate)
                         (incf observations)
-                        (funcall observe candidate))))
+                        (funcall observe candidate)))
+                (list 'world-channel-catalogue
+                      (lambda (&rest arguments)
+                        (sb-ext:atomic-incf (first catalogues))
+                        (apply gather-catalogue arguments)))
+                (list 'conversation-pathnames-for-ids
+                      (lambda (&rest arguments)
+                        (sb-ext:atomic-incf (first histories))
+                        (apply locate-history arguments)))
+                (list 'world-sidebar--pending
+                      (lambda (candidate)
+                        (sb-ext:atomic-incf (first inboxes))
+                        (funcall count-inboxes candidate))))
           (lambda ()
             (unwind-protect
                  (progn
@@ -169,6 +198,41 @@
                      (world-channel-update configuration identifier :title "Relayed request"))
                    (test-assert (task-tests--wait-until (lambda () (caught-up-p "Relayed request")) 5)
                                 "a writer without the local listener reaches both clients through the world endpoint")
+                    ;; Let both gatherers finish a full observation without the terminal taking it.
+                   (flet ((staged (sidebar)
+                            (with-lock-held ((world-sidebar-lock sidebar))
+                              (world-sidebar-observation sidebar))))
+                     (let ((before (mapcar #'staged sidebars)))
+                       (world-channel-update configuration identifier :title "Staged request")
+                       (test-assert
+                        (task-tests--wait-until
+                         (lambda () (every (lambda (sidebar previous) (not (eq (staged sidebar) previous)))
+                                           sidebars before)) 5)
+                        "Both subscribers gather the new catalogue before either terminal takes it"))
+                     (let ((before (mapcar #'staged sidebars))
+                           (work   (mapcar #'first (list catalogues histories inboxes))))
+                       (let ((*world-change-listeners* nil))
+                         (world-change-notify configuration :domains '(:status)))
+                       (test-assert
+                        (task-tests--wait-until
+                         (lambda () (every (lambda (sidebar previous) (not (eq (staged sidebar) previous)))
+                                           sidebars before)) 5)
+                        "Both subscribers gather the next runtime status")
+                       (test-assert (equal work (mapcar #'first (list catalogues histories inboxes)))
+                                    "Status-only changes do not read catalogue, history locations or inboxes")
+                       (test-assert (caught-up-p "Staged request")
+                                    "Taking status also takes the newest catalogue that preceded it"))
+                     (let ((before (mapcar #'staged sidebars))
+                           (work   (mapcar #'first (list catalogues histories inboxes))))
+                       (with-lock-held ((world-change-feed-lock feed))
+                         (incf (world-change-feed-revision feed)))
+                       (world-change-notify configuration :domains '(:status))
+                       (test-assert
+                        (and (task-tests--wait-until
+                              (lambda () (every (lambda (sidebar previous) (not (eq (staged sidebar) previous)))
+                                                sidebars before)) 5)
+                             (every #'< work (mapcar #'first (list catalogues histories inboxes))))
+                        "A missing revision makes both subscribers reread catalogue, history and inboxes")))
                    (world-inbox-append
                     configuration identifier
                     (list (make-instance 'world-delivery :identifier "reactive-message" :time (get-universal-time)
@@ -293,7 +357,7 @@
              (when first-client (world-terminal-client-close first-client)))
            (test-assert (test-world-terminal--await-served endpoint)
                         "both controller transports finish before later state transitions"))
-         (setf (client-hub-change-function hub) (lambda () (incf changes) (funcall notify)))
+         (setf (client-hub-change-function hub) (lambda (domains) (incf changes) (funcall notify domains)))
          (unwind-protect
               (progn
                 (terminal-ui-set-pending-inputs (application-ui application) nil '("queued request"))

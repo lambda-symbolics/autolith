@@ -159,11 +159,11 @@
 
 ;;;; -- Publishing --
 
-(-> client-hub-note-change (client-hub) null)
-(defun client-hub-note-change (hub)
-  "Invalidate the hosting world's runtime observation after a semantic channel change."
+(-> client-hub-note-change (client-hub &optional list) null)
+(defun client-hub-note-change (hub &optional (domains '(:status)))
+  "Invalidate DOMAINS of the hosting world's observation after a semantic change."
   (when-let ((function (client-hub-change-function hub)))
-    (funcall function))
+    (funcall function domains))
   nil)
 
 (-> application-clients (application) list)
@@ -322,7 +322,14 @@ it, so the word reaches a client that reads before the endpoint closes."
     (dolist (client overflow)
       (channel-client-close client))
     (when changed-p
-      (client-hub-note-change hub)))
+      (client-hub-note-change hub
+                              (cond
+                                ((eq (first event) ':record)
+                                 '(:history :status))
+                                ((and (eq (first event) ':ui) (eq (getf (rest event) :operation) ':title))
+                                 '(:catalogue :status))
+                                (t
+                                 '(:status))))))
   nil)
 
 (-> application-presentation (application) (option channel-presentation))
@@ -434,8 +441,7 @@ cursor outside the retained tail is refused rather than skipping events."
                   (attach-appending)))
               (attach-appending)))))
     (image-daemon:attachment-start (channel-client-attachment client))
-    (when-let ((function (client-hub-change-function hub)))
-      (funcall function)))
+    (client-hub-note-change hub))
   nil)
 
 (-> application-clients--follow-conversation (application) null)

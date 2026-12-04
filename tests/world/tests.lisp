@@ -2328,27 +2328,22 @@ A parent that writes @parent to its own child reaches nobody but the child."
             (= 1 (count "blivecat" channels :key #'channel-identifier :test #'equal))
             (search "fresh hosted channel" survey))
            "every consumer includes a newly hosted channel exactly once")
-          (let ((write-date-function (symbol-function 'conversation-storage-write-date)))
-             (dolist (case (list (list 1000 '("blivecat" "bcatalog"))
-                                (list (+ (get-universal-time) 60)
-                                      '("bcatalog" "blivecat"))))
-               (test-call-with-function-replacements
-                (list (list 'conversation-storage-write-date
-                            (lambda (pathname)
-                              (if (equal pathname (conversation-pathname conversation))
-                                  (first case)
-                                  (funcall write-date-function pathname)))))
-                (lambda ()
-                  (test-assert
-                   (equal (second case)
-                          (mapcar #'channel-identifier
-                                  (world-sidebar--channels sidebar catalogue)))
-                   "fresh hosted creation and persisted history sort newest first")
-                  (test-assert
-                   (equal (second case)
-                          (mapcar (lambda (item) (getf item :value))
-                                  (rest (application--channel-items application))))
-                   "the picker orders home children by history and fresh hosted creation")))))
+          (let* ((active (conversation-storage-active-pathname (conversation-pathname conversation)))
+                 (before (file-write-date active)))
+            (unwind-protect
+                 (dolist (case (list (list 1000 '("blivecat" "bcatalog"))
+                                    (list (+ (get-universal-time) 60) '("bcatalog" "blivecat"))))
+                   (platform-set-file-times *platform* active (first case))
+                   (test-assert
+                    (equal (second case)
+                           (mapcar #'channel-identifier (world-sidebar--channels sidebar catalogue)))
+                    "fresh hosted creation and persisted history sort newest first")
+                   (test-assert
+                    (equal (second case)
+                           (mapcar (lambda (item) (getf item :value))
+                                   (rest (application--channel-items application))))
+                    "the picker orders home children by history and fresh hosted creation"))
+              (platform-set-file-times *platform* active before)))
           (test-assert
            (and (world-channel-find catalogue "blivecat")
                 (not (world-channel-find durable "blivecat"))

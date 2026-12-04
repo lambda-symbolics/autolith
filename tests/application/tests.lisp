@@ -1258,7 +1258,8 @@
          (delivered   (sb-thread:make-semaphore)))
     (setf (application-input-controller application) controller
           (client-hub-change-function (application-client-hub application))
-          (lambda ()
+          (lambda (domains)
+            (declare (ignore domains))
             (when (and (eq (current-thread) (application-input-controller-main-thread controller))
                        (application-input-controller-active-p controller))
               (sb-thread:signal-semaphore ready)

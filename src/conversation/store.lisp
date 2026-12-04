@@ -3793,13 +3793,14 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
   "Return CONFIGURATION's stable conversation identity for IDENTIFIER."
   (gethash identifier (conversation-pathnames-for-ids configuration (list identifier))))
 
-(-> conversation-task-pathname-for-id (configuration string &key (:roots list)) (option pathname))
+(-> conversation-task-pathname-for-id (configuration string &key (:roots list))
+    (values (option pathname) (option pathname)))
 (defun conversation-task-pathname-for-id
     (configuration identifier &key
        (roots (let ((directory (merge-pathnames "tasks/" (config :data-root configuration))))
                 (when (uiop:directory-exists-p directory)
                   (uiop:subdirectories directory)))))
-  "Return the stable child identity for IDENTIFIER among task ROOTS, or NIL."
+  "Return the stable child identity and active segment for IDENTIFIER among task ROOTS."
   (when (and (plusp (length identifier))
              (every (lambda (character)
                       (or (alphanumericp character) (char= character #\-)))
@@ -3809,8 +3810,9 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
                           (make-pathname :directory (list ':relative identifier)
                                          :name identifier :type "sexp")
                           group)
-          when (conversation-storage-active-pathname identity)
-            return identity)))
+          for active = (conversation-storage-active-pathname identity)
+          when active
+            return (values identity active))))
 
 (-> conversation-load-by-id (configuration string) conversation)
 (defun conversation-load-by-id (configuration identifier)
@@ -3999,41 +4001,51 @@ is missing."
     pathname))
 
 (-> conversation-pathnames-for-ids
-    (configuration list &key (:prefer-task-p boolean) (:cache (option hash-table))) hash-table)
-(defun conversation-pathnames-for-ids (configuration identifiers &key prefer-task-p cache)
+    (configuration list &key (:prefer-task-p boolean) (:cache (option hash-table))
+                        (:active-pathnames (option hash-table))) hash-table)
+(defun conversation-pathnames-for-ids (configuration identifiers &key prefer-task-p cache active-pathnames)
   "Resolve stable IDENTIFIERS once, sharing task-root discovery across a batch.
 
 PREFER-TASK-P selects task history ahead of a same-ID primary conversation.
-CACHE optionally retains active identities across batches, keyed by precedence
-and identifier. Missing histories retain an uncached primary pathname so later
-history creation is discoverable."
+CACHE retains stable identities, never active segments. When given, populate
+ACTIVE-PATHNAMES with the segments observed while resolving IDENTIFIERS."
   (let ((identities   (make-hash-table :test #'equal))
         (roots        nil)
         (discovered-p nil))
-    (flet ((task-roots ()
-             (unless discovered-p
-               (let ((directory (merge-pathnames "tasks/" (config :data-root configuration))))
-                 (setf roots (when (uiop:directory-exists-p directory)
-                               (uiop:subdirectories directory))
-                       discovered-p t)))
-             roots))
+    (labels ((task-roots ()
+               (unless discovered-p
+                 (let ((directory (merge-pathnames "tasks/" (config :data-root configuration))))
+                   (setf roots (when (uiop:directory-exists-p directory)
+                                 (uiop:subdirectories directory))
+                         discovered-p t)))
+               roots)
+
+             (locate (identifier primary cached)
+               (let ((primary-active (unless prefer-task-p (conversation-storage-active-pathname primary))))
+                 (when primary-active
+                   (return-from locate (values primary primary-active))))
+               (when (and cached (not (equal cached primary)))
+                 (when-let ((active (conversation-storage-active-pathname cached)))
+                   (return-from locate (values cached active))))
+               (multiple-value-bind (identity active)
+                   (conversation-task-pathname-for-id configuration identifier :roots (task-roots))
+                 (if identity
+                     (values identity active)
+                     (values primary (and prefer-task-p (conversation-storage-active-pathname primary)))))))
       (dolist (identifier identifiers)
         (let* ((resolved (conversation-identifier-storage-component identifier))
                (key      (cons prefer-task-p resolved))
                (cached   (and cache (gethash key cache)))
                (primary  (merge-pathnames (make-pathname :name resolved :type "sexp")
-                                          (configuration-conversation-root configuration)))
-               (identity (or (when (and (not prefer-task-p)
-                                        (conversation-storage-active-pathname primary))
-                               primary)
-                             (and cached (conversation-storage-active-pathname cached) cached)
-                             (conversation-task-pathname-for-id configuration resolved
-                                                                :roots (task-roots))
-                             primary)))
-          (setf (gethash identifier identities) identity)
-          (when (and cache (or (not prefer-task-p) (not (equal identity primary)))
-                     (conversation-storage-active-pathname identity))
-            (setf (gethash key cache) identity)))))
+                                          (configuration-conversation-root configuration))))
+          (multiple-value-bind (identity active) (locate resolved primary cached)
+            (setf (gethash identifier identities) identity)
+            (when active-pathnames
+              (setf (gethash identifier active-pathnames) active))
+            (when cache
+              (if (and active (or (not prefer-task-p) (not (equal identity primary))))
+                  (setf (gethash key cache) identity)
+                  (remhash key cache)))))))
     identities))
 
 (-> conversation-task-storage-root (configuration pathname)

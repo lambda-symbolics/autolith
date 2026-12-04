@@ -30,11 +30,15 @@
 A started sidebar's thread gathers; without one the panel gathers itself when
 a refresh is due."
   (if (world-sidebar-gatherer panel)
-      (when-let ((gathered (with-lock-held ((world-sidebar-lock panel))
-                             (shiftf (world-sidebar-gathered panel) nil))))
-        (if (eq (first gathered) ':failed)
-            (world-sidebar--mark-stale panel (second gathered))
-            (world-sidebar--accept panel (first gathered) (second gathered))))
+      (when-let ((observation (with-lock-held ((world-sidebar-lock panel))
+                                (when (shiftf (world-sidebar-observation-pending-p panel) nil)
+                                  (world-sidebar-observation panel)))))
+        (destructuring-bind (inputs time failure) observation
+          (cond
+            (failure
+             (world-sidebar--mark-stale panel failure (or inputs (world-sidebar-inputs panel))))
+            (t
+             (world-sidebar--accept panel inputs time)))))
       (let ((now  (funcall (world-sidebar-clock-function panel)))
             (last (world-sidebar-refreshed-at panel)))
         (if (and last

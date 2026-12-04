@@ -32,20 +32,21 @@
 (defun world-change-feed-start (feed configuration)
   "Listen for CONFIGURATION's committed changes until FEED is closed."
   (setf (world-change-feed-registration feed)
-        (world-change-listen configuration (lambda () (world-change-feed-publish feed))))
+        (world-change-listen configuration (lambda (domains) (world-change-feed-publish feed domains))))
   nil)
 
-(-> world-change-feed-publish (world-change-feed) null)
-(defun world-change-feed-publish (feed)
+(-> world-change-feed-publish (world-change-feed list) null)
+(defun world-change-feed-publish (feed domains)
   "Advance FEED once and queue an invalidation without computing runtime snapshots."
   (let ((retired nil))
     (with-lock-held ((world-change-feed-lock feed))
-      (let ((event (list :world-changed :revision (incf (world-change-feed-revision feed)))))
+      (let ((event (list :world-changed :revision (incf (world-change-feed-revision feed)) :domains domains)))
         (dolist (client (world-change-feed-clients feed))
           (unless (eq (image-daemon:attachment-try-send client event) ':accepted)
             (push client retired)))
-        (setf (world-change-feed-clients feed)
-              (set-difference (world-change-feed-clients feed) retired :test #'eq))))
+        (when retired
+          (setf (world-change-feed-clients feed)
+                (set-difference (world-change-feed-clients feed) retired :test #'eq)))))
     (dolist (client retired)
       (image-daemon:attachment-shutdown client)))
   nil)
@@ -98,12 +99,12 @@
                       (world-change-feed-snapshot-revision feed) revision)))
             snapshot)))))
 
-(-> world-change--relay (configuration) null)
-(defun world-change--relay (configuration)
+(-> world-change--relay (configuration list) null)
+(defun world-change--relay (configuration domains)
   "Notify the serving process after a durable write, without turning a failed notice into a failed write."
   (handler-case
       (when-let ((entry (world-client-entry configuration)))
-        (world-terminal-query-record entry ':changed))
+        (world-terminal-query-record entry ':changed (list :domains domains)))
     (autolith-error ()
       nil))
   nil)

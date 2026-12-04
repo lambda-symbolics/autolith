@@ -652,8 +652,8 @@
                                                                  :workspace "/w/" :created-at 1 :updated-at 1)))))
        (test-call-with-function-replacements
         (list (list 'world-sidebar--gather
-                    (lambda (panel)
-                      (declare (ignore panel))
+                     (lambda (panel &key domains previous)
+                       (declare (ignore panel domains previous))
                       (sb-thread:wait-on-semaphore gate)
                       (incf gathers)
                       inputs)))

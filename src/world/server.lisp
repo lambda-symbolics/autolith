@@ -874,7 +874,7 @@ REASON, when given, is what each attached terminal is told before it lets go."
     (:open
      (world-server-open server arguments))
     (:changed
-     (world-change-notify (world-server-configuration server) :relay-p nil)
+     (world-change-notify (world-server-configuration server) :relay-p nil :domains (getf arguments :domains))
      (list :ok))
     (:channels
      (list :ok :channels (world-server-channels server)))
@@ -947,9 +947,9 @@ REASON, when given, is what each attached terminal is told before it lets go."
                           :state health :host-health health :terminal-attached-p nil))))
 
 (defmethod (setf world-host-state) :after (value (host world-host))
-  "Invalidate the world's runtime snapshot when HOST changes lifecycle state."
+  "Invalidate hosted status and catalogue projection when HOST changes lifecycle state."
   (declare (ignore value))
-  (world-change-notify (application-configuration (world-host-application host))))
+  (world-change-notify (application-configuration (world-host-application host)) :domains '(:catalogue :status)))
 
 (-> world-server-person-unread-changed (world-server) null)
 (defun world-server-person-unread-changed (server)
@@ -1728,7 +1728,8 @@ forgotten again when no thread could start."
 
 Without BOOT-SCREEN-P the channel opens without the boot screen."
   (setf (client-hub-change-function (application-client-hub (world-host-application host)))
-        (lambda () (world-change-notify (application-configuration (world-host-application host)))))
+        (lambda (domains)
+          (world-change-notify (application-configuration (world-host-application host)) :domains domains)))
   (setf (world-host-thread host)
         (make-thread
          (lambda ()

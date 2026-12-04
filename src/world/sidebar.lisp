@@ -146,19 +146,23 @@
    (connection-closed-p
     :initform t :accessor world-sidebar-connection-closed-p :type boolean
     :documentation "Whether the feed reader reported disconnection.")
-   (dirty-p
-    :initform t :accessor world-sidebar-dirty-p :type boolean
-    :documentation "Whether a notification requires an observation; bursts coalesce under LOCK.")
+   (dirty-domains
+    :initform *world-change-domains* :accessor world-sidebar-dirty-domains :type list
+    :documentation "Domains not yet gathered; bursts coalesce under LOCK.")
+   (feed-revision
+    :initform nil :accessor world-sidebar-feed-revision :type (option integer)
+    :documentation "The latest revision received on the current subscription.")
    (gatherer
     :initform      nil
     :accessor      world-sidebar-gatherer
     :type          t
     :documentation "The thread gathering entries, or NIL when the panel gathers as it refreshes.")
-   (gathered
-    :initform      nil
-    :accessor      world-sidebar-gathered
-    :type          list
-    :documentation "(INPUTS) as the gatherer last produced them, or NIL when nothing new waits.")
+   (observation
+    :initform nil :accessor world-sidebar-observation :type list
+    :documentation "The latest (INPUTS TIME FAILURE), retained under LOCK for partial refreshes.")
+   (observation-pending-p
+    :initform nil :accessor world-sidebar-observation-pending-p :type boolean
+    :documentation "Whether the terminal has yet to accept OBSERVATION.")
    (stopping-p
     :initform      nil
     :accessor      world-sidebar-stopping-p
@@ -359,17 +363,26 @@
       (sb-thread:join-thread thread :default nil)
       (with-lock-held ((world-sidebar-lock sidebar))
         (when (eq thread (world-sidebar-gatherer sidebar))
-          (setf (world-sidebar-gatherer sidebar) nil)))))
+          (setf (world-sidebar-gatherer sidebar) nil
+                (world-sidebar-observation sidebar) nil
+                (world-sidebar-observation-pending-p sidebar) nil)))))
   nil)
 
 (-> world-sidebar--invalidate (world-sidebar list) null)
 (defun world-sidebar--invalidate (sidebar event)
-  "Wake SIDEBAR for a semantic change or a disconnected subscription."
+  "Coalesce change domains, treating disconnection, missing revisions and gaps as full invalidations."
   (when (member (first event) '(:world-changed :closed))
     (with-lock-held ((world-sidebar-lock sidebar))
-      (setf (world-sidebar-dirty-p sidebar) t)
-      (when (eq (first event) ':closed)
-        (setf (world-sidebar-connection-closed-p sidebar) t))
+      (let* ((closed-p (eq (first event) ':closed))
+             (revision (getf (rest event) :revision))
+             (previous (world-sidebar-feed-revision sidebar))
+             (domains  (if (and (not closed-p) (typep revision '(integer 0)) previous (= revision (1+ previous)))
+                           (world-change-domains (getf (rest event) :domains))
+                           *world-change-domains*)))
+        (setf (world-sidebar-feed-revision sidebar) (if (typep revision '(integer 0)) revision)
+              (world-sidebar-dirty-domains sidebar) (union domains (world-sidebar-dirty-domains sidebar)))
+        (when closed-p
+          (setf (world-sidebar-connection-closed-p sidebar) t)))
       (sb-thread:condition-broadcast (world-sidebar-condition-variable sidebar))))
   nil)
 
@@ -395,9 +408,11 @@
      :initialize-function
      (lambda (connection)
        (with-lock-held ((world-sidebar-lock sidebar))
-         (setf (world-sidebar-connection sidebar) connection
-               (world-sidebar-connection-closed-p sidebar) nil
-               (world-sidebar-dirty-p sidebar) t)))
+         (let ((revision (getf (rest (world-terminal-client-connection-attached connection)) :revision)))
+           (setf (world-sidebar-connection sidebar) connection
+                 (world-sidebar-connection-closed-p sidebar) nil
+                 (world-sidebar-feed-revision sidebar) (if (typep revision '(integer 0)) revision)
+                 (world-sidebar-dirty-domains sidebar) *world-change-domains*))))
      :event-function (lambda (event) (world-sidebar--invalidate sidebar event))))
   nil)
 
@@ -412,26 +427,30 @@
              (progn
                (when (world-sidebar-connection-closed-p sidebar)
                  (world-sidebar--connect sidebar))
-               (with-lock-held ((world-sidebar-lock sidebar))
-                 (loop until (or (world-sidebar-stopping-p sidebar)
-                                 (world-sidebar-dirty-p sidebar))
-                       do (condition-wait (world-sidebar-condition-variable sidebar)
-                                          (world-sidebar-lock sidebar)))
-                 (when (world-sidebar-stopping-p sidebar)
-                   (return))
-                 (when (world-sidebar-connection-closed-p sidebar)
-                   (error 'world-terminal-error :operation ':watch-world
-                          :message                         "The world notification subscription disconnected."))
-                 (setf (world-sidebar-dirty-p sidebar) nil))
-               (let ((inputs (list (world-sidebar--gather sidebar)
-                                   (funcall (world-sidebar-clock-function sidebar)))))
-                 (with-lock-held ((world-sidebar-lock sidebar))
-                   (setf (world-sidebar-gathered sidebar) inputs))))
+               (multiple-value-bind (domains previous)
+                   (with-lock-held ((world-sidebar-lock sidebar))
+                     (loop until (or (world-sidebar-stopping-p sidebar) (world-sidebar-dirty-domains sidebar))
+                           do (condition-wait (world-sidebar-condition-variable sidebar) (world-sidebar-lock sidebar)))
+                     (when (world-sidebar-stopping-p sidebar)
+                       (return))
+                     (when (world-sidebar-connection-closed-p sidebar)
+                       (error 'world-terminal-error :operation ':watch-world
+                                                    :message   "The world notification subscription disconnected."))
+                     (values (shiftf (world-sidebar-dirty-domains sidebar) nil)
+                             (first (world-sidebar-observation sidebar))))
+                 (let ((inputs (world-sidebar--gather sidebar :domains domains :previous previous))
+                       (time   (funcall (world-sidebar-clock-function sidebar))))
+                   (with-lock-held ((world-sidebar-lock sidebar))
+                     (setf (world-sidebar-observation sidebar) (list inputs time nil)
+                           (world-sidebar-observation-pending-p sidebar) t)))))
            (error (condition)
              (world-sidebar--close-feed sidebar)
              (with-lock-held ((world-sidebar-lock sidebar))
-               (setf (world-sidebar-gathered sidebar)
-                     (list ':failed (world-sidebar--failure-name condition)))
+               (destructuring-bind (&optional inputs time failure) (world-sidebar-observation sidebar)
+                 (declare (ignore failure))
+                 (setf (world-sidebar-observation sidebar)
+                       (list inputs time (world-sidebar--failure-name condition))
+                       (world-sidebar-observation-pending-p sidebar) t))
                (unless (world-sidebar-stopping-p sidebar)
                  (condition-wait (world-sidebar-condition-variable sidebar)
                                  (world-sidebar-lock sidebar) :timeout *world-sidebar-refresh-seconds*))))))
@@ -443,11 +462,11 @@
   "Return a bounded condition class, never the failed response or its contents."
   (bounded-string (symbol-name (class-name (class-of condition))) :limit 80))
 
-(-> world-sidebar--mark-stale (world-sidebar &optional (option string)) boolean)
-(defun world-sidebar--mark-stale (sidebar &optional failure)
-  "Keep durable rows and selection while marking runtime observations unknown."
-  (let* ((inputs    (copy-list (world-sidebar-inputs sidebar)))
-         (changed-p (not (getf inputs :runtime-unknown-p))))
+(-> world-sidebar--mark-stale (world-sidebar &optional (option string) list) boolean)
+(defun world-sidebar--mark-stale (sidebar &optional failure (observed (world-sidebar-inputs sidebar)))
+  "Show the latest durable rows and keep selection while marking runtime observations unknown."
+  (let* ((inputs    (copy-list observed))
+         (changed-p (not (getf (world-sidebar-inputs sidebar) :runtime-unknown-p))))
     (setf (getf inputs :runtime-unknown-p) t
           (world-sidebar-failure sidebar) (or failure "runtime-unavailable"))
     (or (world-sidebar--take sidebar inputs) changed-p)))
@@ -462,8 +481,13 @@
         (setf (world-sidebar-last-success-at sidebar)
               (or observed-at (funcall (world-sidebar-clock-function sidebar)))
               (world-sidebar-failure sidebar) nil))
-    (unless (getf inputs :runtime-unknown-p)
-      (world-sidebar--prune-view-state sidebar inputs))
+    (let ((previous (world-sidebar-inputs sidebar)))
+      (when (and (not (getf inputs :runtime-unknown-p))
+                 (or (getf previous :runtime-unknown-p)
+                     (not (eq (getf inputs :channels) (getf previous :channels)))
+                     (not (eq (getf inputs :groups) (getf previous :groups)))
+                     (not (eq (getf inputs :inbox) (getf previous :inbox)))))
+        (world-sidebar--prune-view-state sidebar inputs)))
     (or (world-sidebar--take sidebar inputs) changed-p)))
 
 (-> world-sidebar--prune-view-state (world-sidebar list) null)
@@ -739,27 +763,35 @@ workspace, in open and closed groups alike."
                                                 :caught-up-p current-p)
      :pending            (or pending 0))))
 
-(-> world-sidebar--gather (world-sidebar) list)
-(defun world-sidebar--gather (sidebar)
-  "Gather the read-only catalogue, then guard positive repository observations in the durable store."
-  (let ((configuration (world-sidebar-configuration sidebar)))
-    (multiple-value-bind (statuses known-p) (world-sidebar--statuses sidebar)
-      (let* ((world      (world-channel-catalogue configuration :statuses statuses))
-             (channels   (world-sidebar--channels sidebar world))
+(-> world-sidebar--gather
+    (world-sidebar &key (:domains list) (:previous list)) list)
+(defun world-sidebar--gather (sidebar &key (domains *world-change-domains*) previous)
+  "Refresh DOMAINS against the gatherer's latest observation, not the terminal's displayed rows."
+  (let* ((configuration (world-sidebar-configuration sidebar))
+         (complete-p    (or (null previous) (getf previous :runtime-unknown-p)))
+         (catalogue-p   (or complete-p (member ':catalogue domains) (member ':history domains)))
+         (inputs        (copy-list previous)))
+    (when (or catalogue-p (member ':status domains))
+      (multiple-value-bind (statuses known-p) (world-sidebar--statuses sidebar)
+        (setf (getf inputs :statuses) statuses
+              (getf inputs :runtime-unknown-p) (not known-p))))
+    (when catalogue-p
+      (let* ((world      (world-channel-catalogue configuration :statuses (getf inputs :statuses)))
+             (channels   (world-sidebar--channels sidebar world :complete-p (not (getf inputs :runtime-unknown-p))))
              (memo       (world-sidebar--repository-memo sidebar channels))
-             (groups     (world-repository-groups channels (world-sidebar-current sidebar) :memo memo))
+             (groups     (world-repository-groups channels nil :memo memo))
              (remembered (handler-case (world-repository-remember configuration channels groups)
                            (autolith-error () channels))))
         (unless (eq remembered channels)
           (setf channels remembered
-                groups (world-repository-groups channels (world-sidebar-current sidebar) :memo memo)))
-        (list :inbox             (world-inbox-channel world)
-              :channels          channels
-              :groups            groups
-              :names             (world-sidebar--names world)
-              :statuses          statuses
-              :runtime-unknown-p (not known-p)
-              :pending           (world-sidebar--pending configuration))))))
+                groups (world-repository-groups channels nil :memo memo)))
+        (setf (getf inputs :inbox) (world-inbox-channel world)
+              (getf inputs :channels) channels
+              (getf inputs :groups) groups
+              (getf inputs :names) (world-sidebar--names world))))
+    (when (or complete-p (member ':inbox domains))
+      (setf (getf inputs :pending) (world-sidebar--pending configuration)))
+    inputs))
 
 (-> world-sidebar--repository-memo (world-sidebar list) list)
 (defun world-sidebar--repository-memo (sidebar channels)
@@ -796,29 +828,30 @@ An agent still called by its channel's identifier has no name worth showing."
                                      (conversation-identifier-display residence))))
           collect (cons residence (participant-name participant))))
 
-(-> world-sidebar--channels (world-sidebar world) list)
-(defun world-sidebar--channels (sidebar world)
+(-> world-sidebar--channels (world-sidebar world &key (:complete-p boolean)) list)
+(defun world-sidebar--channels (sidebar world &key (complete-p t))
   "Return catalogue channels except the inbox, newest history first.
 
 A newly hosted channel without durable history sorts by its creation time."
-  (let* ((channels   (remove-if #'channel-inbox-p (world-channels world)))
-         (identities (conversation-pathnames-for-ids
-                      (world-sidebar-configuration sidebar)
-                      (mapcar #'channel-identifier channels)
-                      :cache (world-sidebar-pathnames sidebar))))
+  (let ((channels (remove-if #'channel-inbox-p (world-channels world)))
+        (active   (make-hash-table :test #'equal)))
+    (conversation-pathnames-for-ids (world-sidebar-configuration sidebar) (mapcar #'channel-identifier channels)
+                                    :cache            (world-sidebar-pathnames sidebar)
+                                    :active-pathnames active)
     ;; Only the gathering thread owns the locator cache. Its keys pair the
     ;; lookup precedence with a channel identifier.
-    (maphash (lambda (key pathname)
-               (declare (ignore pathname))
-               (unless (world-channel-find world (rest key))
-                 (remhash key (world-sidebar-pathnames sidebar))))
-             (world-sidebar-pathnames sidebar))
+    (when complete-p
+      (maphash (lambda (key pathname)
+                 (declare (ignore pathname))
+                 (unless (world-channel-find world (rest key))
+                   (remhash key (world-sidebar-pathnames sidebar))))
+               (world-sidebar-pathnames sidebar)))
     (mapcar #'rest
             (stable-sort
              (mapcar (lambda (channel)
-                       (let ((date (conversation-storage-write-date
-                                    (gethash (channel-identifier channel) identities))))
-                         (cons (if (plusp date) date (channel-created-at channel)) channel)))
+                       (let* ((pathname (gethash (channel-identifier channel) active))
+                              (date     (and pathname (file-write-date pathname))))
+                         (cons (or date (channel-created-at channel)) channel)))
                      channels)
              #'> :key #'first))))
 

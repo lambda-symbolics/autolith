@@ -244,7 +244,7 @@ whether to write."
           (sexp-store:store-error (cause)
             (world--store-error cause)))
       (when changed-p
-        (world-change-notify configuration)))))
+        (world-change-notify configuration :domains '(:inbox :status))))))
 
 (-> world-inbox-deliveries (configuration string) list)
 (defun world-inbox-deliveries (configuration channel-identifier)
