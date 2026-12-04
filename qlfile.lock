@@ -172,8 +172,8 @@
   :version "git-e51a0a6f4ee8ee59a4b8294f0712622c10c50599"))
 ("image-daemon" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/image-daemon.git" :ref "dc59d530dceb7e117828005db0d35ecd339c3217")
-  :version "git-dc59d530dceb7e117828005db0d35ecd339c3217"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/image-daemon.git" :ref "69e2867ecca76a7baaaa1eb14a73f6f43fe1513d")
+  :version "git-69e2867ecca76a7baaaa1eb14a73f6f43fe1513d"))
 ("lisp-em" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/lisp-em.git" :ref "c949c9a25589b4b8bd09862a326c17e262399b44")

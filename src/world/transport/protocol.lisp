@@ -87,27 +87,16 @@ Each side reads only the fields it knows, so a peer of another version may add s
 
 (-> world-terminal--read-response (stream keyword) list)
 (defun world-terminal--read-response (stream operation)
-  "Read one required channel response without a time limit."
-  (or (daemon-read-packet stream)
-      (error 'world-terminal-error
-             :message   "The channel endpoint closed without a response."
-             :operation operation)))
+  "Read one required channel response without adding a deadline."
+  (daemon-read-response stream operation :deadline-p nil))
 
 (-> world-terminal-call (t t keyword &key (:arguments t)) list)
 (defun world-terminal-call (port token operation &key arguments)
   "Send one authenticated channel OPERATION with ARGUMENTS and return its response."
-  (multiple-value-bind (socket stream) (daemon-connect port)
-    (declare (ignore socket))
-    (unwind-protect
-         (progn
-           (daemon-write-packet
-            stream
-            (list :world-terminal-request
-                  :version *daemon-protocol-version*
-                  :token token :operation operation :arguments arguments))
-           (world-terminal--read-response stream operation))
-      ; mallet:suppress no-ignore-errors -- closing the connection must not mask its response
-      (ignore-errors (close stream)))))
+  (daemon-call port token operation
+               :arguments           arguments
+               :request-tag         ':world-terminal-request
+               :response-deadline-p nil))
 
 (-> world-terminal-runtime-notify (image-daemon:daemon-runtime) boolean)
 (defun world-terminal-runtime-notify (runtime)
