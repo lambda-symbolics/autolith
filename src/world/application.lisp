@@ -251,6 +251,26 @@ letters in order. Without a TOKEN, offer active participants by name."
   "Return APPLICATION's world for presentation, empty when it cannot be read."
   (world-presented (application-configuration application)))
 
+(-> application--durable-presentation-world (application) world)
+(defun application--durable-presentation-world (application)
+  "Read the durable participant catalogue without querying channel status."
+  (handler-case (world-load (application-configuration application))
+    (autolith-error () (make-instance 'world))))
+
+(-> application--transcript-world-reader (application) function)
+(defun application--transcript-world-reader (application)
+  "Return a reader that loads the durable world at first use."
+  (let ((world nil))
+    (lambda ()
+      (or world (setf world (application--durable-presentation-world application))))))
+
+(-> application--transcript-world (application) world)
+(defun application--transcript-world (application)
+  "Return the replay's durable world, or read the current one outside replay."
+  (if *application-transcript-world-reader*
+      (funcall *application-transcript-world-reader*)
+      (application--durable-presentation-world application)))
+
 (-> application-agent-name (application) string)
 (defun application-agent-name (application)
   "Return the name of the agent residing in APPLICATION's channel, for the transcript's headers.
@@ -259,23 +279,19 @@ Outside a channel, without a resident agent, or when the world cannot be read,
 the name is autolith."
   (let ((channel (application-world--served-channel application)))
     (or (and channel
-             (handler-case
-                 ;; Residents are durable, so the stored world answers without
-                 ;; asking the server for the live catalogue on every header.
-                 (let ((agent (find ':agent (world-channel-residents
-                                             (world-load (application-configuration application)) channel)
-                                    :key #'participant-kind)))
-                   (and agent (participant-name agent)))
-               (autolith-error ()
-                 nil)))
+             (let ((agent (find ':agent (world-channel-residents
+                                         (application--transcript-world application) channel)
+                                :key #'participant-kind)))
+               (and agent (participant-name agent))))
         *world-agent-name*)))
 
 (-> application--mention-resolver (application) function)
 (defun application--mention-resolver (application)
-  "Resolve displayed participant designators against one lazily read world."
-  (let ((world nil))
+  "Resolve displayed mentions against the durable participant catalogue."
+  (let ((read-world (or *application-transcript-world-reader*
+                        (application--transcript-world-reader application))))
     (lambda (name)
-      (world-mention--role (or world (setf world (application-world application))) name))))
+      (world-mention--role (funcall read-world) name))))
 
 (-> world-mention--role (world string) (option keyword))
 (defun world-mention--role (world name)

@@ -2167,6 +2167,9 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
               (application--transcript-columns application)
               :base-directory (terminal-ui--completion-root (application-ui application)))))
 
+(defparameter *application-transcript-world-reader* nil
+  "A function supplying one durable world snapshot during a transcript replay.")
+
 (-> application--render-message (application string list &key (:footer list)) (values list list))
 (defun application--render-message (application text header &key footer)
   "Return a full message's styled entry and its portable reflow source."
@@ -2216,7 +2219,8 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
   "Return the participant's labeled header and TIMESTAMP separately from its body."
   (let ((name (if (eq role ':user)
                   (or (when-let ((person (and (slot-boundp application 'configuration)
-                                             (world-human-participant (application-world application)))))
+                                             (world-human-participant
+                                              (application--transcript-world application)))))
                         (participant-name person))
                       "user")
                   (application-agent-name application))))
@@ -3015,16 +3019,17 @@ the entry's text as a :PRESENT event."
 (defun application--present-conversation-records
     (application records &key outcomes source-caches)
   "Present ordered RECORDS with one terminal-region update."
-  (terminal-ui-present-records
-   (application-ui application)
-   (application--associate-tool-outcomes
-    (loop for record in records
-          when (application--record-sequence record)
-            append (let ((presentation
-                           (application--record-presentation
-                            application record :outcomes outcomes
-                            :source-cache                (when source-caches (gethash record source-caches)))))
-                     (when presentation (list presentation)))))))
+  (let ((*application-transcript-world-reader* (application--transcript-world-reader application)))
+    (terminal-ui-present-records
+     (application-ui application)
+     (application--associate-tool-outcomes
+      (loop for record in records
+            when (application--record-sequence record)
+              append (let ((presentation
+                             (application--record-presentation
+                              application record :outcomes outcomes
+                              :source-cache                (when source-caches (gethash record source-caches)))))
+                       (when presentation (list presentation))))))))
 
 (-> application--render-position-invalidate (application) null)
 (defun application--render-position-invalidate (application)

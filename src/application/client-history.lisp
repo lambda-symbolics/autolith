@@ -46,12 +46,13 @@
     (multiple-value-bind (records candidate-count outcomes sources)
         (application--history-page-records application before-sequence limit)
       (let* ((presentations
-               (application--associate-tool-outcomes
-                (loop for record in records
-                      for presentation = (application--record-presentation
-                                          application record :outcomes outcomes
-                                          :source-cache                (gethash record sources))
-                      when presentation collect presentation)))
+                 (let ((*application-transcript-world-reader* (application--transcript-world-reader application)))
+                   (application--associate-tool-outcomes
+                    (loop for record in records
+                          for presentation = (application--record-presentation
+                                              application record :outcomes outcomes
+                                              :source-cache                (gethash record sources))
+                          when presentation collect presentation))))
              (wires    (getf (channel-presentation--records-fields ui presentations) :presentations))
              (selected nil)
              (floor    before-sequence)
