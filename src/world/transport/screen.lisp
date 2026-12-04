@@ -105,6 +105,12 @@ switches. The default methods leave the choice local to each screen."))
 
 ;;;; -- Screens --
 
+(defparameter *world-terminal-screen-wait-event-limit* 256
+  "The maximum number of events queued during a channel switch.")
+
+(defparameter *world-terminal-screen-wait-character-limit* 1000000
+  "The number of queued text characters at which a switch stops reading terminal input.")
+
 (defclass world-terminal-screen ()
   ((terminal
     :initarg       :terminal
@@ -138,6 +144,20 @@ switches. The default methods leave the choice local to each screen."))
     :reader        world-terminal-screen-channel-drafts
     :type          hash-table
     :documentation "Unsent input and cursor positions by channel, private to this terminal client.")
+   (wait-events
+    :initform      (make-deque)
+    :reader        world-terminal-screen-wait-events
+    :documentation "Events read during a switch and held for the next terminal reader.")
+   (wait-characters
+    :initform      0
+    :accessor      world-terminal-screen-wait-characters
+    :type          (integer 0)
+    :documentation "The number of text characters in the switch event queue.")
+   (wait-input-deferred-p
+    :initform      nil
+    :accessor      world-terminal-screen-wait-input-deferred-p
+    :type          boolean
+    :documentation "Whether the switch pump must leave further input for the ordinary reader.")
 
    (boot-ui
     :initform      nil
@@ -199,6 +219,70 @@ switches. The default methods leave the choice local to each screen."))
 (defun world-terminal-screen-create (&key terminal panel)
   "Return a screen painting a channel's pane on the client's TERMINAL beside PANEL."
   (make-instance 'world-terminal-screen :terminal terminal :panel panel))
+
+;; The switch pump owns the queue until it is joined. The ordinary reader
+;; then takes the queued events before it reads the physical terminal again.
+
+(-> world-terminal-screen--event-characters (t) (integer 0))
+(defun world-terminal-screen--event-characters (event)
+  "Return the text character count of a terminal EVENT."
+  (if (and (consp event) (consp (rest event)) (stringp (second event)))
+      (length (second event))
+      0))
+
+(-> world-terminal-screen-queue-event (world-terminal-screen t) null)
+(defun world-terminal-screen-queue-event (screen event)
+  "Hold EVENT for SCREEN's ordinary reader, charging it before any further read."
+  (when (eq event ':stream-end)
+    (setf (world-terminal-screen-wait-input-deferred-p screen) t))
+  (deque-push-back (world-terminal-screen-wait-events screen) event)
+  (incf (world-terminal-screen-wait-characters screen) (world-terminal-screen--event-characters event))
+  nil)
+
+(-> world-terminal-screen-buffer-input (world-terminal-screen) t)
+(defun world-terminal-screen-buffer-input (screen)
+  "Buffer one waiting terminal event for SCREEN, or return a switch cancellation event."
+  (let ((queue (world-terminal-screen-wait-events screen)))
+    (when (and (not (world-terminal-screen-wait-input-deferred-p screen))
+               (< (deque-count queue) *world-terminal-screen-wait-event-limit*)
+               (< (world-terminal-screen-wait-characters screen) *world-terminal-screen-wait-character-limit*))
+      (multiple-value-bind (event ready-p)
+          (clinedi:terminal-try-read-event (world-terminal-screen-terminal screen))
+        (when ready-p
+          (case event
+             ((:escape :interrupt :abort :detach :eof :stream-end)
+              event)
+            (:ignore
+             nil)
+            (:deferred
+             (setf (world-terminal-screen-wait-input-deferred-p screen) t)
+             nil)
+            (otherwise
+             (world-terminal-screen-queue-event screen event))))))))
+
+(-> world-terminal-screen-wait-input-p (world-terminal-screen) boolean)
+(defun world-terminal-screen-wait-input-p (screen)
+  "Return true if SCREEN has input held for the ordinary reader."
+  (or (world-terminal-screen-wait-input-deferred-p screen)
+      (not (deque-empty-p (world-terminal-screen-wait-events screen)))))
+
+(-> world-terminal-screen-input-ready-p (world-terminal-screen) boolean)
+(defun world-terminal-screen-input-ready-p (screen)
+  "Return true if SCREEN has queued input or terminal input is available."
+  (or (not (deque-empty-p (world-terminal-screen-wait-events screen)))
+      (terminal-input-ready-p (world-terminal-screen-terminal screen))))
+
+(-> world-terminal-screen-read-event (world-terminal-screen) t)
+(defun world-terminal-screen-read-event (screen)
+  "Read the oldest queued event, or read the terminal of SCREEN if the queue is empty."
+  (let ((queue (world-terminal-screen-wait-events screen)))
+    (if (deque-empty-p queue)
+        (prog2 (setf (world-terminal-screen-wait-input-deferred-p screen) nil)
+            (terminal-read-event (world-terminal-screen-terminal screen)))
+        (let ((event (deque-pop-front queue)))
+          (decf (world-terminal-screen-wait-characters screen)
+                (world-terminal-screen--event-characters event))
+          event))))
 
 (-> world-terminal-screen-panel-shown-p (world-terminal-screen) boolean)
 (defun world-terminal-screen-panel-shown-p (screen)

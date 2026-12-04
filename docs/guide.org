@@ -858,6 +858,10 @@ are nested under their parent. Home shows the inbox and its unread count.
 - Type to filter by agent name, ID, title or workspace. Press Escape to clear
   the filter or return focus to the transcript.
 
+While a channel opens, press Escape to return. You can type ahead for the
+channel that opens or the one you return to. If the input queue fills or a paste
+has to wait for the editor, Escape behind that input is read after the switch.
+
 | Marker | Meaning |
 |--------+---------|
 | =▌= | Current channel in this terminal |

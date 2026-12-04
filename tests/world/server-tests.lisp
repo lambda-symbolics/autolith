@@ -2900,15 +2900,17 @@ the version the client says it is, when it says one."
 
 (-> test-world-client-switch-wait () null)
 (defun test-world-client-switch-wait ()
-  "Test that completion, resize and cancellation settle a switch wait once."
-  (dolist (mode '(:finish :resize :cancel :interrupt :late-cancel :primary-failure :pump-failure))
+  "Test completion, resize, cancellation and ordered input handoff at a switch wait."
+  (dolist (mode '(:finish :resize :cancel :interrupt :late-cancel :primary-failure :pump-failure :retired-key))
     (let* ((terminal  (make-instance 'recording-terminal :columns 80 :rows 24))
            (screen    (world-terminal-screen-create :terminal terminal))
            (interrupt (symbol-function 'interrupt-thread))
            (wait      (symbol-function 'condition-wait))
+           (notify    (symbol-function 'condition-notify))
            (waiting   (sb-thread:make-semaphore))
            (resized   (sb-thread:make-semaphore))
            (queued    (sb-thread:make-semaphore))
+           (retired   (sb-thread:make-semaphore))
            (primary   (make-condition 'simple-error :format-control "Open failed."))
            (paints 0) (released-p nil) (cleaned-p nil)
            (resize nil) (deferred nil) (result nil))
@@ -2926,6 +2928,11 @@ the version the client says it is, when it says one."
                       (sb-thread:signal-semaphore waiting)
                       (funcall wait changed lock))
                     (funcall wait changed lock :timeout timeout))))
+        (list 'condition-notify
+              (lambda (changed)
+                (when (eq mode ':retired-key)
+                  (sb-thread:signal-semaphore retired))
+                (funcall notify changed)))
         (list 'terminal-current-size (lambda () (values 31 92)))
         (list 'world-terminal-screen-resized
               (lambda (candidate)
@@ -2940,13 +2947,20 @@ the version the client says it is, when it says one."
                 (incf paints)
                 (when (and (eq mode ':pump-failure) (= paints 2))
                   (error "Injected terminal pump failure."))))
-        (list 'terminal-input-ready-p
+        (list 'clinedi:terminal-try-read-event
               (lambda (candidate)
                 (declare (ignore candidate))
-                (and (member mode '(:cancel :interrupt :late-cancel :primary-failure)) (>= paints 2))))
-        (list 'terminal-read-event
-              (lambda (candidate) (declare (ignore candidate))
-                (if (eq mode ':interrupt) ':interrupt ':escape)))
+               (cond
+                 ((eq mode ':retired-key)
+                  (sb-thread:signal-semaphore waiting)
+                  (sb-thread:wait-on-semaphore retired)
+                  (values ':escape t))
+                 ((and (eq mode ':cancel) (= paints 1))
+                  (values '(:insert "before Escape") t))
+                 ((and (member mode '(:cancel :interrupt :late-cancel :primary-failure)) (>= paints 2))
+                  (values (if (eq mode ':interrupt) ':interrupt ':escape) t))
+                 (t
+                  (values nil nil)))))
         (list 'interrupt-thread
               (lambda (thread function &rest arguments)
                   (if (member mode '(:late-cancel :primary-failure))
@@ -2965,7 +2979,7 @@ the version the client says it is, when it says one."
                          (unwind-protect
                               (progn
                                 (case mode
-                                  (:finish
+                                  ((:finish :retired-key)
                                    (sb-thread:wait-on-semaphore waiting))
                                   (:resize
                                    (sb-thread:wait-on-semaphore waiting)
@@ -2990,8 +3004,15 @@ the version the client says it is, when it says one."
       (when (eq mode ':resize)
         (test-assert (and (= (terminal-rows terminal) 31) (= (terminal-columns terminal) 92))
                      "resize wakes the pump without a readiness tick"))
+      (when (eq mode ':cancel)
+        (test-assert (equal (world-terminal-screen-read-event screen) '(:insert "before Escape"))
+                     "Cancelling the switch keeps the preceding text for the returning reader"))
+      (when (eq mode ':retired-key)
+        (test-assert (and (world-terminal-screen-input-ready-p screen)
+                          (eq (world-terminal-screen-read-event screen) ':escape))
+                     "Escape read after wait retirement goes to the ordinary reader"))
       (test-assert (equal result (case mode
-                                  ((:finish :resize)
+                                  ((:finish :resize :retired-key)
                                    '(:ready t))
                                   (:pump-failure
                                    ':pump-failed)
@@ -3000,6 +3021,44 @@ the version the client says it is, when it says one."
                                   (otherwise
                                    ':cancelled)))
                    "completion, cancellation and terminal failure settle the wait once")))
+  (let* ((terminal                                (stream-terminal-create
+                                                   :input-stream (make-string-input-stream (format nil "~C[D~Ctwo~%lines" #\Escape (code-char 22)))
+                                                   :output-stream (make-broadcast-stream) :input-file-descriptor -1))
+         (screen                                  (world-terminal-screen-create :terminal terminal))
+         (pane                                    (pane-terminal-create screen))
+         (*terminal-control-v-paste-idle-seconds* 0))
+    (setf (terminal-interactive-p terminal) t)
+    (world-terminal-screen-buffer-input screen)
+    (world-terminal-screen-buffer-input screen)
+    (world-terminal-screen-buffer-input screen)
+    (test-assert (and (terminal-input-ready-p pane) (eq (terminal-read-event pane) ':left)
+                      (terminal-input-ready-p pane)
+                      (equal (terminal-read-event pane) (list ':paste (format nil "two~%lines"))))
+                 "The modal reader gets the decoded key, then resumes the application's deferred Ctrl-V paste")
+    (test-assert (eq (handler-case
+                         (sb-sys:with-deadline (:seconds 1)
+                           (main--call-with-channel-wait screen (lambda () (sleep 2))))
+                       (world-terminal-client-cancelled () ':cancelled))
+                     ':cancelled)
+                 "Physical stream end cancels an active wait")
+    (test-assert (and (terminal-input-ready-p pane) (eq (terminal-read-event pane) ':stream-end)
+                      (not (terminal-input-ready-p pane)))
+                 "The wait passes physical stream end to the ordinary reader once"))
+  (dolist (limit '(:events :characters))
+    (let* ((terminal                                     (make-instance 'scripted-terminal :columns 80 :rows 24))
+           (screen                                       (world-terminal-screen-create :terminal terminal))
+           (events                                       '((:insert "ab") (:insert "cd") :submit))
+           (*world-terminal-screen-wait-event-limit*     (if (eq limit ':events) 2 256))
+           (*world-terminal-screen-wait-character-limit* (if (eq limit ':characters) 3 1000000)))
+      (setf (scripted-terminal-events terminal) (copy-list events))
+      (test-call-with-function-replacements
+       (list (list 'clinedi:terminal-try-read-event (lambda (candidate) (values (terminal-read-event candidate) t))))
+       (lambda ()
+         (dotimes (attempt 3)
+           (world-terminal-screen-buffer-input screen))))
+      (test-assert (and (equal (scripted-terminal-events terminal) '(:submit))
+                        (equal (loop repeat 3 collect (world-terminal-screen-read-event screen)) events))
+                   "Both switch queue limits stop reads, including after a text event crosses the character threshold")))
   nil)
 
 (-> test-world-client-open-wait () null)

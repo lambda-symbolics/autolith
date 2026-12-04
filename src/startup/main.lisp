@@ -895,7 +895,8 @@ request it conflicts with from one that says nothing."
                                    (lambda ()
                                      (when (sb-sys:without-interrupts
                                              (with-lock-held (lock) active-p))
-                                       (error condition))))))
+                                      (error condition))))
+                 t))
 
              (notice-resize ()
                (sb-sys:without-interrupts
@@ -923,13 +924,16 @@ request it conflicts with from one that says nothing."
                          (multiple-value-bind (rows columns) (terminal-current-size)
                            (terminal-set-dimensions terminal columns :rows rows))
                          (world-terminal-screen-resized screen)))
-                     (when (terminal-input-ready-p terminal)
-                       (when (member (terminal-read-event terminal)
-                                     '(:escape :interrupt :abort :detach :eof))
-                         (wake-owner (make-condition 'world-terminal-client-cancelled
-                                                     :operation ':switch
-                                                     :message   "Channel switch cancelled."))
-                         (return)))
+                     (when-let ((event (world-terminal-screen-buffer-input screen)))
+                       (let ((cancelled-p
+                               (wake-owner (make-condition 'world-terminal-client-cancelled
+                                                           :operation ':switch
+                                                           :message   "Channel switch cancelled."))))
+                         ;; A key read after retirement belongs to the view. EOF must also
+                         ;; reach it after cancellation, since the raw stream may not be ready.
+                         (when (or (not cancelled-p) (eq event ':stream-end))
+                           (world-terminal-screen-queue-event screen event)))
+                       (return))
                      (world-terminal-screen-tick screen)
                      (wait-for-tick))
                  (error (condition)

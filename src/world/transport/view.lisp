@@ -86,7 +86,7 @@ side panel takes."))
 (defmethod terminal-input-ready-p ((terminal pane-terminal))
   "Return whether the screen's terminal has input."
   (when-let ((service (pane-terminal-service-function terminal))) (funcall service))
-  (terminal-input-ready-p (world-terminal-screen-terminal (pane-terminal-screen terminal))))
+  (world-terminal-screen-input-ready-p (pane-terminal-screen terminal)))
 
 (defmethod terminal-read-event ((terminal pane-terminal))
   "Read one event for a modal reader of the pane, less what the side panel takes.
@@ -96,8 +96,7 @@ channel goes to the request function and reads as :ESCAPE, which closes the
 modal reader so the view can act on it."
   (when-let ((service (pane-terminal-service-function terminal))) (funcall service))
   (let* ((screen (pane-terminal-screen terminal))
-         (event  (world-terminal-screen-filter-event
-                  screen (terminal-read-event (world-terminal-screen-terminal screen)))))
+         (event  (world-terminal-screen-filter-event screen (world-terminal-screen-read-event screen))))
     (cond
       ((and (pane-terminal-request-function terminal)
             (or (eq event ':detach) (and (consp event) (eq (first event) ':switch))))
@@ -650,16 +649,15 @@ its user submits."
 (-> channel-view--step (channel-view) null)
 (defun channel-view--step (view)
   "Repaint what time changed, then handle one waiting terminal event or rest a moment."
-  (let* ((screen   (channel-view-screen view))
-         (terminal (world-terminal-screen-terminal screen))
-         (ui       (channel-view-ui view)))
+  (let ((screen (channel-view-screen view))
+        (ui     (channel-view-ui view)))
     (channel-view--drain-events view)
     (world-terminal-screen-tick screen)
     (channel-view--follow-size view)
     (terminal-ui-refresh-status ui)
     (terminal-ui-fullscreen--autoscroll-tick ui)
-    (if (terminal-input-ready-p terminal)
-        (let ((event (world-terminal-screen-filter-event screen (terminal-read-event terminal))))
+    (if (world-terminal-screen-input-ready-p screen)
+        (let ((event (world-terminal-screen-filter-event screen (world-terminal-screen-read-event screen))))
           (cond
             ((eq event ':ignore)
              nil)
@@ -839,7 +837,8 @@ starts the session."
              (setf (channel-view-pane-size view) (list rows columns)))
            (when attached-function
              (funcall attached-function))
-           (if boot-p
+           ;; Leave queued input for the composer after the draft is restored.
+           (if (and boot-p (not (world-terminal-screen-wait-input-p (channel-view-screen view))))
                (channel-view--boot view)
                (terminal-ui-start ui))
            (channel-view--restore-draft view)

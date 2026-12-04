@@ -799,13 +799,16 @@
                 (declare (ignore candidate))
                 (when (eq operation ':input) (push arguments sent)))))
        (lambda ()
-          (labels ((run (screen identifier events &key refuse-p replay modal-p initial-input)
+          (labels ((run (screen identifier events &key refuse-p replay modal-p initial-input wait-function)
                     "Run a fresh view with real Clinedi input and only its transport stubbed."
                     (setf view (channel-view-create configuration identifier screen)
                           initial nil seen-p nil attach-fails-p refuse-p
                           replay-input replay modal-at-attach-p modal-p
                           (scripted-terminal-events terminal) (copy-tree events))
-                    (let ((failure (handler-case (progn (channel-view-run view :initial-input initial-input) nil)
+                    (let ((failure (handler-case (progn (channel-view-run view :initial-input initial-input
+                                                                            :wait-function    wait-function
+                                                                            :boot-p           (not (null wait-function)))
+                                                        nil)
                                      (world-terminal-error (condition) condition))))
                       (test-assert (eq (not (null failure)) (not (null (or refuse-p (member ':draft-loss events)))))
                                    "only deliberately injected transport failures signal from a view")
@@ -868,6 +871,21 @@
                                  :initial-input (list :action ':submit :payload "Recover this request"))
                             '("Recover this request" 20))
                      "a refused local send preserves the welcome submission as an editable channel draft")))
+                 (test-call-with-function-replacements
+                  (list (list 'clinedi:terminal-try-read-event
+                              (lambda (candidate) (values (terminal-read-event candidate) t))))
+                  (lambda ()
+                    (flet ((type-while-opening (event)
+                             (setf (scripted-terminal-events terminal) (list event))
+                             (world-terminal-screen-buffer-input screen)))
+                      (type-while-opening '(:insert "X"))
+                      (run screen "a" '(:left (:insert "Y") :submit :detach)
+                           :replay        "shared input"
+                           :wait-function (lambda (attach)
+                                            (world-terminal-screen-buffer-input screen)
+                                            (funcall attach)))
+                      (test-assert (equal (getf (first sent) :text) "alphX!aYX")
+                                   "Open and attach keys edit the restored draft in order before live input"))))
                  (let ((other (world-terminal-screen-create :terminal terminal)))
                    (unwind-protect
                         (test-assert (equal (run other "a" '(:detach)) '("" 0))

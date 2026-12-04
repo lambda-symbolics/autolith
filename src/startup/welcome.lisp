@@ -97,6 +97,7 @@ Return the navigation request with its first input, or NIL when the user leaves.
              (setf watch (platform-watch-terminal-resize
                           *platform* (lambda () (setf *terminal-resize-pending-p* t))))
              (when (and (world-terminal-screen-boot-ui screen)
+                        (not (world-terminal-screen-wait-input-p screen))
                         (config :boot-screen-linger-p configuration))
                ;; Keep the loading frame until the ready prompt and the ready frame
                ;; until the composer has the sidebar's pane size.
@@ -117,8 +118,8 @@ Return the navigation request with its first input, or NIL when the user leaves.
                       (world-terminal-screen-tick screen)
                       (terminal-ui-refresh-status ui)
                       (cond
-                        ((terminal-input-ready-p terminal)
-                         (let ((event (world-terminal-screen-filter-event screen (terminal-read-event terminal))))
+                        ((world-terminal-screen-input-ready-p screen)
+                         (let ((event (world-terminal-screen-filter-event screen (world-terminal-screen-read-event screen))))
                            (cond
                              ((and (consp event) (eq (first event) ':switch))
                               (setf (welcome-input-port-request port) event
