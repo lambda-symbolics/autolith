@@ -380,7 +380,8 @@ cursor outside the retained tail is refused rather than skipping events."
                  (error 'world-terminal-error :operation ':client :retry-p t
                         :message "The channel is restarting; retry attachment after it resumes."))
                (let* ((sequence (client-hub-event-sequence hub))
-                      (events   (deque->list (client-hub-event-journal hub)))
+                      (events   (and after-sequence
+                                    (deque->list (client-hub-event-journal hub))))
                       (oldest   (if events
                                     (getf (rest (first events)) :sequence)
                                     (1+ sequence))))
@@ -398,8 +399,7 @@ cursor outside the retained tail is refused rather than skipping events."
                      (error 'world-terminal-error :operation ':client
                             :message                         "The client greeting queue is full.")))
                  (dolist (event events)
-                   (when (and after-sequence
-                              (> (getf (rest event) :sequence) after-sequence)
+                   (when (and (> (getf (rest event) :sequence) after-sequence)
                               (channel-client--receives-p client event)
                               (channel-client--queue-event client event))
                      (error 'world-terminal-error :operation ':client
