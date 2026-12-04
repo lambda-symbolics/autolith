@@ -242,10 +242,12 @@ Body scrolling never hides the exercise prompt. Recompute geometry each paint."
                        (append
                         (list (terminal--render-spans
                                terminal
-                               (list (terminal-span ':brand
-                                                    (format nil "AUTOLITH  ~A~A"
-                                                            (make-string (1+ index) :initial-element #\●)
-                                                            (make-string (- count index 1) :initial-element #\○)))))
+                               (cons (terminal-span ':brand "AUTOLITH  ")
+                                     (clinedi:progress-bar-spans
+                                      count 0 (1+ index)
+                                      :appearance  ':dot
+                                      :track-style ':brand
+                                      :fill-style  ':brand)))
                               (if (and (zerop index) (non-empty-string-p introduction-title))
                                   (terminal--render-spans
                                    terminal (list (terminal-span ':dim introduction-title)))

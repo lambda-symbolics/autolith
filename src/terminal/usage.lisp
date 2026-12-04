@@ -80,12 +80,16 @@
 
 (-> usage--bar (integer integer) string)
 (defun usage--bar (bytes largest)
-  "Show BYTES relative to the largest root, with an empty bar for measured zero."
-  (let ((filled (if (plusp largest)
-                    (min 12 (round (* 12 bytes) largest))
-                    0)))
-    (format nil "[~A~A]" (make-string filled :initial-element #\#)
-            (make-string (- 12 filled) :initial-element #\.))))
+  "Return a bar for BYTES relative to LARGEST, with no fill if LARGEST is zero."
+  (let* ((width  12)
+         (filled (if (plusp largest) (round (* width bytes) largest) 0)))
+    (terminal--spans-text
+     (clinedi:progress-bar-spans
+      width 0 filled
+      :appearance  ':hash
+      :bracketed-p t
+      :track-style ':plain
+      :fill-style  ':plain))))
 
 (-> usage--storage-table (stream list &key (:columns integer) (:styled-p boolean)) boolean)
 (defun usage--storage-table (stream storage &key columns styled-p)

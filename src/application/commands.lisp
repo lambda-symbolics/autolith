@@ -379,11 +379,15 @@ notice preference is on, so enabling it mid-session takes effect immediately."
          (left   (- 100 used))
          (cells  20)
          (filled (round (* cells left) 100))
-         (bar    (concatenate 'string
-                              (make-string filled :initial-element #\█)
-                              (make-string (- cells filled) :initial-element #\░))))
+         (bar    (terminal--spans-text
+                  (clinedi:progress-bar-spans
+                   cells 0 filled
+                   :appearance  ':block
+                   :bracketed-p t
+                   :track-style ':plain
+                   :fill-style  ':plain))))
     (list (terminal-span :dim (format nil "  ~vA " width label))
-          (terminal-span :plain (format nil "[~A] ~D% left" bar (round left)))
+          (terminal-span :plain (format nil "~A ~D% left" bar (round left)))
           (terminal-span :dim
                          (format nil "~@[ (resets ~A)~]~%"
                                  (application--reset-description

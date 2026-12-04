@@ -1791,37 +1791,16 @@ its parenthesis open, and are dropped once the name closes it itself."
 
 (-> terminal-ui--context-track-spans (terminal-ui (integer 1)) list)
 (defun terminal-ui--context-track-spans (ui track-width)
-  "Return a used capacity track with UI's compaction marker."
-  (let* ((used       (min (terminal-ui-context-used ui)
-                          (terminal-ui-context-window ui)))
-         (window     (terminal-ui-context-window ui))
-         (limit      (terminal-ui-context-compaction-limit ui))
-         (used-cells (min track-width
-                          (round (* used track-width) window)))
-         (marker-at  (min track-width
-                          (round (* limit track-width) window))))
-    (labels ((segment-spans (start end)
-               "Return used and remaining spans from START through END."
-               (let* ((width           (- end start))
-                      (used-width      (max 0 (- (min used-cells end) start)))
-                      (remaining-width (- width used-width)))
-                 (append
-                  (when (plusp used-width)
-                    (list
-                     (terminal-span
-                      ':status-accent
-                      (make-string used-width :initial-element #\=))))
-                  (when (plusp remaining-width)
-                    (list
-                     (terminal-span
-                      ':status-dim
-                      (make-string remaining-width :initial-element #\.))))))))
-      (append
-       (list (terminal-span ':status-dim "["))
-       (segment-spans 0 marker-at)
-       (list (terminal-span ':status-plain "|"))
-       (segment-spans marker-at track-width)
-       (list (terminal-span ':status-dim "]"))))))
+  "Return the context capacity track and compaction marker for UI."
+  (let ((window (terminal-ui-context-window ui)))
+    (clinedi:progress-bar-spans
+     track-width 0 (round (* (terminal-ui-context-used ui) track-width) window)
+     :appearance   ':equals
+     :bracketed-p  t
+     :track-style  ':status-dim
+     :fill-style   ':status-accent
+     :marker-at    (round (* (terminal-ui-context-compaction-limit ui) track-width) window)
+     :marker-style ':status-plain)))
 
 (-> terminal-ui--context-meter-spans (terminal-ui integer) list)
 (defun terminal-ui--context-meter-spans (ui maximum-width)
