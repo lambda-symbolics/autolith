@@ -42,6 +42,7 @@
                 #:pattern-variables
                 #:view-node
                 #:view-nodes
+                #:view-proof-p
                 #:view-incomplete
                 #:view-errors
                 #:view-matches

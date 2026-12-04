@@ -84,34 +84,16 @@ rest only on ACCEPTED bases with no conflicted premise. Independent paths are
 alternatives; a disputed derivation does not disqualify a clean observation."
   (when (or (view-incomplete view) (view-errors view))
     (return-from fact-admissible-p nil))
-  (let ((states (make-hash-table :test #'eq)))
-    (labels ((accepted-support-p (support)
-               (and (eq (getf support :state) ':current)
-                    (member (getf support :basis) accepted)))
-
-             (accepted-justification-p (justification)
-               (every (lambda (identifier)
-                        (let ((premise (view-node view identifier)))
-                          (and premise (admissible-p premise))))
-                      (getf justification :premises)))
-
-             (admissible-p (candidate)
-               (multiple-value-bind (state known-p) (gethash candidate states)
-                 (if known-p
-                     (eq state ':accepted)
-                     (progn
-                       (setf (gethash candidate states) ':visiting)
-                       (let ((admitted-p
-                               (and (node-supported-p candidate)
-                                    (not (node-conflicts candidate))
-                                    (or (some #'accepted-support-p
-                                              (fact-supports candidate))
-                                        (some #'accepted-justification-p
-                                              (node-justifications candidate))))))
-                         (setf (gethash candidate states)
-                               (if admitted-p ':accepted ':rejected))
-                         (and admitted-p t)))))))
-      (admissible-p node))))
+  (flet ((accepted-support-p (support)
+           (and (eq (getf support :state) ':current)
+                (member (getf support :basis) accepted)
+                t)))
+    (view-proof-p view node
+                  :eligible-p       (lambda (candidate)
+                                      (and (node-supported-p candidate)
+                                           (not (node-conflicts candidate))))
+                  :direct-support-p (lambda (candidate)
+                                      (some #'accepted-support-p (fact-supports candidate))))))
 
 (-> fact-observed-p (fact &key (:accepted list)) boolean)
 (defun fact-observed-p (node &key (accepted '(:observation :user-assertion)))
