@@ -9,44 +9,24 @@
 
 (-> lode-tests--lock-form () list)
 (defun lode-tests--lock-form ()
-  "Return one complete lock form with a dependency, a winner, and a conflict."
+  "Return one complete lock form with requirers, strengths, and rejected alternatives."
   '(:plugins-lock
-    :version 1
-    :plugins
-    ((:plugin
+    :version 2
+    :records
+    ((:record
       :name "utils"
-      :source   "github.com/example/utils"
-      :ref      (:tag "v1.1.0")
-      :commit   "a91c04f0"
+      :kind :git
+      :location "github.com/example/utils"
+      :revision "a91c04f0"
+      :version "1.1.0"
       :checkout "plugins/checkouts/github-com-example-utils-a91c04f0/"
-      :dependencies
-      ((:dependency
-        :name "logging"
-        :source "github.com/example/logging"
-        :commit "bbb222"))
-      :winner
-      (:requirement
-       :scope :user
-       :requester nil
-       :source "github.com/example/utils"
-       :ref    (:tag "v1.1.0")
-       :commit "a91c04f0")
-      :conflicts
-      ((:conflict
-        :loser
-        (:requirement
-         :scope :plugin
-         :requester "demo"
-         :source "github.com/example/utils"
-         :ref    (:tag "v1.0.0")
-         :commit "ccc333")
-        :winner
-        (:requirement
-         :scope :user
-         :requester nil
-         :source "github.com/example/utils"
-         :ref    (:tag "v1.1.0")
-         :commit "a91c04f0")))))))
+      :requirers ((:requirer :scope :user :requester nil :min-version "1.0.0")
+                  (:requirer :scope :plugin :requester "demo" :min-version "1.1.0"))
+      :strengths ("1.0.0" "1.1.0")
+      :rejected ((:rejected
+                  :revision "ccc333"
+                  :version "1.0.0"
+                  :reason "A higher version than 1.0.0 satisfies the same requirements."))))))
 
 (-> test-lode-identity () null)
 (defun test-lode-identity ()
@@ -107,6 +87,18 @@
        (test-assert (not (uiop:directory-exists-p checkout))
                     "computing a checkout path does not create it"))))
 
+(-> lode-tests--plist-without (list keyword) list)
+(defun lode-tests--plist-without (plist key)
+  "Return PLIST without KEY and its value."
+  (loop for (name value) on plist by #'cddr
+        unless (eq name key)
+          append (list name value)))
+
+(-> lode-tests--lock-record () list)
+(defun lode-tests--lock-record ()
+  "Return the single resolved record form of the test lock."
+  (first (getf (rest (lode-tests--lock-form)) ':records)))
+
 (-> test-lode-lock-format () null)
 (defun test-lode-lock-format ()
   "Test the literal lode lock form and malformed shapes."
@@ -115,152 +107,69 @@
                  "the complete lock form is supported")
     (test-assert (equal form (lode-lock->form (form->lode-lock form)))
                  "the lock form round-trips through the data model")
-    (let* ((lock  (form->lode-lock form))
-           (entry (lode-lock-entry-find lock "utils")))
-      (test-assert (and entry
-                        (string= (lode-lock-entry-name entry) "utils")
-                        (equal (lode-lock-entry-checkout entry)
+    (let* ((lock   (form->lode-lock form))
+           (record (lode-lock-record-find lock "utils")))
+      (test-assert (and record
+                        (string= (lode-lock-record-name record) "utils")
+                        (equal (lode-lock-record-checkout record)
                                "plugins/checkouts/github-com-example-utils-a91c04f0/"))
-                   "an entry is found by lode name")
-      (test-assert (and (= (length (lode-lock-entry-dependencies entry)) 1)
-                        (string= (lode-lock-dependency-name
-                                  (first (lode-lock-entry-dependencies entry)))
-                                 "logging"))
-                   "the entry records its transitive dependency edge")
-      (test-assert (and (lode-lock-entry-winner entry)
-                        (eq (lode-requirement-scope
-                             (lode-lock-entry-winner entry))
-                            ':user))
-                   "the entry records the override winner")
-      (let ((conflict (first (lode-lock-entry-conflicts entry))))
-        (test-assert (and conflict
-                          (string= (lode-requirement-requester
-                                    (lode-lock-conflict-loser conflict))
-                                   "demo")
-                          (string= (lode-requirement-commit
-                                    (lode-lock-conflict-winner conflict))
-                                   "a91c04f0"))
-                     "the conflict keeps the loser beside the winner")))
-    (dolist (case
-             (list
-              (list "a wrong top-level tag is rejected"
-                    '(:plugin-lock :version 1 :plugins nil))
-              (list "an unsupported version is rejected"
-                    '(:plugins-lock :version 2 :plugins nil))
-              (list "a missing lode list is rejected"
-                    '(:plugins-lock :version 1))
-              (list "a non-list lode list is rejected"
-                    '(:plugins-lock :version 1 :plugins 3))
-              (list "an entry without a commit is rejected"
-                    '(:plugins-lock
-                      :version 1
-                      :plugins
-                      ((:plugin               :name "utils"
-                                :source       "github.com/example/utils"
-                                :ref          nil
-                                :checkout     "plugins/checkouts/utils/"
-                                :dependencies nil
-                                :winner       nil
-                                :conflicts    nil))))
-              (list "an odd ref is rejected"
-                    '(:plugins-lock
-                      :version 1
-                      :plugins
-                      ((:plugin               :name "utils"
-                                :source       "github.com/example/utils"
-                                :ref          (:tag)
-                                :commit       "a91c04f0"
-                                :checkout     "plugins/checkouts/utils/"
-                                :dependencies nil
-                                :winner       nil
-                                :conflicts    nil))))
-              (list "duplicate lode names are rejected"
-                    '(:plugins-lock
-                      :version 1
-                      :plugins
-                      ((:plugin               :name "utils"
-                                :source       "github.com/example/utils"
-                                :ref          nil
-                                :commit       "a91c04f0"
-                                :checkout     "plugins/checkouts/utils/"
-                                :dependencies nil
-                                :winner       nil
-                                :conflicts    nil)
-                       (:plugin               :name "utils"
-                                :source       "github.com/example/other"
-                                :ref          nil
-                                :commit       "bbb222"
-                                :checkout     "plugins/checkouts/other/"
-                                :dependencies nil
-                                :winner       nil
-                                :conflicts    nil))))
-              (list "a non-lode requirement with a requester is rejected"
-                    '(:plugins-lock
-                      :version 1
-                      :plugins
-                      ((:plugin               :name "utils"
-                                :source       "github.com/example/utils"
-                                :ref          nil
-                                :commit       "a91c04f0"
-                                :checkout     "plugins/checkouts/utils/"
-                                :dependencies nil
-                                :winner       (:requirement
-                                               :scope :user
-                                               :requester "demo"
-                                               :source "github.com/example/utils"
-                                               :ref    nil
-                                               :commit "a91c04f0")
-                                :conflicts    nil))))
-              (list "an invalid requirement scope is rejected"
-                    '(:plugins-lock
-                      :version 1
-                      :plugins
-                      ((:plugin               :name "utils"
-                                :source       "github.com/example/utils"
-                                :ref          nil
-                                :commit       "a91c04f0"
-                                :checkout     "plugins/checkouts/utils/"
-                                :dependencies nil
-                                :winner       (:requirement
-                                               :scope :bogus
-                                               :requester nil
-                                               :source "github.com/example/utils"
-                                               :ref    nil
-                                               :commit "a91c04f0")
-                                :conflicts    nil))))
-              (list "a lode-scope requirement without a requester is rejected"
-                    '(:plugins-lock
-                      :version 1
-                      :plugins
-                      ((:plugin               :name "utils"
-                                :source       "github.com/example/utils"
-                                :ref          nil
-                                :commit       "a91c04f0"
-                                :checkout     "plugins/checkouts/utils/"
-                                :dependencies nil
-                                :winner       (:requirement
-                                               :scope :plugin
-                                               :requester nil
-                                               :source "github.com/example/utils"
-                                               :ref    nil
-                                               :commit "a91c04f0")
-                                  :conflicts  nil))))
-              (list "a dependency without a commit is rejected"
-                    '(:plugins-lock
-                      :version 1
-                      :plugins
-                      ((:plugin               :name "utils"
-                                :source       "github.com/example/utils"
-                                :ref          nil
-                                :commit       "a91c04f0"
-                                :checkout     "plugins/checkouts/utils/"
-                                :dependencies ((:dependency
-                                                :name "logging"
-                                                :source "github.com/example/logging"))
-                                :winner       nil
-                                :conflicts    nil))))))
-      (destructuring-bind (description form) case
-        (test-assert (not (lode-lock-form-p form)) description)))))
+                   "a record is found by lode name")
+      (test-assert (and (string= (lode-lock-record-revision record) "a91c04f0")
+                        (string= (lode-lock-record-version record) "1.1.0")
+                        (eq (lode-lock-record-kind record) ':git)
+                        (string= (lode-lock-record-location record)
+                                 "github.com/example/utils"))
+                   "the record keeps its source, revision, and version")
+      (test-assert (equal (mapcar #'lode-lock-requirer-scope
+                                  (lode-lock-record-requirers record))
+                          '(:user :plugin))
+                   "the record keeps its requirers")
+      (test-assert (string= (lode-lock-requirer-requester
+                             (second (lode-lock-record-requirers record)))
+                            "demo")
+                   "a lode-scope requirer keeps its requester")
+      (test-assert (equal (lode-lock-record-strengths record)
+                          '("1.0.0" "1.1.0"))
+                   "the record keeps the satisfied strengths")
+      (let ((rejection (first (lode-lock-record-rejected record))))
+        (test-assert (and rejection
+                          (string= (lode-lock-rejection-revision rejection) "ccc333")
+                          (string= (lode-lock-rejection-version rejection) "1.0.0")
+                          (search "higher version"
+                                  (lode-lock-rejection-reason rejection)))
+                     "the record keeps the rejected alternative with its reason")))
+    (let* ((record        (lode-tests--lock-record))
+           (no-revision   (lode-tests--plist-without record ':revision))
+           (bad-requirers (let ((copy (copy-tree record)))
+                            (setf (getf (rest copy) ':requirers)
+                                  '((:requirer :scope :plugin
+                                    :requester nil
+                                    :min-version "1.1.0")))
+                            copy))
+           (bad-rejection (let ((copy (copy-tree record)))
+                            (setf (getf (rest copy) ':rejected)
+                                  '((:rejected :revision "ccc333" :version "1.0.0")))
+                            copy)))
+      (dolist (case
+               (list
+                (list "a wrong top-level tag is rejected"
+                      '(:plugin-lock :version 2 :records nil))
+                (list "an unsupported lock version is rejected"
+                      (list :plugins-lock :version 1 :records nil))
+                (list "a missing record list is rejected"
+                      (list :plugins-lock :version 2))
+                (list "a non-list record list is rejected"
+                      (list :plugins-lock :version 2 :records 3))
+                (list "a record without a revision is rejected"
+                      (list :plugins-lock :version 2 :records (list no-revision)))
+                (list "duplicate record names are rejected"
+                      (list :plugins-lock :version 2 :records (list record record)))
+                (list "a lode-scope requirer without a requester is rejected"
+                      (list :plugins-lock :version 2 :records (list bad-requirers)))
+                (list "a rejection without a reason is rejected"
+                      (list :plugins-lock :version 2 :records (list bad-rejection)))))
+        (destructuring-bind (description form) case
+          (test-assert (not (lode-lock-form-p form)) description))))))
 
 (-> test-lode-lock-file () null)
 (defun test-lode-lock-file ()
@@ -272,13 +181,13 @@
                    "a missing lock reads as empty")
       (lode-lock-write (form->lode-lock form) pathname)
       (test-assert (probe-file pathname)
-                   "the writer publishes lodes.lock")
+                   "the writer publishes plugins.lock")
       (test-assert (equal (lode-lock->form (lode-lock-read pathname)) form)
                    "the written lock reads back as the same form")
       (lode-lock-save configuration (make-instance 'lode-lock))
       (test-assert (lode-lock-empty-p (lode-lock-load configuration))
                    "an empty lock round-trips")
-      (snapshot-write pathname '(:plugins-lock :version 1 :plugins 3))
+      (snapshot-write pathname '(:plugins-lock :version 2 :records 3))
       (test-assert
        (handler-case
            (progn (lode-lock-read pathname) nil)
