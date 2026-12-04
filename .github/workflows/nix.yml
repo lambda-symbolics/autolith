@@ -28,6 +28,9 @@ jobs:
           - name: Linux x86-64
             runner: ubuntu-24.04
             architecture: x86_64
+          - name: Linux arm64
+            runner: ubuntu-24.04-arm
+            architecture: aarch64
           - name: macOS arm64
             runner: macos-15
             architecture: arm64
