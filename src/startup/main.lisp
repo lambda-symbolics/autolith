@@ -872,8 +872,7 @@ request it conflicts with from one that says nothing."
 (-> main--call-with-channel-wait (world-terminal-screen function) t)
 (defun main--call-with-channel-wait (screen function)
   "Return the values of FUNCTION while a pump serves SCREEN during a switch."
-  (let* ((terminal  (world-terminal-screen-terminal screen))
-         (owner     (current-thread))
+  (let* ((owner     (current-thread))
          (lock      (make-lock "Autolith channel switch wait"))
          (changed   (make-condition-variable :name "Autolith channel switch wait"))
          (active-p  t)
@@ -921,9 +920,7 @@ request it conflicts with from one that says nothing."
                              (values active-p (shiftf resized-p nil))))
                        (unless active (return))
                        (when resize
-                         (multiple-value-bind (rows columns) (terminal-current-size)
-                           (terminal-set-dimensions terminal columns :rows rows))
-                         (world-terminal-screen-resized screen)))
+                         (world-terminal-screen-refresh-size screen)))
                      (when-let ((event (world-terminal-screen-buffer-input screen)))
                        (let ((cancelled-p
                                (wake-owner (make-condition 'world-terminal-client-cancelled
@@ -941,9 +938,10 @@ request it conflicts with from one that says nothing."
 
              (retire ()
                (with-lock-held (lock)
-                 (setf active-p nil)
-                 (when resized-p
-                   (setf *terminal-resize-pending-p* t))
+                  ;; The next owner must measure after installing its watch, even if
+                  ;; SIGWINCH arrives while this pump joins or no watch is installed.
+                  (setf active-p nil
+                        *terminal-resize-pending-p* t)
                  (condition-notify changed)
                  failure)))
       ;; SIGWINCH can interrupt either thread. Mask local interrupts while the
@@ -952,8 +950,10 @@ request it conflicts with from one that says nothing."
         (unwind-protect
              (let ((*world-terminal-client-cancelled-p*           #'cancelled-p)
                    (image-daemon:*daemon-connect-timeout-seconds* nil))
-               (setf watch (platform-watch-terminal-resize *platform* #'notice-resize)
-                     pump  (make-thread #'serve-terminal :name "Autolith channel switch terminal"))
+               (setf watch (platform-watch-terminal-resize *platform* #'notice-resize))
+               (when (shiftf *terminal-resize-pending-p* nil)
+                 (notice-resize))
+               (setf pump (make-thread #'serve-terminal :name "Autolith channel switch terminal"))
                (multiple-value-prog1
                    (sb-sys:with-local-interrupts (funcall function))
                  (when-let ((condition (retire)))

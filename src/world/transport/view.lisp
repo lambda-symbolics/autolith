@@ -621,14 +621,11 @@ its user submits."
 (-> channel-view--follow-size (channel-view) null)
 (defun channel-view--follow-size (view)
   "Give the pane's UI the size the screen now leaves it, and tell the channel once it settles."
-  (let* ((screen   (channel-view-screen view))
-         (terminal (world-terminal-screen-terminal screen))
-         (ui       (channel-view-ui view))
-         (now      (get-internal-real-time)))
+  (let* ((screen (channel-view-screen view))
+         (ui     (channel-view-ui view))
+         (now    (get-internal-real-time)))
     (when (shiftf *terminal-resize-pending-p* nil)
-      (multiple-value-bind (rows columns) (terminal-current-size)
-        (terminal-set-dimensions terminal columns :rows rows))
-      (world-terminal-screen-resized screen))
+      (world-terminal-screen-refresh-size screen))
     (world-terminal-screen-take-resize screen)
     (multiple-value-bind (rows columns) (world-terminal-screen-pane-size screen)
       (let ((pane (terminal-ui-terminal ui)))
@@ -835,6 +832,7 @@ starts the session."
                                                    (setf *terminal-resize-pending-p* t))))
            (multiple-value-bind (rows columns) (world-terminal-screen-pane-size (channel-view-screen view))
              (setf (channel-view-pane-size view) (list rows columns)))
+           (channel-view--follow-size view)
            (when attached-function
              (funcall attached-function))
            ;; Leave queued input for the composer after the draft is restored.
@@ -863,6 +861,7 @@ starts the session."
       (channel-view--finish view (list ':detached))
       (channel-view--close-events view)
       (when resize-watch
+        (setf *terminal-resize-pending-p* t)
         ; mallet:suppress no-ignore-errors -- best-effort release of the resize watch
         (ignore-errors (platform-unwatch-terminal-resize *platform* resize-watch)))
       ; mallet:suppress no-ignore-errors -- the connection may be gone already

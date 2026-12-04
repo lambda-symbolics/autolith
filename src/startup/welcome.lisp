@@ -84,9 +84,7 @@ Return the navigation request with its first input, or NIL when the user leaves.
     (flet ((pending-size (target)
              (declare (ignore target))
              (when (shiftf *terminal-resize-pending-p* nil)
-               (multiple-value-bind (height width) (terminal-current-size)
-                 (terminal-set-dimensions terminal width :rows height))
-               (world-terminal-screen-resized screen))
+               (world-terminal-screen-refresh-size screen))
              (world-terminal-screen-take-resize screen)
              (multiple-value-bind (height width) (world-terminal-screen-pane-size screen)
                (unless (and (= height (terminal-rows pane)) (= width (terminal-columns pane)))
@@ -141,5 +139,6 @@ Return the navigation request with its first input, or NIL when the user leaves.
                          (sleep *channel-view-poll-seconds*))))
              (welcome-input-port-request port))
         (when watch
+          (setf *terminal-resize-pending-p* t)
           (platform-unwatch-terminal-resize *platform* watch))
         (terminal-ui-stop ui)))))

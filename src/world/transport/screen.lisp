@@ -601,6 +601,16 @@ highlight AGENT-NAME when known."
     (world-terminal-screen--paint screen))
   nil)
 
+(-> world-terminal-screen-refresh-size (world-terminal-screen) null)
+(defun world-terminal-screen-refresh-size (screen)
+  "Measure the physical terminal and repaint SCREEN if its dimensions changed."
+  (let ((terminal (world-terminal-screen-terminal screen)))
+    (multiple-value-bind (rows columns) (terminal-current-size)
+      (unless (and (= rows (terminal-rows terminal)) (= columns (terminal-columns terminal)))
+        (terminal-set-dimensions terminal columns :rows rows)
+        (world-terminal-screen-resized screen))))
+  nil)
+
 (-> world-terminal-screen-close (world-terminal-screen) null)
 (defun world-terminal-screen-close (screen)
   "Give SCREEN's terminal back when the client still shows a session's frames."
