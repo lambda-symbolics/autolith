@@ -36,6 +36,16 @@ generations, and the original pointer archived as
 - Retirement: replace it when the resource interface supports exact procedure
   lookup.
 
+** Reviewed commit messages
+
+- Problem: checking the supplied title did not verify the committed message.
+- Behavior: =repository-commit-reviewed-files= compares the complete commit
+  message with the reviewed title before returning the new HEAD.
+- Scope and location: a workspace-local saved procedure. Only this ledger entry
+  is tracked.
+- Verification: the guard passed for =4326c44f= before its push.
+- Retirement: replace it when the native commit workflow enforces this policy.
+
 ** Temporary Codex context-tail placement
 
 - Problem: mutable catalogs and turn-local skills could change earlier wire
