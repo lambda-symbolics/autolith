@@ -420,15 +420,16 @@
                   "skill-selected-beta"))
                "visible skill.load enables catalog and selected instructions")
               (test-assert
-               (skill-context-contributor
-                (make-instance
-                 'request-context
-                 :configuration configuration
-                 :conversation  conversation
-                 :tool-namespaces
-                 (skill-tests--tool-namespaces)
-                 :compaction-p  t))
-               "compaction requests repeat the skill context that ordinary requests anchor")))
+               (null
+                (skill-context-contributor
+                 (make-instance
+                  'request-context
+                  :configuration configuration
+                  :conversation  conversation
+                  :tool-namespaces
+                  (skill-tests--tool-namespaces)
+                  :compaction-p  t)))
+               "compaction requests omit the skill catalog and selected instructions")))
            (test-assert
              (not (skill-logical-turn-active-p))
             "logical-turn selection is dynamically scoped")
