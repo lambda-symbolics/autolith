@@ -158,3 +158,14 @@ global and site lodes. Rung 3 adds the lodes of one project."))
             (lode-image-layer-source-commit layer)
             (length (lode-image-layer-lodes layer))
             (lode-image-layer-project layer))))
+
+(-> lode-image-layer-key (lode-image-layer) list)
+(defun lode-image-layer-key (layer)
+  "Return LAYER's content key.
+The key names the rung, the source and mutation commits, and the lode
+identities. It never contains a workspace path."
+  (list :lode-image-layer
+        (lode-image-layer-rung layer)
+        (lode-image-layer-source-commit layer)
+        (lode-image-layer-mutation-commit layer)
+        (mapcar #'lode-identity->form (lode-image-layer-lodes layer))))
