@@ -871,68 +871,96 @@ request it conflicts with from one that says nothing."
 
 (-> main--call-with-channel-wait (world-terminal-screen function) t)
 (defun main--call-with-channel-wait (screen function)
-  "Wait for one interactive switch on its owner while a scoped pump serves the terminal.
-
-Escape and Ctrl-C unwind the request through normal transport cleanup. The
-pump is joined before returning; queued interrupts check their retired scope."
-  (let* ((terminal    (world-terminal-screen-terminal screen))
-         (owner       (current-thread))
-         (lock        (make-lock "Autolith channel switch wait"))
-         (active-p    t)
-         (cancelled-p nil)
-         (resized-p   nil)
-         (watch       nil)
-         (pump        nil))
-    (labels ((active-p ()
-               (with-lock-held (lock) active-p))
-
-             (cancelled-p ()
-               (with-lock-held (lock) cancelled-p))
+  "Return the values of FUNCTION while a pump serves SCREEN during a switch."
+  (let* ((terminal  (world-terminal-screen-terminal screen))
+         (owner     (current-thread))
+         (lock      (make-lock "Autolith channel switch wait"))
+         (changed   (make-condition-variable :name "Autolith channel switch wait"))
+         (active-p  t)
+         (failure   nil)
+         (resized-p nil)
+         (watch     nil)
+         (pump      nil))
+    (labels ((cancelled-p ()
+               (sb-sys:without-interrupts
+                 (with-lock-held (lock)
+                   (typep failure 'world-terminal-client-cancelled))))
 
              (wake-owner (condition)
-               (interrupt-thread owner
-                                 (lambda ()
-                                   (when active-p
-                                     (error condition)))))
+               (when (sb-sys:without-interrupts
+                       (with-lock-held (lock)
+                         (when active-p
+                           (setf failure condition))))
+                 (interrupt-thread owner
+                                   (lambda ()
+                                     (when (sb-sys:without-interrupts
+                                             (with-lock-held (lock) active-p))
+                                       (error condition))))))
+
+             (notice-resize ()
+               (sb-sys:without-interrupts
+                 (with-lock-held (lock)
+                   (when active-p
+                     (setf resized-p t)
+                     (condition-notify changed)))))
+
+             (wait-for-tick ()
+               (sb-sys:without-interrupts
+                 (with-lock-held (lock)
+                   ;; The terminal has no input wakeup. Keep the existing readiness and paint cadence.
+                   (loop while (and active-p (not resized-p))
+                         while (condition-wait changed lock :timeout 0.025)))))
 
              (serve-terminal ()
                (handler-case
-                   (loop while (active-p)
-                         do (when (terminal-input-ready-p terminal)
-                              (when (member (terminal-read-event terminal)
-                                            '(:escape :interrupt :abort :detach :eof))
-                                (with-lock-held (lock) (setf cancelled-p t))
-                                (wake-owner (make-condition 'world-terminal-client-cancelled
-                                                            :operation ':switch
-                                                            :message   "Channel switch cancelled."))
-                                (return)))
-                            (when (with-lock-held (lock) (shiftf resized-p nil))
-                              (multiple-value-bind (rows columns) (terminal-current-size)
-                                (terminal-set-dimensions terminal columns :rows rows))
-                              (world-terminal-screen-resized screen))
-                            (world-terminal-screen-tick screen)
-                            (sleep 0.025))
+                   (loop
+                     (multiple-value-bind (active resize)
+                         (sb-sys:without-interrupts
+                           (with-lock-held (lock)
+                             (values active-p (shiftf resized-p nil))))
+                       (unless active (return))
+                       (when resize
+                         (multiple-value-bind (rows columns) (terminal-current-size)
+                           (terminal-set-dimensions terminal columns :rows rows))
+                         (world-terminal-screen-resized screen)))
+                     (when (terminal-input-ready-p terminal)
+                       (when (member (terminal-read-event terminal)
+                                     '(:escape :interrupt :abort :detach :eof))
+                         (wake-owner (make-condition 'world-terminal-client-cancelled
+                                                     :operation ':switch
+                                                     :message   "Channel switch cancelled."))
+                         (return)))
+                     (world-terminal-screen-tick screen)
+                     (wait-for-tick))
                  (error (condition)
-                   (wake-owner condition)))))
-      (handler-case
+                   (wake-owner condition))))
+
+             (retire ()
+               (with-lock-held (lock)
+                 (setf active-p nil)
+                 (when resized-p
+                   (setf *terminal-resize-pending-p* t))
+                 (condition-notify changed)
+                 failure)))
+      ;; SIGWINCH can interrupt either thread. Mask local interrupts while the
+      ;; lock is held, and retire before enabling any queued owner interrupt.
+      (sb-sys:without-interrupts
+        (unwind-protect
+             (let ((*world-terminal-client-cancelled-p*           #'cancelled-p)
+                   (image-daemon:*daemon-connect-timeout-seconds* nil))
+               (setf watch (platform-watch-terminal-resize *platform* #'notice-resize)
+                     pump  (make-thread #'serve-terminal :name "Autolith channel switch terminal"))
+               (multiple-value-prog1
+                   (sb-sys:with-local-interrupts (funcall function))
+                 (when-let ((condition (retire)))
+                   (error condition))))
+          (retire)
           (unwind-protect
-               (let ((*world-terminal-client-cancelled-p*           #'cancelled-p)
-                     (image-daemon:*daemon-connect-timeout-seconds* nil))
-                 (setf watch (platform-watch-terminal-resize
-                              *platform* (lambda ()
-                                           (with-lock-held (lock) (setf resized-p t))))
-                       pump (make-thread #'serve-terminal :name "Autolith channel switch terminal"))
-                 (multiple-value-prog1 (funcall function)
-                   (world-terminal-client-check-cancellation)))
-            (with-lock-held (lock) (setf active-p nil))
-            (when pump (join-thread pump))
+               (when pump
+                 (sb-thread:join-thread pump :default nil))
             (when watch
               ; mallet:suppress no-ignore-errors -- releasing the watch must not mask the switch result
-              (ignore-errors (platform-unwatch-terminal-resize *platform* watch))))
-        (error (condition)
-          (if (cancelled-p)
-              (error 'world-terminal-client-cancelled :operation ':switch :message "Channel switch cancelled.")
-              (error condition)))))))
+              (ignore-errors (platform-unwatch-terminal-resize *platform* watch)))))))))
 
 (-> main--call-with-channel-loading
     (world-terminal-screen string function

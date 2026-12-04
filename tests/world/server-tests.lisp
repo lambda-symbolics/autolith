@@ -2900,17 +2900,38 @@ the version the client says it is, when it says one."
 
 (-> test-world-client-switch-wait () null)
 (defun test-world-client-switch-wait ()
-  "Serve cancellation during a wait, retire its pump, and reject late completion."
-  (dolist (mode '(:finish :cancel :interrupt :late-cancel :pump-failure))
+  "Test that completion, resize and cancellation settle a switch wait once."
+  (dolist (mode '(:finish :resize :cancel :interrupt :late-cancel :primary-failure :pump-failure))
     (let* ((terminal  (make-instance 'recording-terminal :columns 80 :rows 24))
            (screen    (world-terminal-screen-create :terminal terminal))
            (interrupt (symbol-function 'interrupt-thread))
+           (wait      (symbol-function 'condition-wait))
+           (waiting   (sb-thread:make-semaphore))
+           (resized   (sb-thread:make-semaphore))
+           (queued    (sb-thread:make-semaphore))
+           (primary   (make-condition 'simple-error :format-control "Open failed."))
            (paints 0) (released-p nil) (cleaned-p nil)
-           (deferred nil) (result nil))
+           (resize nil) (deferred nil) (result nil))
       (test-call-with-function-replacements
        (list
         (list 'platform-watch-terminal-resize
-              (lambda (platform function) (declare (ignore platform function)) ':watch))
+                (lambda (platform function)
+                  (declare (ignore platform))
+                  (setf resize function)
+                  ':watch))
+        (list 'condition-wait
+              (lambda (changed lock &key timeout)
+                (if (and (member mode '(:finish :resize)) (eql timeout 0.025))
+                    (progn
+                      (sb-thread:signal-semaphore waiting)
+                      (funcall wait changed lock))
+                    (funcall wait changed lock :timeout timeout))))
+        (list 'terminal-current-size (lambda () (values 31 92)))
+        (list 'world-terminal-screen-resized
+              (lambda (candidate)
+                (declare (ignore candidate))
+                (sb-thread:signal-semaphore resized)
+                nil))
         (list 'platform-unwatch-terminal-resize
               (lambda (platform token) (declare (ignore platform token)) (setf released-p t)))
         (list 'world-terminal-screen-tick
@@ -2922,14 +2943,16 @@ the version the client says it is, when it says one."
         (list 'terminal-input-ready-p
               (lambda (candidate)
                 (declare (ignore candidate))
-                (and (member mode '(:cancel :interrupt :late-cancel)) (>= paints 2))))
+                (and (member mode '(:cancel :interrupt :late-cancel :primary-failure)) (>= paints 2))))
         (list 'terminal-read-event
               (lambda (candidate) (declare (ignore candidate))
                 (if (eq mode ':interrupt) ':interrupt ':escape)))
         (list 'interrupt-thread
               (lambda (thread function &rest arguments)
-                (if (eq mode ':late-cancel)
-                    (setf deferred function)
+                  (if (member mode '(:late-cancel :primary-failure))
+                      (progn
+                        (setf deferred function)
+                        (sb-thread:signal-semaphore queued))
                     (apply interrupt thread function arguments)))))
        (lambda ()
          (setf result
@@ -2941,21 +2964,39 @@ the version the client says it is, when it says one."
                        (lambda ()
                          (unwind-protect
                               (progn
-                                (loop until (or (>= paints 3)
-                                                (funcall *world-terminal-client-cancelled-p*))
-                                      do (sleep 0.01))
+                                (case mode
+                                  (:finish
+                                   (sb-thread:wait-on-semaphore waiting))
+                                  (:resize
+                                   (sb-thread:wait-on-semaphore waiting)
+                                   (funcall resize)
+                                   (sb-thread:wait-on-semaphore resized)
+                                   (sb-thread:wait-on-semaphore waiting))
+                                  ((:late-cancel :primary-failure)
+                                   (sb-thread:wait-on-semaphore queued)
+                                   (when (eq mode ':primary-failure)
+                                     (error primary)))
+                                  (otherwise
+                                   (loop until (or (>= paints 3)
+                                                   (funcall *world-terminal-client-cancelled-p*))
+                                         do (sleep 0.01))))
                                 (values ':ready t))
-                           (setf cleaned-p t))))))
-                 (world-terminal-client-cancelled () ':cancelled)
-                 (simple-error () ':pump-failed)))
+                          (setf cleaned-p t))))))
+                  (world-terminal-client-cancelled () ':cancelled)
+                  (simple-error (condition) (if (eq condition primary) ':primary-failed ':pump-failed))))
          (when deferred (funcall deferred))))
       (test-assert (and released-p cleaned-p)
                    "request and resize-watch cleanup complete before return")
+      (when (eq mode ':resize)
+        (test-assert (and (= (terminal-rows terminal) 31) (= (terminal-columns terminal) 92))
+                     "resize wakes the pump without a readiness tick"))
       (test-assert (equal result (case mode
-                                  (:finish
+                                  ((:finish :resize)
                                    '(:ready t))
                                   (:pump-failure
                                    ':pump-failed)
+                                  (:primary-failure
+                                   ':primary-failed)
                                   (otherwise
                                    ':cancelled)))
                    "completion, cancellation and terminal failure settle the wait once")))
