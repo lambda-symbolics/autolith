@@ -23,7 +23,7 @@
 
 (-> test-run-job-inline-prompt-launchers () null)
 (defun test-run-job-inline-prompt-launchers ()
-  "Exercise stdin validation and failure exit statuses through both launchers."
+  "Test that both launchers publish a validation failure for empty stdin."
   (with-test-fixture (':posix-shell "headless prompt launcher roundtrips")
     (with-test-configuration (configuration root)
       (declare (ignore configuration))
@@ -49,21 +49,36 @@
                                   :output       (merge-pathnames (format nil "stdout-~D.log" index) root)
                                   :error-output errors)))
                    (unwind-protect
-                        (progn
+                        (let ((launcher (if (zerop index) "bin/autolith" "script/launcher.lisp")))
                           (close (uiop:process-info-input process))
-                          (test-assert (task-tests--wait-until
-                                        (lambda () (not (uiop:process-alive-p process))) 15)
-                                       "the launcher exits after the empty prompt reaches EOF")
-                          (unless (uiop:process-alive-p process)
-                            (test-assert (= 64 (uiop:wait-process process))
-                                         "the launcher returns the published validation failure status"))
-                          (test-assert (probe-file output) "the validation failure artifact is published")
+                          (let ((exited-p (task-tests--wait-until
+                                           (lambda () (not (uiop:process-alive-p process))) 15)))
+                            (test-assert
+                             exited-p
+                             (if exited-p
+                                 (format nil "~A exits after stdin reaches EOF." launcher)
+                                 (format nil "~A is still running after the test closed stdin.~%Stderr (first 2048 characters): ~A"
+                                         launcher
+                                         (handler-case
+                                             (with-open-file (stream errors)
+                                               (let* ((text (make-string 2048))
+                                                      (end  (read-sequence text stream)))
+                                                 (if (zerop end) "(empty)" (subseq text 0 end))))
+                                           (error () "Could not read stderr.")))))
+                            (unless (uiop:process-alive-p process)
+                              (let ((status (uiop:wait-process process)))
+                                (test-assert (= 64 status)
+                                             (format nil "~A should exit with status 64, got ~D."
+                                                     launcher status)))))
+                          (test-assert (probe-file output)
+                                       (format nil "~A publishes the validation failure artifact." launcher))
                           (when (probe-file output)
                             (let ((result (rest (run-job-read-file output))))
                               (test-assert (and (equal (getf result :id) "launcher-stdin")
                                                 (eq (getf result :status) ':failed)
                                                 (eq (getf (getf result :failure) :category) ':invalid-envelope))
-                                           "an empty stdin prompt produces a validation failure artifact"))))
+                                           (format nil "~A publishes an invalid-envelope failure for empty stdin."
+                                                   launcher)))))
                      (ignore-errors (close (uiop:process-info-input process)))
                      (when (uiop:process-alive-p process)
                        (uiop:terminate-process process :urgent t))

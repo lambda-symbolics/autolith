@@ -2,8 +2,9 @@
 
 ;;; The stable launcher for hosts without Bash.
 
-(require :asdf)
+;; Load the SBCL contrib before ASDF can search the caller's source registry.
 (require :sb-posix)
+(require :asdf)
 (load (merge-pathnames "roots.lisp" (uiop:pathname-directory-pathname *load-truename*)))
 (load (merge-pathnames "trace-context.lisp" (uiop:pathname-directory-pathname *load-truename*)))
 
