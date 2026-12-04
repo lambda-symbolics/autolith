@@ -270,3 +270,43 @@ efforts until upstream publishes its entry.")
  :factory     #'vertex-anthropic-provider-create
  :endpoint    "https://aiplatform.googleapis.com"
  :source      ':builtin)
+
+;; Model identifiers: https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock
+;; Inference profiles and context windows:
+;; https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy
+;; A bare identifier goes to the bedrock-mantle endpoint. An inference profile
+;; goes to the bedrock-runtime endpoint, which alone serves its model.
+(register-provider
+ "bedrock"
+ :description "Claude on Amazon Bedrock"
+ :family      ':anthropic
+ :protocol    ':messages
+ :models      '((:name "anthropic.claude-opus-5-5" :context-window 1000000
+                 :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
+                (:name "anthropic.claude-sonnet-5-5" :context-window 1000000
+                 :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
+                (:name "anthropic.claude-haiku-5-5" :context-window 1000000
+                 :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
+                (:name "global.anthropic.claude-fable-5-2" :context-window 1000000
+                 :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
+                (:name "anthropic.claude-fable-5-1" :context-window 1000000
+                 :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
+                (:name "anthropic.claude-fable-5" :context-window 1000000
+                 :reasoning-efforts ("low" "medium" "high" "xhigh" "max"))
+                (:name "anthropic.claude-opus-5" :context-window 1000000
+                 :reasoning-efforts ("low" "medium" "high"))
+                (:name "anthropic.claude-sonnet-5" :context-window 1000000
+                 :reasoning-efforts ("low" "medium" "high"))
+                (:name "anthropic.claude-opus-4-8" :context-window 1000000
+                 :reasoning-efforts ("none"))
+                (:name "anthropic.claude-opus-4-7" :context-window 1000000
+                 :reasoning-efforts ("none"))
+                (:name "global.anthropic.claude-opus-4-6-v1" :context-window 1000000
+                 :reasoning-efforts ("none"))
+                (:name "global.anthropic.claude-sonnet-4-6" :context-window 1000000
+                 :reasoning-efforts ("none"))
+                (:name "anthropic.claude-haiku-4-5" :context-window 200000
+                 :reasoning-efforts ("low" "medium" "high")))
+ :factory     #'bedrock-provider-create
+ :endpoint    "https://bedrock-mantle.{region}.api.aws"
+ :source      ':builtin)

@@ -378,6 +378,16 @@ exist yet, and is only put in directory form."
   :environment                        "GOOGLE_CLOUD_QUOTA_PROJECT"
   :default                            "")
 
+(define-setting :bedrock-region (string-setting)
+  :label                        "Bedrock region"
+  :group                        :model
+  :documentation                "The AWS region of the Amazon Bedrock endpoint. AWS_DEFAULT_REGION supplies it when AWS_REGION is unset."
+  :type                         'string
+  :environment                  "AWS_REGION"
+  :default                      (lambda (configuration)
+                                  (declare (ignore configuration))
+                                  (or (configuration-environment-value "AWS_DEFAULT_REGION") "")))
+
 (define-setting :provider-endpoint (derived-setting)
   :label                           "Provider endpoint"
   :group                           :model

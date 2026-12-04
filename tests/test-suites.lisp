@@ -1173,6 +1173,19 @@
   vertex-test--selection-and-projection
   vertex-test--credential-scope-and-streaming)
 
+(define-test-suite bedrock-provider
+  bedrock-test--signature-vectors
+  bedrock-test--event-stream-vectors
+  bedrock-test--event-stream-text
+  bedrock-test--credential-sources
+  bedrock-test--selection-and-streaming
+  bedrock-test--runtime-streaming
+  bedrock-test--runtime-failures
+  bedrock-test--endpoint-selection
+  bedrock-test--prices
+  bedrock-test--cost-limit
+  bedrock-test--default-region)
+
 (define-test-suite nous-provider
   nous-provider-test--registration-and-discovery
   nous-provider-test--transport)

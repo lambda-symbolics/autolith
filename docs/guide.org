@@ -1423,7 +1423,8 @@ session identifier for upstream routing affinity from the first request.
 
 Use =(status)= to inspect this process's model-request costs. Autolith uses
 reported charges when available, as with OpenRouter. Otherwise it uses a
-model-price snapshot: the built-in Anthropic API list prices, or
+model-price snapshot: the built-in list prices of the Anthropic API and of
+Amazon Bedrock, or
 =(settings :model-prices "{\"model\": {\"input\": 2, \"cache_read\": 0.2, \"output\": 10}}")=
 in US dollars per million tokens, keyed by the model name from =(model)=. A
 missing cache_write rate charges cache writes as input. Requests without a
@@ -1776,6 +1777,75 @@ the local ADC token exchange. This does not check model access. Send a prompt
 to test project permissions, billing, location, and model access.
 
 See Google's [[https://docs.cloud.google.com/docs/authentication/application-default-credentials][ADC guide]] and Anthropic's [[https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed][Vertex guide]] for cloud setup.
+
+Use =bedrock= for Claude on Amazon Bedrock. A model identifier that starts
+with =anthropic.= goes to the Messages API of the =bedrock-mantle= endpoint in
+your AWS region. An inference profile, such as
+=global.anthropic.claude-fable-5-2=, goes to =InvokeModelWithResponseStream=
+on the =bedrock-runtime= endpoint. Only that endpoint serves Claude Fable 5.2,
+Claude Opus 4.6, and Claude Sonnet 4.6:
+
+#+BEGIN_SRC sh
+export AWS_REGION=us-east-1
+export AWS_BEARER_TOKEN_BEDROCK=your-bedrock-api-key
+# Or sign requests with an AWS access key:
+export AWS_ACCESS_KEY_ID=your-access-key-id
+export AWS_SECRET_ACCESS_KEY=your-secret-access-key
+
+autolith --model bedrock/anthropic.claude-opus-5-5
+# Or a model of the bedrock-runtime endpoint:
+autolith --model bedrock/global.anthropic.claude-fable-5-2
+#+END_SRC
+
+Enable access to the model in the Amazon Bedrock console. On the
+=bedrock-mantle= endpoint, an AWS access key needs the
+=bedrock-mantle:CreateInference= permission, and an Amazon Bedrock API key
+also needs =bedrock-mantle:CallWithBearerToken=. On the =bedrock-runtime=
+endpoint, the two permissions are =bedrock:InvokeModelWithResponseStream= and
+=bedrock:CallWithBearerToken=.
+
+Autolith uses the first credentials it finds. It checks
+=AWS_BEARER_TOKEN_BEDROCK= first, then =AWS_ACCESS_KEY_ID= with
+=AWS_SECRET_ACCESS_KEY= and the optional =AWS_SESSION_TOKEN=, then the profile
+that =AWS_PROFILE= names in the shared credentials file. The profile is
+=default= when =AWS_PROFILE= is unset, and =AWS_SHARED_CREDENTIALS_FILE=
+replaces =~/.aws/credentials=. Autolith reads the credentials again for each
+request and does not copy or write them.
+
+IAM Identity Center, assumed roles, =credential_process=, and instance or
+container credentials are not supported by this adapter. Export temporary
+credentials from the AWS CLI instead:
+
+#+BEGIN_SRC sh
+eval "$(aws configure export-credentials --profile your-profile --format env)"
+#+END_SRC
+
+=AWS_DEFAULT_REGION= supplies the region when =AWS_REGION= is unset. The
+setting =:bedrock-region= provides the same choice in =init.lisp=.
+
+Run =autolith auth bedrock= to check that local credentials exist. This does
+not contact AWS. Send a prompt to test the credentials, the region, and model
+access.
+
+Use =(models :provider "bedrock")= to list the models. Autolith registers the
+=global= inference profiles. Another inference profile, such as a =us= one,
+needs its own =register-provider= entry in =init.lisp=. An identifier for the
+=bedrock-runtime= endpoint may hold only letters, digits, hyphens, periods,
+and underscores, so Autolith rejects a profile ARN and an identifier with a
+colon.
+
+Claude Opus 4.8, Claude Opus 4.7, Claude Opus 4.6, and Claude Sonnet 4.6 think
+only when a request turns adaptive thinking on. Autolith does not send that
+setting for them, so they answer without thinking and take no reasoning
+effort.
+
+Autolith estimates the cost of a Bedrock request from the list prices of AWS.
+A =global= inference profile takes the price of global cross-Region inference.
+A bare identifier or a geographic profile takes the price of geographic and
+in-Region inference, which is 10 percent higher, or 20 percent higher in the
+AWS GovCloud regions. =(settings :model-prices ...)= replaces these prices.
+
+See Anthropic's guides for the [[https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock][bedrock-mantle endpoint]] and the [[https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy][bedrock-runtime endpoint]], and the AWS [[https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html][API key guide]], for cloud setup.
 
 #+BEGIN_SRC sh
 autolith auth nous

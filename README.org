@@ -100,10 +100,13 @@ autolith auth openrouter
 autolith auth mistral
 autolith auth vertex-gemini
 autolith auth vertex-anthropic
+autolith auth bedrock
 #+END_SRC
 
 For Vertex AI, first run =gcloud auth application-default login= and set
-=GOOGLE_CLOUD_PROJECT= to your project ID. See the [[file:docs/guide.org][guide]] for setup details.
+=GOOGLE_CLOUD_PROJECT= to your project ID. For Amazon Bedrock, first set
+=AWS_REGION= and either =AWS_BEARER_TOKEN_BEDROCK= or an AWS access key. See
+the [[file:docs/guide.org][guide]] for setup details.
 
 Then start Autolith:
 

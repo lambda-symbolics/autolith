@@ -70,6 +70,9 @@
                             #:image-daemon/runtime
                             #:image-daemon/eval
                             #:image-daemon/messages
+                            #:ironclad/digest/crc32
+                            #:ironclad/digest/sha256
+                            #:ironclad/mac/hmac
                             #:ironclad/mac/siphash
                             #:lambda-debugger
                             #:lisp-em
@@ -211,6 +214,11 @@
                                           (:file "provider/gemini/client")
                                           (:file "provider/anthropic/client")
                                           (:file "provider/vertex")
+                                          (:file "provider/bedrock/signature")
+                                          (:file "provider/bedrock/event-stream")
+                                          (:file "provider/bedrock/authentication")
+                                          (:file "provider/bedrock/client")
+                                          (:file "provider/bedrock/prices")
                                           (:file "provider/nous/client")
                                           (:file "provider/opencode/client")
                                           (:file "provider/openrouter/client")
@@ -544,6 +552,7 @@
                                           (:file "provider/openai-compatible-tests")
                                           (:file "provider/anthropic-tests")
                                           (:file "provider/vertex-tests")
+                                          (:file "provider/bedrock-tests")
                                           (:file "provider/nous-tests")
                                           (:file "provider/opencode-tests")
                                           (:file "provider/openrouter-tests")
