@@ -103,3 +103,15 @@ kind-specific rules belong to a later phase."
 (defun lode-source-options (specification)
   "Return the keyword option plist of SPECIFICATION."
   (rest (rest specification)))
+
+(-> lode--hex-string-p (t) boolean)
+(defun lode--hex-string-p (value)
+  "Return true when VALUE is a 4 to 64 character hexadecimal string."
+  (and (stringp value)
+       (<= 4 (length value) 64)
+       (every (lambda (character)
+                (or (char<= #\0 character #\9)
+                    (char<= #\a character #\f)
+                    (char<= #\A character #\F)))
+              value)
+       t))

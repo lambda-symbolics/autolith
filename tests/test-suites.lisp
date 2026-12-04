@@ -392,6 +392,12 @@
   test-lode-store-paths
   test-lode-lock-format
   test-lode-lock-file
+  test-lode-lock-conflicts
+  test-lode-environment-resolution
+  test-lode-file-fetcher-digest
+  test-lode-permission-reprompt
+  test-lode-permission-capability-growth
+  test-lode-boot-activates-enabled-set
   test-lode-image-layers
   test-lode-source-specifications
   test-lode-declarations
@@ -414,10 +420,10 @@
   test-lode-preflight-invalid-manifests
   test-lode-preflight-worker-failures
   test-lode-preflight-active-image-isolation
-   test-lode-preflight-record-validation
-   test-lode-activation-contributes
-   test-lode-activation-unwinds-on-failure
-   test-lode-deactivation-drains)
+  test-lode-preflight-record-validation
+  test-lode-activation-contributes
+  test-lode-activation-unwinds-on-failure
+  test-lode-deactivation-drains)
 
 (define-test-suite fullscreen
   test-fullscreen-transcript-residency

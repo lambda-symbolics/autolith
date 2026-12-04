@@ -270,3 +270,36 @@ new directory, and a checkout published by another process is reused."
          (existing (lode-store-read-checkout configuration identity checked)))
     (or existing
         (lode-git--materialize-checkout configuration checked identity))))
+
+
+;;;; -- Git Fetcher --
+
+(define-lode-fetcher :git
+  (:check (specification)
+    (lode-git-source-check specification))
+  (:versions (specification)
+    (let* ((checked  (lode-git-source-check specification))
+           (identity (lode-git-resolve checked)))
+      (list (cons nil (lode-identity-commit identity)))))
+  (:fetch (specification revision &key configuration)
+    (unless configuration
+      (error 'lode-git-error
+             :message   "A :git source needs a configuration to materialize a checkout."
+             :source    specification
+             :operation ':fetch))
+    (let* ((checked  (lode-git-source-check specification))
+           (checkout (lode-fetch configuration checked))
+           (identity (lode-checkout-identity checkout))
+           (commit   (lode-identity-commit identity)))
+      (unless (string-equal commit revision)
+        (error 'lode-git-error
+               :message   (format nil "The source ~A resolved to ~A, not the requested revision ~A."
+                                  (lode-source-location checked) commit revision)
+               :source    checked
+               :operation ':fetch))
+      (make-instance 'lode-source-record
+                     :kind     ':git
+                     :location (lode-source-location checked)
+                     :pathname (lode-checkout-directory checkout)
+                     :digest   commit
+                     :live-p   nil))))
