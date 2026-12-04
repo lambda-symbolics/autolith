@@ -156,8 +156,8 @@
   :version "git-2aead7330a342965e3f6edfd8c08a96862b63154"))
 ("colorlisp" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/colorlisp.git" :ref "06a1eb8601d3ae042de19ad0c4f48a01f1f8cbbe")
-  :version "git-06a1eb8601d3ae042de19ad0c4f48a01f1f8cbbe"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/colorlisp.git" :ref "414b50d8a620d2fa55d5839515bf4c54fab8193d")
+  :version "git-414b50d8a620d2fa55d5839515bf4c54fab8193d"))
 ("colordiff" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/colordiff.git" :ref "549ac49ad1ca1e7867f8b99b056cc0f59428fd5a")
