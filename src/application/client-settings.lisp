@@ -35,7 +35,10 @@
           :source        source
           :scope         (setting-scope setting)
           :adjustable-p  adjustable-p
-          :reason        (unless adjustable-p "The setting is fixed by process configuration."))))
+          :reason        (unless adjustable-p
+                           (if (application--setting-do-not-track-p setting)
+                               "Disabled by DO_NOT_TRACK=1 for this process."
+                               "The setting is fixed by process configuration.")))))
 
 (-> application-client-settings (application) list)
 (defun application-client-settings (application)

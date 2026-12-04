@@ -12,6 +12,9 @@ disabled. The default destination is
 #+end_src
 
 Set =AUTOLITH_TELEMETRY=off= to disable it for a process and its children.
+Set =DO_NOT_TRACK=1= to opt out for the process. This takes precedence over
+=AUTOLITH_TELEMETRY= and saved consent, and also disables automatic model catalog
+refresh. The saved settings do not change.
 
 Configure another destination and any public model aliases with:
 

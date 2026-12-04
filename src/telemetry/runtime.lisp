@@ -88,7 +88,7 @@
 (-> telemetry--live-p ((option telemetry-run)) boolean)
 (defun telemetry--live-p (run)
   "Check RUN's generation while holding its controller lock."
-  (and run (telemetry-run-active run)
+  (and run (telemetry-run-active run) (not (telemetry--do-not-track-p))
        (let ((controller (telemetry-run-controller run)))
          (and (eq controller *telemetry-controller*)
               (telemetry-controller-enabled controller)
@@ -211,6 +211,9 @@ Unregistered child copies retain their own local settings and cannot acquire own
 (defun telemetry-attach (configuration)
   "Attach the owner once, then register secondary roots for revocation only.
 Attaching a disabled root does not change existing process consent."
+  (when (telemetry--do-not-track-p)
+    (telemetry-shutdown :drain-p nil)
+    (return-from telemetry-attach nil))
   (unless *telemetry-controller*
     (setf *telemetry-controller*
           (telemetry--make-controller
@@ -332,6 +335,8 @@ Pending runs and spans are discarded; the parent accepts fresh runs afterwards."
         (attempt (uiop:getenv "AUTOLITH_RUN_ATTEMPT")))
     (platform-unsetenv "AUTOLITH_TRACEPARENT")
     (platform-unsetenv "AUTOLITH_RUN_ATTEMPT")
+    (when (telemetry--do-not-track-p)
+      (return-from telemetry--consume-launch-context nil))
     (let ((trace-id (telemetry--traceparent-id context)))
       (when (and context (not trace-id))
         (telemetry--log ':warning "Invalid AUTOLITH_TRACEPARENT; starting a fresh trace."))
@@ -373,7 +378,8 @@ Only the first top-level launcher scope can adopt the process trace context."
   (when-let ((controller *telemetry-controller*))
     (telemetry--ensure-model-catalog controller)
     (bt:with-lock-held ((telemetry-controller-lock controller))
-      (when (and (telemetry-controller-enabled controller)
+      (when (and (not (telemetry--do-not-track-p))
+                 (telemetry-controller-enabled controller)
                  (not (telemetry-controller-quiescent controller))
                  (not (telemetry-controller-closing controller))
                  (or (member configuration (telemetry-controller-roots controller) :test #'eq)

@@ -4,6 +4,8 @@
 
 (defun autolith-script-ensure-trace-context ()
   "Create one nonzero W3C context and first attempt only when not inherited."
+  (when (string= (uiop:getenv "DO_NOT_TRACK") "1")
+    (return-from autolith-script-ensure-trace-context nil))
   (unless (uiop:getenv "AUTOLITH_TRACEPARENT")
     (let ((state (make-random-state t)))
       (autolith-script-setenv
@@ -18,6 +20,8 @@
 
 (defun autolith-script-advance-run-attempt ()
   "Retain the launcher trace and advance the bounded attempt for a recovered child."
+  (when (string= (uiop:getenv "DO_NOT_TRACK") "1")
+    (return-from autolith-script-advance-run-attempt nil))
   (autolith-script-ensure-trace-context)
   (let* ((text    (uiop:getenv "AUTOLITH_RUN_ATTEMPT"))
          (valid-p (and text (<= 1 (length text) 5)

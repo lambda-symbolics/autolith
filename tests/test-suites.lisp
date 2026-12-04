@@ -180,6 +180,7 @@
   test-telemetry-background-handoff
   test-telemetry-default-on
   test-telemetry-disabled
+  test-telemetry-do-not-track
   test-telemetry-schema-and-runs
   test-telemetry-span-applicability
   test-telemetry-category-projection

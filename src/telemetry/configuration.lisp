@@ -43,6 +43,11 @@
                      (or (alphanumericp char) (find char "._:/-")))) value)
        t))
 
+(-> telemetry--do-not-track-p () boolean)
+(defun telemetry--do-not-track-p ()
+  "Return true if the process has opted out with DO_NOT_TRACK=1."
+  (string= (uiop:getenv "DO_NOT_TRACK") "1"))
+
 (define-setting :telemetry-enabled-p (boolean-setting)
   :label "Telemetry enabled" :group :telemetry :scope :durable :default t
   :environment                       "AUTOLITH_TELEMETRY"

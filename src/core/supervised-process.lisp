@@ -8,11 +8,11 @@
 
 (-> supervised-process-environment () list)
 (defun supervised-process-environment ()
-  "Pass only locale, runtime search paths and certificate paths to a one-shot child.
+  "Pass locale, runtime search paths, certificate paths and DO_NOT_TRACK.
 PATH is required when a saved core reopens native libraries by their basename."
   (cons "LANG=en_US.UTF-8"
         (loop for name in '("PATH" "SYSTEMROOT" "WINDIR" "TEMP" "TMP" "TMPDIR" "SBCL_HOME"
-                            "SSL_CERT_FILE" "SSL_CERT_DIR" "NIX_SSL_CERT_FILE")
+                            "SSL_CERT_FILE" "SSL_CERT_DIR" "NIX_SSL_CERT_FILE" "DO_NOT_TRACK")
               for value = (uiop:getenv name)
               when value collect (concatenate 'string name "=" value))))
 

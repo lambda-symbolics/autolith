@@ -345,16 +345,17 @@
           (*debug-io*        (make-two-way-stream (make-string-input-stream "") (make-broadcast-stream))))
       (let ((result
               (handler-case
-                  (let ((request (supervised-process-read-data input)))
-                    (case (first request)
-                      (:ping
-                       ':ready)
-                      (:redact
-                       (telemetry--worker-redact request))
-                      (:upload
-                       (telemetry--worker-upload request))
-                      (:catalog
-                       (model-catalog--http-fetch))))
+                  (unless (telemetry--do-not-track-p)
+                    (let ((request (supervised-process-read-data input)))
+                      (case (first request)
+                        (:ping
+                         ':ready)
+                        (:redact
+                         (telemetry--worker-redact request))
+                        (:upload
+                         (telemetry--worker-upload request))
+                        (:catalog
+                         (model-catalog--http-fetch)))))
                 (error () nil))))
         (let ((*print-readably* t) (*print-pretty* nil))
           (write result :stream output) (terpri output) (finish-output output)))))

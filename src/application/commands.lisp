@@ -2096,10 +2096,17 @@ ALLOW-DIRTY-P permits uncommitted source changes and marks the generation dirty.
            :message (format nil "A setting name must be a string or symbol, not ~S." designator)))
   (intern (string-upcase (string designator)) '#:keyword))
 
+(-> application--setting-do-not-track-p (setting) boolean)
+(defun application--setting-do-not-track-p (setting)
+  "Return true if DO_NOT_TRACK=1 overrides SETTING."
+  (and (member (setting-name setting) '(:telemetry-enabled-p :telemetry-diagnostics-p))
+       (telemetry--do-not-track-p)))
+
 (-> application--setting-adjustable-p (setting) boolean)
 (defun application--setting-adjustable-p (setting)
   "Return true when SETTING may change while the process runs."
-  (and (member (setting-scope setting) '(:durable :session)) t))
+  (and (not (application--setting-do-not-track-p setting))
+       (member (setting-scope setting) '(:durable :session)) t))
 
 (-> application--setting-configuration (application keyword) configuration)
 (defun application--setting-configuration (application name)
@@ -2114,10 +2121,12 @@ ALLOW-DIRTY-P permits uncommitted source changes and marks the generation dirty.
   "Return SETTING's effective value, source, options and adjustability."
   (let* ((name          (setting-name setting))
          (configuration (application--setting-configuration application name)))
-    (values (configuration-setting-value configuration setting)
-            (configuration-setting-source configuration name)
-            (setting-options setting configuration)
-            (application--setting-adjustable-p setting))))
+    (if (application--setting-do-not-track-p setting)
+        (values nil ':environment (setting-options setting configuration) nil)
+        (values (configuration-setting-value configuration setting)
+                (configuration-setting-source configuration name)
+                (setting-options setting configuration)
+                (application--setting-adjustable-p setting)))))
 
 (-> application--setting-source-text ((option keyword) setting) string)
 (defun application--setting-source-text (source setting)
@@ -2126,7 +2135,7 @@ ALLOW-DIRTY-P permits uncommitted source changes and marks the generation dirty.
       "derived"
       (case source
         (:environment
-         "environment")
+         (if (application--setting-do-not-track-p setting) "DO_NOT_TRACK=1" "environment"))
         (:override
          "explicit")
         (:durable
