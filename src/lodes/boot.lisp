@@ -106,3 +106,17 @@ does not stop the remaining activations."
         (error (condition)
           (push (list system condition) failures))))
     (values (nreverse runs) (nreverse failures))))
+
+(-> lode-rebuild (configuration &key (:registry (option tool-registry)))
+    (values list list))
+(defun lode-rebuild (configuration &key registry)
+  "Rebuild the image lineage with the lode definitions present.
+Return the boot runs and the replay failures. A mutation that needs a system
+the environment does not hold fails the build; the caller then boots the
+pristine image."
+  (let ((failures (image-state-load configuration)))
+    (if failures
+        (values nil failures)
+        (multiple-value-bind (runs boot-failures)
+            (lode-boot configuration :registry registry)
+          (values runs boot-failures)))))

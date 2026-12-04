@@ -412,6 +412,8 @@
   test-lode-permission-reprompt
   test-lode-permission-capability-growth
   test-lode-boot-activates-enabled-set
+  test-lode-image-cache-key
+  test-lode-rebuild-reports-missing-system
   test-lode-image-layers
   test-lode-source-specifications
   test-lode-declarations
@@ -437,7 +439,9 @@
   test-lode-preflight-record-validation
   test-lode-activation-contributes
   test-lode-activation-unwinds-on-failure
-  test-lode-deactivation-drains)
+   test-lode-deactivation-drains
+   test-lode-verification-compile-failure
+   test-lode-verification-activation-probe)
 
 (define-test-suite fullscreen
   test-fullscreen-transcript-residency
