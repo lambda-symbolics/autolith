@@ -789,6 +789,7 @@
                 #:sanitize-text
                 #:text-cell-width
                 #:text-cell-prefix
+                #:text-cell-ellipsize
                 #:wrap-text
                 #:wrap-styled-text
                 #:wrap-styled-editor-text

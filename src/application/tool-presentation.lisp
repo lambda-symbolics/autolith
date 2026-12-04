@@ -106,15 +106,7 @@ letters but no lowercase letters."
                header))
          (safe-header   (sanitize-text call-header :single-line-p t))
          (maximum-width (max 1 (1- columns))))
-    (cond
-      ((<= (text-cell-width safe-header) maximum-width)
-       safe-header)
-      ((= maximum-width 1)
-       "…")
-      (t
-       (concatenate 'string
-                    (text-cell-prefix safe-header (1- maximum-width))
-                    "…")))))
+    (text-cell-ellipsize safe-header maximum-width)))
 
 (-> application--tool-row-spans (application list) list)
 (defun application--tool-row-spans (application row)
@@ -984,21 +976,9 @@ structural discriminator as a readable heading instead."
 (-> application--fit-ellipsized (string integer) string)
 (defun application--fit-ellipsized (text width)
   "Clip TEXT to WIDTH terminal cells with an ellipsis, then pad it."
-  (let* ((width (max 0 width))
-         (safe  (sanitize-text text :single-line-p t))
-         (visible
-           (cond
-             ((<= (text-cell-width safe) width)
-              safe)
-             ((zerop width)
-              "")
-             ((= width 1)
-              "…")
-             (t
-              (concatenate
-               'string
-               (text-cell-prefix safe (1- width))
-               "…")))))
+  (let* ((width   (max 0 width))
+         (safe    (sanitize-text text :single-line-p t))
+         (visible (text-cell-ellipsize safe width)))
     (termdown:fit-text visible width)))
 
 (-> application--task-run-compact-context-row
