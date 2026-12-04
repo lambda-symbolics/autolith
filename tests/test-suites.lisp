@@ -428,7 +428,10 @@
   test-lode-preflight-invalid-manifests
   test-lode-preflight-worker-failures
   test-lode-preflight-active-image-isolation
-  test-lode-preflight-record-validation)
+   test-lode-preflight-record-validation
+   test-lode-activation-contributes
+   test-lode-activation-unwinds-on-failure
+   test-lode-deactivation-drains)
 
 (define-test-suite fullscreen
   test-fullscreen-transcript-residency
