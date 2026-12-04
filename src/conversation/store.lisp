@@ -142,6 +142,12 @@
          (and normalized (string= value normalized)))
        t))
 
+(defparameter *conversation-transcript-tail-record-limit* 128
+  "The maximum number of durable records kept for a fresh terminal attachment.")
+
+(defparameter *conversation-transcript-tail-octet-limit* (* 256 1024)
+  "The maximum estimated size of the durable records kept for a fresh terminal attachment.")
+
 (defclass conversation nil
           ((identifier :initarg :identifier :reader conversation-identifier :type
             non-empty-string :documentation "The stable conversation identifier.")
@@ -201,6 +207,10 @@
            (next-sequence :initarg :next-sequence :accessor conversation-next-sequence
             :type integer :documentation
             "The sequence number assigned to the next appended event.")
+           (transcript-tail :initform (make-deque) :reader conversation-transcript-tail :type t
+            :documentation "A bounded contiguous suffix of durable records and their weights.")
+           (transcript-tail-octets :initform 0 :accessor conversation-transcript-tail-octets
+            :type (integer 0) :documentation "The sum of the weights in the durable transcript suffix.")
            (last-aborted-turn-start-sequence :initform nil :accessor
             conversation-last-aborted-turn-start-sequence :type (option integer)
             :documentation
@@ -1366,7 +1376,67 @@ this append's original EOF, including when publication failed after the write."
             (when (and published (<= (conversation-next-sequence conversation) sequence))
               (setf (conversation-next-sequence conversation) (1+ sequence)
                     (conversation-persisted-p conversation) t)
+              (conversation--note-transcript-record conversation published)
               (conversation--note-activity conversation published))))))))
+
+(-> conversation--transcript-record-weight (list integer) (option integer))
+(defun conversation--transcript-record-weight (record limit)
+  "Estimate the size of RECORD, or return NIL if the estimate exceeds LIMIT."
+  (let ((remaining limit))
+    (labels ((charge (octets)
+               "Subtract OCTETS from the remaining budget."
+               (decf remaining octets)
+               (when (minusp remaining)
+                 (return-from conversation--transcript-record-weight nil)))
+
+             (walk (value depth)
+               "Charge for the strings and container nodes in VALUE."
+               (when (> depth 128)
+                 (return-from conversation--transcript-record-weight nil))
+               (typecase value
+                 (cons
+                  (loop for tail = value then (rest tail)
+                        while (consp tail)
+                        do (charge 16)
+                           (walk (first tail) (1+ depth))
+                        finally (walk tail (1+ depth))))
+                 (string
+                  (charge (+ 16 (* 4 (length value)))))
+                 (vector
+                  (charge 16)
+                  (loop for item across value do (walk item (1+ depth))))
+                 (t
+                  (charge 8)))))
+      (walk record 0))
+    (- limit remaining)))
+
+(-> conversation--note-transcript-record (conversation list) null)
+(defun conversation--note-transcript-record (conversation record)
+  "Keep RECORD at the end of the bounded durable transcript suffix if it fits."
+  (let* ((tail     (conversation-transcript-tail conversation))
+         (sequence (getf (rest record) :seq))
+         (limit    *conversation-transcript-tail-octet-limit*)
+         (weight   (conversation--transcript-record-weight record limit)))
+    (when (plusp (deque-count tail))
+      (let* ((previous (first (deque-ref tail (1- (deque-count tail)))))
+             (last     (getf (rest previous) :seq)))
+        (when (= last sequence)
+          (return-from conversation--note-transcript-record nil))
+        (unless (= (1+ last) sequence)
+          (deque-clear tail)
+          (setf (conversation-transcript-tail-octets conversation) 0))))
+    (if weight
+        (progn
+          (loop while (or (>= (deque-count tail) *conversation-transcript-tail-record-limit*)
+                          (> (+ (conversation-transcript-tail-octets conversation) weight) limit))
+                do (decf (conversation-transcript-tail-octets conversation)
+                         (rest (deque-pop-front tail))))
+          (deque-push-back tail (cons record weight))
+          (incf (conversation-transcript-tail-octets conversation) weight))
+        (progn
+          (deque-clear tail)
+          (setf (conversation-transcript-tail-octets conversation) 0))))
+  nil)
 
 (defparameter *conversation-append-publication-function* nil
   "Internal callback of conversation and original record after durable append.
@@ -1445,6 +1515,7 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
                    :pathname (conversation-pathname conversation)
                    :sequence sequence)))
         (incf (conversation-next-sequence conversation))
+        (conversation--note-transcript-record conversation sequenced)
         (conversation--note-image-record conversation sequenced)
         (when *conversation-append-publication-function*
           (funcall *conversation-append-publication-function* conversation record))
@@ -1629,6 +1700,7 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
                   (progn
                     (setf (conversation-next-sequence conversation) (1+ sequence)
                           (conversation-incomplete-tail-p conversation) nil)
+                    (conversation--note-transcript-record conversation published-record)
                     (conversation--note-activity conversation published-record)
                     ; mallet:suppress no-ignore-errors -- the picker cache refresh is best-effort once the title is durable
                     (ignore-errors
@@ -3404,6 +3476,7 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
         (when (eq kind ':provider-item)
           (conversation--repair-provider-item-arguments item))
         (conversation--append-record-item conversation item record)))
+    (conversation--note-transcript-record conversation record)
     nil))
 
 (-> conversation--peek-segment-header (pathname) (option list))

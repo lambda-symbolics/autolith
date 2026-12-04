@@ -30,10 +30,31 @@
         (error condition))
       nil)))
 
+(-> application-client-history--initial-records (application integer integer)
+    (values list integer hash-table hash-table integer))
+(defun application-client-history--initial-records (application before-sequence limit)
+  "Select visible records and outcomes from the bounded in-memory durable suffix."
+  (let* ((conversation (application-conversation application))
+         (tail         (conversation-transcript-tail conversation))
+         (start        (if (zerop (deque-count tail))
+                           (conversation-next-sequence conversation)
+                           (application--record-sequence (first (deque-ref tail 0))))))
+    (multiple-value-bind (records count latest position outcomes sources)
+        (application--select-history-records
+         application
+         (lambda (visit)
+           (dotimes (index (deque-count tail))
+             (funcall visit (first (deque-ref tail index))))
+           0)
+         :before-sequence before-sequence :limit limit)
+      (declare (ignore latest position))
+      (values records (if (> (min start before-sequence) 1) (max count (1+ limit)) count)
+              outcomes sources (min start before-sequence)))))
+
 (-> application-client-history-page
-    (application integer &key (:character-limit (integer 0))) (values list list))
+    (application integer &key (:character-limit (integer 0)) (:initial-p boolean)) (values list list))
 (defun application-client-history-page
-    (application before-sequence &key (character-limit *application-client-history-character-limit*))
+    (application before-sequence &key (character-limit *application-client-history-character-limit*) initial-p)
   "Return a bounded chronological page of durable and retained local output.
 
   Call under the presentation and conversation append locks. A local publication
@@ -41,11 +62,23 @@
   retain publication order; timestamps never determine transcript placement."
   (let* ((conversation (application-conversation application))
          (ui           (application-presentation application))
-         (local        (application-client-history--transient-events ui (conversation-identifier conversation)))
-         (limit        (application--history-page-size)))
-    (multiple-value-bind (records candidate-count outcomes sources)
-        (application--history-page-records application before-sequence limit)
-      (let* ((presentations
+         (identifier   (conversation-identifier conversation))
+         (limit        (if initial-p
+                           (min (application--history-page-size)
+                                (max 1 (terminal-rows (terminal-ui-terminal ui))))
+                           (application--history-page-size))))
+    (multiple-value-bind (records candidate-count outcomes sources initial-floor)
+        (if initial-p
+            (application-client-history--initial-records application before-sequence limit)
+            (application--history-page-records application before-sequence limit))
+      (let* ((local
+               (application-client-history--transient-events
+                ui identifier :floor (if (and initial-p (> candidate-count limit))
+                                         (if records
+                                             (application--record-sequence (first records))
+                                             initial-floor)
+                                         0)))
+             (presentations
                  (let ((*application-transcript-world-reader* (application--transcript-world-reader application)))
                    (application--associate-tool-outcomes
                     (loop for record in records
@@ -63,14 +96,14 @@
                  (wire     (find sequence wires :key (lambda (wire) (third (first wire)))))
                  (events   (application-client-history--merge
                             (when wire (list (list :ui :operation ':records :presentations (list wire))))
-                            local :floor  (if (and (eq record (first records))
-                                                   (<= candidate-count limit))
-                                              0 sequence)
-                                  :before upper))
+                            local :floor   (if (and (eq record (first records))
+                                                    (<= candidate-count limit))
+                                               0 sequence)
+                                   :before upper))
                  (sizes    (mapcar #'application-client-history--frame-size events))
                  (size     (when (every #'identity sizes) (reduce #'+ sizes :initial-value 0))))
             (unless (and size (<= size character-limit))
-              (when selected
+              (when (or initial-p selected)
                 (setf more-p t)
                 (return))
               ;; A single boundary must make progress even when its original
@@ -101,15 +134,23 @@
             (setf selected (append events selected)
                   floor sequence
                   upper sequence)))
-        (unless records
-          (let ((kept nil))
-            (dolist (event (reverse (application-client-history--merge nil local :floor 0 :before before-sequence)))
-              (let ((size (application-client-history--frame-size event)))
-                (unless (and size (<= size character-limit))
-                  (return))
-                (decf character-limit size)
-                (push event kept)))
-            (setf selected kept)))
+        (when (and (= floor before-sequence) (or initial-p (null records)))
+          (let ((lower (or initial-floor 0)))
+            (when (and initial-p records)
+              (setf lower (1+ (application--record-sequence (lastcar records)))))
+            (dolist (item (reverse local))
+              (destructuring-bind (boundary event) item
+                (when (and (or (<= lower boundary) (and (= lower 1) (zerop boundary)))
+                           (< boundary before-sequence))
+                  (let ((size (application-client-history--frame-size event)))
+                    (unless (and size (<= size character-limit))
+                      (setf lower (1+ boundary))
+                      (when initial-p (setf more-p t))
+                      (return))
+                    (decf character-limit size)
+                    (push event selected)))))
+            (when initial-floor
+              (setf floor (min before-sequence (max 1 lower))))))
         (values selected
                 (list :conversation (conversation-identifier conversation)
                       :before-sequence floor :more-p more-p))))))
@@ -122,30 +163,37 @@
        (typep (third identifier) '(integer 1))
        (null (rest (rest (rest identifier))))))
 
-(-> application-client-history--transient-events (channel-presentation string) list)
-(defun application-client-history--transient-events (presentation conversation)
-  "Return (BOUNDARY EVENT) pairs for retained local output in publication order."
-  (loop for cell in (deque->list (channel-presentation-transcript-log presentation))
-        for event = (first cell)
-        for fields = (rest event)
-        for operation = (getf fields :operation)
-        for boundary = (sixth cell)
-        unless (or (fifth cell)
-                   (and boundary (not (equal (first boundary) conversation)))
-                   (and (member operation '(:append :mark))
-                        (application-client-history--durable-identifier-p
-                         (getf fields :identifier) conversation)))
-          append
-          (when-let ((local (if (eq operation ':records)
-                                (when-let ((records
-                                             (remove-if
-                                              (lambda (record)
-                                                (application-client-history--durable-identifier-p
-                                                 (first record) conversation))
-                                              (getf fields :presentations))))
-                                  (list :ui :operation ':records :presentations records))
-                                event)))
-            (list (list (or (second boundary) 0) local)))))
+(-> application-client-history--transient-events
+    (channel-presentation string &key (:floor integer)) list)
+(defun application-client-history--transient-events (presentation conversation &key (floor 0))
+  "Return (BOUNDARY EVENT) pairs for retained local output from FLOOR on."
+  (let ((log    (channel-presentation-transcript-log presentation))
+        (events nil))
+    (loop for index downfrom (1- (deque-count log)) to 0
+          for cell = (deque-ref log index)
+          for boundary = (sixth cell)
+          for sequence = (or (second boundary) 0)
+          when (or (null boundary) (equal (first boundary) conversation))
+            do (when (and boundary (< sequence floor))
+                 (return))
+               (unless (or (fifth cell) (< sequence floor))
+                 (let* ((event     (first cell))
+                        (fields    (rest event))
+                        (operation (getf fields :operation)))
+                   (case operation
+                     (:records
+                      (when-let ((records
+                                   (remove-if
+                                    (lambda (record)
+                                      (application-client-history--durable-identifier-p (first record) conversation))
+                                    (getf fields :presentations))))
+                        (push (list sequence (list :ui :operation ':records :presentations records)) events)))
+                     ((:append :mark)
+                      (unless (application-client-history--durable-identifier-p (getf fields :identifier) conversation)
+                        (push (list sequence event) events)))
+                     (otherwise
+                      (push (list sequence event) events))))))
+    events))
 
 (-> application-client-history--merge (list list &key (:floor integer) (:before integer)) list)
 (defun application-client-history--merge (events local &key floor before)
@@ -180,29 +228,24 @@
   (if (and (slot-boundp application 'conversation) (application-conversation application))
       (let* ((state         (rest (channel-presentation-replay presentation :transcript nil)))
              (active-stream (fullscreen-terminal-ui-markdown-stream presentation))
-             (active-id     (when active-stream
-                              (channel-presentation--stream-wire-identifier presentation active-stream)))
-             (local         (application-client-history--transient-events
-                             presentation (conversation-identifier (application-conversation application))))
-             (seed          (and active-id
-                                 (find-if (lambda (item)
-                                            (let ((event (second item)))
-                                              (and (eq (getf (rest event) :operation) ':markdown)
-                                                   (equal (getf (rest event) :identifier) active-id)))) local)))
+             (stream-cell   (and active-stream
+                                 (third (gethash active-stream (channel-presentation-streams presentation)))))
+             (seed          (and stream-cell (not (fifth stream-cell)) (first stream-cell)))
              (available     (- character-limit 1024)))
         ;; State and the active Markdown base must fit before selecting history.
-        (dolist (event (if seed (cons (second seed) state) state))
+        (dolist (event (if seed (cons seed state) state))
           (let ((size (application-client-history--frame-size event)))
             (unless (and size (<= size available))
               (error 'world-terminal-error :operation ':client
                                       :message        "The channel's current presentation exceeds the attachment budget."))
             (decf available size)))
         (multiple-value-bind (events fields)
-            (application-client-history-page application (application-client-history--cut application)
-                                             :character-limit (min available *application-client-history-character-limit*))
+            (application-client-history-page
+             application (application-client-history--cut application)
+             :character-limit (min available *application-client-history-character-limit*) :initial-p t)
           (append (list (list :ui :operation ':reset)) events
-                  (when (and seed (not (member (second seed) events :test #'equal)))
-                    (list (second seed)))
+                  (when (and seed (not (member seed events :test #'eq)))
+                    (list seed))
                   (list (list* :ui :operation ':transcript-history fields)) state)))
       (channel-presentation-replay presentation)))
 
