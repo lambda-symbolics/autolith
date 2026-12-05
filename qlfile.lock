@@ -188,8 +188,8 @@
   :version "git-944d1dfd50597150f1fc4cd887e9bf4237aabf2c"))
 ("idsmall" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/idsmall.git" :ref "09d098b458134008620b81f9e6e507a56cb0c40c")
-  :version "git-09d098b458134008620b81f9e6e507a56cb0c40c"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/idsmall.git" :ref "3fb593974c1c58f56a62055088e768c91f32e5a3")
+  :version "git-3fb593974c1c58f56a62055088e768c91f32e5a3"))
 ("mcparen" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/mcparen.git" :ref "a5b3e33d54cb709c2038bb5367a21b0dbcb89a23")

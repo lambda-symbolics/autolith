@@ -804,7 +804,8 @@ capture."
            (root                 (if job (session-job-root-conversation-identifier job)
                                      (conversation-identifier (tool-context-conversation context))))
            (execution            (if job (session-job-execution-identifier job) (daemon-random-token)))
-           (identifier           (daemon-random-token))
+           (identifier           (idsmall:integer->base58
+                                  (ironclad:octets-to-integer (ironclad:random-data 32))))
            (reservation          (* *shell-log-capture-byte-limit* (if merge-output-p 1 2)))
            (directory            (merge-pathnames (format nil "~A/shell-log/~A/" execution identifier)
                                                   (task--artifact-group-root configuration root)))
