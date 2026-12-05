@@ -4,7 +4,10 @@ Set-StrictMode -Version Latest
 $installer = Join-Path $PSScriptRoot 'install.ps1'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('autolith installer ' + [guid]::NewGuid())
 $previousHome = $env:LOCALAPPDATA
-$previousPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+$environment = Get-Item HKCU:\Environment
+$previousPath = $environment.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+$previousPathKind = if ($environment.GetValueNames() -contains 'Path') { $environment.GetValueKind('Path') } else { 'ExpandString' }
+
 $version = 'v0.0.0'
 $name = "autolith-$version-x86_64-windows"
 
@@ -61,6 +64,9 @@ try {
   Write-Host "Installer checks passed in PowerShell $($PSVersionTable.PSVersion)."
 } finally {
   $env:LOCALAPPDATA = $previousHome
-  [Environment]::SetEnvironmentVariable('Path', $previousPath, 'User')
+  Set-ItemProperty HKCU:\Environment Path $previousPath -Type $previousPathKind
+  $dummy = [guid]::NewGuid().ToString()
+  [Environment]::SetEnvironmentVariable($dummy, '1', 'User')
+  [Environment]::SetEnvironmentVariable($dummy, [NullString]::value, 'User')
   if (Test-Path -LiteralPath $root) { Remove-Item -Recurse -Force -LiteralPath $root }
 }
