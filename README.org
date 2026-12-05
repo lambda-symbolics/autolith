@@ -75,7 +75,7 @@ curl -fsSL https://sh.lambda-symbolics.com/autolith | sh
 
 Windows:
 #+BEGIN_SRC sh
-irm https://sh.lambda-symbolics.com/autolith | iex
+irm https://sh.lambda-symbolics.com/autolith.ps1 | iex
 #+END_SRC
 
 Best systems:
