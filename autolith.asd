@@ -591,6 +591,7 @@
                                            (:file "lode-git-tests")
                                            (:file "lode-preflight-tests")
                                            (:file "lode-activation-tests")
+                                           (:file "lode-tool-tests")
                                           (:file "interpreter/discipline-tests")
                                           (:file "resume/context-tests")
                                           (:file "self/review-tests")

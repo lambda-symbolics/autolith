@@ -92,7 +92,9 @@ does not stop the remaining activations."
         (failures nil))
     (dolist (system (lode-boot-order (lode-enabled-set configuration)))
       (handler-case
-          (let ((run (lode-activate system :registry registry)))
+          (let ((run (lode-activate system
+                                    :registry      registry
+                                    :configuration configuration)))
             (if (eq (autolith-manager:run-status run) ':active)
                 (progn
                   (push run runs)
