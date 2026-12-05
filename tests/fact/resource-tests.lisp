@@ -333,7 +333,7 @@
                      (not (search (node-identifier workspace-fact) content)))
                 "fact:workspace follows the calling configuration"))
              (let* ((uri     (resource-item-uri "fact" (node-identifier other-fact)))
-                    (exact   (read-resource first-context uri))
+                    (exact   (read-resource first-context uri "start-line" 2 "line-count" 1))
                     (content (tool-result-content exact))
                     (alias   (revision exact))
                     (observation
@@ -467,12 +467,6 @@
                        (conversation-resource-observations second-conversation)
                        first-alias))
                 "one conversation cannot resolve another conversation's alias"))
-             (let ((line-window
-                     (read-resource first-context "fact:relevant"                                    "start-line" 1)))
-               (test-assert
-                (and (not (tool-result-success-p line-window))
-                     (search "line windows" (tool-result-content line-window)))
-                "fact resources reject workspace line-window arguments"))
              (let* ((forgotten
                       (fact-remember
                        configuration

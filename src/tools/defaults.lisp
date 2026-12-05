@@ -430,9 +430,9 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
              "uri" (tool-string-property
                     "A resource URI, SCHEME:IDENTIFIER with a listed scheme, or a native file path; a relative path without a scheme means workspace:PATH.")
              "start-line" (tool-integer-property
-                           "The first line to return, starting at 1. Only line-windowed resources accept start-line and line-count; the others reject them.")
+                           "The first line to return, starting at 1. This option is ignored on fact resources and rejected on other resources without line windows.")
              "line-count" (tool-integer-property
-                             "Number of lines requested; default 400, maximum 1000. Only lines listed in the Visible lines field can be edited. Accepted only for resources that support start-line.")
+                             "The number of lines requested. The default is 400 and the maximum is 1000. Only lines listed in the Visible lines field can be edited. This option is ignored on fact resources and rejected on other resources without line windows.")
              "byte-offset" (tool-integer-property
                             "Zero-based byte offset for a shell-log: range or search page; defaults to 0.")
              "byte-count" (tool-integer-property
