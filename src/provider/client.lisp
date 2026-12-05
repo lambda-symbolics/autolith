@@ -233,6 +233,9 @@ This follows the filtered fork-history behavior in Codex
 
 REGISTRATION selects an explicit provider layer for callers such as /auth. When
 it is NIL, the effective registration for CONFIGURATION's model is used."
+  (unless (configuration-model-selected-p configuration)
+    (error 'configuration-error
+           :message "No model is selected. Authenticate a provider and select a model with (model)."))
   (let* ((model (config :model configuration))
          (effective-registration
            (or registration (configuration-model-registration configuration)))

@@ -90,7 +90,8 @@
           :output             (conversation--usage-field usage "output_tokens")
           :cached             (conversation--usage-field (or usage cached-usage) "cached_input_tokens")
           :context-used       input
-          :context-limit      (config :context-window configuration)
+          :context-limit      (and (configuration-model-selected-p configuration)
+                                   (config :context-window configuration))
           :context-measured-p (not (null input)))))
 
 (-> application-client-live-job-count (application) integer)

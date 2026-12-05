@@ -49,6 +49,18 @@
         (setf (terminal-ui-live-output-suspended-p ui) suspended-p))))
   nil)
 
+(-> application-onboarding--select-model (application &key (:provider (option string))) null)
+(defun application-onboarding--select-model (application &key provider)
+  "Pick a model from PROVIDER, or from any available provider, when none is selected."
+  (unless (configuration-model-selected-p (application-configuration application))
+    (let ((items (application--model-items application :provider provider)))
+      (when items
+        (multiple-value-bind (selected selected-provider)
+            (application--pick-model application :provider provider :items items)
+          (when selected
+            (application-set-model application selected :provider selected-provider))))))
+  nil)
+
 (-> application-onboarding--authenticate (application) keyword)
 (defun application-onboarding--authenticate (application)
   "Pick a provider and method, then use the normal authentication boundary.
@@ -81,6 +93,7 @@ provider output or condition details in onboarding state."
                  (unless name
                    (return-from selection ':cancelled))
                  (when (eq name ':skip)
+                   (application-onboarding--select-model application)
                    (return-from selection ':skipped))
                  (let* ((provider  (application--authentication-provider application name))
                         (chatgpt-p (typep provider 'codex-subscription-provider))
@@ -100,6 +113,7 @@ provider output or condition details in onboarding state."
                        (handler-case
                            (progn
                              (application-authenticate application name method)
+                             (application-onboarding--select-model application :provider name)
                              ':authenticated)
                          (authentication-error () ':failed)
                          (end-of-file () ':cancelled)))))))))

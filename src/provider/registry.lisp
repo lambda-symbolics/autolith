@@ -185,7 +185,8 @@ are normalized after executable init and cache loading establish their provider.
         (provider-source (configuration-setting-source configuration :model-provider)))
     ;; Reconcile the whole saved pair before dropping a model to its default:
     ;; a registered saved provider need not serve that default either.
-    (when (and (eq provider-source ':durable)
+    (when (and (non-empty-string-p saved-model)
+               (eq provider-source ':durable)
                (member model-source '(nil :durable))
                (non-empty-string-p saved-provider)
                (configuration--model-problem saved-model configuration))
@@ -193,17 +194,21 @@ are normalized after executable init and cache loading establish their provider.
     (configuration-validate-deferred configuration)
     ;; Dropping a durable model exposes its default without validating that
     ;; default against an explicit provider. Reject an unusable final pair.
-    (setting-validate (configuration-setting configuration :model)
-                      (config :model configuration) configuration)
+    (when (configuration-model-selected-p configuration)
+      (setting-validate (configuration-setting configuration :model)
+                        (config :model configuration) configuration))
     (when (or (and (eq model-source ':durable)
                    (not (equal saved-model (config :model configuration))))
               (and (eq provider-source ':durable)
                    (not (equal saved-provider (config :model-provider configuration)))))
       (setf (config :saved-model-selection-notice configuration)
-            (format nil "Saved model selection ~A~A is no longer available; using ~A."
+            (format nil "Saved model selection ~A~A is no longer available; ~A."
                     (if (non-empty-string-p saved-provider)
                         (concatenate 'string saved-provider "/") "")
-                    saved-model (config :model configuration))))
+                    saved-model
+                    (if (configuration-model-selected-p configuration)
+                        (format nil "using ~A." (config :model configuration))
+                        "no model is selected."))))
     configuration))
 
 (-> provider--cache-with-selection-hint (configuration t) t)
@@ -222,6 +227,7 @@ compatibility path at 0.68.0."
              (member (configuration-setting-source configuration :model-provider) '(nil :durable))
              (or (not (non-empty-string-p provider))
                  (equal (provider--canonical-name provider) "opencode-go"))
+             (non-empty-string-p model)
              (uiop:string-prefix-p "opencode/" model)
              registration
              (eq (provider-registration-source registration) ':builtin)
@@ -334,14 +340,17 @@ inspect only local sources. Availability in that mode does not verify a token."
         :key #'provider-model-name :test #'string=))
 
 (-> provider-resolve-model
-    (string &key (:provider (option string)))
-    (values string (option provider-registration)))
+    ((option string) &key (:provider (option string)))
+    (values (option string) (option provider-registration)))
 (defun provider-resolve-model (model &key provider)
   "Return the registry model ID and its provider registration.
 
 Bare IDs retain registry precedence. A registered provider prefix selects that
 provider; arbitrary slashes in exact catalog IDs are preserved. PROVIDER selects
-an exact model in that provider first, so a slash ID cannot be misrouted."
+an exact model in that provider first, so a slash ID cannot be misrouted.
+Return two NIL values when no model is selected."
+  (unless (non-empty-string-p model)
+    (return-from provider-resolve-model (values nil nil)))
   (let* ((requested (and provider (provider--canonical-name provider)))
          (selected  (and requested (provider-registration-find requested)))
          (slash     (position #\/ model))
@@ -397,9 +406,9 @@ an exact model in that provider first, so a slash ID cannot be misrouted."
         model
         (concatenate 'string prefix model))))
 
-(-> configuration-model-selection-id (configuration) string)
+(-> configuration-model-selection-id (configuration) (option string))
 (defun configuration-model-selection-id (configuration)
-  "Return CONFIGURATION's provider-qualified display ID."
+  "Return CONFIGURATION's provider-qualified display ID, or NIL when unselected."
   (let ((registration (configuration-model-registration configuration))
         (model        (config :model configuration)))
     (if registration (provider-model-selection-id model registration) model)))

@@ -264,9 +264,9 @@ The file belongs to another tool, so a symbolic link to it is followed."
   "ChatGPT")
 
 (defmethod credential-manager-login-hint ((manager chatgpt-credential-manager))
-  "Return the default ChatGPT login command."
+  "Return the ChatGPT login command."
   (declare (ignore manager))
-  "run autolith auth")
+  "run autolith auth chatgpt")
 
 (-> credential-manager-create (configuration) chatgpt-credential-manager)
 (defun credential-manager-create (configuration)

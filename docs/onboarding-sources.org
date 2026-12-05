@@ -223,15 +223,15 @@ Run =autolith --immutable= to prevent self-modification during a session.
 :VERSION: 2
 :EXERCISE: authentication
 :END:
-Choose a provider and sign in before your first conversation.
-
-For a *ChatGPT subscription*, choose *chatgpt*. Use *browser* for OAuth with a local callback, or *device-code* to enter the displayed code in your browser.
+Choose a provider and sign in before your first conversation. No provider or model is selected in advance; Autolith asks which model to use after sign-in.
 
 For an *OpenAI API key*, choose *openai-api* and paste your key into the hidden prompt. Autolith saves it in the private credential store. Autolith discovers your available models.
 
+For a *ChatGPT subscription*, choose *chatgpt*. Use *browser* for OAuth with a local callback, or *device-code* to enter the displayed code in your browser.
+
 Follow the login or API-key prompts for other providers.
 
-Don't want to sign in yet? Type =continue=.
+Don't want to sign in yet? Type =continue=. Choose a provider and model later with =(auth)= and =(model)=.
 
 Press *Escape* in the method picker to return to providers, or in the provider picker to return here.
 
