@@ -3,8 +3,7 @@
 
 * Status
 
-The lode system is under construction. Two Allium specifications are the
-contract:
+The lode system implements two Allium specifications:
 
 - =autolith-asdf/systems/asdf/module.allium= defines the manifest schema and the
   definition records that a lode creates while it loads.
@@ -19,15 +18,11 @@ parser, the system class and its shape checks, and the definition recording
 API. The =autolith-manager= system provides activation runs, registration
 tracking, definition installation, unwind, drain and cleanup. Autolith provides
 lode declarations, the git resolver, the preflight worker, the store, the
-read-only tools =lode.list= and =lode.status=, and the =(lodes)= command.
+distribution client, the =:file= and =:http= fetchers, boot and image layers,
+install verification, the read-only tools =lode.list= and =lode.status=, the
+mutating tools =lode.install=, =lode.activate= and =lode.deactivate=, and the
+=(lodes)= command.
 
-Not implemented yet:
-
-- The Autolith activation runtime and the tool and skill registry adapters.
-- The distribution client: environment resolution, the lock and permissions.
-- The =:file= and =:http= fetchers.
-- Boot wiring and image-layer wiring.
-- Install verification and the mutating =lode.*= tools.
 
 * The three layers
 
@@ -198,6 +193,13 @@ it at activation time. Definition-time checking covers the name's shape only.
 The runtime context is opaque. The manager builds it. The entry point
 interprets it. No other party reads it. The library never sees it.
 
+** Declared sources
+
+Autolith registers the declaration's source with ASDF before activation when
+ASDF does not know the system. It loads each manifest in the source, then
+loads and activates the system. A manifest defines the system only. Activation
+loads the code.
+
 ** Activation runs
 
 One activation attempt is one =ActivationRun=. Each retry is a new run. A run
@@ -347,11 +349,17 @@ A rebuild reports a mutation that needs a system the image does not contain.
   configuration hook and registered ASDF load state.
 - =lode.status= reports one declared lode system. It does not discover an ASDF
   system.
+- =lode.install= fetches one declared lode, verifies it in a disposable worker
+  and adds it to the enabled set. A blocking verification leaves it disabled.
+- =lode.activate= activates one declared lode and installs its tool and skill
+  definitions into the calling registry.
+- =lode.deactivate= drains one active lode and removes its tool and skill
+  definitions.
 
 Status reporting separates loaded, active and failed lodes. Counts separate
 definitions from resources.
 
-* Implementation status and gaps
+* Implementation status
 
 Implemented:
 
@@ -361,15 +369,9 @@ Implemented:
 - =autolith-manager=: activation runs, registration tracking, reverse unwind,
   drain, cleanup, dependent refusal and definition installation.
 - Autolith: lode declarations, the git resolver, the preflight worker, the
-  store, =lode.list=, =lode.status= and =(lodes)=.
-
-Missing:
-
-- The Autolith activation runtime and the tool and skill registry adapters.
-- The distribution client: environment resolution, the lock and permissions.
-- The =:file= and =:http= fetchers.
-- Boot wiring and image-layer wiring.
-- Install verification and the mutating =lode.*= tools.
+  store, the distribution client, the =:file=, =:http= and git fetchers, boot
+  and image layers, install verification, =lode.list=, =lode.status=,
+  =lode.install=, =lode.activate=, =lode.deactivate= and =(lodes)=.
 
 * Open questions
 

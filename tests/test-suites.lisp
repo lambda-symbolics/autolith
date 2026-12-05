@@ -441,7 +441,11 @@
   test-lode-activation-unwinds-on-failure
    test-lode-deactivation-drains
    test-lode-verification-compile-failure
-   test-lode-verification-activation-probe)
+    test-lode-verification-activation-probe
+    test-lode-install-tool-verifies-and-enables
+    test-lode-activate-tool-contributes
+    test-lode-deactivate-tool-drains
+    test-lode-activate-registers-declared-source)
 
 (define-test-suite fullscreen
   test-fullscreen-transcript-residency

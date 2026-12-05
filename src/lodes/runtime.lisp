@@ -18,29 +18,65 @@
   "Return the current activation run of SYSTEM, or NIL."
   (values (gethash (string-downcase (string system)) *lode-runs*)))
 
+(-> lode-register-declared-system
+    (string &key (:configuration (option configuration)))
+    (option asdf:system))
+(defun lode-register-declared-system (system &key configuration)
+  "Make the declared lode SYSTEM findable by ASDF and return it.
+
+An already registered system is returned unchanged. Otherwise the declaration's
+source is fetched, each manifest is loaded into ASDF, and the system is looked
+up again. Loading a manifest defines the system only; activation loads its
+code."
+  (or (asdf:find-system system nil)
+      (let ((declaration (lode-declaration-find system)))
+        (when declaration
+          (let* ((source   (lode-declaration-source declaration))
+                 (record   (lode-source-fetch source :configuration configuration))
+                 (location (lode-source-record-pathname record)))
+            (dolist (manifest (lode--manifest-pathnames location))
+              (handler-case
+                  (asdf:load-asd manifest)
+                (error (condition)
+                  (error 'lode-declaration-error
+                         :message (format nil "The lode manifest ~A failed: ~A"
+                                          manifest condition)
+                         :field   ':source
+                         :system  system))))
+            (or (asdf:find-system system nil)
+                (error 'lode-declaration-error
+                       :message (format nil "The lode source ~A defines no ASDF system named ~S."
+                                        (lode-source-record-location record)
+                                        system)
+                       :field   ':system
+                       :system  system)))))))
+
 (-> lode-activate
-    ((or string symbol) &key (:registry (option tool-registry)) (:context t))
+    ((or string symbol) &key (:registry (option tool-registry)) (:context t)
+     (:configuration (option configuration)))
     autolith-manager:activation-run)
-(defun lode-activate (system &key registry context)
+(defun lode-activate (system &key registry context configuration)
   "Load SYSTEM, activate it, and install its definitions into REGISTRY.
 
-Returns the activation run. A failed activation returns a failed run and
-installs no definitions."
+The declaration's source registers SYSTEM with ASDF when no system of that name
+is registered. Returns the activation run. A failed activation returns a failed
+run and installs no definitions."
   (let* ((name (string-downcase (string system)))
-         (lode (or (asdf:find-system name nil)
+         (lode (or (lode-register-declared-system name :configuration configuration)
                    (error 'lode-declaration-error
-                          :message (format nil "No ASDF system named ~S is registered."
+                          :message (format nil "No ASDF system named ~S is registered and no lode declaration provides it."
                                            name)
                           :field   ':system
                           :system  name))))
-      ;; The library binds *CURRENT-LODE* in its load-op :around method.
-      ;; Bind it here as well, so every ASDF configuration attributes the
-      ;; fixture's definition forms to LODE.
+    ;; The library binds *CURRENT-LODE* in its load-op :around method.
+    ;; Bind it here as well, so every ASDF configuration attributes the
+    ;; fixture's definition forms to LODE.
+    (unless (asdf:component-loaded-p lode)
       (let ((autolith-asdf::*current-lode* lode))
         (autolith-asdf::begin-lode-load lode)
         (unwind-protect
              (asdf:load-system name)
-          (autolith-asdf::end-lode-load lode)))
+          (autolith-asdf::end-lode-load lode))))
     (let ((run (autolith-manager:activate *lode-manager* lode :context context)))
       (when (eq (autolith-manager:run-status run) ':active)
         (lode-install-definitions (lode-registration-source name)
