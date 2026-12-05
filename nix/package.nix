@@ -125,7 +125,7 @@ let
       pname = "autolith-asdf";
       version = qlotVersion "autolith-asdf";
       src = qlotSource "autolith-asdf";
-      systems = [ "autolith-asdf" ];
+      systems = [ "autolith-asdf" "autolith-manager" ];
       lispLibs = [];
     };
   agentcomms = pkgs.sbcl.buildASDFSystem {
