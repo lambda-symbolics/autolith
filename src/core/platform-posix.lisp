@@ -280,7 +280,7 @@
 
 (-> posix--shell-session-program (string) string)
 (defun posix--shell-session-program (name)
-  "Resolve an executable through native POSIX PATH before starting the shell."
+  "Resolve an executable through native POSIX PATH and preserve its entry point."
   (or (loop for directory in (uiop:split-string (or (uiop:getenv "PATH") "") :separator ":")
             for root = (if (string= directory "") (uiop:getcwd)
                            (uiop:ensure-directory-pathname directory))
@@ -289,7 +289,9 @@
                       (handler-case
                           (zerop (sb-posix:access (posix--namestring candidate) sb-posix:x-ok))
                         (sb-posix:syscall-error () nil)))
-              return (uiop:native-namestring (platform-truename *platform* candidate)))
+              ;; Programs such as Coreutils use the entry point name to select a command.
+              return (uiop:native-namestring
+                      (merge-pathnames name (platform-truename *platform* root))))
       (error 'platform-capability-unavailable :capability ':shell-sessions
              :message                                     (format nil "Reusable shells require ~A on PATH." name))))
 
