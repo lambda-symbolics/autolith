@@ -4,7 +4,7 @@
   ()
   (:documentation "An Autolith source file, loaded without SBCL's self-redeclaration reports."))
 
-; TODO workaround for 'no lode owns this load'
+; Workaround for 'no lode owns this load'
 (defmethod asdf:perform :around ((operation asdf:load-op) (component autolith-source-file))
   "Load COMPONENT, muffling the report that its -> declarations differ from themselves."
   (handler-bind (#+sbcl

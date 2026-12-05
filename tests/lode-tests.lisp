@@ -15,18 +15,18 @@
     :records
     ((:record
       :name "utils"
-      :kind :git
-      :location "github.com/example/utils"
-      :revision "a91c04f0"
-      :version "1.1.0"
-      :checkout "plugins/checkouts/github-com-example-utils-a91c04f0/"
+      :kind      :git
+      :location  "github.com/example/utils"
+      :revision  "a91c04f0"
+      :version   "1.1.0"
+      :checkout  "plugins/checkouts/github-com-example-utils-a91c04f0/"
       :requirers ((:requirer :scope :user :requester nil :min-version "1.0.0")
                   (:requirer :scope :plugin :requester "demo" :min-version "1.1.0"))
       :strengths ("1.0.0" "1.1.0")
-      :rejected ((:rejected
-                  :revision "ccc333"
-                  :version "1.0.0"
-                  :reason "A higher version than 1.0.0 satisfies the same requirements."))))))
+      :rejected  ((:rejected
+                   :revision "ccc333"
+                   :version "1.0.0"
+                   :reason  "A higher version than 1.0.0 satisfies the same requirements."))))))
 
 (-> test-lode-identity () null)
 (defun test-lode-identity ()
@@ -90,7 +90,7 @@
 (-> lode-tests--plist-without (list keyword) list)
 (defun lode-tests--plist-without (plist key)
   "Return PLIST without KEY and its value."
-  (loop for (name value) on plist by #'cddr
+  (loop for (name value) on plist by #'(lambda (tail) (rest (rest tail)))
         unless (eq name key)
           append (list name value)))
 
@@ -143,8 +143,8 @@
            (bad-requirers (let ((copy (copy-tree record)))
                             (setf (getf (rest copy) ':requirers)
                                   '((:requirer :scope :plugin
-                                    :requester nil
-                                    :min-version "1.1.0")))
+                                     :requester nil
+                                     :min-version "1.1.0")))
                             copy))
            (bad-rejection (let ((copy (copy-tree record)))
                             (setf (getf (rest copy) ':rejected)

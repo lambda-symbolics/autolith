@@ -6,10 +6,10 @@
 (defun lode-preflight-tests--checkout (directory)
   "Return one fixture checkout rooted at DIRECTORY."
   (make-instance 'lode-checkout
-                 :identity (make-instance 'lode-identity
-                                          :source "/fixture"
-                                          :commit "0123456789abcdef0123456789abcdef01234567")
-                 :source '(:git "/fixture" :ref (:tag "v1"))
+                 :identity  (make-instance 'lode-identity
+                                           :source "/fixture"
+                                           :commit "0123456789abcdef0123456789abcdef01234567")
+                 :source    '(:git "/fixture" :ref (:tag "v1"))
                  :directory (uiop:ensure-directory-pathname directory)))
 
 (-> lode-preflight-tests--write-manifest
@@ -31,13 +31,13 @@ system class, and OPTIONS are appended to the defsystem form. EXTRA-FORMS are
 written as further top-level source lines. A :components option also writes
 DEMO.LISP."
   (let ((path (merge-pathnames (format nil "~A.asd" name) directory)))
-    (with-open-file (stream path :direction ':output
-                                   :if-exists ':supersede
+    (with-open-file (stream path :direction           ':output
+                                   :if-exists         ':supersede
                                    :if-does-not-exist ':create)
       (with-standard-io-syntax
         (prin1 (append (list 'asdf:defsystem (or system-name name)
                              :defsystem-depends-on defsystem-depends-on
-                             :class (or class 'autolith-asdf:system))
+                             :class                (or class 'autolith-asdf:system))
                        options)
                stream)
         (terpri stream)
@@ -45,8 +45,8 @@ DEMO.LISP."
           (write-line form stream))))
     (when (member :components options)
       (with-open-file (stream (merge-pathnames "demo.lisp" directory)
-                              :direction ':output
-                              :if-exists ':supersede
+                              :direction         ':output
+                              :if-exists         ':supersede
                               :if-does-not-exist ':create)
         (write-line "(defpackage #:demo (:use #:cl))" stream)))
     path))
@@ -72,26 +72,26 @@ DEMO.LISP."
                                     "demo-lode")))
         (test-assert (lode-preflight-record-p record)
                      "a valid manifest produces a complete preflight record")
-          (test-assert (equal (getf (rest record) :name) "demo-lode")
-                     "the record names the requested system")
-          (test-assert (equal (getf (rest record) :system-version) "1.2.0")
-                     "the record carries the declared version")
-          (test-assert (equal (getf (rest record) :activate) "demo:activate")
-                     "the record carries the activation entry point")
-          (test-assert (equal (getf (rest record) :capabilities) '(:tools "skills"))
-                     "the record carries the declared capabilities")
-          (test-assert (equal (getf (rest record) :activation-depends-on) '("other-lode"))
-                     "the record carries the activation order")
-          (test-assert (equal (getf (rest record) :dependencies)
-                            '((:dependency :name "plain-lib" :form :plain)
-                              (:dependency :name "versioned-lib" :form :versioned
-                               :version "2.0")
-                              (:dependency :name "sourced-lib" :form :sourced
-                               :source (:git "/local/path"
-                                            :ref (:tag "v3")
-                                            :hash "abcdef1234567890")
-                               :version "3.0")))
-                      "each dependency entry is portable data")))))
+        (test-assert (equal (getf (rest record) :name) "demo-lode")
+                   "the record names the requested system")
+        (test-assert (equal (getf (rest record) :system-version) "1.2.0")
+                   "the record carries the declared version")
+        (test-assert (equal (getf (rest record) :activate) "demo:activate")
+                   "the record carries the activation entry point")
+        (test-assert (equal (getf (rest record) :capabilities) '(:tools "skills"))
+                   "the record carries the declared capabilities")
+        (test-assert (equal (getf (rest record) :activation-depends-on) '("other-lode"))
+                   "the record carries the activation order")
+        (test-assert (equal (getf (rest record) :dependencies)
+                          '((:dependency :name "plain-lib" :form :plain)
+                            (:dependency :name "versioned-lib" :form :versioned
+                             :version "2.0")
+                            (:dependency :name "sourced-lib" :form :sourced
+                             :source  (:git      "/local/path"
+                                           :ref  (:tag "v3")
+                                           :hash "abcdef1234567890")
+                             :version "3.0")))
+                    "each dependency entry is portable data")))))
 
 (-> test-lode-preflight-invalid-manifests () null)
 (defun test-lode-preflight-invalid-manifests ()
@@ -194,7 +194,7 @@ DEMO.LISP."
     (let ((directory (ensure-directories-exist (merge-pathnames "checkout/" root))))
       (lode-preflight-tests--write-manifest
        directory "sentinel-lode"
-       :options '(:version "1.0.0")
+       :options     '(:version "1.0.0")
        :extra-forms '("(defparameter cl-user::*lode-preflight-sentinel* t)"))
       (let ((record (lode-preflight configuration
                                     (lode-preflight-tests--checkout directory)
@@ -219,13 +219,13 @@ DEMO.LISP."
                  :activation-depends-on ("other-lode"))))
     (labels ((record-without (key)
                "Return VALID without KEY."
-               (loop for (name value) on valid by #'cddr
+               (loop for (name value) on valid by #'(lambda (tail) (rest (rest tail)))
                      unless (eq name key)
                        append (list name value)))
 
              (record-with (key value)
                "Return VALID with KEY bound to VALUE."
-               (loop for (name current) on valid by #'cddr
+               (loop for (name current) on valid by #'(lambda (tail) (rest (rest tail)))
                      append (if (eq name key)
                                 (list name value)
                                 (list name current)))))
@@ -246,7 +246,7 @@ DEMO.LISP."
                        (record-with :dependencies '((:dependency :name 42 :form :plain))))
                  (list "a dependency entry with an unknown form"
                        (record-with :dependencies '((:dependency :name "plain-lib"
-                                                     :form :unknown))))
+                                                     :form       :unknown))))
                  (list "an activation dependency that is not a string"
                        (record-with :activation-depends-on '("a" 7)))))
         (destructuring-bind (description value) case

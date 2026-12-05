@@ -6,10 +6,10 @@
 (defun lode-verification-tests--checkout (directory)
   "Return one fixture checkout rooted at DIRECTORY."
   (make-instance 'lode-checkout
-                 :identity (make-instance 'lode-identity
-                                          :source "/verify"
-                                          :commit "0123456789abcdef0123456789abcdef01234567")
-                 :source (list ':file (namestring directory))
+                 :identity  (make-instance 'lode-identity
+                                           :source "/verify"
+                                           :commit "0123456789abcdef0123456789abcdef01234567")
+                 :source    (list ':file (namestring directory))
                  :directory (uiop:ensure-directory-pathname directory)))
 
 (-> lode-verification-tests--write-lode
@@ -19,21 +19,21 @@
     (directory name &key (source "") activate capabilities)
   "Write one fixture lode named NAME under DIRECTORY and return its ASD pathname."
   (let ((asd (merge-pathnames (format nil "~A.asd" name) directory)))
-    (with-open-file (stream asd :direction ':output
-                                 :if-exists ':supersede
+    (with-open-file (stream asd :direction          ':output
+                                 :if-exists         ':supersede
                                  :if-does-not-exist ':create)
       (with-standard-io-syntax
         (prin1 (append (list 'asdf:defsystem name
                              :defsystem-depends-on '("autolith-asdf")
-                             :class 'autolith-asdf:system
-                             :components '((:file "source")))
+                             :class                'autolith-asdf:system
+                             :components           '((:file "source")))
                        (when activate (list :activate activate))
                        (when capabilities (list :capabilities capabilities)))
                stream)
         (terpri stream)))
     (with-open-file (stream (merge-pathnames "source.lisp" directory)
-                            :direction ':output
-                            :if-exists ':supersede
+                            :direction         ':output
+                            :if-exists         ':supersede
                             :if-does-not-exist ':create)
       (format stream "(defpackage #:~A (:use #:cl) (:export #:activate))~%(in-package #:~A)~%~A~%"
               name name source))
@@ -66,8 +66,8 @@
            (checkout  (lode-verification-tests--checkout directory)))
       (lode-verification-tests--write-lode
        directory "good-lode"
-       :source "(defun activate (context) (declare (ignore context)) (lambda () nil))"
-       :activate "good-lode:activate"
+       :source       "(defun activate (context) (declare (ignore context)) (lambda () nil))"
+       :activate     "good-lode:activate"
        :capabilities '("tool"))
       (let ((report (lode-verify configuration checkout "good-lode")))
         (test-assert (lode-verification-passed-p report)

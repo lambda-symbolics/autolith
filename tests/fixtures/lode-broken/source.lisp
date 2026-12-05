@@ -2,7 +2,8 @@
   (:use #:cl)
   (:export #:activate
            #:reset
-           #:*unwinds*))
+             #:*unwinds*)
+  (:documentation "The lode-broken fixture lode system."))
 
 (in-package #:lode-broken)
 
