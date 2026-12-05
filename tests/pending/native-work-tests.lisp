@@ -117,26 +117,26 @@
       (conversation-append-user-message conversation "seed")
       (snapshot-write path form)
       (unwind-protect
-           (progn
-             (setf controller (application-input-controller-create application))
-             (let ((work (application-input-controller--state controller :work-items)))
-               (test-assert
-                (equal (mapcar (lambda (item) (list (first item) (user-message-input-text (second item)))) work)
-                       expected)
-                "The promoted prefix precedes interrupted and ordinary work after recovery."))
-             (multiple-value-bind (saved complete-p) (snapshot-read path)
-               (test-assert complete-p "A complete checksummed snapshot is published after recovery.")
-               (test-assert (input-state-form-shape-p saved) "The recovered snapshot has a supported vault shape.")
-               (test-assert (equal (mapcar #'first (getf (rest saved) :work)) (mapcar #'first expected))
-                            "Every recovered work item is written inline in queue order.")
-               (test-assert (= (getf (rest saved) :steering-promotion-prefix-count) 1)
-                            "The full promoted prefix is preserved after recovery."))
-             (unless empty-p
-               (let ((entries (application-input-controller--take-steering controller)))
-                 (test-assert
-                  (and (equal (mapcar #'agent-steering-input-content entries) '("flight" "steer"))
-                       (equal (agent-steering-input-identifier (first entries)) "flight-id"))
-                  "The steering order and reserved receipt are preserved after recovery."))))
+            (progn
+              (setf controller (application-input-controller-create application))
+              (let ((work (application-input-controller--state controller :work-items)))
+                (test-assert
+                 (equal (mapcar (lambda (item) (list (first item) (user-message-input-text (second item)))) work)
+                        expected)
+                 "The promoted prefix precedes interrupted and ordinary work after recovery."))
+              (multiple-value-bind (saved complete-p) (snapshot-read path)
+                (test-assert complete-p "A complete checksummed snapshot is published after recovery.")
+                (test-assert (input-state-form-shape-p saved) "The recovered snapshot has a supported vault shape.")
+                (test-assert (equal (mapcar #'first (getf (rest saved) :work)) (mapcar #'first expected))
+                             "Every recovered work item is written inline in queue order.")
+                (test-assert (= (getf (rest saved) :steering-promotion-prefix-count) 1)
+                             "The full promoted prefix is preserved after recovery."))
+              (unless empty-p
+                (let ((entries (application-input-controller--take-steering controller)))
+                  (test-assert
+                   (and (equal (mapcar #'agent-steering-input-content entries) '("flight" "steer"))
+                        (equal (agent-steering-input-identifier (first entries)) "flight-id"))
+                   "The steering order and reserved receipt are preserved after recovery."))))
         (when controller (application-input-controller-stop controller)))))
   nil)
 
