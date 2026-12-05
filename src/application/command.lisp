@@ -755,7 +755,7 @@ without changing the registry."
          (remove source
                  *application-command-registrations*
                  :test #'eq
-                 :key #'application-command-registration-source)))))
+                 :key  #'application-command-registration-source)))))
   nil)
 
 (-> application-command--registration-snapshot

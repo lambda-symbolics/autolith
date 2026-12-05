@@ -1,11 +1,11 @@
 (in-package #:autolith)
 
 ;;;; -- Lode Install Verification --
-;;;;
-;;;; Verification runs in a disposable worker. The worker loads the lode system
-;;;; with compile failures as errors, runs the system's test-op when it defines
-;;;; one, and probes activation with a scratch context. The active image never
-;;;; loads lode code. A failed step blocks enabling the lode.
+;;;
+;;; Verification runs in a disposable worker. The worker loads the lode system
+;;; with compile failures as errors, runs the system's test-op when it defines
+;;; one, and probes activation with a scratch context. The active image never
+;;; loads lode code. A failed step blocks enabling the lode.
 
 (define-condition lode-verification-error (autolith-error)
   ((system
@@ -91,6 +91,7 @@
   "Return true when REPORT must block enabling the lode."
   (not (lode-verification-passed-p report)))
 
+
 ;;;; -- Worker Script --
 
 (-> lode-verification--library-root (string string) pathname)
@@ -125,101 +126,102 @@
                   (string= (symbol-name (first entry)) "TEST-OP")))
            (asdf/component:component-in-order-to system))))
 
-(-> lode-verification--runner-main-form
-    (pathname pathname pathname pathname string)
-    list)
-(defun lode-verification--runner-main-form
-    (manifest-path result-path checkout-root fasl-root system-name)
+(-> lode-verification--runner-main-form (&rest t) list)
+(defun lode-verification--runner-main-form (&rest arguments)
   "Return the worker form that verifies one lode and writes the outcome."
-  (declare (ignore checkout-root fasl-root))
-  `(let ((steps nil))
-     (labels ((add (name status &optional report)
-                  (push (list :step :name name :status status :report report) steps)))
-       (let ((system nil)
-             (loaded-p nil))
-         (handler-case
-             (progn
-               (asdf:load-asd ,manifest-path)
-               (setf system (asdf:find-system ,system-name))
-               (unless (and system (typep system 'autolith-asdf:system))
-                 (error "The source does not provide the declared lode system ~S."
-                        ,system-name))
-               (let ((asdf:*compile-file-failure-behaviour* :error))
-                 (asdf:load-system ,system-name))
-               (add :load :ok)
-               (setf loaded-p t))
-           (error (condition)
-             (add :load :failed (princ-to-string condition))))
-         (if (not loaded-p)
-             (progn
-               (add :test :skipped "the load failed")
-               (add :activation :skipped "the load failed"))
-             (progn
-               (handler-case
-                   (if (lode-verification-worker-test-op-p system)
-                       (progn (asdf:test-system ,system-name) (add :test :ok))
-                       (add :test :skipped "the system defines no test-op"))
-                 (error (condition)
-                   (add :test :failed (princ-to-string condition))))
-               (handler-case
-                   (if (or (autolith-asdf:activation system)
-                           (autolith-asdf:capabilities system))
-                       (let* ((manager (make-instance 'autolith-manager:manager))
-                              (run     (autolith-manager:activate
-                                        manager system
-                                        :context (list :lode-verification t))))
-                         (unless (eq (autolith-manager:run-status run) ':active)
-                           (error "The activation run ended as ~A."
-                                  (autolith-manager:run-status run)))
-                         (autolith-manager:deactivate manager run)
-                         (add :activation :ok))
-                       (add :activation :skipped
-                            "the lode declares no activation and no capabilities"))
-                 (error (condition)
-                   (add :activation :failed (princ-to-string condition))))))
-         (let ((outcome (list :lode-verification
-                              :version 1
-                              :system ,system-name
-                              :steps (nreverse steps))))
-           (with-open-file (stream ,result-path
-                                   :direction ':output
-                                   :if-exists ':supersede
-                                   :if-does-not-exist ':create)
-             (with-standard-io-syntax
-               (prin1 outcome stream)
-               (terpri stream))))
-         (sb-ext:exit :code 0)))))
+  (destructuring-bind (manifest-path result-path checkout-root fasl-root system-name)
+      arguments
+    (declare (ignore checkout-root fasl-root))
+   `(let ((steps nil))
+      (labels ((add (name status &optional report)
+                   (push (list :step :name name :status status :report report) steps)))
+        (let ((system   nil)
+              (loaded-p nil))
+          (handler-case
+              (progn
+                (asdf:load-asd ,manifest-path)
+                (setf system (asdf:find-system ,system-name))
+                (unless (and system (typep system 'autolith-asdf:system))
+; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
+                  (error "The source does not provide the declared lode system ~S."
+                         ,system-name))
+                (let ((asdf:*compile-file-failure-behaviour* :error))
+                  (asdf:load-system ,system-name))
+                (add :load :ok)
+                (setf loaded-p t))
+            (error (condition)
+              (add :load :failed (princ-to-string condition))))
+          (if (not loaded-p)
+              (progn
+                (add :test :skipped "the load failed")
+                (add :activation :skipped "the load failed"))
+              (progn
+                (handler-case
+                    (if (lode-verification-worker-test-op-p system)
+                        (progn (asdf:test-system ,system-name) (add :test :ok))
+                        (add :test :skipped "the system defines no test-op"))
+                  (error (condition)
+                    (add :test :failed (princ-to-string condition))))
+                (handler-case
+                    (if (or (autolith-asdf:activation system)
+                            (autolith-asdf:capabilities system))
+                        (let* ((manager (make-instance 'autolith-manager:manager))
+                               (run     (autolith-manager:activate
+                                         manager system
+                                         :context (list :lode-verification t))))
+                          (unless (eq (autolith-manager:run-status run) ':active)
+; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
+                            (error "The activation run ended as ~A."
+                                   (autolith-manager:run-status run)))
+                          (autolith-manager:deactivate manager run)
+                          (add :activation :ok))
+                        (add :activation :skipped
+                             "the lode declares no activation and no capabilities"))
+                  (error (condition)
+                    (add :activation :failed (princ-to-string condition))))))
+          (let ((outcome (list :lode-verification
+                               :version 1
+                               :system ,system-name
+                               :steps  (nreverse steps))))
+            (with-open-file (stream ,result-path
+                                    :direction         ':output
+                                    :if-exists         ':supersede
+                                    :if-does-not-exist ':create)
+              (with-standard-io-syntax
+                (prin1 outcome stream)
+                (terpri stream))))
+          (sb-ext:exit :code 0))))))
 
-(-> lode-verification--write-runner
-    (pathname pathname pathname pathname pathname pathname pathname string)
-    null)
-(defun lode-verification--write-runner
-    (script-path manifest-path result-path fasl-root
-     autolith-asdf-root autolith-manager-root checkout-root system-name)
+(-> lode-verification--write-runner (&rest t) null)
+(defun lode-verification--write-runner (&rest arguments)
   "Write the standalone verification worker script to SCRIPT-PATH."
-  (let ((forms
-          (list '(require :asdf)
+  (destructuring-bind (script-path manifest-path result-path fasl-root
+                       autolith-asdf-root autolith-manager-root checkout-root system-name)
+      arguments
+   (let ((forms
+           (list '(require :asdf)
                   (lode-verification--runner-source-form
                    (list autolith-asdf-root autolith-manager-root checkout-root))
                   '(asdf:load-system "autolith-asdf")
-                  '(asdf:load-system "autolith-manager")
-                  ;; The libraries load from the shared FASL cache. The lode
-                  ;; fixture compiles below the private fasl root.
-                  (lode-preflight--runner-output-form fasl-root)
-                (lode-verification--runner-test-op-form)
-                (lode-verification--runner-main-form
-                 manifest-path result-path checkout-root fasl-root system-name))))
-    (with-open-file (stream script-path
-                            :direction ':output
-                            :if-exists ':supersede
-                            :if-does-not-exist ':create)
-      (with-standard-io-syntax
-        (let ((*package* (find-package '#:autolith))
-              (*print-pretty* nil))
-          (dolist (form forms)
-            (prin1 form stream)
-            (terpri stream)))))
-    nil))
+                   '(asdf:load-system "autolith-manager")
+                   ;; The libraries load from the shared FASL cache. The lode
+                   ;; fixture compiles below the private fasl root.
+                   (lode-preflight--runner-output-form fasl-root)
+                 (lode-verification--runner-test-op-form)
+                 (lode-verification--runner-main-form
+                  manifest-path result-path checkout-root fasl-root system-name))))
+     (with-open-file (stream script-path
+                             :direction         ':output
+                             :if-exists         ':supersede
+                             :if-does-not-exist ':create)
+       (with-standard-io-syntax
+         (let ((*package*      (find-package '#:autolith))
+               (*print-pretty* nil))
+           (dolist (form forms)
+             (prin1 form stream)
+             (terpri stream)))))
+     nil)))
+
 
 ;;;; -- Report Data --
 
@@ -263,23 +265,24 @@
   (make-instance
    'lode-verification-report
    :system system-name
-   :steps (mapcar (lambda (step)
-                    (make-instance 'lode-verification-step
-                                   :name   (getf (rest step) ':name)
-                                   :status (getf (rest step) ':status)
-                                   :report (getf (rest step) ':report)))
-                  (getf (rest form) ':steps))))
+   :steps  (mapcar (lambda (step)
+                     (make-instance 'lode-verification-step
+                                    :name   (getf (rest step) ':name)
+                                    :status (getf (rest step) ':status)
+                                    :report (getf (rest step) ':report)))
+                   (getf (rest form) ':steps))))
+
 
 ;;;; -- Verification --
 
 (-> lode-verify (configuration lode-checkout string) lode-verification-report)
 (defun lode-verify (configuration checkout system-name)
   "Verify one lode in a disposable worker and return its report."
-  (let* ((manifest-path  (lode-preflight--manifest-path checkout system-name))
-         (asdf-root      (lode-verification--library-root "autolith-asdf" system-name))
-         (manager-root   (lode-verification--library-root "autolith-manager" system-name))
-         (checkout-root  (uiop:pathname-directory-pathname manifest-path))
-         (verify-root    (merge-pathnames "verify/" (lode-store-root configuration))))
+  (let* ((manifest-path (lode-preflight--manifest-path checkout system-name))
+         (asdf-root     (lode-verification--library-root "autolith-asdf" system-name))
+         (manager-root  (lode-verification--library-root "autolith-manager" system-name))
+         (checkout-root (uiop:pathname-directory-pathname manifest-path))
+         (verify-root   (merge-pathnames "verify/" (lode-store-root configuration))))
     (ensure-directories-exist verify-root)
     (let ((private-directory
             (platform-make-temporary-directory *platform* verify-root

@@ -57,13 +57,13 @@ this parameter rather than by a second copy.")
   "Return true when VALUE is a proper list of keyword keys and values."
   (and (proper-list-p value)
        (evenp (length value))
-       (loop for (key) on value by #'cddr
+       (loop for (key) on value by #'(lambda (tail) (rest (rest tail)))
              always (keywordp key))))
 
 (-> lode-preflight--exact-keys-p (list list) boolean)
 (defun lode-preflight--exact-keys-p (plist expected)
   "Return true when PLIST carries exactly the keywords EXPECTED, once each."
-  (let ((keys (loop for (key) on plist by #'cddr collect key)))
+  (let ((keys (loop for (key) on plist by #'(lambda (tail) (rest (rest tail))) collect key)))
     (and (= (length keys) (length expected))
          (every (lambda (key) (member key expected)) keys)
          (every (lambda (key) (member key keys)) expected))))
@@ -71,7 +71,7 @@ this parameter rather than by a second copy.")
 (-> lode-preflight--dependency-keys-p (list) boolean)
 (defun lode-preflight--dependency-keys-p (plist)
   "Return true when PLIST uses only dependency entry keys, once each."
-  (let ((keys (loop for (key) on plist by #'cddr collect key)))
+  (let ((keys (loop for (key) on plist by #'(lambda (tail) (rest (rest tail))) collect key)))
     (and (= (length keys) (length (remove-duplicates keys)))
          (every (lambda (key) (member key '(:name :form :source :version))) keys))))
 
@@ -144,11 +144,11 @@ checkout carries no ASD for the primary system of SYSTEM-NAME."
                (lode-checkout-directory checkout))))
     (unless (probe-file path)
       (error 'lode-preflight-error
-             :stage ':manifest
-             :system system-name
+             :stage    ':manifest
+             :system   system-name
              :pathname path
-             :message (format nil "The lode checkout provides no ASD manifest for ~S."
-                              system-name)))
+             :message  (format nil "The lode checkout provides no ASD manifest for ~S."
+                               system-name)))
     path))
 
 (-> lode-preflight--autolith-asdf-root (string) pathname)
@@ -158,8 +158,8 @@ checkout carries no ASD for the primary system of SYSTEM-NAME."
                 (error () nil))))
     (unless root
       (error 'lode-preflight-error
-             :stage ':worker
-             :system system-name
+             :stage   ':worker
+             :system  system-name
              :message "The autolith-asdf library is unavailable to the preflight worker."))
     root))
 
@@ -187,13 +187,18 @@ checkout carries no ASD for the primary system of SYSTEM-NAME."
      "Return true when VALUE is a finite proper list."
      (loop with slow = value
            with fast = value
-           do (cond ((null fast) (return t))
-                    ((not (consp fast)) (return nil))
-                    ((null (cdr fast)) (return t))
-                    ((not (consp (cdr fast))) (return nil))
-                    (t (setf slow (cdr slow)
-                             fast (cddr fast))
-                       (when (eq slow fast) (return nil)))))))
+           do (cond ((null fast)
+                     (return t))
+                    ((not (consp fast))
+                     (return nil))
+                    ((null (rest fast))
+                     (return t))
+                    ((not (consp (rest fast)))
+                     (return nil))
+                    (t
+                     (setf slow (rest slow)
+                           fast (nthcdr 2 fast))
+                     (when (eq slow fast) (return nil)))))))
 
 (-> lode-preflight--runner-defsystem-predicate-form () list)
 (defun lode-preflight--runner-defsystem-predicate-form ()
@@ -242,17 +247,21 @@ checkout carries no ASD for the primary system of SYSTEM-NAME."
      "Validate the manifest DEFSYSTEM options and return them."
      (unless (and (lode-preflight-worker-proper-list-p options)
                   (evenp (length options)))
+; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
        (error "The DEFSYSTEM options must form a proper plist, not ~S." options))
-     (let ((keys (loop for (key) on options by #'cddr collect key)))
+     (let ((keys (loop for (key) on options by #'(lambda (tail) (rest (rest tail))) collect key)))
        (dolist (key keys)
          (unless (keywordp key)
+; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
            (error "A DEFSYSTEM option key must be a keyword, not ~S." key)))
        (unless (= (length keys) (length (remove-duplicates keys)))
+; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
          (error "A DEFSYSTEM option appears more than once in ~S." keys))
        (let ((unsupported
                (remove-if (lambda (key) (member key ',*lode-preflight-manifest-keys*))
                           keys)))
          (unless (null unsupported)
+; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
            (error "The manifest carries unsupported DEFSYSTEM options ~S." unsupported))))
      (let ((class (getf options :class)))
        (unless (and (symbolp class)
@@ -268,6 +277,7 @@ checkout carries no ASD for the primary system of SYSTEM-NAME."
                       (and (typep entry '(or string symbol))
                            (string-equal (if (stringp entry) entry (symbol-name entry))
                                          "autolith-asdf"))))
+; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
          (error "The manifest must depend on autolith-asdf, not ~S." specification)))
      options))
 
@@ -279,6 +289,7 @@ checkout carries no ASD for the primary system of SYSTEM-NAME."
      (let* ((definition (first definitions))
             (name       (second definition)))
        (unless (and (stringp name) (string-equal name ,system-name))
+; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
          (error "The manifest declares ~S instead of ~S." name ,system-name))
        (lode-preflight-worker-check-options (rest (rest definition)))
        (let ((*default-pathname-defaults*
@@ -286,15 +297,16 @@ checkout carries no ASD for the primary system of SYSTEM-NAME."
          (asdf:load-asd ,manifest-path))
        (let ((system (asdf:registered-system ,system-name)))
          (unless (and system (typep system 'autolith-asdf:system))
+; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
            (error "The source does not provide the declared system ~S." ,system-name))
          (list :lode-preflight
                :version 1
-               :name ,system-name
-               :system-version (asdf:component-version system)
-               :dependencies (mapcar #'lode-preflight-worker-dependency-entry
-                                     (autolith-asdf:dependencies system))
-               :activate (autolith-asdf:activation system)
-               :capabilities (autolith-asdf:capabilities system)
+               :name                  ,system-name
+               :system-version        (asdf:component-version system)
+               :dependencies          (mapcar #'lode-preflight-worker-dependency-entry
+                                              (autolith-asdf:dependencies system))
+               :activate              (autolith-asdf:activation system)
+               :capabilities          (autolith-asdf:capabilities system)
                :activation-depends-on (autolith-asdf:activation-depends-on system))))))
 
 (-> lode-preflight--runner-main-form (pathname pathname) list)
@@ -317,6 +329,7 @@ Errors outside this form, including the result write, end in a nonzero exit."
                          (remove-if-not #'lode-preflight-worker-defsystem-form-p
                                         (nreverse forms))))
                    (unless (= (length definitions) 1)
+; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
                      (error "The manifest must contain exactly one DEFSYSTEM form, found ~D."
                             (length definitions)))
                    (lode-preflight-worker-record definitions)))
@@ -325,43 +338,43 @@ Errors outside this form, including the result write, end in a nonzero exit."
                      :stage ':manifest
                      :report (princ-to-string condition))))))
       (with-open-file (stream ,result-path :direction ':output
-                              :if-exists ':supersede
-                              :if-does-not-exist ':create)
+                              :if-exists              ':supersede
+                              :if-does-not-exist      ':create)
        (with-standard-io-syntax
          (prin1 outcome stream))
        (terpri stream))
      (sb-ext:exit :code 0)))
 
-(-> lode-preflight--write-runner
-    (pathname pathname pathname pathname pathname string)
-    null)
-(defun lode-preflight--write-runner (script-path manifest-path result-path fasl-root
-                                     autolith-asdf-root system-name)
+(-> lode-preflight--write-runner (&rest t) null)
+(defun lode-preflight--write-runner (&rest arguments)
   "Write the standalone preflight worker script to SCRIPT-PATH.
 
 Every pathname is written as a readable literal, so the script carries no
 reference to the active image's package or ASDF configuration."
-  (let ((forms
-          (list '(require :asdf)
-                (lode-preflight--runner-output-form fasl-root)
-                (lode-preflight--runner-source-form autolith-asdf-root)
-                '(asdf:load-system "autolith-asdf")
-                (lode-preflight--runner-proper-list-form)
-                (lode-preflight--runner-defsystem-predicate-form)
-                (lode-preflight--runner-dependency-form)
-                (lode-preflight--runner-options-form)
-                (lode-preflight--runner-record-form manifest-path system-name)
-                (lode-preflight--runner-main-form manifest-path result-path))))
-      (with-open-file (stream script-path :direction ':output
-                              :if-exists ':supersede
-                              :if-does-not-exist ':create)
-        (with-standard-io-syntax
-          (let ((*package* (find-package '#:autolith))
-                (*print-pretty* nil))
-            (dolist (form forms)
-              (prin1 form stream)
-              (terpri stream)))))
-    nil))
+  (destructuring-bind (script-path manifest-path result-path fasl-root
+                       autolith-asdf-root system-name)
+      arguments
+   (let ((forms
+           (list '(require :asdf)
+                 (lode-preflight--runner-output-form fasl-root)
+                 (lode-preflight--runner-source-form autolith-asdf-root)
+                 '(asdf:load-system "autolith-asdf")
+                 (lode-preflight--runner-proper-list-form)
+                 (lode-preflight--runner-defsystem-predicate-form)
+                 (lode-preflight--runner-dependency-form)
+                 (lode-preflight--runner-options-form)
+                 (lode-preflight--runner-record-form manifest-path system-name)
+                 (lode-preflight--runner-main-form manifest-path result-path))))
+       (with-open-file (stream script-path :direction ':output
+                               :if-exists             ':supersede
+                               :if-does-not-exist     ':create)
+         (with-standard-io-syntax
+           (let ((*package*      (find-package '#:autolith))
+                 (*print-pretty* nil))
+             (dolist (form forms)
+               (prin1 form stream)
+               (terpri stream)))))
+       nil)))
 
 
 ;;; -- Worker Execution --
@@ -391,27 +404,27 @@ launch or sandbox failure becomes a :WORKER preflight error."
                     (sbcl-command)
                     (list "--noinform" "--no-userinit" "--no-sysinit"
                           "--script" (namestring script-path))
-                  :policy              policy
-                  :working-directory   private-directory
-                  :clear-environment-p t
-                  :environment         (append environment
-                                              (list (format nil "PATH=~A"
-                                                            (or (uiop:getenv "PATH") ""))
-                                                    (format nil "HOME=~A"
-                                                            (namestring private-directory))
-                                                    "LANG=en_US.UTF-8"))
-                  :output-limit        65536
-                  :error-output-limit  65536)))
-           (values (sandbox-result-exit-code result)
-                   (sandbox-result-output result)
-                   (cl-exec-sandbox:sandbox-result-error-output result)
-                   (cl-exec-sandbox:sandbox-result-status result))))
+                    :policy              policy
+                    :working-directory   private-directory
+                    :clear-environment-p t
+                    :environment         (append environment
+                                                (list (format nil "PATH=~A"
+                                                              (or (uiop:getenv "PATH") ""))
+                                                      (format nil "HOME=~A"
+                                                              (namestring private-directory))
+                                                      "LANG=en_US.UTF-8"))
+                    :output-limit        65536
+                    :error-output-limit  65536)))
+            (values (sandbox-result-exit-code result)
+                    (sandbox-result-output result)
+                    (cl-exec-sandbox:sandbox-result-error-output result)
+                    (cl-exec-sandbox:sandbox-result-status result))))
        :writable-roots (list private-directory))
     (error (condition)
       (error 'lode-preflight-error
-             :stage ':worker
+             :stage    ':worker
              :pathname script-path
-             :message (format nil "The lode preflight worker could not run: ~A" condition)))))
+             :message  (format nil "The lode preflight worker could not run: ~A" condition)))))
 
 (-> lode-preflight--result-record (string pathname pathname) list)
 (defun lode-preflight--result-record (system-name manifest-path result-path)
@@ -422,30 +435,30 @@ launch or sandbox failure becomes a :WORKER preflight error."
           (values nil nil))
     (unless complete-p
       (error 'lode-preflight-error
-             :stage ':result
-             :system system-name
+             :stage    ':result
+             :system   system-name
              :pathname result-path
-             :message "The lode preflight worker left no complete result."))
-      (when (and (consp form) (eq (first form) :lode-preflight-error))
-        (let ((report (getf (rest form) :report)))
-          (error 'lode-preflight-error
-                 :stage    ':manifest
-                 :system   system-name
-                 :pathname manifest-path
-                 :message  (or report "The lode preflight worker rejected the manifest."))))
+             :message  "The lode preflight worker left no complete result."))
+    (when (and (consp form) (eq (first form) :lode-preflight-error))
+      (let ((report (getf (rest form) :report)))
+        (error 'lode-preflight-error
+               :stage    ':manifest
+               :system   system-name
+               :pathname manifest-path
+               :message  (or report "The lode preflight worker rejected the manifest."))))
     (unless (lode-preflight-record-p form)
       (error 'lode-preflight-error
-             :stage ':result
-             :system system-name
+             :stage    ':result
+             :system   system-name
              :pathname result-path
-             :message "The lode preflight worker returned a malformed record."))
+             :message  "The lode preflight worker returned a malformed record."))
     (unless (string-equal (getf (rest form) :name) system-name)
       (error 'lode-preflight-error
-             :stage ':result
-             :system system-name
+             :stage    ':result
+             :system   system-name
              :pathname result-path
-             :message (format nil "The lode preflight worker reported the system ~S."
-                              (getf (rest form) :name))))
+             :message  (format nil "The lode preflight worker reported the system ~S."
+                               (getf (rest form) :name))))
     form))
 
 
@@ -477,12 +490,12 @@ starts, and the private worker directory is removed on every exit."
                (declare (ignore output status))
                (unless (eql exit-code 0)
                  (error 'lode-preflight-error
-                        :stage ':worker
-                        :system system-name
+                        :stage    ':worker
+                        :system   system-name
                         :pathname manifest-path
-                        :message (format nil "The lode preflight worker exited with ~A."
-                                         exit-code)
-                        :detail (lode-preflight--output-excerpt error-output))))
+                        :message  (format nil "The lode preflight worker exited with ~A."
+                                          exit-code)
+                        :detail   (lode-preflight--output-excerpt error-output))))
              (lode-preflight--result-record system-name manifest-path result-path))
         (platform-delete-directory-tree *platform* private-directory
                                         :validate t :if-does-not-exist ':ignore)))))

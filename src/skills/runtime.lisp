@@ -516,9 +516,8 @@ bundled, then the configured extra skill roots in their given order."
 
 (-> skill-context-contributor (request-context) list)
 (defun skill-context-contributor (request)
-  "Return skill contributions for ordinary requests that offer skill.load."
-  (when (and (not (request-context-compaction-p request))
-             (skill--load-tool-visible-p request))
+  "Return skill contributions for requests that offer skill.load."
+  (when (skill--load-tool-visible-p request)
     (skill-request-contributions
      (request-context-configuration request)
      (request-context-conversation request))))

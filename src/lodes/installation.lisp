@@ -1,12 +1,12 @@
 (in-package #:autolith)
 
 ;;;; -- Lode Definition Installation --
-;;;;
-;;;; The manager records a lode's definitions and installs them into its own
-;;;; index. Autolith installs the same definitions into the registries that
-;;;; serve the model. One installation record per registration source lets a
-;;;; tool registry that is created later receive the definitions of every
-;;;; active lode.
+;;;
+;;; The manager records a lode's definitions and installs them into its own
+;;; index. Autolith installs the same definitions into the registries that
+;;; serve the model. One installation record per registration source lets a
+;;; tool registry that is created later receive the definitions of every
+;;; active lode.
 
 (defclass lode-installation ()
   ((source
@@ -80,6 +80,7 @@
 (defvar *lode-skill-registry* (make-hash-table :test #'equal)
   "The installed lode skills, keyed by exact skill name.")
 
+
 ;;;; -- Tool Bridging --
 
 (-> lode--tool-from-definition (autolith-asdf:tool-definition string) lode-tool)
@@ -99,6 +100,7 @@
   "Run the handler that the lode's defcommand defined."
   (declare (ignore context))
   (tool-success (funcall (lode-tool-handler tool) arguments)))
+
 
 ;;;; -- Installation --
 
@@ -122,14 +124,14 @@
 
 The installation record stays in *LODE-INSTALLATIONS*, so a tool registry that
 is created later receives the same tools through LODE-APPLY-INSTALLATIONS."
-  (let ((tools  (remove-if-not
-                 (lambda (definition)
-                   (typep definition 'autolith-asdf:tool-definition))
-                 definitions))
-        (skills (remove-if-not
-                 (lambda (definition)
-                   (typep definition 'autolith-asdf:skill-definition))
-                 definitions))
+  (let ((tools    (remove-if-not
+                   (lambda (definition)
+                     (typep definition 'autolith-asdf:tool-definition))
+                   definitions))
+        (skills   (remove-if-not
+                   (lambda (definition)
+                     (typep definition 'autolith-asdf:skill-definition))
+                   definitions))
         (previous (gethash source *lode-installations*)))
     (when previous
       (lode--remove-installed-skills previous))
@@ -188,6 +190,7 @@ Use it when a tool registry is created while lodes are active."
 (defun lode-installation-for (source)
   "Return the installation that SOURCE owns, or NIL."
   (values (gethash (registration-source-coerce source) *lode-installations*)))
+
 
 ;;;; -- Queries --
 

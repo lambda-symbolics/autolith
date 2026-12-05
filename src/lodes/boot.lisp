@@ -21,13 +21,13 @@
               (unless (and (consp form) (eq (first form) :lode-enabled))
                 (error 'lode-declaration-error
                        :message "The enabled set file is not a lode enabled form."
-                       :field ':enabled))
+                       :field   ':enabled))
               (let ((systems (getf (rest form) :systems)))
                 (unless (and (proper-list-p systems)
                              (every #'non-empty-string-p systems))
                   (error 'lode-declaration-error
                          :message "The enabled set must list nonempty system names."
-                         :field ':enabled))
+                         :field   ':enabled))
                 (mapcar #'copy-seq systems)))))
         nil)))
 
@@ -39,8 +39,8 @@
     (ensure-directories-exist file)
     (with-standard-io-syntax
       (with-open-file (stream temp
-                              :direction :output
-                              :if-exists :supersede
+                              :direction         :output
+                              :if-exists         :supersede
                               :if-does-not-exist :create)
         (prin1 (list :lode-enabled
                      :version 1
@@ -54,7 +54,7 @@
 (defun lode-declaration-find (system)
   "Return the declaration of SYSTEM, or NIL."
   (find system (lode-declaration-list)
-        :key (lambda (declaration) (lode-declaration-system declaration))
+        :key  (lambda (declaration) (lode-declaration-system declaration))
         :test #'string=))
 
 (-> lode-boot-order (list) list)
@@ -64,8 +64,8 @@
 Only SYSTEMS are ordered. A dependency outside SYSTEMS is left to the
 manager's active-run check."
   (let ((remaining (copy-list systems))
-        (ordered nil)
-        (enabled (mapcar (lambda (system) (string-downcase (string system))) systems)))
+        (ordered   nil)
+        (enabled   (mapcar (lambda (system) (string-downcase (string system))) systems)))
     (labels ((visit (system)
                (let ((name (string-downcase (string system))))
                  (when (member name remaining :test #'string=)
@@ -88,7 +88,7 @@ manager's active-run check."
 
 Return the active runs and the failures. A failed run or a failed config hook
 does not stop the remaining activations."
-  (let ((runs nil)
+  (let ((runs     nil)
         (failures nil))
     (dolist (system (lode-boot-order (lode-enabled-set configuration)))
       (handler-case

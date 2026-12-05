@@ -1966,7 +1966,10 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
      (let* ((configuration       (mcp-server-runtime-configuration runtime))
             (tools               (and snapshot (mcparen:mcp-discovery-snapshot-tools snapshot)))
             (task-required-count (mcp-tools--task-required-tool-count tools)))
-       (list :name (mcparen:mcp-discovery-snapshot-name snapshot) :source
+       (list :name    (if snapshot
+                          (mcparen:mcp-discovery-snapshot-name snapshot)
+                          (mcp-server-runtime-name runtime))
+             :source
              (registration-source-layer
               (mcp-server-runtime-registration-source runtime))
              :transport

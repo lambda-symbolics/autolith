@@ -1171,13 +1171,14 @@
           (tool-registry-close-runtime-state registry)))))
   nil)
 
+(-> test-tool-argument-transport-names () null)
 (defun test-tool-argument-transport-names ()
   "A transport-renamed argument name still satisfies the declared required name."
   (let ((tool
           (make-instance
            'tool
-           :namespace "test"
-           :name "renamed"
+           :namespace   "test"
+           :name        "renamed"
            :description "Accept one declared argument."
            :parameters
            (tool-object-schema

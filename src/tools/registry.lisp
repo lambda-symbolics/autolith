@@ -807,7 +807,7 @@ underscore in place of a hyphen. An ambiguous spelling supplies no value."
                  (push (cons name value) candidates)))
              arguments)
     (if (= (length candidates) 1)
-        (values (cdr (first candidates)) t)
+        (values (rest (first candidates)) t)
         (values nil nil))))
 
 (-> tool--declared-argument-object (tool t) t)
@@ -820,7 +820,7 @@ TOOL's own schema. An ambiguous rename stays unbound."
   (if (not (json-object-p arguments))
       arguments
       (let ((properties (json-get (tool-parameters tool) "properties"))
-            (declared (json-object)))
+            (declared   (json-object)))
         (maphash (lambda (name value)
                    (setf (gethash name declared) value))
                  arguments)
@@ -1079,8 +1079,8 @@ so direct adapter calls never accumulate notes in the global value.")
     "Canonical dotted tool names mapped to tools in presentation order.")
    (sources
     :initform (make-ordered-map :test #'equal)
-    :reader tool-registry-source-map
-    :type ordered-map
+    :reader   tool-registry-source-map
+    :type     ordered-map
     :documentation
     "Canonical dotted tool names mapped to the registration source that added them.")
    (namespace-descriptions
@@ -1316,16 +1316,16 @@ group. An existing name keeps its presentation position."
 (-> tool-registry-delete-if (tool-registry function) tool-registry)
 (defun tool-registry-delete-if (registry predicate)
   "Delete every tool satisfying PREDICATE from REGISTRY and return REGISTRY."
-(with-extension-registry-transaction
-    (unwind-protect
-         (ordered-map-delete-if
-          (lambda (canonical-name tool)
-            (when (funcall predicate tool)
-              (ordered-map-delete (tool-registry-source-map registry) canonical-name)
-              t))
-          (tool-registry-tool-map registry))
-      (extension-registry--advance-generation)))
-  registry)
+ (with-extension-registry-transaction
+     (unwind-protect
+          (ordered-map-delete-if
+           (lambda (canonical-name tool)
+             (when (funcall predicate tool)
+               (ordered-map-delete (tool-registry-source-map registry) canonical-name)
+               t))
+           (tool-registry-tool-map registry))
+       (extension-registry--advance-generation)))
+ registry)
 
 (-> tool-registry-restrict (tool-registry function &key (:retain list)) tool-registry)
 (defun tool-registry-restrict (registry predicate &key retain)
@@ -1432,6 +1432,7 @@ nested workers and accepts only compact, content-free phase descriptions."))
 (defun function-call-canonical-name (call)
   "Return the dotted or bare canonical name carried by function CALL."
   (cl-llm-provider-api:provider-call-canonical-name call))
+
 (-> tool--missing-required-names (tool json-object) list)
 (defun tool--missing-required-names (tool arguments)
   "Return one unsatisfied required-name group for TOOL and ARGUMENTS."
@@ -1441,11 +1442,11 @@ nested workers and accepts only compact, content-free phase descriptions."))
 (-> tool--missing-arguments-result (tool json-object list) tool-result)
 (defun tool--missing-arguments-result (tool arguments missing-names)
   "Return a mechanics result with a concrete retry skeleton for MISSING-NAMES."
-  (let* ((one-of-p (eq (first missing-names) ':one-of))
-         (names (if one-of-p (rest missing-names) missing-names))
-         (skeleton-names (if one-of-p (list (first names)) names))
+  (let* ((one-of-p           (eq (first missing-names) ':one-of))
+         (names              (if one-of-p (rest missing-names) missing-names))
+         (skeleton-names     (if one-of-p (list (first names)) names))
          (skeleton-arguments (json-object))
-         (properties (json-get (tool-parameters tool) "properties")))
+         (properties         (json-get (tool-parameters tool) "properties")))
     (maphash
      (lambda (name value)
        (setf (gethash name skeleton-arguments) value))
@@ -1706,34 +1707,34 @@ signals with the candidate canonical names."
               (error 'tool-error
                      :message   (format nil "Unknown tool ~A." canonical-name)
                      :tool-name canonical-name))
-             (let* ((source
-                      (if native-p
-                          (multiple-value-bind (value present-p) (gethash "arguments" call)
-                            (if present-p value (json-object)))
-                          (or (json-get call "arguments") "{}")))
-                    (arguments (if native-p
-                                   (tool-decode-native-arguments tool source)
-                                   (tool-decode-arguments tool source))))
-               (unless (json-object-p arguments)
-                 (error 'tool-error
-                        :message   (format nil "Arguments for ~A are not a JSON object."
-                                           canonical-name)
-                        :tool-name canonical-name))
-               (setf arguments (tool--corrected-arguments (tool-parameters tool) arguments))
-               (let ((problem (tool--argument-problem tool arguments)))
-                 (if problem
-                     problem
-                     (progn
-                       (when (tool-correction-metadata-p tool)
-                         (multiple-value-bind (value present-p) (gethash "corrects_previous" arguments)
-                           (when (and present-p (not (or (json-true-p value) (json-false-p value))))
-                             (error 'tool-error :tool-name canonical-name
-                                               :message    "corrects_previous must be a boolean."))
-                           (when *telemetry-tool-capture-p*
-                             (setf *telemetry-tool-corrects-previous-p* (and present-p (json-true-p value))))
-                           (remhash "corrects_previous" arguments)))
-                       (when *telemetry-tool-capture-p* (setf *telemetry-tool-arguments* arguments))
-                       (tool-execute-with-contracts tool context arguments)))))))
+            (let* ((source
+                     (if native-p
+                         (multiple-value-bind (value present-p) (gethash "arguments" call)
+                           (if present-p value (json-object)))
+                         (or (json-get call "arguments") "{}")))
+                   (arguments (if native-p
+                                  (tool-decode-native-arguments tool source)
+                                  (tool-decode-arguments tool source))))
+              (unless (json-object-p arguments)
+                (error 'tool-error
+                       :message   (format nil "Arguments for ~A are not a JSON object."
+                                          canonical-name)
+                       :tool-name canonical-name))
+              (setf arguments (tool--corrected-arguments (tool-parameters tool) arguments))
+              (let ((problem (tool--argument-problem tool arguments)))
+                (if problem
+                    problem
+                    (progn
+                      (when (tool-correction-metadata-p tool)
+                        (multiple-value-bind (value present-p) (gethash "corrects_previous" arguments)
+                          (when (and present-p (not (or (json-true-p value) (json-false-p value))))
+                            (error 'tool-error :tool-name canonical-name
+                                              :message    "corrects_previous must be a boolean."))
+                          (when *telemetry-tool-capture-p*
+                            (setf *telemetry-tool-corrects-previous-p* (and present-p (json-true-p value))))
+                          (remhash "corrects_previous" arguments)))
+                      (when *telemetry-tool-capture-p* (setf *telemetry-tool-arguments* arguments))
+                      (tool-execute-with-contracts tool context arguments)))))))
       (active-image-corruption (condition)
         (error condition))
       (error (condition)

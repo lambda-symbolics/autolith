@@ -308,7 +308,12 @@
            nil)
          (implementation-key     nil)
          (implementation-record  nil))
-    (unwind-protect
+      (setf *image-state-initialized-p* nil
+            *active-image-commit-identifier* nil
+            *active-image-history-commit* nil
+            *active-image-lineage-identifier* nil)
+      (image-state-load configuration)
+      (unwind-protect
          (progn
            (setf implementation-source
                  (format nil "(defun ~A () 4242)" implementation-name))
@@ -532,21 +537,21 @@
                         (active-image-corruption-restoration-condition condition)
                         'serious-condition))))
               "a restoration failure preserves both conditions and escapes tool handling")))
-      (setf (symbol-function 'test-self-target) previous-function)
-      (remhash (definition-key '(defun test-self-target () 0))
-               *exploratory-definitions*)
-      (when implementation-key
-        (remhash implementation-key *exploratory-definitions*))
-      (call-with-package-unlocked
-       implementation-package
-       (lambda ()
-         (let ((symbol (find-symbol implementation-name
-                                    implementation-package)))
-           (when symbol
-             (when (fboundp symbol)
-               (fmakunbound symbol))
-             (unintern symbol implementation-package)))))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
+       (setf (symbol-function 'test-self-target) previous-function)
+       (remhash (definition-key '(defun test-self-target () 0))
+                *exploratory-definitions*)
+       (when implementation-key
+         (remhash implementation-key *exploratory-definitions*))
+       (call-with-package-unlocked
+        implementation-package
+        (lambda ()
+          (let ((symbol (find-symbol implementation-name
+                                     implementation-package)))
+            (when symbol
+              (when (fboundp symbol)
+                (fmakunbound symbol))
+              (unintern symbol implementation-package)))))
+       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
 (-> test-self-definition-installation-rollback () null)

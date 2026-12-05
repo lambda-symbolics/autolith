@@ -53,7 +53,7 @@
         (lode-distribution-tests--candidate "logging" "ddd444" :version "2.0.0")
         (lode-distribution-tests--candidate "logging" "eee555"
                                              :location "example/logging-fork"
-                                             :version "2.1.0")))
+                                             :version  "2.1.0")))
 
 (-> lode-distribution-tests--lock-record () list)
 (defun lode-distribution-tests--lock-record ()
@@ -71,7 +71,7 @@
     :rejected ((:rejected
                 :revision "bbb222"
                 :version "1.2.0"
-                :reason "A higher version than 1.2.0 satisfies the same requirements."))))
+                :reason  "A higher version than 1.2.0 satisfies the same requirements."))))
 
 (-> test-lode-environment-resolution () null)
 (defun test-lode-environment-resolution ()
@@ -79,9 +79,9 @@
   (let* ((demands    (list (lode-distribution-tests--demand "utils" :min-version "1.0.0")
                            (lode-distribution-tests--demand "utils"
                                                              :min-version "1.2.0"
-                                                             :scope ':plugin
-                                                             :requester "demo")))
-         (resolution (lode-resolve :demands demands
+                                                             :scope       ':plugin
+                                                             :requester   "demo")))
+         (resolution (lode-resolve :demands    demands
                                    :candidates (lode-distribution-tests--versions)))
          (record     (lode-resolution-record resolution "utils")))
     (test-assert (lode-resolution-p resolution)
@@ -110,7 +110,7 @@
                                                              :location "example/logging")
                            (lode-distribution-tests--demand "logging"
                                                              :location "example/logging-fork")))
-         (resolution (lode-resolve :demands demands
+         (resolution (lode-resolve :demands    demands
                                    :candidates (lode-distribution-tests--versions)))
          (failure    (lode-resolution-failure-find resolution "logging")))
     (test-assert (null (lode-resolution-record resolution "logging"))
@@ -123,7 +123,7 @@
                  "the failure reports both origins"))
   (let* ((demands    (list (lode-distribution-tests--demand "utils" :min-version "9.0.0")
                            (lode-distribution-tests--demand "logging")))
-         (resolution (lode-resolve :demands demands
+         (resolution (lode-resolve :demands    demands
                                    :candidates (lode-distribution-tests--versions)))
          (failure    (lode-resolution-failure-find resolution "utils")))
     (test-assert (null (lode-resolution-record resolution "utils"))
@@ -189,7 +189,7 @@
                                         (list :requirers
                                               (list (list :requirer
                                                           :scope ':plugin
-                                                          :requester nil
+                                                          :requester   nil
                                                           :min-version "1.2.0")))
                                         (last record 6)))))
               (list "an unsupported lock version is rejected"

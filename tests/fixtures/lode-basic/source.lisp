@@ -3,7 +3,8 @@
   (:export #:activate
            #:reset
            #:*unwinds*
-           #:*cleanups*))
+             #:*cleanups*)
+  (:documentation "The lode-basic fixture lode system."))
 
 (in-package #:lode-basic)
 

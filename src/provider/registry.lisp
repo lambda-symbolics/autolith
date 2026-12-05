@@ -75,7 +75,7 @@ OPEN-BROWSER-P. Site, user, and live runtime registrations replace only the
 same source and shadow lower-precedence registrations with the same name."
   (let ((source (registration-source-coerce source)))
     (provider-registry-register
-     *provider-registry* name
+       *provider-registry* (provider--canonical-name name)
      :description                       description
      :family                            family
      :models                            models
@@ -90,11 +90,12 @@ same source and shadow lower-precedence registrations with the same name."
     (provider--record-registration name source)
     name))
 
+(-> unregister-provider (string &key (:source registration-source-designator)) boolean)
 (defun unregister-provider (name &key (source (current-registration-source)))
   "Remove NAME from one provider registration SOURCE layer."
   (let ((source (registration-source-coerce source)))
     (prog1
-        (provider-registry-unregister *provider-registry* name
+          (provider-registry-unregister *provider-registry* (provider--canonical-name name)
                                       :source (registration-source-layer source))
       (provider--forget-registration name source))))
 
@@ -540,8 +541,8 @@ contradictory provider prefixes still signal their selection errors."
 (defun provider--forget-registration (name source)
   "Forget NAME's provider registry layer when SOURCE supplied it."
   (let* ((source (registration-source-coerce source))
-         (key (cons (provider--canonical-name name)
-                    (registration-source-layer source))))
+         (key    (cons (provider--canonical-name name)
+                       (registration-source-layer source))))
     (when (eq (gethash key *provider-registration-provenance*) source)
       (remhash key *provider-registration-provenance*)))
   nil)
@@ -563,7 +564,7 @@ contradictory provider prefixes still signal their selection errors."
 (defun provider--remove-registration-source (source)
   "Remove all provider registrations supplied by SOURCE."
   (let* ((source (registration-source-coerce source))
-         (layer (registration-source-layer source)))
+         (layer  (registration-source-layer source)))
     (if (registration-source-plugin-p source)
         (let ((names nil))
           (maphash (lambda (key recorded)
@@ -578,15 +579,21 @@ contradictory provider prefixes still signal their selection errors."
           (provider--forget-registration-layer layer))))
   nil)
 
-(-> provider--copy-provenance (hash-table) hash-table)
+(-> provider--copy-provenance (hash-table) list)
 (defun provider--copy-provenance (provenance)
-  "Return a detached copy of the provider registration provenance table."
-  (let ((copy (make-hash-table :test (hash-table-test provenance)
-                               :size (hash-table-size provenance))))
+  "Return a detached, deterministic alist of the provider registration provenance."
+  (let (entries)
     (maphash (lambda (key source)
-               (setf (gethash key copy) source))
+               (push (cons key source) entries))
              provenance)
-    copy))
+    (sort entries
+          (lambda (left right)
+            (let ((left-key  (first left))
+                  (right-key (first right)))
+              (or (string< (first left-key) (first right-key))
+                  (and (string= (first left-key) (first right-key))
+                       (string< (symbol-name (rest left-key))
+                                (symbol-name (rest right-key))))))))))
 
 (-> provider--registry-snapshot () list)
 (defun provider--registry-snapshot ()
@@ -599,13 +606,13 @@ contradictory provider prefixes still signal their selection errors."
   "Restore provider registration layers and model state from SNAPSHOT."
   (unless (and (proper-list-p snapshot)
                (getf snapshot :registry)
-               (hash-table-p (getf snapshot :provenance)))
+               (proper-list-p (getf snapshot :provenance)))
     (error 'configuration-error
            :message "A provider registry snapshot is invalid."))
   (provider-registry-restore *provider-registry* (getf snapshot :registry))
   (let ((provenance (getf snapshot :provenance)))
     (clrhash *provider-registration-provenance*)
-    (maphash (lambda (key source)
-               (setf (gethash key *provider-registration-provenance*) source))
-             provenance))
+    (dolist (entry provenance)
+      (setf (gethash (first entry) *provider-registration-provenance*)
+            (rest entry))))
   nil)

@@ -1,11 +1,11 @@
 (in-package #:autolith)
 
 ;;;; -- Lode Fetchers --
-;;;;
-;;;; One protocol fetches one lode source. The :git fetcher lives with the git
-;;;; commands, the :file fetcher reads a local lode in place, and the :http
-;;;; fetcher downloads and unpacks one archive. A live kind reads its location
-;;;; on each use, so its preflight warns and a missing live location is skipped.
+;;;
+;;; One protocol fetches one lode source. The :git fetcher lives with the git
+;;; commands, the :file fetcher reads a local lode in place, and the :http
+;;; fetcher downloads and unpacks one archive. A live kind reads its location
+;;; on each use, so its preflight warns and a missing live location is skipped.
 
 (defparameter *lode-live-source-kinds* '(:file)
   "The source kinds that read their location in place on each use.")
@@ -355,7 +355,7 @@ A :file specification reads a local lode in place and reports it as live. The
     (unless (lode-fetcher-registered-p kind)
       (lode--source-error "The ~A source kind carries no fetcher." kind))
     (let* ((versions (lode-fetcher-versions kind checked))
-           (revision (cdr (first versions))))
+           (revision (rest (first versions))))
       (unless revision
         (lode--source-error "The ~A source ~A provides no revision."
                             kind (lode-source-location checked)))

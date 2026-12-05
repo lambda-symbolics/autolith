@@ -4,7 +4,7 @@
   ()
   (:documentation "An Autolith source file, loaded without SBCL's self-redeclaration reports."))
 
-; TODO workaround for 'no lode owns this load'
+; Workaround for 'no lode owns this load'
 (defmethod asdf:perform :around ((operation asdf:load-op) (component autolith-source-file))
   "Load COMPONENT, muffling the report that its -> declarations differ from themselves."
   (handler-bind (#+sbcl
@@ -280,11 +280,11 @@
                                                         (:file "git")
                                                         (:file "preflight")
                                                         (:file "permissions")
-                                                          (:file "verify")
+                                                        (:file "verify")
                                                         (:file "tools")
                                                         (:file "installation")
                                                         (:file "runtime")
-                                                          (:file "boot")))
+                                                        (:file "boot")))
                                           (:file "state/generations")
                                           (:file "self/status")
                                           (:file "self/discard")
@@ -533,8 +533,8 @@
                                           (:file "registration-source-tests")
                                           (:file "lode-tests")
                                           (:file "lode-distribution-tests")
-                                            (:file "lode-verification-tests")
-                                            (:file "lode-boot-tests")
+                                          (:file "lode-verification-tests")
+                                          (:file "lode-boot-tests")
                                           (:file "lode-declaration-tests")
                                           (:file "lode-status-tests")
                                           (:file "lode-git-tests")

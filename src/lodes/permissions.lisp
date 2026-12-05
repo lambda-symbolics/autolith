@@ -1,12 +1,12 @@
 (in-package #:autolith)
 
 ;;;; -- Lode Permissions --
-;;;;
-;;;; A permission approves one source for one system. A pinned permission
-;;;; approves one exact revision. A live permission covers its location and
-;;;; follows whatever revision that location holds. Both cover the capability
-;;;; set they list. A new revision of a pinned source and a grown capability set
-;;;; both ask again.
+;;;
+;;; A permission approves one source for one system. A pinned permission
+;;; approves one exact revision. A live permission covers its location and
+;;; follows whatever revision that location holds. Both cover the capability
+;;; set they list. A new revision of a pinned source and a grown capability set
+;;; both ask again.
 
 
 ;;;; -- Permission Records --
@@ -144,9 +144,9 @@ Capability names compare with STRING-EQUAL."
 
 (-> lode-permission-check
     (lode-permissions &key (:system non-empty-string)
-                              (:source non-empty-string)
-                              (:revision (option non-empty-string))
-                              (:capabilities list))
+                           (:source non-empty-string)
+                           (:revision (option non-empty-string))
+                           (:capabilities list))
     (values boolean (option keyword)))
 (defun lode-permission-check (permissions &key system source revision capabilities)
   "Return whether PERMISSIONS approves the requested source and why.
@@ -179,10 +179,10 @@ reason to ask again: :missing, :revision-changed, or :capability-growth."
 
 (-> lode-permission-approve
     (lode-permissions &key (:system non-empty-string)
-                              (:source non-empty-string)
-                              (:revision (option non-empty-string))
-                              (:capabilities list)
-                              (:kind keyword))
+                           (:source non-empty-string)
+                           (:revision (option non-empty-string))
+                           (:capabilities list)
+                           (:kind keyword))
     lode-permissions)
 (defun lode-permission-approve (permissions &key system source revision capabilities kind)
   "Return PERMISSIONS with one approved source.
@@ -215,10 +215,10 @@ covers its location and stores no revision."
   "Return PERMISSION as a portable readable form."
   (list :permission
         :system (copy-seq (lode-permission-system permission))
-        :source (copy-seq (lode-permission-source permission))
-        :revision (let ((revision (lode-permission-revision permission)))
-                    (and revision (copy-seq revision)))
-        :kind (lode-permission-kind permission)
+        :source       (copy-seq (lode-permission-source permission))
+        :revision     (let ((revision (lode-permission-revision permission)))
+                        (and revision (copy-seq revision)))
+        :kind         (lode-permission-kind permission)
         :capabilities (mapcar #'copy-seq (lode-permission-capabilities permission))))
 
 (-> lode-permissions->form (lode-permissions) list)
@@ -268,8 +268,8 @@ covers its location and stores no revision."
                                              (list :indicator ':source
                                                    :validate  #'non-empty-string-p
                                                    :required  t)
-                                               (list :indicator ':revision
-                                                     :validate  #'lode-permissions--optional-string-p)
+                                             (list :indicator ':revision
+                                                   :validate  #'lode-permissions--optional-string-p)
                                              (list :indicator ':kind
                                                    :validate  #'lode-permission--kind-p
                                                    :required  t)

@@ -23,9 +23,9 @@ carries the plugin identity.")
 
 (defclass registration-source ()
   ((plugin
-    :initarg :plugin
-    :reader registration-source-plugin
-    :type string
+    :initarg       :plugin
+    :reader        registration-source-plugin
+    :type          string
     :documentation "The plugin name that owns this source."))
   (:documentation "The identity of one plugin's registry contributions.
 
@@ -98,6 +98,7 @@ that replaces and removes a plugin's contributions as a group."))
   (registration-source-coerce *extension-registration-source*))
 
 (defmethod print-object ((source registration-source) stream)
+  "Print one plugin registration source."
   (print-unreadable-object (source stream :type t)
     (format stream "~A ~S" *plugin-registration-layer*
             (registration-source-plugin source))))

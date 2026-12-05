@@ -1,12 +1,12 @@
 (in-package #:autolith)
 
 ;;;; -- Lode Lock --
-;;;;
-;;;; The lock records one entry per resolved lode name: the chosen source,
-;;;; revision, version and checkout, the requirers that constrained it, the
-;;;; strengths that the choice satisfies, and the rejected alternatives with
-;;;; their reasons. The readable form is portable data and the file is
-;;;; published atomically.
+;;;
+;;; The lock records one entry per resolved lode name: the chosen source,
+;;; revision, version and checkout, the requirers that constrained it, the
+;;; strengths that the choice satisfies, and the rejected alternatives with
+;;; their reasons. The readable form is portable data and the file is
+;;; published atomically.
 
 (defparameter *lode-lock-version* 2
   "The supported readable lode lock format version.")
@@ -220,7 +220,7 @@
   "Return REQUIRER as a portable readable form."
   (list :requirer
         :scope (lode-lock-requirer-scope requirer)
-        :requester (lode-lock--string-copy (lode-lock-requirer-requester requirer))
+        :requester   (lode-lock--string-copy (lode-lock-requirer-requester requirer))
         :min-version (lode-lock--string-copy (lode-lock-requirer-min-version requirer))))
 
 (-> lode-lock-rejection->form (lode-lock-rejection) list)
@@ -229,23 +229,23 @@
   (list :rejected
         :revision (copy-seq (lode-lock-rejection-revision rejection))
         :version (lode-lock--string-copy (lode-lock-rejection-version rejection))
-        :reason (copy-seq (lode-lock-rejection-reason rejection))))
+        :reason  (copy-seq (lode-lock-rejection-reason rejection))))
 
 (-> lode-lock-record->form (lode-lock-record) list)
 (defun lode-lock-record->form (record)
   "Return RECORD as a portable readable form."
   (list :record
         :name (copy-seq (lode-lock-record-name record))
-        :kind (lode-lock-record-kind record)
-        :location (copy-seq (lode-lock-record-location record))
-        :revision (copy-seq (lode-lock-record-revision record))
-        :version (lode-lock--string-copy (lode-lock-record-version record))
-        :checkout (lode-lock--string-copy (lode-lock-record-checkout record))
+        :kind      (lode-lock-record-kind record)
+        :location  (copy-seq (lode-lock-record-location record))
+        :revision  (copy-seq (lode-lock-record-revision record))
+        :version   (lode-lock--string-copy (lode-lock-record-version record))
+        :checkout  (lode-lock--string-copy (lode-lock-record-checkout record))
         :requirers (mapcar #'lode-lock-requirer->form
                            (lode-lock-record-requirers record))
         :strengths (mapcar #'copy-seq (lode-lock-record-strengths record))
-        :rejected (mapcar #'lode-lock-rejection->form
-                          (lode-lock-record-rejected record))))
+        :rejected  (mapcar #'lode-lock-rejection->form
+                           (lode-lock-record-rejected record))))
 
 (-> lode-lock->form (lode-lock) list)
 (defun lode-lock->form (lock)
@@ -329,28 +329,28 @@
                                 (list :indicator ':revision
                                       :validate  #'non-empty-string-p
                                       :required  t)
-                                  (list :indicator ':version
-                                        :validate  #'lode-lock--optional-string-p)
-                                  (list :indicator ':checkout
-                                        :validate  #'lode-lock--optional-string-p)
-                                  (list :indicator ':requirers
-                                        :validate  (lambda (requirers)
-                                                     (and (proper-list-p requirers)
-                                                          (every #'lode-lock--requirer-form-valid-p
-                                                                 requirers)))
-                                        :required  t)
-                                  (list :indicator ':strengths
-                                        :validate  (lambda (strengths)
-                                                     (and (proper-list-p strengths)
-                                                          (every #'non-empty-string-p strengths)))
-                                        :required  t)
-                                  (list :indicator ':rejected
-                                        :validate  (lambda (rejected)
-                                                     (and (proper-list-p rejected)
-                                                          (every #'lode-lock--rejection-form-valid-p
-                                                                 rejected)))
-                                        :required  t)))
-          t)
+                                (list :indicator ':version
+                                      :validate  #'lode-lock--optional-string-p)
+                                (list :indicator ':checkout
+                                      :validate  #'lode-lock--optional-string-p)
+                                (list :indicator ':requirers
+                                      :validate  (lambda (requirers)
+                                                   (and (proper-list-p requirers)
+                                                        (every #'lode-lock--requirer-form-valid-p
+                                                               requirers)))
+                                      :required  t)
+                                (list :indicator ':strengths
+                                      :validate  (lambda (strengths)
+                                                   (and (proper-list-p strengths)
+                                                        (every #'non-empty-string-p strengths)))
+                                      :required  t)
+                                (list :indicator ':rejected
+                                      :validate  (lambda (rejected)
+                                                   (and (proper-list-p rejected)
+                                                        (every #'lode-lock--rejection-form-valid-p
+                                                               rejected)))
+                                      :required  t)))
+        t)
       (lode-lock-format-error () nil)))
 
 (-> lode-lock--record-forms-valid-p (t) boolean)

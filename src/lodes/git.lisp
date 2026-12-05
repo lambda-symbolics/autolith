@@ -45,10 +45,10 @@
   "Return true when VALUE is a nonempty ref name without whitespace or control characters."
   (and (stringp value)
        (plusp (length value))
-         (every (lambda (character)
-                  (and (graphic-char-p character)
-                       (not (find character *line-whitespace* :test #'char=))))
-                value)))
+       (every (lambda (character)
+                (and (graphic-char-p character)
+                     (not (find character *line-whitespace* :test #'char=))))
+              value)))
 
 (-> lode-git-source-check (t) list)
 (defun lode-git-source-check (specification)
@@ -62,7 +62,7 @@ A git specification keeps the generic source shape and accepts only :ref and
        "A git source specification must have kind :git, not ~S."
        (lode-source-kind checked)))
     (let ((options (lode-source-options checked)))
-      (loop for tail on options by #'cddr
+      (loop for tail on options by #'(lambda (tail) (rest (rest tail)))
             for key = (first tail)
             do (unless (member key '(:ref :hash) :test #'eq)
                  (lode--source-spec-error
@@ -189,7 +189,7 @@ repository that is deleted on every exit."
                         :operation ':resolve))
                (make-instance 'lode-identity :source location :commit commit))
           (platform-delete-directory-tree *platform* directory
-                                          :validate           t
+                                          :validate          t
                                           :if-does-not-exist ':ignore))))))
 
 (-> lode-git--populate-checkout (pathname list lode-identity) null)
@@ -219,7 +219,7 @@ DIRECTORY is left as plain files without its git metadata."
                  :source    specification
                  :operation ':fetch))))
     (platform-delete-directory-tree *platform* (merge-pathnames ".git/" directory)
-                                    :validate           t
+                                    :validate          t
                                     :if-does-not-exist ':ignore))
   nil)
 
@@ -256,7 +256,7 @@ published concurrently at the same target is reused."
                         :source    specification
                         :operation ':fetch)))
         (platform-delete-directory-tree *platform* staging
-                                        :validate           t
+                                        :validate          t
                                         :if-does-not-exist ':ignore)))))
 
 (-> lode-fetch (configuration list) lode-checkout)
