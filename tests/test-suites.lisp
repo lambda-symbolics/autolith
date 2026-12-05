@@ -395,6 +395,55 @@
   test-bounded-string-limit
   test-configuration-source-platform-reading)
 
+(define-test-suite registration-source
+  test-registration-source-identity
+  test-registration-source-tool-registry
+  test-registration-source-tool-publication
+  test-registration-source-layered-removal
+    test-registration-source-scoped-removal)
+
+(define-test-suite lode
+  test-lode-identity
+  test-lode-store-paths
+  test-lode-lock-format
+  test-lode-lock-file
+  test-lode-lock-conflicts
+  test-lode-environment-resolution
+  test-lode-file-fetcher-digest
+  test-lode-permission-reprompt
+  test-lode-permission-capability-growth
+  test-lode-boot-activates-enabled-set
+  test-lode-image-cache-key
+  test-lode-rebuild-reports-missing-system
+  test-lode-image-layers
+  test-lode-source-specifications
+  test-lode-declarations
+  test-lode-declaration-validation
+  test-lode-declaration-outside-initialization
+  test-lode-declaration-duplicates
+  test-lode-declaration-reload-removal
+  test-lode-declaration-reload-rollback
+  test-lode-declaration-lifecycle-participant
+  test-lode-status-empty
+  test-lode-status-load-states
+  test-lode-status-duplicates
+  test-lode-status-without-discovery
+  test-lode-status-shared-projection
+  test-lode-read-surfaces
+  test-lode-git-source-validation
+  test-lode-git-resolve-refs
+  test-lode-git-fetch-and-store
+  test-lode-preflight-valid-manifest
+  test-lode-preflight-invalid-manifests
+  test-lode-preflight-worker-failures
+  test-lode-preflight-active-image-isolation
+  test-lode-preflight-record-validation
+  test-lode-activation-contributes
+  test-lode-activation-unwinds-on-failure
+   test-lode-deactivation-drains
+   test-lode-verification-compile-failure
+   test-lode-verification-activation-probe)
+
 (define-test-suite fullscreen
   test-fullscreen-transcript-residency
   test-fullscreen-outcome-batch
@@ -1250,11 +1299,11 @@
 
 (define-test-suite tool
   test-tool-registry
-
   test-tool-native-dispatch
   test-tool-native-result-boundaries
-  test-tool-argument-name-correction
+  test-tool-argument-transport-names
   test-tool-registry-restrict
+  test-tool-argument-name-correction
   test-tool-result-overflow
   test-workspace-tools
   test-workspace-tool-outside-paths)

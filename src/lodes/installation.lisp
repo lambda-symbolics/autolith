@@ -1,0 +1,208 @@
+(in-package #:autolith)
+
+;;;; -- Lode Definition Installation --
+;;;
+;;; The manager records a lode's definitions and installs them into its own
+;;; index. Autolith installs the same definitions into the registries that
+;;; serve the model. One installation record per registration source lets a
+;;; tool registry that is created later receive the definitions of every
+;;; active lode.
+
+(defclass lode-installation ()
+  ((source
+    :initarg       :source
+    :reader        lode-installation-source
+    :type          registration-source
+    :documentation "The registration source that owns the installed definitions.")
+   (system
+    :initarg       :system
+    :reader        lode-installation-system
+    :type          non-empty-string
+    :documentation "The lode system name that activated this installation.")
+   (tools
+    :initarg       :tools
+    :initform      nil
+    :reader        lode-installation-tools
+    :type          list
+    :documentation "The installed tool definitions, in record order.")
+   (skills
+    :initarg       :skills
+    :initform      nil
+    :reader        lode-installation-skills
+    :type          list
+    :documentation "The installed skill definitions, in record order."))
+  (:documentation "The definitions that one active lode installed."))
+
+(defclass lode-tool (tool)
+  ((handler
+    :initarg       :handler
+    :reader        lode-tool-handler
+    :type          function
+    :documentation "The function the lode's defcommand defined.")
+   (usage
+    :initarg       :usage
+    :reader        lode-tool-usage
+    :type          string
+    :documentation "The usage text the lode declared."))
+  (:documentation "A model-visible tool that one lode contributed."))
+
+(defclass lode-installed-skill ()
+  ((name
+    :initarg       :name
+    :reader        lode-installed-skill-name
+    :type          non-empty-string
+    :documentation "The exact skill name the lode declared.")
+   (description
+    :initarg       :description
+    :reader        lode-installed-skill-description
+    :type          string
+    :documentation "The model-visible description of the skill.")
+   (instructions
+    :initarg       :instructions
+    :reader        lode-installed-skill-instructions
+    :type          string
+    :documentation "The instruction text of the skill.")
+   (source
+    :initarg       :source
+    :reader        lode-installed-skill-source
+    :type          registration-source
+    :documentation "The registration source that owns the skill.")
+   (system
+    :initarg       :system
+    :reader        lode-installed-skill-system
+    :type          non-empty-string
+    :documentation "The lode system name that installed the skill."))
+  (:documentation "One skill that an active lode installed."))
+
+(defvar *lode-installations* (make-hash-table :test #'eq)
+  "The installed lode definitions, keyed by registration source.")
+
+(defvar *lode-skill-registry* (make-hash-table :test #'equal)
+  "The installed lode skills, keyed by exact skill name.")
+
+
+;;;; -- Tool Bridging --
+
+(-> lode--tool-from-definition (autolith-asdf:tool-definition string) lode-tool)
+(defun lode--tool-from-definition (definition system)
+  "Return the model-visible tool that DEFINITION describes."
+  (make-instance 'lode-tool
+                 :namespace   system
+                 :name        (autolith-asdf:definition-name definition)
+                 :description (autolith-asdf:definition-description definition)
+                 :parameters  (tool-object-schema (json-object) nil)
+                 :handler     (autolith-asdf:tool-handler definition)
+                 :usage       (autolith-asdf:tool-usage definition)))
+
+(defmethod tool-execute ((tool lode-tool)
+                         (context tool-context)
+                         (arguments hash-table))
+  "Run the handler that the lode's defcommand defined."
+  (declare (ignore context))
+  (tool-success (funcall (lode-tool-handler tool) arguments)))
+
+
+;;;; -- Installation --
+
+(-> lode-registration-source (string) registration-source)
+(defun lode-registration-source (system)
+  "Return the interned registration source that owns SYSTEM's contributions."
+  (plugin-registration-source (format nil "lode:~A" (string-downcase system))))
+
+(-> lode--remove-installed-skills (lode-installation) null)
+(defun lode--remove-installed-skills (installation)
+  "Remove the skill rows INSTALLATION contributed."
+  (dolist (definition (lode-installation-skills installation))
+    (remhash (autolith-asdf:definition-name definition) *lode-skill-registry*))
+  nil)
+
+(-> lode-install-definitions
+    (registration-source list &key (:registry (option tool-registry)) (:system non-empty-string))
+    lode-installation)
+(defun lode-install-definitions (source definitions &key registry system)
+  "Install DEFINITIONS under SOURCE in REGISTRY and the skill registry.
+
+The installation record stays in *LODE-INSTALLATIONS*, so a tool registry that
+is created later receives the same tools through LODE-APPLY-INSTALLATIONS."
+  (let ((tools    (remove-if-not
+                   (lambda (definition)
+                     (typep definition 'autolith-asdf:tool-definition))
+                   definitions))
+        (skills   (remove-if-not
+                   (lambda (definition)
+                     (typep definition 'autolith-asdf:skill-definition))
+                   definitions))
+        (previous (gethash source *lode-installations*)))
+    (when previous
+      (lode--remove-installed-skills previous))
+    (dolist (definition tools)
+      (when registry
+        (tool-registry-register registry
+                                (lode--tool-from-definition definition system)
+                                :source source)))
+    (dolist (definition skills)
+      (setf (gethash (autolith-asdf:definition-name definition) *lode-skill-registry*)
+            (make-instance 'lode-installed-skill
+                           :name         (autolith-asdf:definition-name definition)
+                           :description  (autolith-asdf:definition-description definition)
+                           :instructions (autolith-asdf:skill-instructions definition)
+                           :source       source
+                           :system       system)))
+    (let ((installation (make-instance 'lode-installation
+                                       :source source
+                                       :system system
+                                       :tools  tools
+                                       :skills skills)))
+      (setf (gethash source *lode-installations*) installation)
+      installation)))
+
+(-> lode-apply-installations (tool-registry) tool-registry)
+(defun lode-apply-installations (registry)
+  "Install the recorded lode definitions into REGISTRY and return REGISTRY.
+
+Use it when a tool registry is created while lodes are active."
+  (maphash (lambda (source installation)
+             (declare (ignore source))
+             (dolist (definition (lode-installation-tools installation))
+               (tool-registry-register
+                registry
+                (lode--tool-from-definition definition
+                                             (lode-installation-system installation))
+                :source (lode-installation-source installation))))
+           *lode-installations*)
+  registry)
+
+(-> lode-uninstall-definitions
+    (registration-source &key (:registry (option tool-registry)))
+    null)
+(defun lode-uninstall-definitions (source &key registry)
+  "Remove every definition SOURCE installed and forget its installation."
+  (let ((source       (registration-source-coerce source))
+        (installation (gethash source *lode-installations*)))
+    (when installation
+      (when registry
+        (tool-registry-remove-source registry source))
+      (lode--remove-installed-skills installation)
+      (remhash source *lode-installations*)))
+  nil)
+
+(-> lode-installation-for (registration-source) (option lode-installation))
+(defun lode-installation-for (source)
+  "Return the installation that SOURCE owns, or NIL."
+  (values (gethash (registration-source-coerce source) *lode-installations*)))
+
+
+;;;; -- Queries --
+
+(-> lode-find-installed-skill (string) (option lode-installed-skill))
+(defun lode-find-installed-skill (name)
+  "Return the skill named NAME that an active lode installed, or NIL."
+  (values (gethash name *lode-skill-registry*)))
+
+(-> lode-installed-skills () list)
+(defun lode-installed-skills ()
+  "Return the installed lode skills in lexical name order."
+  (sort (loop for skill being the hash-values of *lode-skill-registry*
+              collect skill)
+        #'string<
+        :key #'lode-installed-skill-name))

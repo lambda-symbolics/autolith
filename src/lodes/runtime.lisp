@@ -1,0 +1,71 @@
+(in-package #:autolith)
+
+;;;; -- Lode Activation Runtime --
+;;;
+;;; The Autolith side of the manager contract. The manager activates one
+;;; loaded lode system and records one run. Autolith installs the run's
+;;; recorded definitions into its registries, records the run by system name,
+;;; and removes the definitions again at deactivation.
+
+(defparameter *lode-manager* (make-instance 'autolith-manager:manager)
+  "The manager that drives Autolith's lode activation runs.")
+
+(defvar *lode-runs* (make-hash-table :test #'equal)
+  "The current activation run of each lode system name.")
+
+(-> lode-run-for ((or string symbol)) (option autolith-manager:activation-run))
+(defun lode-run-for (system)
+  "Return the current activation run of SYSTEM, or NIL."
+  (values (gethash (string-downcase (string system)) *lode-runs*)))
+
+(-> lode-activate
+    ((or string symbol) &key (:registry (option tool-registry)) (:context t))
+    autolith-manager:activation-run)
+(defun lode-activate (system &key registry context)
+  "Load SYSTEM, activate it, and install its definitions into REGISTRY.
+
+Returns the activation run. A failed activation returns a failed run and
+installs no definitions."
+  (let* ((name (string-downcase (string system)))
+         (lode (or (asdf:find-system name nil)
+                   (error 'lode-declaration-error
+                          :message (format nil "No ASDF system named ~S is registered."
+                                           name)
+                          :field   ':system
+                          :system  name))))
+      ;; The library binds *CURRENT-LODE* in its load-op :around method.
+      ;; Bind it here as well, so every ASDF configuration attributes the
+      ;; fixture's definition forms to LODE.
+      (let ((autolith-asdf::*current-lode* lode))
+        (autolith-asdf::begin-lode-load lode)
+        (unwind-protect
+             (asdf:load-system name)
+          (autolith-asdf::end-lode-load lode)))
+    (let ((run (autolith-manager:activate *lode-manager* lode :context context)))
+      (when (eq (autolith-manager:run-status run) ':active)
+        (lode-install-definitions (lode-registration-source name)
+                                  (autolith-asdf:lode-definitions lode)
+                                  :registry registry
+                                  :system   name))
+      (setf (gethash name *lode-runs*) run)
+      run)))
+
+(-> lode-deactivate
+    (autolith-manager:activation-run &key (:registry (option tool-registry)))
+    list)
+(defun lode-deactivate (run &key registry)
+  "Deactivate RUN and remove the definitions its lode installed.
+
+Returns the cleanup failures that the manager collected."
+    (let ((system (asdf:component-name (autolith-manager:run-system run))))
+      (prog1 (autolith-manager:deactivate *lode-manager* run)
+        (lode-uninstall-definitions (lode-registration-source system)
+                                    :registry registry)
+        (remhash (string-downcase system) *lode-runs*))))
+
+(-> lode-active-runs () list)
+(defun lode-active-runs ()
+  "Return the manager's active lode runs."
+  (remove-if-not (lambda (run)
+                   (eq (autolith-manager:run-status run) ':active))
+                 (autolith-manager:manager-runs *lode-manager*)))
