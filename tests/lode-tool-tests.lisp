@@ -1,0 +1,201 @@
+(in-package #:autolith)
+
+;;;; -- Lode Tool Tests --
+
+(-> lode-tool-tests--context (configuration tool-registry) tool-context)
+(defun lode-tool-tests--context (configuration registry)
+  "Return a tool context for the mutating lode tools."
+  (make-instance 'tool-context
+                 :configuration configuration
+                 :worker        nil
+                 :conversation  (conversation-create configuration
+                                                     :identifier "lode-tool-tests")
+                 :registry      registry))
+
+(-> lode-tool-tests--call (configuration tool-registry string string) tool-result)
+(defun lode-tool-tests--call (configuration registry name system)
+  "Execute the lode tool NAME for SYSTEM through REGISTRY and return its result."
+  (tool-registry-execute-native-call
+   registry
+   (json-object "namespace" "lode" "name" name
+                "arguments" (json-object "system" system))
+   (lode-tool-tests--context configuration registry)))
+
+(-> lode-tool-tests--declare-fixture (string) null)
+(defun lode-tool-tests--declare-fixture (name)
+  "Declare the lode fixture NAME with its directory as a :file source."
+  (declare-lode :system name
+                :source (list ':file
+                              (namestring (lode-activation-tests--fixture-directory name))))
+  nil)
+
+(-> test-lode-install-tool-verifies-and-enables () null)
+(defun test-lode-install-tool-verifies-and-enables ()
+  "Test that lode.install verifies and enables a lode and blocks a failed one."
+  (with-test-configuration (configuration)
+    (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
+          (*lode-runs*           (make-hash-table :test #'equal))
+          (*lode-installations*  (make-hash-table :test #'eq))
+          (*lode-skill-registry* (make-hash-table :test #'equal)))
+      (lode-activation-tests--register-fixture "lode-basic")
+      (lode-activation-tests--register-fixture "lode-broken")
+      (lode-status-tests--call-with-empty-registry
+       (lambda ()
+         (lode-status-tests--call-with-context
+          (lambda ()
+            (lode-tool-tests--declare-fixture "lode-basic")
+            (lode-tool-tests--declare-fixture "lode-broken")
+            (let ((registry (make-instance 'tool-registry)))
+              (lode-register-tools registry)
+              (let ((result (lode-tool-tests--call configuration registry "install" "lode-basic")))
+                (test-assert (tool-result-success-p result)
+                             (format nil "lode.install verifies the declared lode: ~A"
+                                     (tool-result-content result)))
+                (test-assert (member "lode-basic" (lode-enabled-set configuration)
+                                     :test #'string=)
+                             "lode.install adds the verified lode to the enabled set"))
+              (let ((result (lode-tool-tests--call configuration registry "install" "lode-broken")))
+                (test-assert (not (tool-result-success-p result))
+                             "a blocking verification fails the install")
+                (test-assert (eq (tool-result-error-code result) ':verification-failed)
+                             "the install reports the verification failure code")
+                (test-assert (not (member "lode-broken" (lode-enabled-set configuration)
+                                          :test #'string=))
+                             "a blocking verification does not enable the lode")))))))))
+  nil)
+
+(-> test-lode-activate-tool-contributes () null)
+(defun test-lode-activate-tool-contributes ()
+  "Test that lode.activate installs one lode's tool and skill and rejects repeats."
+  (with-test-configuration (configuration)
+    (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
+          (*lode-runs*           (make-hash-table :test #'equal))
+          (*lode-installations*  (make-hash-table :test #'eq))
+          (*lode-skill-registry* (make-hash-table :test #'equal)))
+      (lode-activation-tests--register-fixture "lode-basic")
+      (lode-status-tests--call-with-empty-registry
+       (lambda ()
+         (lode-status-tests--call-with-context
+          (lambda ()
+            (lode-tool-tests--declare-fixture "lode-basic")
+            (let ((registry (make-instance 'tool-registry)))
+              (lode-register-tools registry)
+              (let ((result (lode-tool-tests--call configuration registry "activate" "lode-basic")))
+                (test-assert (tool-result-success-p result)
+                             (format nil "lode.activate succeeds: ~A"
+                                     (tool-result-content result)))
+                (test-assert (eq (autolith-manager:run-status (lode-run-for "lode-basic"))
+                                 ':active)
+                             "the activation run is active")
+                (test-assert (tool-registry-find registry "lode-basic" "echo")
+                             "activation installs the lode tool")
+                (test-assert (lode-find-installed-skill "lode-basic.greeting")
+                             "activation installs the lode skill"))
+              (let ((result (lode-tool-tests--call configuration registry "activate" "lode-basic")))
+                (test-assert (not (tool-result-success-p result))
+                             "a second activation fails")
+                (test-assert (eq (tool-result-error-code result) ':already-active)
+                             "the second activation reports its code"))
+              (let ((result (lode-tool-tests--call configuration registry "activate" "lode-unknown")))
+                (test-assert (not (tool-result-success-p result))
+                             "an undeclared activation fails")
+                (test-assert (eq (tool-result-error-code result) ':unknown-lode)
+                             "the undeclared activation reports its code")))))))))
+  nil)
+
+(-> test-lode-deactivate-tool-drains () null)
+(defun test-lode-deactivate-tool-drains ()
+  "Test that lode.deactivate drains a lode and rejects an inactive system."
+  (with-test-configuration (configuration)
+    (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
+          (*lode-runs*           (make-hash-table :test #'equal))
+          (*lode-installations*  (make-hash-table :test #'eq))
+          (*lode-skill-registry* (make-hash-table :test #'equal)))
+      (lode-activation-tests--register-fixture "lode-basic")
+      (lode-status-tests--call-with-empty-registry
+       (lambda ()
+         (lode-status-tests--call-with-context
+          (lambda ()
+            (lode-tool-tests--declare-fixture "lode-basic")
+            (let ((registry (make-instance 'tool-registry)))
+              (lode-register-tools registry)
+              (let ((result (lode-tool-tests--call configuration registry "activate" "lode-basic")))
+                (test-assert (tool-result-success-p result)
+                             "the activation succeeds"))
+              (let* ((run    (lode-run-for "lode-basic"))
+                     (result (lode-tool-tests--call configuration registry "deactivate" "lode-basic")))
+                (test-assert (tool-result-success-p result)
+                             (format nil "lode.deactivate succeeds: ~A"
+                                     (tool-result-content result)))
+                (test-assert (eq (autolith-manager:run-status run) ':done)
+                             "deactivation finishes the run")
+                (test-assert (null (tool-registry-find registry "lode-basic" "echo"))
+                             "deactivation removes the lode tool")
+                (test-assert (null (lode-find-installed-skill "lode-basic.greeting"))
+                             "deactivation removes the lode skill")
+                (test-assert (zerop (hash-table-count *lode-installations*))
+                             "deactivation leaves no installation behind")
+                (test-assert (null (lode-run-for "lode-basic"))
+                             "deactivation forgets the run"))
+              (let ((result (lode-tool-tests--call configuration registry "deactivate" "lode-basic")))
+                (test-assert (not (tool-result-success-p result))
+                             "deactivation of an inactive lode fails")
+                (test-assert (eq (tool-result-error-code result) ':not-active)
+                             "the inactive deactivation reports its code")))))))))
+  nil)
+
+(-> lode-tool-tests--write-unregistered-lode (pathname string) pathname)
+(defun lode-tool-tests--write-unregistered-lode (directory system)
+  "Write a lode SYSTEM that ASDF cannot discover into DIRECTORY."
+  (let ((manifest (merge-pathnames (format nil "~A.asd" system) directory))
+        (source   (merge-pathnames "source.lisp" directory)))
+    (with-open-file (stream manifest
+                            :direction         :output
+                            :if-exists         :supersede
+                            :if-does-not-exist :create)
+      (format stream "(asdf:defsystem ~S~%  :description \"A lode outside the ASDF source registry.\"~%  :version \"0.1.0\"~%  :defsystem-depends-on (\"autolith-asdf\")~%  :class \"autolith-asdf:system\"~%  :activate \"lode-basic:activate\"~%  :capabilities (\"skill\" \"tool\")~%  :components ((:file \"source\")))~%"
+              system))
+    (uiop:copy-file
+     (merge-pathnames "source.lisp"
+                      (lode-activation-tests--fixture-directory "lode-basic"))
+     source)
+    directory))
+
+(-> test-lode-activate-registers-declared-source () null)
+(defun test-lode-activate-registers-declared-source ()
+  "Test that activation registers a declared lode that ASDF cannot discover."
+  (with-test-configuration (configuration)
+    (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
+          (*lode-runs*           (make-hash-table :test #'equal))
+          (*lode-installations*  (make-hash-table :test #'eq))
+          (*lode-skill-registry* (make-hash-table :test #'equal)))
+      (test-call-with-temporary-root
+       (lambda (root)
+         (let* ((system    (string-downcase (symbol-name (gensym "lode-unregistered-"))))
+                 (directory (merge-pathnames (format nil "~A/" system) root)))
+           (ensure-directories-exist directory)
+           (lode-tool-tests--write-unregistered-lode directory system)
+           (lode-status-tests--call-with-empty-registry
+            (lambda ()
+              (lode-status-tests--call-with-context
+               (lambda ()
+                 (declare-lode :system system
+                               :source (list ':file (namestring directory)))
+                 (let ((registry (make-instance 'tool-registry)))
+                   (lode-register-tools registry)
+                   (test-assert (null (asdf:find-system system nil))
+                                "ASDF does not discover the lode before activation")
+                   (let ((result (lode-tool-tests--call configuration registry
+                                                        "activate" system)))
+                     (test-assert (tool-result-success-p result)
+                                  (format nil "lode.activate registers the declared source: ~A"
+                                          (tool-result-content result)))
+                     (test-assert (eq (autolith-manager:run-status (lode-run-for system))
+                                      ':active)
+                                  "the declared lode is active")
+                     (test-assert (tool-registry-find registry system "echo")
+                                  "activation installs the lode tool"))
+                   (let ((run (lode-run-for system)))
+                     (when run
+                         (lode-deactivate run :registry registry)))))))))))))
+  nil)
