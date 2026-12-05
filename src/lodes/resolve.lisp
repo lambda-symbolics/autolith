@@ -1,11 +1,11 @@
 (in-package #:autolith)
 
 ;;;; -- Lode Resolution --
-;;;;
-;;;; A declaration owns the origin of its name. Candidates from one origin are
-;;;; filtered by every requirement and the highest version wins. Candidates from
-;;;; different origins are rejected and both origins are reported. A per-lode
-;;;; problem becomes a failure in the resolution; it never aborts startup.
+;;;
+;;; A declaration owns the origin of its name. Candidates from one origin are
+;;; filtered by every requirement and the highest version wins. Candidates from
+;;; different origins are rejected and both origins are reported. A per-lode
+;;; problem becomes a failure in the resolution; it never aborts startup.
 
 
 ;;;; -- Resolution Data --
@@ -159,6 +159,7 @@
 
 A segment that does not start with a number counts as zero."
   (mapcar (lambda (segment)
+; mallet:suppress no-ignore-errors -- a version segment that is not a number counts as zero
             (or (ignore-errors (parse-integer segment :junk-allowed t)) 0))
           (uiop:split-string version :separator ".")))
 
@@ -316,16 +317,16 @@ minimum."
 
 Return the settled record and NIL, or NIL and the failure that keeps the name
 unsettled."
-  (let* ((origins   (remove-duplicates (mapcar #'lode-demand-location demands)
-                                       :test #'string=))
-         (minimums  (lode--demand-minimums demands)))
+  (let* ((origins  (remove-duplicates (mapcar #'lode-demand-location demands)
+                                      :test #'string=))
+         (minimums (lode--demand-minimums demands)))
     (if (> (length origins) 1)
-          (values nil
-                  (lode--failure name
-                                 :type    ':origin-conflict
-                                 :reason  (format nil "The declarations of ~A name different origins: ~{~A~^, ~}."
-                                                  name origins)
-                                 :origins origins))
+        (values nil
+                (lode--failure name
+                               :type    ':origin-conflict
+                               :reason  (format nil "The declarations of ~A name different origins: ~{~A~^, ~}."
+                                                name origins)
+                               :origins origins))
         (let* ((origin     (first origins))
                (available  (remove-if-not
                             (lambda (candidate)
@@ -338,49 +339,49 @@ unsettled."
                             available)))
           (cond
             ((null available)
-               (values nil
-                       (lode--failure name
-                                      :type    ':missing-candidate
-                                      :reason  (format nil "The origin ~A provides no revision of ~A."
-                                                       origin name)
-                                      :origins (list origin))))
+             (values nil
+                     (lode--failure name
+                                    :type    ':missing-candidate
+                                    :reason  (format nil "The origin ~A provides no revision of ~A."
+                                                     origin name)
+                                    :origins (list origin))))
             ((null satisfying)
-               (values nil
-                       (lode--failure name
-                                      :type    ':unsatisfied-requirement
-                                      :reason  (format nil "No revision of ~A from ~A satisfies the required version ~{>= ~A~^, ~}."
-                                                       name origin minimums)
-                                      :origins (list origin))))
+             (values nil
+                     (lode--failure name
+                                    :type    ':unsatisfied-requirement
+                                    :reason  (format nil "No revision of ~A from ~A satisfies the required version ~{>= ~A~^, ~}."
+                                                     name origin minimums)
+                                    :origins (list origin))))
             (t
-             (let* ((revision    (reduce (lambda (best candidate)
-                                           (if (lode--candidate-higher-p candidate best)
-                                               candidate
-                                               best))
-                                         satisfying))
-                    (best        (remove-if-not
-                                  (lambda (candidate)
-                                    (let ((candidate-version (lode-candidate-version candidate))
-                                          (highest-version   (lode-candidate-version revision)))
-                                      (cond
-                                        ((and candidate-version highest-version)
-                                         (zerop (lode-version-compare candidate-version
-                                                                      highest-version)))
-                                        (t
-                                         (and (null candidate-version)
-                                              (null highest-version))))))
-                                  satisfying))
-                    (revisions   (remove-duplicates
-                                  (mapcar #'lode-candidate-revision best)
-                                  :test #'string=)))
+             (let* ((revision  (reduce (lambda (best candidate)
+                                         (if (lode--candidate-higher-p candidate best)
+                                             candidate
+                                             best))
+                                       satisfying))
+                    (best      (remove-if-not
+                                (lambda (candidate)
+                                  (let ((candidate-version (lode-candidate-version candidate))
+                                        (highest-version   (lode-candidate-version revision)))
+                                    (cond
+                                      ((and candidate-version highest-version)
+                                       (zerop (lode-version-compare candidate-version
+                                                                    highest-version)))
+                                      (t
+                                       (and (null candidate-version)
+                                            (null highest-version))))))
+                                satisfying))
+                    (revisions (remove-duplicates
+                                (mapcar #'lode-candidate-revision best)
+                                :test #'string=)))
                (if (> (length revisions) 1)
-                     (values nil
-                             (lode--failure name
-                                            :type    ':name-conflict
-                                            :reason  (format nil "~A resolves to more than one revision at version ~A: ~{~A~^, ~}."
-                                                             name
-                                                             (or (lode-candidate-version revision) "unknown")
-                                                             revisions)
-                                            :origins revisions))
+                   (values nil
+                           (lode--failure name
+                                          :type    ':name-conflict
+                                          :reason  (format nil "~A resolves to more than one revision at version ~A: ~{~A~^, ~}."
+                                                           name
+                                                           (or (lode-candidate-version revision) "unknown")
+                                                           revisions)
+                                          :origins revisions))
                    (let ((rejected (set-difference satisfying best :test #'eq)))
                      (values (lode--record-from-candidate revision demands rejected)
                              nil))))))))))

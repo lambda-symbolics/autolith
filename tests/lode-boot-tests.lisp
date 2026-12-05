@@ -5,10 +5,10 @@
 (-> test-lode-boot-activates-enabled-set () null)
 (defun test-lode-boot-activates-enabled-set ()
   "Boot activates the enabled set in activation-dependency order."
-  (let ((*lode-manager*         (make-instance 'autolith-manager:manager))
-        (*lode-runs*            (make-hash-table :test #'equal))
-        (*lode-installations*   (make-hash-table :test #'eq))
-        (*lode-skill-registry*  (make-hash-table :test #'equal)))
+  (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
+        (*lode-runs*           (make-hash-table :test #'equal))
+        (*lode-installations*  (make-hash-table :test #'eq))
+        (*lode-skill-registry* (make-hash-table :test #'equal)))
     (lode-activation-tests--register-fixture "lode-basic")
     (lode-activation-tests--register-fixture "lode-dependent")
     (with-test-configuration (configuration)
@@ -50,7 +50,7 @@
          (layer-b  (lode-image-layer-3 "source-a" "/workspace/b"
                                        :global-lodes (list identity)))
          (layer-c  (lode-image-layer-3 "source-a" "/workspace/a"
-                                       :global-lodes (list identity)
+                                       :global-lodes    (list identity)
                                        :mutation-commit "mutation")))
     (test-assert (equal (lode-image-layer-key layer-a)
                         (lode-image-layer-key layer-b))
@@ -74,31 +74,31 @@
       (ensure-directories-exist directory)
       (image-commit-write-script script
                                  :identifier identifier
-                                 :title "missing system"
-                                 :entries entries)
+                                 :title      "missing system"
+                                 :entries    entries)
       (image-commit--write-form-atomically
        manifest
        (image-commit--manifest-form
-        :identifier identifier
-        :parent-identifier nil
-        :title "missing system"
-        :source-commit nil
-        :script-pathname script
-        :entries entries
+        :identifier                    identifier
+        :parent-identifier             nil
+        :title                         "missing system"
+        :source-commit                 nil
+        :script-pathname               script
+        :entries                       entries
         :consumed-mutation-identifiers nil
-        :journal-position 0
-        :created-at (get-universal-time)))
+        :journal-position              0
+        :created-at                    (get-universal-time)))
       (image-commit--write-form-atomically
        (configuration-current-image-commit-path configuration)
        (list :current-image-commit
              :version 1
-             :id identifier
-             :manifest (namestring manifest)
+             :id             identifier
+             :manifest       (namestring manifest)
              :history-commit nil))
       (multiple-value-bind (runs failures)
           (lode-rebuild configuration)
         (declare (ignore runs))
         (test-assert (= (length failures) 1)
                      "the rebuild reports one failure")
-        (test-assert (search "autolith-missing-system" (cdr (first failures)))
+        (test-assert (search "autolith-missing-system" (rest (first failures)))
                      "the report names the missing system")))))

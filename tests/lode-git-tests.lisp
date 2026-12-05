@@ -118,17 +118,17 @@
       (flet ((resolve (specification)
                "Return the commit SPECIFICATION resolves to."
                (lode-identity-commit (lode-git-resolve specification))))
-        (test-assert (equal (resolve (list :git location
+        (test-assert (equal (resolve (list :git  location
                                            :ref  (list :tag "v1.0")
                                            :hash tag))
                             tag)
                      "a tag resolves to its commit and accepts a matching hash pin")
         (test-assert (equal (resolve (list :git location
-                                           :ref  (list :branch "feature")))
+                                           :ref (list :branch "feature")))
                             feature)
                      "a branch resolves to its tip")
         (test-assert (equal (resolve (list :git location
-                                           :ref  (list :commit main)))
+                                           :ref (list :commit main)))
                             main)
                      "an explicit commit resolves to itself")
         (test-assert (equal (resolve (list :git location :hash main))
@@ -136,7 +136,7 @@
                      "a hash-only source resolves to its commit")
         (test-assert
          (handler-case
-             (progn (resolve (list :git location
+             (progn (resolve (list :git  location
                                    :ref  (list :tag "v1.0")
                                    :hash "abcd1234"))
                     nil)
@@ -146,7 +146,7 @@
         (test-assert
          (handler-case
              (progn (resolve (list :git location
-                                   :ref  (list :branch "missing")))
+                                   :ref (list :branch "missing")))
                     nil)
            (lode-git-error (condition)
              (eq (lode-git-error-operation condition) ':resolve)))

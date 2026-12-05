@@ -2,34 +2,33 @@
 
 ;;;; -- Registration Source Tests --
 
-(-> registration-source-tests--tool
-    (tool-registry string string registration-source-designator)
-    tool)
-(defun registration-source-tests--tool (registry namespace name source)
+(-> registration-source-tests--tool (&rest t) tool)
+(defun registration-source-tests--tool (&rest arguments)
   "Register and return one stateless tool in REGISTRY attributed to SOURCE."
-  (let ((tool
-          (make-instance 'tool
-                         :namespace namespace
-                         :name name
-                         :description "Registered by one test registration source."
-                         :parameters (tool-object-schema (json-object) nil))))
-    (tool-registry-register registry tool :source source)
-    tool))
+  (destructuring-bind (registry namespace name source) arguments
+    (let ((tool
+            (make-instance 'tool
+                           :namespace   namespace
+                           :name        name
+                           :description "Registered by one test registration source."
+                           :parameters  (tool-object-schema (json-object) nil))))
+      (tool-registry-register registry tool :source source)
+      tool)))
 
 (-> registration-source-tests--command (symbol string) application-command)
 (defun registration-source-tests--command (definition-name name)
   "Return one complete command fixture named NAME."
   (application-command-create
-   :definition-name definition-name
-   :name name
-   :argument nil
-   :description "registration source test command"
-   :tip "exists for registration source tests."
-   :busy-behavior ':inspect
+   :definition-name   definition-name
+   :name              name
+   :argument          nil
+   :description       "registration source test command"
+   :tip               "exists for registration source tests."
+   :busy-behavior     ':inspect
    :terminal-behavior ':shared
-   :handler (lambda (application invocation)
-              (declare (ignore application invocation))
-              ':continue)))
+   :handler           (lambda (application invocation)
+                        (declare (ignore application invocation))
+                        ':continue)))
 
 (-> registration-source-tests--command-present-p (string) boolean)
 (defun registration-source-tests--command-present-p (name)
@@ -37,9 +36,9 @@
   (let ((registration
           (find name (application-command--registry-snapshot)
                 :test #'string=
-                :key (lambda (candidate)
-                       (application-command-name
-                        (application-command-registration-command candidate))))))
+                :key  (lambda (candidate)
+                        (application-command-name
+                         (application-command-registration-command candidate))))))
     (and registration t)))
 
 (-> registration-source-tests--mcp-registration
@@ -49,16 +48,16 @@
   "Return the MCP registration layer whose server is NAME, when present."
   (find name (mcp-server-registrations)
         :test #'string=
-        :key (lambda (registration)
-               (mcp-server-configuration-name
-                (mcp-server-registration-configuration registration)))))
+        :key  (lambda (registration)
+                (mcp-server-configuration-name
+                 (mcp-server-registration-configuration registration)))))
 
 (-> test-registration-source-identity () null)
 (defun test-registration-source-identity ()
   "Test that plugin registration sources intern per plugin name."
-  (let ((first-source (plugin-registration-source "example-plugin"))
+  (let ((first-source  (plugin-registration-source "example-plugin"))
         (repeat-source (plugin-registration-source "example-plugin"))
-        (other-source (plugin-registration-source "other-plugin")))
+        (other-source  (plugin-registration-source "other-plugin")))
     (test-assert
      (and (eq first-source repeat-source)
           (not (eq first-source other-source))
@@ -108,9 +107,9 @@
 (-> test-registration-source-tool-registry () null)
 (defun test-registration-source-tool-registry ()
   "Test tool registry source attribution and per-source removal."
-  (let* ((registry (make-instance 'tool-registry))
+  (let* ((registry      (make-instance 'tool-registry))
          (plugin-source (plugin-registration-source "deploy-plugin"))
-         (other-source (plugin-registration-source "other-plugin"))
+         (other-source  (plugin-registration-source "other-plugin"))
          (builtin-tool
            (registration-source-tests--tool registry "base" "lookup" ':builtin))
          (plugin-tool
@@ -124,10 +123,10 @@
      "the tool registry records the source of every registration")
     (let ((replacement
             (make-instance 'tool
-                           :namespace "base"
-                           :name "lookup"
+                           :namespace   "base"
+                           :name        "lookup"
                            :description "Replacement tool from another source."
-                           :parameters (tool-object-schema (json-object) nil))))
+                           :parameters  (tool-object-schema (json-object) nil))))
       (tool-registry-register registry replacement :source other-source)
       (test-assert
        (and (eq (tool-registry-find registry "base" "lookup") replacement)
@@ -190,11 +189,11 @@
           (null (tool-registry-find registry "bad" "source"))
           (= generation *extension-registry-generation*))
      "a rejected registration leaves the registry and generation unchanged")
-    (let ((tool (make-instance 'tool
-                               :namespace   "deploy"
-                               :name        "start"
-                               :description "Registered through the bound plugin source."
-                               :parameters  (tool-object-schema (json-object) nil)))
+    (let ((tool                            (make-instance 'tool
+                                                          :namespace   "deploy"
+                                                          :name        "start"
+                                                          :description "Registered through the bound plugin source."
+                                                          :parameters  (tool-object-schema (json-object) nil)))
           (*extension-registration-source* plugin-source))
       (tool-registry-register registry tool)
       (test-assert
@@ -272,9 +271,9 @@
                 (register-server (name source approval)
                   "Register one MCP server layer named NAME from SOURCE."
                   (register-mcp-server
-                   (list :name name
+                   (list :name      name
                          :transport (list :type ':stdio :command "/bin/true")
-                         :approval approval)
+                         :approval  approval)
                    :source source))
                 (effective-server (name)
                   "Return the effective MCP registration layer for NAME."
@@ -309,14 +308,14 @@
               "a rejected MCP source removal leaves the layers intact"))
            (register-provider "shadow-provider"
                               :description "The built-in provider."
-                              :models '("builtin/model")
-                              :factory #'provider-factory
-                              :source ':builtin)
+                              :models      '("builtin/model")
+                              :factory     #'provider-factory
+                              :source      ':builtin)
            (register-provider "shadow-provider"
                               :description "The plugin provider."
-                              :models '("plugin/model")
-                              :factory #'provider-factory
-                              :source plugin-source)
+                              :models      '("plugin/model")
+                              :factory     #'provider-factory
+                              :source      plugin-source)
            (test-assert
             (eq (provider-registration-source
                  (provider-registration-find "shadow-provider"))
@@ -356,12 +355,13 @@
 (defun test-registration-source-scoped-removal ()
   "Test that the command, context, provider, and MCP registries remove by source."
   (let ((provider-snapshot (provider--registry-snapshot))
-        (command-snapshot (application-command--registry-snapshot))
-        (context-snapshot (context--registry-snapshot))
-        (mcp-snapshot (mcp--registry-snapshot))
-        (first-source (plugin-registration-source "first-plugin"))
-        (second-source (plugin-registration-source "second-plugin")))
+        (command-snapshot  (application-command--registry-snapshot))
+        (context-snapshot  (context--registry-snapshot))
+        (mcp-snapshot      (mcp--registry-snapshot))
+        (first-source      (plugin-registration-source "first-plugin"))
+        (second-source     (plugin-registration-source "second-plugin")))
     (unwind-protect
+; mallet:suppress redundant-progn -- the unwind-protect body keeps one progn around its single flet
          (progn
            (flet ((provider-factory (configuration &key reasoning-summaries-p)
                     "Reject an accidental provider construction in this test."
@@ -370,20 +370,20 @@
                   (register-server (name source)
                     "Register one MCP server layer named NAME from SOURCE."
                     (register-mcp-server
-                     (list :name name
+                     (list :name      name
                            :transport (list :type ':stdio :command "/bin/true")
-                           :approval ':deny)
+                           :approval  ':deny)
                      :source source)))
              (register-provider "first-plugin-provider"
                                 :description "Provided by the first test plugin."
-                                :models '("first-plugin/model")
-                                :factory #'provider-factory
-                                :source first-source)
+                                :models      '("first-plugin/model")
+                                :factory     #'provider-factory
+                                :source      first-source)
              (register-provider "second-plugin-provider"
-                                :models '("second-plugin/model")
+                                :models      '("second-plugin/model")
                                 :description "Provided by the second test plugin."
-                                :factory #'provider-factory
-                                :source second-source)
+                                :factory     #'provider-factory
+                                :source      second-source)
              (test-assert
               (and (provider-registration-find "first-plugin-provider")
                    (provider-registration-find "second-plugin-provider"))

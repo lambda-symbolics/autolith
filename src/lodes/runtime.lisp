@@ -1,11 +1,11 @@
 (in-package #:autolith)
 
 ;;;; -- Lode Activation Runtime --
-;;;;
-;;;; The Autolith side of the manager contract. The manager activates one
-;;;; loaded lode system and records one run. Autolith installs the run's
-;;;; recorded definitions into its registries, records the run by system name,
-;;;; and removes the definitions again at deactivation.
+;;;
+;;; The Autolith side of the manager contract. The manager activates one
+;;; loaded lode system and records one run. Autolith installs the run's
+;;; recorded definitions into its registries, records the run by system name,
+;;; and removes the definitions again at deactivation.
 
 (defparameter *lode-manager* (make-instance 'autolith-manager:manager)
   "The manager that drives Autolith's lode activation runs.")

@@ -769,7 +769,7 @@ underscore in place of a hyphen. An ambiguous spelling supplies no value."
                  (push (cons name value) candidates)))
              arguments)
     (if (= (length candidates) 1)
-        (values (cdr (first candidates)) t)
+        (values (rest (first candidates)) t)
         (values nil nil))))
 
 (-> tool--declared-argument-object (tool t) t)
@@ -782,7 +782,7 @@ TOOL's own schema. An ambiguous rename stays unbound."
   (if (not (json-object-p arguments))
       arguments
       (let ((properties (json-get (tool-parameters tool) "properties"))
-            (declared (json-object)))
+            (declared   (json-object)))
         (maphash (lambda (name value)
                    (setf (gethash name declared) value))
                  arguments)
@@ -1067,17 +1067,17 @@ so direct adapter calls never accumulate notes in the global value.")
     :type     ordered-map
     :documentation
     "Canonical dotted tool names mapped to tools in presentation order.")
-    (sources
-     :initform (make-ordered-map :test #'equal)
-     :reader tool-registry-source-map
-     :type ordered-map
-     :documentation
-     "Canonical dotted tool names mapped to the registration source that added them.")
-   (callable-tools
-    :initform      (make-hash-table :test #'equal)
-    :reader        tool-registry--callable-tools
-    :type          hash-table
-    :documentation "Lowercase canonical names of tools callable from local Lisp.")
+     (sources
+      :initform (make-ordered-map :test #'equal)
+      :reader   tool-registry-source-map
+      :type     ordered-map
+      :documentation
+      "Canonical dotted tool names mapped to the registration source that added them.")
+     (callable-tools
+      :initform      (make-hash-table :test #'equal)
+      :reader        tool-registry--callable-tools
+      :type          hash-table
+      :documentation "Lowercase canonical names of tools callable from local Lisp.")
    (namespace-descriptions
     :initform (make-hash-table :test #'equal)
     :reader   tool-registry-namespace-descriptions
@@ -1390,6 +1390,7 @@ nested workers and accepts only compact, content-free phase descriptions."))
 (defun function-call-canonical-name (call)
   "Return the dotted or bare canonical name carried by function CALL."
   (cl-llm-provider-api:provider-call-canonical-name call))
+
 (-> tool--missing-required-names (tool json-object) list)
 (defun tool--missing-required-names (tool arguments)
   "Return one unsatisfied required-name group for TOOL and ARGUMENTS."
@@ -1399,11 +1400,11 @@ nested workers and accepts only compact, content-free phase descriptions."))
 (-> tool--missing-arguments-result (tool json-object list) tool-result)
 (defun tool--missing-arguments-result (tool arguments missing-names)
   "Return a mechanics result with a concrete retry skeleton for MISSING-NAMES."
-  (let* ((one-of-p (eq (first missing-names) ':one-of))
-         (names (if one-of-p (rest missing-names) missing-names))
-         (skeleton-names (if one-of-p (list (first names)) names))
+  (let* ((one-of-p           (eq (first missing-names) ':one-of))
+         (names              (if one-of-p (rest missing-names) missing-names))
+         (skeleton-names     (if one-of-p (list (first names)) names))
          (skeleton-arguments (json-object))
-         (properties (json-get (tool-parameters tool) "properties")))
+         (properties         (json-get (tool-parameters tool) "properties")))
     (maphash
      (lambda (name value)
        (setf (gethash name skeleton-arguments) value))

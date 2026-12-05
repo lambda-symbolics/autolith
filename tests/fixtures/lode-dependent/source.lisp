@@ -1,6 +1,7 @@
 (defpackage #:lode-dependent
   (:use #:cl)
-  (:export #:activate))
+  (:export #:activate)
+  (:documentation "The lode-dependent fixture lode system."))
 
 (in-package #:lode-dependent)
 
