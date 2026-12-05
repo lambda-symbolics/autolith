@@ -657,14 +657,13 @@ structured knowledge.
 *** Annealing
 
 Annealing is a background review of experience to develop and maintain reusable procedures and derivation rules.
-Annealing is experimental and off by default.
+Annealing is experimental and enabled by default.
 Background reviews use additional model tokens.
-Use =(settings :annealing-p t)= to enable it, or set =AUTOLITH_ANNEALING= to =on= at startup.
 Use =(settings :annealing-p nil)= to disable experience capture, maturity credit and reviews.
+Set =AUTOLITH_ANNEALING= to =off= to disable it at startup.
 An active review is cancelled if you disable annealing.
 
 During later reviews, Autolith can revise or retire procedures and rules.
-Enable it to develop symbolic knowledge through repeated work.
 Active rules are evaluated locally without model calls.
 
 During compaction, the model can record up to seven experience traces. Each

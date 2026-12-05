@@ -511,7 +511,7 @@
   (with-test-configuration (base root)
     (let* ((configuration (configuration-copy base :working-directory root))
            (application   (make-instance 'application :configuration configuration)))
-      (test-assert (not (config :annealing-p configuration)) "Annealing requires explicit opt-in.")
+      (test-assert (config :annealing-p configuration) "Annealing is enabled by default.")
       (application-apply-setting application ':annealing-p t)
       (experience--record configuration
                           (list (experience-tests--record configuration "settings/1" "Finish the task.")))

@@ -425,7 +425,7 @@ exist yet, and is only put in directory form."
   :documentation             "Whether to record experience and review procedures and derivation rules in the background. Experimental reviews use additional model tokens."
   :scope                     :durable
   :environment               "AUTOLITH_ANNEALING"
-  :default                   nil)
+  :default                   t)
 
 (define-setting :diagnosis-p (boolean-setting)
   :label                     "Diagnostic probes"
