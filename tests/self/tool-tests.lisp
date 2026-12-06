@@ -557,27 +557,32 @@
 (-> test-self-definition-installation-rollback () null)
 (defun test-self-definition-installation-rollback ()
   "Test failed definition installation restores exact live and cached state."
-  (let* ((*package*                 (find-package '#:autolith))
-         (configuration             (test-configuration))
-         (root                      (test-configuration-root configuration))
-         (existing-name             'test-self-atomic-existing)
-         (new-name                  'test-self-atomic-new)
+  (let* ((*package*                         (find-package '#:autolith))
+         (*image-state-initialized-p*       nil)
+         (*active-image-commit-identifier*  nil)
+         (*active-image-history-commit*     nil)
+         (*active-image-lineage-identifier* nil)
+         (configuration                     (test-configuration))
+         (root                              (test-configuration-root configuration))
+         (existing-name                     'test-self-atomic-existing)
+         (new-name                          'test-self-atomic-new)
          (existing-identifier
            (context--definition-identifier existing-name))
-         (new-identifier            (context--definition-identifier new-name))
+         (new-identifier                    (context--definition-identifier new-name))
          (baseline-source
            "(define-context-contributor test-self-atomic-existing (context) (declare (ignore context)) :baseline)")
          (replacement-source
            "(define-context-contributor test-self-atomic-existing (context) (declare (ignore context)) :replacement)")
          (new-source
            "(define-context-contributor test-self-atomic-new (context) (declare (ignore context)) :new)")
-         (baseline-definition       (self-read-form baseline-source))
-         (new-definition            (self-read-form new-source))
-         (existing-target           (definition-key baseline-definition))
-         (new-target                (definition-key new-definition))
-         (original-journal-function (symbol-function 'mutation-journal-append))
+         (baseline-definition               (self-read-form baseline-source))
+         (new-definition                    (self-read-form new-source))
+         (existing-target                   (definition-key baseline-definition))
+         (new-target                        (definition-key new-definition))
+         (original-journal-function         (symbol-function 'mutation-journal-append))
          (original-register-function
            (symbol-function 'register-context-contributor)))
+    (image-state-load configuration)
     (unwind-protect
          (progn
            (when (fboundp existing-name)
