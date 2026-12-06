@@ -325,37 +325,49 @@ Use it when a tool registry is created while lodes are active."
         line
         (concatenate 'string (subseq line 0 117) "..."))))
 
+(-> lode-info-document (lode-installation) string)
+(defun lode-info-document (installation)
+  "Return the commands and skills that INSTALLATION provides."
+  (let ((system (lode-installation-system installation))
+        (tools  (lode-installation-tools installation))
+        (skills (lode-installation-skills installation)))
+    (with-output-to-string (stream)
+      (format stream "# ~A~%~%" system)
+      (format stream "Commands:~%")
+      (if tools
+          (dolist (definition tools)
+            (format stream "- `~A.~A` · ~A~%"
+                    system
+                    (autolith-asdf:definition-name definition)
+                    (lode-help--summary
+                     (autolith-asdf:definition-description definition))))
+          (format stream "- None.~%"))
+      (format stream "~%Skills:~%")
+      (if skills
+          (dolist (definition skills)
+            (format stream "- `~A` · ~A~%"
+                    (autolith-asdf:definition-name definition)
+                    (lode-help--summary
+                     (autolith-asdf:definition-description definition))))
+          (format stream "- None.~%")))))
+
 (-> application-help-lodes-document () string)
 (defun application-help-lodes-document ()
-  "Return the help section that lists the active lodes and their definitions."
-  (let ((installations (sort (loop for installation being the hash-values of *lode-installations*
-                                   collect installation)
-                             #'string< :key #'lode-installation-system)))
-    (if (null installations)
-        "# Lodes
+  "Return the help page that explains the lode feature and its commands."
+  (let ((systems (sort (loop for installation being the hash-values of *lode-installations*
+                             collect (lode-installation-system installation))
+                       #'string<)))
+    (format nil "# Lodes
 
-No lodes are active."
-        (with-output-to-string (stream)
-          (format stream "# Lodes~%")
-          (dolist (installation installations)
-            (let ((system (lode-installation-system installation))
-                  (tools  (lode-installation-tools installation))
-                  (skills (lode-installation-skills installation)))
-              (format stream "~%## ~A~%~%" system)
-              (format stream "Commands:~%")
-              (if tools
-                  (dolist (definition tools)
-                    (format stream "- `~A.~A` · ~A~%"
-                            system
-                            (autolith-asdf:definition-name definition)
-                            (lode-help--summary
-                             (autolith-asdf:definition-description definition))))
-                  (format stream "- None.~%"))
-              (format stream "~%Skills:~%")
-              (if skills
-                  (dolist (definition skills)
-                    (format stream "- `~A` · ~A~%"
-                            (autolith-asdf:definition-name definition)
-                            (lode-help--summary
-                             (autolith-asdf:definition-description definition))))
-                  (format stream "- None.~%"))))))))
+A lode is a package of commands and skills that loads into the running image.
+
+- `(lodes)` lists the declared lodes and their load state.
+- `(lode.status :system \"name\")` shows one lode's declaration and load state.
+- `(lode.info :system \"name\")` lists the commands and skills of one active lode.
+- `(help \"name\")` shows the commands of the `name` tool namespace.
+- `(skills)` lists the installed skills.
+
+Active lodes: ~A."
+            (if systems
+                (format nil "~{~A~^, ~}" systems)
+                "none"))))

@@ -9,6 +9,9 @@
 (defclass lode-status-tool (tool)
   ()
   (:documentation "A read-only tool for inspecting one declared lode system."))
+(defclass lode-info-tool (tool)
+  ()
+  (:documentation "A read-only tool for listing the commands and skills of one active lode."))
 
 (defclass lode-install-tool (tool)
   ()
@@ -29,6 +32,10 @@
 
 (defmethod tool-storm-guard-exempt-p ((tool lode-status-tool))
   "Exempt lode status inspection from the mutating-call storm guard."
+  (declare (ignore tool))
+  t)
+(defmethod tool-storm-guard-exempt-p ((tool lode-info-tool))
+  "Exempt active lode inspection from the mutating-call storm guard."
   (declare (ignore tool))
   t)
 
@@ -59,6 +66,23 @@
                :tool-name "lode.status"
                :code      ':unknown-lode))
       (tool-success (lode-status-text entries)))))
+(defmethod tool-execute ((tool lode-info-tool)
+                         (context tool-context)
+                         (arguments hash-table))
+  "List the commands and skills that one active lode installed."
+  (declare (ignore tool context))
+  (let ((system (tool-argument arguments "system" :required t)))
+    (unless (non-empty-string-p system)
+      (error 'tool-error
+             :message   "lode.info requires a nonempty system name."
+             :tool-name "lode.info"))
+    (let ((installation (lode-installation-for (lode-registration-source system))))
+      (unless installation
+        (error 'tool-error
+               :message   (format nil "No active lode names the system ~S." system)
+               :tool-name "lode.info"
+               :code      ':unknown-lode))
+      (tool-success (lode-info-document installation)))))
 
 (defmethod tool-execute ((tool lode-install-tool)
                          (context tool-context)
@@ -227,6 +251,19 @@
                   (tool-string-property
                    "The ASDF system name declared by a lode declaration."))
      '("system"))))
+(tool-registry-register
+ registry
+ (make-instance
+  'lode-info-tool
+  :namespace "lode"
+  :name      "info"
+  :description
+  "List the commands and skills that one active lode provides."
+  :parameters
+  (tool-object-schema
+   (json-object "system"
+                (tool-string-property "The ASDF system name of an active lode."))
+   '("system"))))
   (tool-registry-register
    registry
    (make-instance
