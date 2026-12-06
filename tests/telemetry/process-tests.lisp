@@ -184,3 +184,228 @@
             (test-assert (null (telemetry-controller-processes controller))
                          "Successful and failed admissions both retire their registry entry.")))))))
   nil)
+
+(-> test-telemetry-source-worker-limit () null)
+(defun test-telemetry-source-worker-limit ()
+  "Source-booted workers are limited to one live child; core-booted workers run concurrently."
+  (dolist (core-p '(nil t))
+    (test-telemetry--call
+     (lambda (configuration)
+       (setf (config :telemetry-enabled-p configuration) t)
+       (telemetry-attach configuration)
+       (let* ((controller (telemetry-run-controller (telemetry--begin-run configuration)))
+              (command    (if core-p
+                              (list "sbcl" "--core" "fixture.core" "--telemetry-worker")
+                              (list "sbcl" "--script" "fixture.lisp" "--telemetry-worker")))
+              (release    (bt:make-semaphore))
+              (blocking-p t)
+              (launches   0)
+              (owners     nil))
+         (flet ((live-count ()
+                  (bt:with-lock-held ((telemetry-controller-lock controller))
+                    (length (telemetry-controller-processes controller))))
+                (start-owner (&optional (request '(:ping)))
+                  (let ((run (telemetry--begin-run configuration)))
+                    (push (bt:make-thread (lambda ()
+                                            (let ((*telemetry-process-function* nil))
+                                              (telemetry--process run request)))
+                                          :name "test telemetry limited worker")
+                          owners))))
+           (test-call-with-function-replacements
+            (list (list 'telemetry--worker-command
+                        (lambda (configuration) (declare (ignore configuration)) (values command nil)))
+                  (list 'uiop:launch-program
+                        (lambda (&rest arguments) (declare (ignore arguments)) (incf launches) ':fixture))
+                  (list 'supervised-process-exchange
+                        (lambda (process request)
+                          (declare (ignore process request))
+                          (when blocking-p (bt:wait-on-semaphore release :timeout 5))
+                          ':ready))
+                  (list 'supervised-process--close-streams
+                        (lambda (process) (declare (ignore process)) nil))
+                  (list 'telemetry--stop-process
+                        (lambda (process) (declare (ignore process)) nil)))
+            (lambda ()
+              (unwind-protect
+                   (progn
+                     (start-owner)
+                     (test-assert (loop repeat 400 thereis (= (live-count) 1) do (sleep 0.005))
+                                  "The first worker is live.")
+                     (if core-p
+                         (progn
+                           (start-owner)
+                           (test-assert (loop repeat 400 thereis (= (live-count) 2) do (sleep 0.005))
+                                        "A second core-booted worker runs concurrently.")
+                           (test-assert (= launches 2) "Both core-booted workers launched."))
+                         (let ((*telemetry-process-function* nil))
+                           (test-assert (equal (multiple-value-list
+                                                (telemetry--process (telemetry--begin-run configuration) '(:ping)))
+                                               '(nil :refused))
+                                        "A second source-booted launch is refused and says so.")
+                           (test-assert (and (= launches 1) (= (live-count) 1))
+                                        "The refused launch starts and registers nothing.")
+                           (test-assert (not (telemetry-controller-worker-unavailable-p controller))
+                                        "A refusal is not reported as an unavailable worker.")
+                           (start-owner '(:catalog))
+                           (test-assert (loop repeat 400 thereis (= (live-count) 2) do (sleep 0.005))
+                                        "A catalog fetch does not count against the source-worker limit.")))
+                     (setf blocking-p nil)
+                     (loop repeat (length owners) do (bt:signal-semaphore release))
+                     (mapc #'bt:join-thread owners)
+                     (setf owners nil)
+                     (test-assert (zerop (live-count)) "Finished workers leave the registry.")
+                     (unless core-p
+                       (setf blocking-p t)
+                       (start-owner '(:catalog))
+                       (test-assert (loop repeat 400 thereis (= (live-count) 1) do (sleep 0.005))
+                                    "A catalog fetch is live.")
+                       (start-owner)
+                       (test-assert (loop repeat 400 thereis (= (live-count) 2) do (sleep 0.005))
+                                    "A live catalog fetch does not take the only source slot from an upload.")
+                       (setf blocking-p nil)
+                       (loop repeat (length owners) do (bt:signal-semaphore release))
+                       (mapc #'bt:join-thread owners)
+                       (setf owners nil))
+                     (let ((*telemetry-process-function* nil))
+                       (test-assert (eq (telemetry--process (telemetry--begin-run configuration) '(:ping)) ':ready)
+                                    "A later launch succeeds once the earlier workers finished.")))
+                (setf blocking-p nil)
+                (loop repeat (length owners) do (bt:signal-semaphore release))
+                (mapc #'bt:join-thread owners)))))))))
+  nil)
+
+(-> test-telemetry-source-refusal-requeue () null)
+(defun test-telemetry-source-refusal-requeue ()
+  "An upload refused by the source-worker limit is requeued and the next tick delivers the same batch."
+  (test-telemetry--call
+   (lambda (configuration)
+     (setf (config :telemetry-enabled-p configuration) t)
+     (telemetry-attach configuration)
+     (let* ((controller                   *telemetry-controller*)
+            (lock                         (telemetry-controller-lock controller))
+            (context                      (bt:with-lock-held (lock) (telemetry--upload-context controller)))
+            (worker                       (telemetry--make-process :kind ':upload))
+            (launches                     0)
+            (requests                     nil)
+            (*telemetry-process-function* nil))
+       (flet ((queued-ids ()
+                (bt:with-lock-held (lock)
+                  (mapcar (lambda (span) (json-get span "spanId")) (telemetry-controller-queue controller)))))
+         (test-call-with-function-replacements
+          (list (list 'telemetry--worker-command
+                      (lambda (configuration)
+                        (declare (ignore configuration))
+                        (values (list "sbcl" "--script" "fixture.lisp" "--telemetry-worker") nil)))
+                (list 'uiop:launch-program
+                      (lambda (&rest arguments) (declare (ignore arguments)) (incf launches) ':fixture))
+                (list 'supervised-process-exchange
+                      (lambda (process request) (declare (ignore process)) (push request requests) t))
+                (list 'supervised-process--close-streams
+                      (lambda (process) (declare (ignore process)) nil))
+                (list 'telemetry--stop-process
+                      (lambda (process) (declare (ignore process)) nil)))
+          (lambda ()
+            (unwind-protect
+                 (progn
+                   (bt:with-lock-held (lock)
+                     (setf (telemetry-controller-processes controller) (list worker)
+                           (telemetry-controller-queue controller)
+                           (mapcar (lambda (id) (json-object "spanId" id)) '("a" "b"))))
+                   (test-assert (equal (multiple-value-list (telemetry--process context '(:ping))) '(nil :refused))
+                                "While a source-booted worker is live, a launch is refused with :REFUSED.")
+                   (telemetry--upload-batch context)
+                   (test-assert (and (zerop launches) (null requests))
+                                "The refused upload starts no worker and sends nothing.")
+                   (test-assert (equal (queued-ids) '("a" "b"))
+                                "The refused batch is requeued in queue order.")
+                   (telemetry--complete-process controller worker)
+                   (telemetry--upload-batch context)
+                   (test-assert (= launches 1) "After the worker finishes, the next tick starts one worker.")
+                   (test-assert (and (= (length requests) 1)
+                                     (eq (first (first requests)) ':upload)
+                                     (equal (map 'list (lambda (span) (json-get span "spanId"))
+                                                 (test-telemetry--spans (third (first requests))))
+                                            '("a" "b")))
+                                "The next tick delivers the same batch.")
+                   (test-assert (null (queued-ids)) "The queue is empty after delivery."))
+              (bt:with-lock-held (lock)
+                (setf (telemetry-controller-processes controller) nil
+                      (telemetry-controller-queue controller) nil))))))))
+   :background-uploads-p nil)
+  nil)
+
+(-> test-supervised-process-loader-environment () null)
+(defun test-supervised-process-loader-environment ()
+  "Source-started children inherit the loader selection; core-booted children do not."
+  (let ((source-command '("sbcl" "--noinform" "--script" "bin/autolith-active" "--telemetry-worker"))
+        (core-command   '("sbcl" "--noinform" "--core" "active.core" "--end-runtime-options" "/src/"
+                          "--telemetry-worker"))
+        (names          '("AUTOLITH_PROJECT_SETUP" "ASDF" "CL_SOURCE_REGISTRY" "ASDF_OUTPUT_TRANSLATIONS")))
+    (flet ((entries (environment)
+             (remove-if-not (lambda (entry)
+                              (some (lambda (name) (uiop:string-prefix-p (concatenate 'string name "=") entry))
+                                    names))
+                            environment)))
+      (with-test-environment (("AUTOLITH_PROJECT_SETUP" "/store/qlot/setup.lisp")
+                              ("ASDF" "/store/asdf.fasl")
+                              ("CL_SOURCE_REGISTRY" "/store/systems//")
+                              ("ASDF_OUTPUT_TRANSLATIONS" "/store::/cache"))
+        (let ((*supervised-process-loader-environment* ':unrecorded))
+          (test-assert (equal (entries (supervised-process-command-environment source-command))
+                              '("AUTOLITH_PROJECT_SETUP=/store/qlot/setup.lisp" "ASDF=/store/asdf.fasl"
+                                "CL_SOURCE_REGISTRY=/store/systems//" "ASDF_OUTPUT_TRANSLATIONS=/store::/cache"))
+                       "A source-started child receives each set loader variable.")
+          (test-assert (null (entries (supervised-process-command-environment core-command)))
+                       "A core-booted child receives no loader variables.")
+          (test-assert (null (entries (supervised-process-environment)))
+                       "The shared supervised environment is unchanged."))
+        (let ((*supervised-process-loader-environment* nil))
+          (supervised-process-record-loader-environment)
+          (with-test-environment (("CL_SOURCE_REGISTRY" "/caller/registry//") ("ASDF_OUTPUT_TRANSLATIONS" nil))
+            (test-assert (equal (entries (supervised-process-command-environment source-command))
+                                '("AUTOLITH_PROJECT_SETUP=/store/qlot/setup.lisp" "ASDF=/store/asdf.fasl"
+                                  "CL_SOURCE_REGISTRY=/store/systems//" "ASDF_OUTPUT_TRANSLATIONS=/store::/cache"))
+                         "A recorded start-up selection wins over a later restored caller environment."))))
+      (with-test-environment (("AUTOLITH_PROJECT_SETUP" nil) ("ASDF" nil)
+                              ("CL_SOURCE_REGISTRY" nil) ("ASDF_OUTPUT_TRANSLATIONS" nil))
+        (let ((*supervised-process-loader-environment* ':unrecorded))
+          (test-assert (null (entries (supervised-process-command-environment source-command)))
+                       "Unset loader variables are not invented.")))))
+  nil)
+
+(-> test-telemetry-worker-early-exit-logged-once () null)
+(defun test-telemetry-worker-early-exit-logged-once ()
+  "A worker that exits before answering is reported once per controller with its status."
+  (test-telemetry--call
+   (lambda (configuration)
+     (setf (config :telemetry-enabled-p configuration) t)
+     (telemetry-attach configuration)
+     (let* ((stops 0)
+            (output
+              (with-output-to-string (*error-output*)
+                (test-call-with-function-replacements
+                 (list (list 'telemetry--worker-command
+                             (lambda (configuration)
+                               (declare (ignore configuration))
+                               (values '("sbcl" "--script" "bin/autolith-active" "--telemetry-worker") nil)))
+                       (list 'uiop:launch-program
+                             (lambda (&rest arguments) (declare (ignore arguments)) ':fixture))
+                       (list 'supervised-process-exchange
+                             (lambda (process request) (declare (ignore process request)) nil))
+                       (list 'uiop:process-alive-p
+                             (lambda (process) (declare (ignore process)) nil))
+                       (list 'uiop:wait-process
+                             (lambda (process) (declare (ignore process)) 1))
+                       (list 'supervised-process--close-streams
+                             (lambda (process) (declare (ignore process)) nil))
+                       (list 'telemetry--stop-process
+                             (lambda (process) (declare (ignore process)) (incf stops) nil)))
+                 (lambda ()
+                   (let ((*telemetry-process-function* nil))
+                     (dotimes (index 3)
+                       (test-assert (null (telemetry--process (telemetry--begin-run configuration) '(:ping)))
+                                    "A worker that exits early yields no result."))))))))
+       (test-assert (= stops 3) "Each early-exiting worker is still retired.")
+       (test-assert (= 1 (cl-ppcre:count-matches "telemetry worker exited before ready \\(status 1\\)" output))
+                    (format nil "The early exit is logged exactly once with its status: ~S" output)))))
+  nil)

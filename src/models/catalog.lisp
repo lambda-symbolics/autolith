@@ -213,17 +213,14 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
         (supervised-process-request
          record (list *model-catalog-source* *model-catalog-maximum-bytes*)
          :start   (lambda (install)
-                    (let ((core (config :active-image-core configuration)))
-                      (when (and core (probe-file core))
-                        (funcall install
-                                 (uiop:launch-program
-                                  (list (namestring sb-ext:*runtime-pathname*) "--noinform"
-                                        "--core" (namestring core) "--end-runtime-options"
-                                        (namestring (config :source-root configuration))
-                                        "--model-catalog-worker")
-                                  :input :stream :output :stream :error-output nil
-                                  :external-format :utf-8
-                                  :environment     (supervised-process-environment))))))))
+                    ;; Boot a matching active core, or load the system from source.
+                    (let ((command (active-image-process-command configuration '("--model-catalog-worker"))))
+                      (funcall install
+                               (uiop:launch-program
+                                command
+                                :input :stream :output :stream :error-output nil
+                                :external-format :utf-8
+                                :environment     (supervised-process-command-environment command)))))))
       (model-catalog--http-fetch)))
 
 (-> model-catalog--worker-main () nil)

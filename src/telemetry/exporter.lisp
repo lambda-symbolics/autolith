@@ -237,11 +237,70 @@ Adding a new span to a full queue drops the oldest span.")
 
 ;;;; -- Supervised Isolated Work --
 
+(defparameter *telemetry-worker-limit* 8
+  "Maximum live telemetry workers per controller.")
+
+(defparameter *telemetry-source-worker-limit* 1
+  "Maximum live non-catalog telemetry workers per controller when they load Autolith from source.
+A source boot costs far more time and memory than booting a core, so a launch over
+this limit is refused like a launch over *TELEMETRY-WORKER-LIMIT*. Catalog fetches
+are already serialized by the model catalog, so they do not count against it and
+cannot take the only slot from uploads.")
+
+(-> telemetry--admit-worker-p (telemetry-controller list list) boolean)
+(defun telemetry--admit-worker-p (controller command request)
+  "Return true when CONTROLLER may start a worker running COMMAND for REQUEST.
+Call with CONTROLLER's lock held."
+  (let ((processes (telemetry-controller-processes controller)))
+    (and (< (length processes) *telemetry-worker-limit*)
+         (or (and (member "--core" command :test #'equal) t)
+             (eq (first request) ':catalog)
+             (< (count-if-not (lambda (process) (eq (telemetry-process-kind process) ':catalog)) processes)
+                *telemetry-source-worker-limit*)))))
+
+(-> telemetry--worker-command (configuration) (values list (option string)))
+(defun telemetry--worker-command (configuration)
+  "Return the one-shot worker argv, booting a matching active core or loading source.
+The second value explains why no worker can start, when that is known before launch."
+  (let* ((command (active-image-process-command configuration '("--telemetry-worker")))
+         (script  (second (member "--script" command :test #'equal))))
+    (values command
+            (when (and script (not (probe-file script)))
+              "no matching active image and no source launcher"))))
+
+(-> telemetry--note-worker-unavailable (telemetry-controller string) null)
+(defun telemetry--note-worker-unavailable (controller reason)
+  "Report REASON once per CONTROLLER when no telemetry worker can start.
+Call with CONTROLLER's lock held."
+  (unless (telemetry-controller-worker-unavailable-p controller)
+    (setf (telemetry-controller-worker-unavailable-p controller) t)
+    (telemetry--log ':warning (format nil "telemetry worker unavailable: ~A" reason)))
+  nil)
+
+(-> telemetry--early-exit-status (t) (option integer))
+(defun telemetry--early-exit-status (process)
+  "Return PROCESS's exit status when it has already exited on its own, else NIL."
+  (handler-case
+      (when (and process (not (uiop:process-alive-p process)))
+        (uiop:wait-process process))
+    (error () nil)))
+
+(-> telemetry--note-worker-early-exit (telemetry-controller integer) null)
+(defun telemetry--note-worker-early-exit (controller status)
+  "Report once per CONTROLLER that a worker exited with STATUS before answering.
+A worker that answers always exits with status 0, so a nonzero status means it
+failed during start-up, for example while loading Autolith from source."
+  (bt:with-lock-held ((telemetry-controller-lock controller))
+    (unless (telemetry-controller-worker-early-exit-p controller)
+      (setf (telemetry-controller-worker-early-exit-p controller) t)
+      (telemetry--log ':warning (format nil "telemetry worker exited before ready (status ~D)" status))))
+  nil)
+
 (-> telemetry--process (telemetry-run list) (values t (option keyword)))
 (defun telemetry--process (run request)
   "Run REQUEST in a supervised child and return the result.
-If consent is valid and at least eight workers are registered, return :REFUSED
-as the second value instead of starting another child."
+If consent is valid and a worker limit keeps the child from starting, return :REFUSED
+as the second value instead of starting it."
   (unless (bt:with-lock-held ((telemetry-controller-lock (telemetry-run-controller run)))
             (telemetry--live-p run))
     (return-from telemetry--process nil))
@@ -249,39 +308,52 @@ as the second value instead of starting another child."
       (funcall *telemetry-process-function* run request)
       (let* ((controller    (telemetry-run-controller run))
              (configuration (telemetry-controller-owner controller))
-             (record        (telemetry--make-process))
-             (refused-p     nil))
-        (values
-         (supervised-process-request
-          record request
-          :start
-          (lambda (install)
-            ;; Hold the lock until the child is registered and the I/O thread has started.
-            ;; Retirement uses the same lock to find the child.
-            (bt:with-lock-held ((telemetry-controller-lock controller))
-              (when (telemetry--live-p run)
-                (if (>= (length (telemetry-controller-processes controller)) 8)
-                    (setf refused-p t)
-                    (let ((core (config :active-image-core configuration)))
-                      (when (and core (probe-file core))
-                        (let ((process
-                                (uiop:launch-program
-                                 (list (namestring sb-ext:*runtime-pathname*) "--noinform"
-                                       "--core" (namestring core) "--end-runtime-options"
-                                       (namestring (config :source-root configuration)) "--telemetry-worker")
-                                 :input :stream :output :stream :error-output nil
-                                 :external-format :utf-8 :environment (supervised-process-environment))))
-                          (push record (telemetry-controller-processes controller))
-                          (funcall install process))))))))
-          :active-p (lambda ()
-                      (bt:with-lock-held ((telemetry-controller-lock controller))
-                        (telemetry--live-p run)))
-          :accept   (lambda (response)
-                      (bt:with-lock-held ((telemetry-controller-lock controller))
-                        (when (telemetry--live-p run) (funcall response))))
-          :stop     #'telemetry--stop-process-once
-          :complete (lambda (record) (telemetry--complete-process controller record)))
-         (when refused-p ':refused)))))
+             (record        (telemetry--make-process :kind (first request)))
+             (refused-p     nil)
+             (exit-status   nil))
+        (multiple-value-prog1
+            (values
+             (supervised-process-request
+              record request
+              :start
+              (lambda (install)
+                ;; Admission, registration, and I/O thread installation share the
+                ;; owner lock, so retirement cannot miss any part of the operation.
+                (bt:with-lock-held ((telemetry-controller-lock controller))
+                  (when (telemetry--live-p run)
+                    (multiple-value-bind (command unavailable) (telemetry--worker-command configuration)
+                      (if (not (telemetry--admit-worker-p controller command request))
+                          (setf refused-p t)
+                          (let ((process
+                                  (if unavailable
+                                      (telemetry--note-worker-unavailable controller unavailable)
+                                      (handler-case
+                                          (uiop:launch-program
+                                           command
+                                           :input :stream :output :stream :error-output nil
+                                           :external-format :utf-8
+                                           :environment     (supervised-process-command-environment command))
+                                        (error (condition)
+                                          (telemetry--note-worker-unavailable
+                                           controller
+                                           (format nil "the worker could not start (~(~A~))" (type-of condition))))))))
+                            (when process
+                              (push record (telemetry-controller-processes controller))
+                              (funcall install process))))))))
+              :active-p (lambda ()
+                          (bt:with-lock-held ((telemetry-controller-lock controller))
+                            (telemetry--live-p run)))
+              :accept   (lambda (response)
+                          (bt:with-lock-held ((telemetry-controller-lock controller))
+                            (when (telemetry--live-p run) (funcall response))))
+              :stop     (lambda (record)
+                          ;; A child that already exited was not stopped by us.
+                          (setf exit-status (telemetry--early-exit-status (supervised-process-process record)))
+                          (telemetry--stop-process-once record))
+              :complete (lambda (record) (telemetry--complete-process controller record)))
+             (when refused-p ':refused))
+          (when (and (integerp exit-status) (/= exit-status 0))
+            (telemetry--note-worker-early-exit controller exit-status))))))
 
 (-> telemetry--pre-redact (string) string)
 (defun telemetry--pre-redact (text)

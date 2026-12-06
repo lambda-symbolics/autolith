@@ -906,6 +906,90 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 
 ;;;; -- Supervision and Authentication --
 
+(-> test-telemetry--install-fixture-core (pathname list) null)
+(defun test-telemetry--install-fixture-core (core record)
+  "Install an empty CORE whose manifest names build RECORD."
+  (ensure-directories-exist core)
+  (with-open-file (stream core :direction ':output :if-exists ':supersede :if-does-not-exist ':create)
+    (write-string "core" stream))
+  (snapshot-write (merge-pathnames "manifest.sexp" core)
+                  (list :sbcl-generations-image-manifest :version 1 :core (namestring core)
+                        :built-at (get-universal-time) :record record))
+  nil)
+
+(-> test-telemetry-worker-source-fallback () null)
+(defun test-telemetry-worker-source-fallback ()
+  "Telemetry and catalog workers load source when no matching active core is installed."
+  (with-test-configuration (configuration root)
+    (let* ((core          (merge-pathnames "active/autolith-active.core" root))
+           (configuration (configuration-copy configuration :active-image-core core))
+           (source-root   (config :source-root configuration))
+           (record        (active-image-build-record-create source-root)))
+      (flet ((source-fallback-p (command worker)
+               "Return true when COMMAND loads source and ends with WORKER."
+               (and (member "--script" command :test #'string=)
+                    (not (member "--core" command :test #'string=))
+                    (string= worker (first (last command))))))
+        (multiple-value-bind (command unavailable) (telemetry--worker-command configuration)
+          (test-assert (source-fallback-p command "--telemetry-worker")
+                       "A missing core starts the telemetry worker from source.")
+          (test-assert (null unavailable) "The source launcher keeps the worker available."))
+        (let ((stale (copy-tree record)))
+          (setf (second (first (getf (rest stale) :source-files)))
+                "0000000000000000000000000000000000000000")
+          (test-telemetry--install-fixture-core core stale)
+          (test-assert (source-fallback-p (telemetry--worker-command configuration) "--telemetry-worker")
+                       "A core built for other source or another runtime is never booted."))
+        (test-telemetry--install-fixture-core core record)
+        (test-assert (equal (rest (telemetry--worker-command configuration))
+                            (list "--noinform" "--core" (namestring core) "--end-runtime-options"
+                                  (namestring source-root) "--telemetry-worker"))
+                     "A matching core still boots directly.")
+        (delete-file core)
+        (let* ((commands nil)
+               (launch   (lambda (command &rest options)
+                           (declare (ignore options))
+                           (push command commands)
+                           (error "Injected catalog launch stop."))))
+          (test-call-with-function-replacements
+           (list (list 'platform-http-supervision-required-p
+                       (lambda (platform) (declare (ignore platform)) t))
+                 (list 'uiop:launch-program launch))
+           (lambda ()
+             (ignore-errors (model-catalog--worker-fetch configuration))))
+         (test-assert (find-if (lambda (command) (source-fallback-p command "--model-catalog-worker"))
+                               commands)
+                      "A missing core starts the catalog worker from source.")))))
+  nil)
+
+(-> test-telemetry-worker-unavailable-logged-once () null)
+(defun test-telemetry-worker-unavailable-logged-once ()
+  "A worker that cannot start is reported once per controller, not on every upload."
+  (test-telemetry--call
+   (lambda (configuration)
+     (setf (config :telemetry-enabled-p configuration) t)
+     (telemetry-attach configuration)
+     (let* ((launches 0)
+            (output
+              (with-output-to-string (*error-output*)
+                (test-call-with-function-replacements
+                 (list (list 'uiop:launch-program
+                           (lambda (command &rest options)
+                             (declare (ignore options))
+                             ;; Checking the active core's source identity may launch other programs.
+                             (when (equal (last command) '("--telemetry-worker"))
+                               (incf launches))
+                             (error "Injected worker launch failure."))))
+                 (lambda ()
+                   (let ((*telemetry-process-function* nil))
+                     (dotimes (index 3)
+                       (test-assert (null (telemetry--process (telemetry--begin-run configuration) '(:ping)))
+                                    "An unavailable worker yields no result."))))))))
+       (test-assert (= launches 3) "Every upload still attempts its own worker.")
+       (test-assert (= 1 (cl-ppcre:count-matches "telemetry worker unavailable: " output))
+                    (format nil "The unavailable reason is logged exactly once: ~S" output)))))
+  nil)
+
 (-> test-telemetry-subprocess-cancellation () null)
 (defun test-telemetry-subprocess-cancellation ()
   "Revocation terminates an actual isolated child, without HTTP or native FFI."
