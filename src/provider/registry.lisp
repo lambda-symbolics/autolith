@@ -202,13 +202,13 @@ are normalized after executable init and cache loading establish their provider.
               (and (eq provider-source ':durable)
                    (not (equal saved-provider (config :model-provider configuration)))))
       (setf (config :saved-model-selection-notice configuration)
-            (format nil "Saved model selection ~A~A is no longer available; ~A."
+            (format nil "Saved model selection ~A~A is no longer available. ~A"
                     (if (non-empty-string-p saved-provider)
                         (concatenate 'string saved-provider "/") "")
                     saved-model
                     (if (configuration-model-selected-p configuration)
-                        (format nil "using ~A." (config :model configuration))
-                        "no model is selected."))))
+                        (format nil "Using ~A." (config :model configuration))
+                        "No model is selected."))))
     configuration))
 
 (-> provider--cache-with-selection-hint (configuration t) t)
@@ -343,12 +343,11 @@ inspect only local sources. Availability in that mode does not verify a token."
     ((option string) &key (:provider (option string)))
     (values (option string) (option provider-registration)))
 (defun provider-resolve-model (model &key provider)
-  "Return the registry model ID and its provider registration.
+  "Return the registry model ID and provider registration for MODEL.
 
-Bare IDs retain registry precedence. A registered provider prefix selects that
-provider; arbitrary slashes in exact catalog IDs are preserved. PROVIDER selects
-an exact model in that provider first, so a slash ID cannot be misrouted.
-Return two NIL values when no model is selected."
+Use registry order for bare IDs. To specify a provider, use a registered
+provider prefix or pass PROVIDER. If PROVIDER is supplied, look for the exact
+ID in that provider first. Return two NIL values if MODEL is NIL or empty."
   (unless (non-empty-string-p model)
     (return-from provider-resolve-model (values nil nil)))
   (let* ((requested (and provider (provider--canonical-name provider)))
@@ -408,7 +407,9 @@ Return two NIL values when no model is selected."
 
 (-> configuration-model-selection-id (configuration) (option string))
 (defun configuration-model-selection-id (configuration)
-  "Return CONFIGURATION's provider-qualified display ID, or NIL when unselected."
+  "Return the provider-qualified display ID for the model in CONFIGURATION.
+
+Return NIL if no model is selected."
   (let ((registration (configuration-model-registration configuration))
         (model        (config :model configuration)))
     (if registration (provider-model-selection-id model registration) model)))

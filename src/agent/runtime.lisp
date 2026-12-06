@@ -119,7 +119,7 @@
     :initform      nil
     :accessor      agent-provider
     :type          (option model-provider)
-    :documentation "The replaceable streaming model provider, or NIL before a model is selected.")
+    :documentation "The streaming model provider for this agent. NIL means that no provider is set.")
    (participant-state
     :initarg       :participant-state
     :initform      (make-instance 'participant-state)
@@ -581,7 +581,7 @@ request that carries its expansion."
            :request-number  nil))
   (unless (agent-provider agent)
     (error 'agent-loop-error
-           :message         "No model is selected. Authenticate a provider and select a model with (model)."
+           :message         "No model is selected. Use (model) to select one. Sign in to the provider first if needed."
            :conversation-id (conversation-identifier (agent-conversation agent))
            :request-number  nil))
   (call-with-skill-logical-turn

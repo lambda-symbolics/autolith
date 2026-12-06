@@ -1820,7 +1820,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
 
 (-> test-agent-provider-failure-persistence () null)
 (defun test-agent-provider-failure-persistence ()
-  "Test a terminal provider failure is durable but absent from model replay."
+  "Test that the agent distinguishes a rejected turn from a failed provider request."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
          (conversation
@@ -1846,6 +1846,24 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                          :worker        ':unused)))
     (unwind-protect
          (progn
+           (let* ((unselected  (configuration-copy configuration :model nil :model-provider ""))
+                  (history     (conversation-create unselected :identifier "no-model-turn"))
+                  (next        (conversation-next-sequence history))
+                  (fresh-agent (agent-create :configuration unselected
+                                             :conversation  history
+                                             :tool-registry (agent-test-registry)
+                                             :worker        ':unused)))
+             (test-assert
+              (handler-case
+                  (progn
+                    (agent-run-user-turn fresh-agent "Start a turn without a model.")
+                    nil)
+                (agent-loop-error (condition)
+                  (and (equal (conversation-identifier history)
+                              (agent-loop-error-conversation-id condition))
+                       (null (agent-loop-error-request-number condition))
+                       (= next (conversation-next-sequence history)))))
+              "Without a selected model, the turn fails before appending input or starting a request."))
            (test-assert
             (handler-case
                 (progn

@@ -1127,9 +1127,10 @@ once per process; APPLICATION--BUILD then constructs each application."
                    (:reasoning-summaries-p boolean))
     (option model-provider))
 (defun application--provider (configuration &key previous-provider reasoning-summaries-p)
-  "Return CONFIGURATION's provider, reusing PREVIOUS-PROVIDER when supplied.
+  "Return the provider for the model selected in CONFIGURATION.
 
-Return NIL while no model is selected."
+If PREVIOUS-PROVIDER is supplied, use it to configure the provider. Return NIL
+if no model is selected."
   (when (configuration-model-selected-p configuration)
     (if previous-provider
         (provider-with-configuration previous-provider configuration)
@@ -1139,10 +1140,10 @@ Return NIL while no model is selected."
     (configuration &key (:previous-provider (option model-provider)))
     (values (option model-provider) installation-provenance (option update-availability)))
 (defun application--prepare-connection-provider (configuration &key previous-provider)
-  "Return a fresh provider, installation provenance, and cached update availability.
+  "Return a new provider, installation provenance, and cached update availability.
 
-The provider is NIL while no model is selected. Validate PREVIOUS-PROVIDER
-against the effective registrations before replacing it."
+Validate PREVIOUS-PROVIDER against the effective registrations if supplied.
+Return NIL for the provider if no model is selected."
   (let* ((provenance (installation-provenance-detect configuration))
          (update     (update-availability-current configuration provenance)))
     (when previous-provider
@@ -1573,13 +1574,12 @@ changes also invalidate the cache. External files are sampled at these boundarie
              (slot-boundp application 'conversation))
     (let ((ui (application-ui application)))
       (when ui
-        (terminal-ui-set-idle-status-details
-         ui (application--status-details application))
         (let ((configuration (application-configuration application)))
           (setf (terminal-ui-status-position-suppressed-p ui)
                 (not (configuration-model-selected-p configuration)))
-          ;; No agent reads the inbox, and an unselected model has no context
-          ;; to measure.
+          (terminal-ui-set-idle-status-details
+           ui (application--status-details application))
+          ;; Skip the context estimate for the inbox or if no model is selected.
           (if (and (not (conversation-inbox-p (application-conversation application)))
                    (configuration-model-selected-p configuration))
               (multiple-value-bind (used estimated-p)

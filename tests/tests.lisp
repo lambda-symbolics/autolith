@@ -232,13 +232,13 @@
                            :working-directory (asdf:system-source-directory :autolith)
                            :durable-p         nil)))
     (test-assert (null (config :model configuration))
-                 "a fresh configuration selects no model")
+                 "No model is selected in the fresh configuration.")
     (test-assert (null (configuration-model-registration configuration))
-                 "an unselected model resolves no provider")
+                 "There is no provider registration without a model.")
     (test-assert (string= "no model"
                           (terminal--spans-text
                            (configuration-status-details configuration)))
-                 "the modeline shows only no model without a selection")
+                 "The modeline contains only \"no model\" if no model is selected.")
     (test-assert (string= (config :model
                            (configuration-copy configuration :model
                                                      "gpt-5.6-luna"))

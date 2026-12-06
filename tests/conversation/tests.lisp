@@ -1011,12 +1011,24 @@
                     (conversation-create unselected-configuration
                                          :identifier "unselected-model")))
              (test-assert (null (conversation-model conversation))
-                          "a conversation records no model before one is selected")
+                          "The new conversation has no model selected.")
              (conversation-append-user-message conversation "hello")
-             (test-assert (null (conversation-model
-                                 (conversation-load-by-id configuration
-                                                          "unselected-model")))
-                          "an unselected conversation header reloads")))
+             (let ((loaded (conversation-load-by-id configuration "unselected-model")))
+               (test-assert (and (null (conversation-model loaded))
+                                 (equal (config :reasoning-effort unselected-configuration)
+                                        (conversation-reasoning-effort loaded)))
+                            "The reloaded conversation has an effort and no model.")))
+           (let ((pathname (conversation-pathname-for-id configuration "invalid-model-effort")))
+             (snapshot-write pathname
+                             '(:conversation :version 1 :id "invalid-model-effort" :created-at 1
+                               :model nil :reasoning-effort 42))
+             (test-assert
+              (handler-case
+                  (progn
+                    (conversation-load-by-id configuration "invalid-model-effort")
+                    nil)
+                (conversation-invariant-error () t))
+              "The loader rejects a header with a numeric effort and no model.")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 

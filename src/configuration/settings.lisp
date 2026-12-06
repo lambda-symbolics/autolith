@@ -12,7 +12,7 @@
   "This is the launcher command name for user-facing text if AUTOLITH_COMMAND_NAME is unset or empty.")
 
 (defparameter *default-model* nil
-  "The model selected by default, or NIL when a fresh installation selects none.")
+  "The default model identifier. NIL means that no model is selected by default.")
 
 (defparameter *default-reasoning-effort* "high"
   "The user-visible default reasoning effort.")
@@ -321,14 +321,14 @@ gpt-6.1-terra is assumed to support it, like gpt-5.6-terra, until upstream lists
 
 (-> configuration-model-selected-p (configuration) boolean)
 (defun configuration-model-selected-p (configuration)
-  "Return true when CONFIGURATION has a selected model."
+  "Return true if a model is selected in CONFIGURATION."
   (non-empty-string-p (config :model configuration)))
 
 (-> model-family ((option string) &optional (option string)) (option keyword))
 (defun model-family (model &optional provider)
-  "Return MODEL's provider family, respecting an explicit PROVIDER.
+  "Return the provider family for MODEL. Use PROVIDER if supplied.
 
-Return NIL when no model is selected."
+Return NIL if MODEL is NIL or empty."
   (unless (non-empty-string-p model)
     (return-from model-family nil))
   (or (and (fboundp 'provider-model-family)
@@ -389,8 +389,8 @@ Return NIL when no model is selected."
          (efforts (configuration--reasoning-efforts-for
                    model (config :model-provider configuration))))
     (unless (member effort efforts :test #'string=)
-      (format nil "Unsupported reasoning effort ~S for model ~A. The choices are ~{~A~^, ~}."
-              effort (or model "not selected") efforts))))
+      (format nil "Unsupported reasoning effort ~S.~@[ Selected model: ~A.~] The choices are ~{~A~^, ~}."
+              effort model efforts))))
 
 (-> configuration--model-prices-problem (t t) (option string))
 (defun configuration--model-prices-problem (value configuration)
@@ -514,16 +514,18 @@ Return NIL when no model is selected."
     ((option string) &optional (option string))
     (option non-empty-string))
 (defun configuration--provider-endpoint-for (model &optional provider)
-  "Return MODEL's environment override, registered endpoint, or family default.
+  "Return the streaming endpoint for MODEL and PROVIDER.
 
-Return NIL when no model is selected.
-AUTOLITH_PROVIDER_ENDPOINT overrides the Codex family endpoint,
-AUTOLITH_GROK_PROVIDER_ENDPOINT overrides the Grok family endpoint,
-AUTOLITH_NOUS_PROVIDER_ENDPOINT overrides the Nous family endpoint,
-AUTOLITH_FIREWORKS_PROVIDER_ENDPOINT overrides the Fireworks family endpoint,
-AUTOLITH_OPENCODE_PROVIDER_ENDPOINT overrides the OpenCode family endpoint,
-AUTOLITH_OPENROUTER_PROVIDER_ENDPOINT overrides the OpenRouter family endpoint,
-and AUTOLITH_MISTRAL_PROVIDER_ENDPOINT overrides the Mistral family endpoint."
+Return NIL if MODEL is NIL or empty. Check the environment override first,
+then the registered endpoint, then the family default.
+
+To override an endpoint, set the environment variable for the provider family:
+- Codex: AUTOLITH_PROVIDER_ENDPOINT.
+- Grok: AUTOLITH_GROK_PROVIDER_ENDPOINT.
+- Nous: AUTOLITH_NOUS_PROVIDER_ENDPOINT.
+- OpenCode: AUTOLITH_OPENCODE_PROVIDER_ENDPOINT.
+- OpenRouter: AUTOLITH_OPENROUTER_PROVIDER_ENDPOINT.
+- Mistral: AUTOLITH_MISTRAL_PROVIDER_ENDPOINT."
   (unless (non-empty-string-p model)
     (return-from configuration--provider-endpoint-for nil))
   (let* ((family (model-family model provider))
@@ -587,11 +589,12 @@ and AUTOLITH_MISTRAL_PROVIDER_ENDPOINT overrides the Mistral family endpoint."
 (-> configuration--context-window-for
     ((option string) &optional (option string) (option configuration)) integer)
 (defun configuration--context-window-for (model &optional provider configuration)
-  "Return MODEL's window from an explicit override, Codex defaults, or metadata.
+  "Return the context window in tokens for MODEL.
 
-Known built-in ChatGPT models prefer Codex defaults unless CONFIGURATION opts
-out. Other providers use their registry metadata, then the conservative fallback.
-An unselected model uses the conservative fallback."
+Use AUTOLITH_CONTEXT_WINDOW if set to a positive integer. Otherwise, use the
+Codex window for built-in ChatGPT models if enabled in CONFIGURATION. Next,
+check the registry and the built-in context window table. Use the default
+window if MODEL is NIL or empty or if no window is known for MODEL."
   (unless (non-empty-string-p model)
     (return-from configuration--context-window-for
       (environment-positive-integer "AUTOLITH_CONTEXT_WINDOW" *default-context-window*)))

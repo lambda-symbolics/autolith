@@ -3533,7 +3533,8 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
          "The conversation header identifier disagrees with its storage identity."))
       (unless
           (and (or (null model-provider) (non-empty-string-p model-provider))
-               (or (null model)
+               (or (and (null model)
+                        (or (null reasoning-effort) (non-empty-string-p reasoning-effort)))
                    (conversation--persisted-model-selection-p model reasoning-effort)))
         (invalid "The conversation header has an invalid model selection."))
       (when (and prompt-cache-key (not (non-empty-string-p prompt-cache-key)))
