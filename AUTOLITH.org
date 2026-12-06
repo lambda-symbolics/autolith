@@ -23,18 +23,19 @@ normal startup. The active 0.67.66 heap was not restarted. History, saved
 generations, and the original pointer archived as
 =current-image-commit.retired-17c014d8.sexp= are available for recovery.
 
-** Focused procedure inspection
+** Focused collection inspection
 
-- Problem: the full procedure catalog exceeded the tool-result limit, and
-  collection search did not select individual procedure definitions.
-- Behavior: inspect one saved definition with =workspace-procedure-source=,
-  passing its name to =procedure.run=.
-- Scope and location: a workspace-local saved procedure, using the caller's
-  existing tool context and knowledge store. Only this ledger entry is tracked.
-- Verification: retrieved the complete test-probe and reviewed Git workflow
-  definitions without executing them.
-- Retirement: replace it when the resource interface supports exact procedure
-  lookup.
+- Problem: full procedure and papercut collections exceeded the tool-result
+  limit, and collection search did not select individual procedure definitions.
+- Behavior: inspect one saved definition with =workspace-procedure-source=.
+  Search current-workspace papercut summaries with =papercut-find-active=,
+  then read the exact report before assessing it. Run both with =procedure.run=.
+- Scope and location: workspace-local saved procedures using the caller's
+  existing tool context. Only this ledger entry is tracked.
+- Verification: retrieved complete test-probe and reviewed Git definitions,
+  selected the known =D74f2XS= report, and returned a bounded no-match result.
+- Retirement: replace them when the resource interface supports exact
+  procedure lookup and scoped papercut search.
 
 ** Reviewed commit messages
 
