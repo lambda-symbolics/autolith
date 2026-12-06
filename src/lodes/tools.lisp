@@ -9,6 +9,7 @@
 (defclass lode-status-tool (tool)
   ()
   (:documentation "A read-only tool for inspecting one declared lode system."))
+
 (defclass lode-info-tool (tool)
   ()
   (:documentation "A read-only tool for listing the commands and skills of one active lode."))
@@ -39,6 +40,7 @@
   "Exempt lode status inspection from the mutating-call storm guard."
   (declare (ignore tool))
   t)
+
 (defmethod tool-storm-guard-exempt-p ((tool lode-info-tool))
   "Exempt active lode inspection from the mutating-call storm guard."
   (declare (ignore tool))
@@ -71,6 +73,7 @@
                :tool-name "lode.status"
                :code      ':unknown-lode))
       (tool-success (lode-status-text entries)))))
+
 (defmethod tool-execute ((tool lode-info-tool)
                          (context tool-context)
                          (arguments hash-table))
@@ -256,59 +259,59 @@
                   (tool-string-property
                    "The ASDF system name declared by a lode declaration."))
      '("system"))))
-(tool-registry-register
- registry
- (make-instance
-  'lode-info-tool
-  :namespace "lode"
-  :name      "info"
-  :description
-  "List the commands and skills that one active lode provides."
-  :parameters
-  (tool-object-schema
-   (json-object "system"
-                (tool-string-property "The ASDF system name of an active lode."))
-   '("system"))))
-  (tool-registry-register
-   registry
-   (make-instance
-    'lode-install-tool
-    :namespace "lode"
-    :name      "install"
-    :description
-    "Verify one declared lode in a disposable worker and add it to the enabled set. A blocking verification fails and leaves the lode disabled."
-    :parameters
-    (tool-object-schema
-     (json-object "system"
-                  (tool-string-property
-                   "The ASDF system name declared by a lode declaration."))
-     '("system"))))
-  (tool-registry-register
-   registry
-   (make-instance
-    'lode-activate-tool
-    :namespace "lode"
-    :name      "activate"
-    :description
-    "Activate one declared lode and install its tool and skill definitions into the calling registry. An undeclared or already active system is rejected."
-    :parameters
-    (tool-object-schema
-     (json-object "system"
-                  (tool-string-property
-                   "The ASDF system name declared by a lode declaration."))
-     '("system"))))
-  (tool-registry-register
-   registry
-   (make-instance
-    'lode-deactivate-tool
-    :namespace "lode"
-    :name      "deactivate"
-    :description
-    "Deactivate one active lode, drain its registrations and remove its tool and skill definitions. An inactive system is rejected."
-    :parameters
-    (tool-object-schema
-     (json-object "system"
-                  (tool-string-property
-                   "The ASDF system name declared by a lode declaration."))
-     '("system"))))
-  registry)
+ (tool-registry-register
+  registry
+  (make-instance
+   'lode-info-tool
+   :namespace "lode"
+   :name      "info"
+   :description
+   "List the commands and skills that one active lode provides."
+   :parameters
+   (tool-object-schema
+    (json-object "system"
+                 (tool-string-property "The ASDF system name of an active lode."))
+    '("system"))))
+ (tool-registry-register
+  registry
+  (make-instance
+   'lode-install-tool
+   :namespace "lode"
+   :name      "install"
+   :description
+   "Verify one declared lode in a disposable worker and add it to the enabled set. A blocking verification fails and leaves the lode disabled."
+   :parameters
+   (tool-object-schema
+    (json-object "system"
+                 (tool-string-property
+                  "The ASDF system name declared by a lode declaration."))
+    '("system"))))
+ (tool-registry-register
+  registry
+  (make-instance
+   'lode-activate-tool
+   :namespace "lode"
+   :name      "activate"
+   :description
+   "Activate one declared lode and install its tool and skill definitions into the calling registry. An undeclared or already active system is rejected."
+   :parameters
+   (tool-object-schema
+    (json-object "system"
+                 (tool-string-property
+                  "The ASDF system name declared by a lode declaration."))
+    '("system"))))
+ (tool-registry-register
+  registry
+  (make-instance
+   'lode-deactivate-tool
+   :namespace "lode"
+   :name      "deactivate"
+   :description
+   "Deactivate one active lode, drain its registrations and remove its tool and skill definitions. An inactive system is rejected."
+   :parameters
+   (tool-object-schema
+    (json-object "system"
+                 (tool-string-property
+                  "The ASDF system name declared by a lode declaration."))
+    '("system"))))
+ registry)

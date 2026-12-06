@@ -204,12 +204,14 @@ bundled, then the configured extra skill roots in their given order."
   (:documentation "Return CATALOG extended with the skills that active lodes installed."))
 
 (defmethod skill--lode-catalog ((catalog t))
+  "Return CATALOG unchanged when no lode contributes skills."
   catalog)
 
 (defgeneric skill--metadata-instructions (metadata)
   (:documentation "Return the complete instruction body of METADATA."))
 
 (defmethod skill--metadata-instructions ((metadata skill-metadata))
+  "Read the instruction body of a discovered skill."
   (cl-skills:skill-metadata-read metadata))
 
 (-> skill-catalog-for-configuration (configuration) skill-catalog)
@@ -411,38 +413,38 @@ bundled, then the configured extra skill roots in their given order."
       (t
        (handler-case
              (let* ((instructions (skill--metadata-instructions metadata))
-                  (instruction
-                    (skill--explicit-instruction metadata instructions))
-                  (next-total   (+ selected-characters (length instruction))))
-             (if (> next-total *skill-selection-character-limit*)
-                 (values
-                  (append
-                   contributions
-                   (list
-                    (skill--warning-contribution
-                     metadata
-                     (format nil
-                             "Skill ~A was selected but omitted because selected skill instructions exceed the ~D-character aggregate limit. Continue with the best fallback and report the omission."
-                             (skill-metadata-name metadata)
-                             *skill-selection-character-limit*))))
-                  selected-characters)
-                 (values
-                  (append
-                   contributions
-                   (list
-                    (make-context-contribution
-                     :identifier
-                     (skill--context-identifier
-                      "skill-selected"
-                      (skill-metadata-name metadata))
-                     :instruction instruction
-                     :priority    920
-                     :class       ':mandatory
-                     :deduplication-key
-                     (skill--context-identifier
-                      "skill-selected"
-                      (skill-metadata-name metadata)))))
-                  next-total)))
+                    (instruction
+                      (skill--explicit-instruction metadata instructions))
+                    (next-total   (+ selected-characters (length instruction))))
+              (if (> next-total *skill-selection-character-limit*)
+                  (values
+                   (append
+                    contributions
+                    (list
+                     (skill--warning-contribution
+                      metadata
+                      (format nil
+                              "Skill ~A was selected but omitted because selected skill instructions exceed the ~D-character aggregate limit. Continue with the best fallback and report the omission."
+                              (skill-metadata-name metadata)
+                              *skill-selection-character-limit*))))
+                   selected-characters)
+                  (values
+                   (append
+                    contributions
+                    (list
+                     (make-context-contribution
+                      :identifier
+                      (skill--context-identifier
+                       "skill-selected"
+                       (skill-metadata-name metadata))
+                      :instruction instruction
+                      :priority    920
+                      :class       ':mandatory
+                      :deduplication-key
+                      (skill--context-identifier
+                       "skill-selected"
+                       (skill-metadata-name metadata)))))
+                   next-total)))
          (skill-read-error (condition)
            (values
             (append

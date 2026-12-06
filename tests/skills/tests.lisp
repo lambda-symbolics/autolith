@@ -774,8 +774,8 @@
 (defun skill-tests--lode-skill-catalog ()
   "Test that the catalog serves the skills that active lodes installed."
   (with-test-configuration (configuration root)
-    (let* ((source   (skill-tests--write root "lode/source.lisp" ";;; A lode source.\n"))
-           (registry (make-hash-table :test #'equal))
+    (let* ((source                (skill-tests--write root "lode/source.lisp" ";;; A lode source.\n"))
+           (registry              (make-hash-table :test #'equal))
            (*lode-skill-registry* registry))
       (flet ((install (name description instructions)
                (setf (gethash name registry)
@@ -785,8 +785,8 @@
                                     :instructions instructions
                                     :form         (list :autolith-skill
                                                         :version 1
-                                                        :name name
-                                                        :description description
+                                                        :name         name
+                                                        :description  description
                                                         :instructions instructions)
                                     :pathname     source
                                     :source       (lode-registration-source "lode-skill-fixture")
@@ -804,20 +804,20 @@
                        "lode metadata is a native skill")
           (test-assert (search "lode-skill" (skill-catalog-render catalog))
                        "the rendered catalog lists the lode skill"))
-        (let* ((root         (uiop:pathname-directory-pathname source))
-               (file-skill   (make-instance 'skill-metadata
-                                            :name               "lode-skill"
-                                            :description        "File skill."
-                                            :pathname           source
-                                            :canonical-pathname source
-                                            :root               root
-                                            :confinement-roots  (list root)
-                                            :root-index         0
-                                            :source-format      ':native))
-               (merged       (skill--lode-catalog
-                              (make-instance 'cl-skills:skill-catalog
-                                             :skills      (list file-skill)
-                                             :diagnostics nil))))
+        (let* ((root       (uiop:pathname-directory-pathname source))
+               (file-skill (make-instance 'skill-metadata
+                                          :name               "lode-skill"
+                                          :description        "File skill."
+                                          :pathname           source
+                                          :canonical-pathname source
+                                          :root               root
+                                          :confinement-roots  (list root)
+                                          :root-index         0
+                                          :source-format      ':native))
+               (merged     (skill--lode-catalog
+                            (make-instance 'cl-skills:skill-catalog
+                                           :skills      (list file-skill)
+                                           :diagnostics nil))))
           (test-assert (eq (skill-catalog-find merged "lode-skill") file-skill)
                        "a discovered skill shadows a lode skill of the same name"))
         (remhash "lode-extra" registry)

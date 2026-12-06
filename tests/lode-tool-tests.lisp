@@ -268,31 +268,31 @@
 (defun test-lode-info-tool ()
   "Test that lode.info lists one active lode and rejects an unknown one."
   (with-test-configuration (configuration)
-    (let* ((source (lode-registration-source "info-fixture"))
-           (lode   (make-instance 'autolith-asdf:system
-                                  :name "info-fixture"
-                                  :capabilities '(:skill :tool)))
-           (tool   (make-instance 'autolith-asdf:tool-definition
-                                  :lode lode
-                                  :name "echo"
-                                  :description "Echo the text."
-                                  :related nil
-                                  :usage "(info-fixture.echo)"
-                                  :parameters nil
-                                  :handler #'identity))
-           (skill  (make-instance 'autolith-asdf:skill-definition
-                                  :lode lode
-                                  :name "info-fixture.usage"
-                                  :description "How to use the fixture."
-                                  :related nil
-                                  :instructions "Use the echo command."
-                                  :form '(:autolith-skill
-                                          :version 1
-                                          :name "info-fixture.usage"
-                                          :description "How to use the fixture."
-                                          :instructions "Use the echo command.")
-                                  :source-pathname #p"/tmp/info-fixture.lisp"))
-           (*lode-installations* (make-hash-table :test #'eq))
+    (let* ((source                (lode-registration-source "info-fixture"))
+           (lode                  (make-instance 'autolith-asdf:system
+                                                 :name         "info-fixture"
+                                                 :capabilities '(:skill :tool)))
+           (tool                  (make-instance 'autolith-asdf:tool-definition
+                                                 :lode        lode
+                                                 :name        "echo"
+                                                 :description "Echo the text."
+                                                 :related     nil
+                                                 :usage       "(info-fixture.echo)"
+                                                 :parameters  nil
+                                                 :handler     #'identity))
+           (skill                 (make-instance 'autolith-asdf:skill-definition
+                                                 :lode            lode
+                                                 :name            "info-fixture.usage"
+                                                 :description     "How to use the fixture."
+                                                 :related         nil
+                                                 :instructions    "Use the echo command."
+                                                 :form            '(:autolith-skill
+                                                                    :version 1
+                                                                    :name "info-fixture.usage"
+                                                                    :description "How to use the fixture."
+                                                                    :instructions "Use the echo command.")
+                                                 :source-pathname #p"/tmp/info-fixture.lisp"))
+           (*lode-installations*  (make-hash-table :test #'eq))
            (*lode-skill-registry* (make-hash-table :test #'equal)))
       (setf (gethash source *lode-installations*)
             (make-instance 'lode-installation
@@ -316,5 +316,5 @@
           (test-assert (not (tool-result-success-p result))
                        "lode.info rejects an inactive lode")
           (test-assert (eq (tool-result-error-code result) ':unknown-lode)
-                         "lode.info reports the unknown-lode code")))))
+                       "lode.info reports the unknown-lode code")))))
   nil)

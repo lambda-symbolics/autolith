@@ -31,6 +31,14 @@
     :type boolean :documentation "Whether the registry consumes the reserved correction annotation."))
   (:documentation "A documented, model-visible operation."))
 
+(defgeneric tool-user-callable-p (tool)
+  (:documentation "Return whether TOOL belongs to the local user's operation surface."))
+
+(defmethod tool-user-callable-p ((tool tool))
+  "Expose ordinary primary-session tools to explicit local user calls."
+  (declare (ignore tool))
+  t)
+
 (defclass resource-tool (tool)
   ((resource-registry
     :initarg       :resource-registry

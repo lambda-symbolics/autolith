@@ -132,14 +132,6 @@ local-user override."
                   'vault-contents))
   "The built-in local forms advertised beside registered commands and tools.")
 
-(defgeneric tool-user-callable-p (tool)
-  (:documentation "Return whether TOOL belongs to the local user's operation surface."))
-
-(defmethod tool-user-callable-p ((tool tool))
-  "Expose ordinary primary-session tools to explicit local user calls."
-  (declare (ignore tool))
-  t)
-
 (defgeneric tool-active-turn-action (tool)
   (:documentation
    "Return :EXECUTE or :HOLD for an explicit local call to TOOL during an active turn."))

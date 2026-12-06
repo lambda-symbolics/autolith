@@ -82,7 +82,7 @@ commands before sections. Tool namespaces and command aliases are also accepted.
       (let* ((operations (application-operation-list application))
              (topics     (append (mapcar (lambda (entry) (getf entry :topic))
                                          *application-help-sections*)
-                                   '(:local :commands :tools :lodes :all)))
+                                 '(:local :commands :tools :lodes :all)))
              (namespaces (application-help--tool-namespaces operations)))
         (remove-duplicates
          (append
@@ -163,8 +163,8 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
                 "Local Lisp" (application-help--operations-of-kind operations ':local))
                (application-help--operation-list
                 "Tools" (application-help--operations-of-kind operations ':tool))))
-        ((string= name "lodes")
-         (application-help-lodes-document))
+      ((string= name "lodes")
+       (application-help-lodes-document))
       ((find name (application-help--tool-namespaces operations) :test #'string-equal)
        (application-help--operation-list
         (format nil "~A tools" name)
