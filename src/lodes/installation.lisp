@@ -62,6 +62,16 @@
     :reader        lode-installed-skill-instructions
     :type          string
     :documentation "The instruction text of the skill.")
+   (form
+    :initarg       :form
+    :reader        lode-installed-skill-form
+    :type          list
+    :documentation "The native :autolith-skill form the lode declared.")
+   (pathname
+    :initarg       :pathname
+    :reader        lode-installed-skill-pathname
+    :type          pathname
+    :documentation "The lode source file that declares the skill.")
    (source
     :initarg       :source
     :reader        lode-installed-skill-source
@@ -164,14 +174,16 @@ is created later receives the same tools through LODE-APPLY-INSTALLATIONS."
         (tool-registry-register registry
                                 (lode--tool-from-definition definition system)
                                 :source source)))
-    (dolist (definition skills)
-      (setf (gethash (autolith-asdf:definition-name definition) *lode-skill-registry*)
-            (make-instance 'lode-installed-skill
-                           :name         (autolith-asdf:definition-name definition)
-                           :description  (autolith-asdf:definition-description definition)
-                           :instructions (autolith-asdf:skill-instructions definition)
-                           :source       source
-                           :system       system)))
+      (dolist (definition skills)
+        (setf (gethash (autolith-asdf:definition-name definition) *lode-skill-registry*)
+              (make-instance 'lode-installed-skill
+                             :name         (autolith-asdf:definition-name definition)
+                             :description  (autolith-asdf:definition-description definition)
+                             :instructions (autolith-asdf:skill-instructions definition)
+                             :form         (autolith-asdf:skill-definition-form definition)
+                             :pathname     (autolith-asdf:skill-definition-source-pathname definition)
+                             :source       source
+                             :system       system)))
     (let ((installation (make-instance 'lode-installation
                                        :source source
                                        :system system
@@ -230,3 +242,73 @@ Use it when a tool registry is created while lodes are active."
               collect skill)
         #'string<
         :key #'lode-installed-skill-name))
+
+
+;;;; -- Skill Publication --
+
+(defclass lode-skill-metadata (skill-metadata)
+  ((skill
+    :initarg       :skill
+    :reader        lode-skill-metadata-skill
+    :type          lode-installed-skill
+    :documentation "The installed lode skill this metadata describes."))
+  (:documentation "Catalog metadata for one skill that an active lode installed."))
+
+(-> lode-skill--description (string) string)
+(defun lode-skill--description (description)
+  "Return DESCRIPTION with whitespace runs collapsed for catalog display."
+  (let ((collapsed
+          (string-trim
+           '(#\Space #\Tab #\Newline #\Return #\Page)
+           (with-output-to-string (stream)
+             (let ((pending-p nil))
+               (loop for character across description
+                     do (if (find character '(#\Space #\Tab #\Newline #\Return #\Page))
+                            (setf pending-p t)
+                            (progn
+                              (when pending-p
+                                (write-char #\Space stream))
+                              (write-char character stream)
+                              (setf pending-p nil)))))))))
+    (if (<= (length collapsed) cl-skills:*skill-description-character-limit*)
+        collapsed
+        (subseq collapsed 0 cl-skills:*skill-description-character-limit*))))
+
+(-> lode-skill--metadata (lode-installed-skill) lode-skill-metadata)
+(defun lode-skill--metadata (skill)
+  "Return the catalog metadata of one installed lode SKILL."
+  (let* ((pathname (lode-installed-skill-pathname skill))
+         (root     (uiop:pathname-directory-pathname pathname)))
+    (make-instance 'lode-skill-metadata
+                   :name               (lode-installed-skill-name skill)
+                   :description        (lode-skill--description
+                                        (lode-installed-skill-description skill))
+                   :pathname           pathname
+                   :canonical-pathname (platform-truename *platform* pathname)
+                   :root               root
+                   :confinement-roots  (list root)
+                   :root-index         0
+                   :source-format      ':native
+                   :cache-root         nil
+                   :skill              skill)))
+
+(defmethod skill--lode-catalog ((catalog skill-catalog))
+  "Return CATALOG extended with the skills that active lodes installed."
+  (let* ((discovered (skill-catalog-skills catalog))
+         (names      (mapcar #'skill-metadata-name discovered))
+         (installed  (remove-if
+                      (lambda (skill)
+                        (member (lode-installed-skill-name skill)
+                                names
+                                :test #'string=))
+                      (lode-installed-skills))))
+    (if (null installed)
+        catalog
+        (make-instance 'cl-skills:skill-catalog
+                       :skills      (append discovered
+                                            (mapcar #'lode-skill--metadata installed))
+                       :diagnostics (cl-skills:skill-catalog-diagnostics catalog)))))
+
+(defmethod skill--metadata-instructions ((metadata lode-skill-metadata))
+  "Return the instruction body that the lode installed."
+  (lode-installed-skill-instructions (lode-skill-metadata-skill metadata)))

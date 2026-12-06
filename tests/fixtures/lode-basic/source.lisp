@@ -20,9 +20,12 @@
         *cleanups* nil)
   nil)
 
-(autolith-asdf:defskill "lode-basic.greeting"
-  "Greet the user in the style of the lode-basic fixture."
-  "Start every answer with the word hello.")
+(autolith-asdf:defskill
+ (:autolith-skill
+  :version      1
+  :name         "lode-basic.greeting"
+  :description  "Greet the user in the style of the lode-basic fixture."
+  :instructions "Start every answer with the word hello."))
 
 (autolith-asdf:defcommand echo
   "Return the text the caller passed."

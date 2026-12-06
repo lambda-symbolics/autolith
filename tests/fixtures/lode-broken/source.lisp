@@ -15,9 +15,12 @@
   (setf *unwinds* nil)
   nil)
 
-(autolith-asdf:defskill "lode-broken.greeting"
-  "Greet the user in the style of the broken fixture."
-  "This skill must never be installed.")
+(autolith-asdf:defskill
+ (:autolith-skill
+  :version      1
+  :name         "lode-broken.greeting"
+  :description  "Greet the user in the style of the broken fixture."
+  :instructions "This skill must never be installed."))
 
 (autolith-asdf:defcommand explode
   "Fail on purpose."
