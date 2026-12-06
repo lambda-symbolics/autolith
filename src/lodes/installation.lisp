@@ -174,16 +174,16 @@ is created later receives the same tools through LODE-APPLY-INSTALLATIONS."
         (tool-registry-register registry
                                 (lode--tool-from-definition definition system)
                                 :source source)))
-      (dolist (definition skills)
-        (setf (gethash (autolith-asdf:definition-name definition) *lode-skill-registry*)
-              (make-instance 'lode-installed-skill
-                             :name         (autolith-asdf:definition-name definition)
-                             :description  (autolith-asdf:definition-description definition)
-                             :instructions (autolith-asdf:skill-instructions definition)
-                             :form         (autolith-asdf:skill-definition-form definition)
-                             :pathname     (autolith-asdf:skill-definition-source-pathname definition)
-                             :source       source
-                             :system       system)))
+    (dolist (definition skills)
+      (setf (gethash (autolith-asdf:definition-name definition) *lode-skill-registry*)
+            (make-instance 'lode-installed-skill
+                           :name         (autolith-asdf:definition-name definition)
+                           :description  (autolith-asdf:definition-description definition)
+                           :instructions (autolith-asdf:skill-instructions definition)
+                           :form         (autolith-asdf:skill-definition-form definition)
+                           :pathname     (autolith-asdf:skill-definition-source-pathname definition)
+                           :source       source
+                           :system       system)))
     (let ((installation (make-instance 'lode-installation
                                        :source source
                                        :system system

@@ -136,7 +136,6 @@ local-user override."
 (defun application-operation--local-find (name)
   "Return the local form named NAME, or NIL."
   (find name *application-local-operations* :key #'application-operation-name :test #'string=))
-
 (defgeneric tool-active-turn-action (tool)
   (:documentation
    "Return :EXECUTE or :DEFER for an explicit local call to TOOL during an active turn."))
