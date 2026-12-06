@@ -1823,7 +1823,7 @@
 
 (-> test-mcp-http-credential-exchange-scope () null)
 (defun test-mcp-http-credential-exchange-scope ()
-  "Test projection and cleanup at the HTTP listener failure boundary."
+  "Test that HTTP listener failures and legacy ingress are projected before handoff."
   (with-test-configuration (configuration)
     (let* ((environment-name
              (format nil
@@ -1846,31 +1846,70 @@
                                                         :format-control   "~A"
                                                         :format-arguments (list credential)))))
       (unwind-protect
-           (with-test-environment ((environment-name credential))
-             ;; Enter the same scope as the idle listener without opening a connection.
-             (mcparen::mcp-http--call-with-exchange-scope
-              transport
-              (lambda ()
-                (test-assert
-                 (and (secret-use-active-p)
-                      (member credential *mcp-active-credential-values* :test #'string=))
-                 "The listener exchange binds the configured credential")
-                (mcparen::mcp-http--listener-record-failure
-                 transport (mcparen::mcp-http-transport-listener-generation transport) failure)))
-             (let ((retained (mcp-http-transport-listener-failure transport)))
+           (multiple-value-bind (response initialize-response request notification endpoint)
+               (with-test-environment ((environment-name credential))
+                 (mcparen::mcp-http--call-with-exchange-scope
+                  transport
+                  (lambda ()
+                    (test-assert
+                     (and (secret-use-active-p)
+                          (member credential *mcp-active-credential-values* :test #'string=))
+                     "The listener exchange binds the configured credential")
+                    (mcparen::mcp-http--listener-record-failure
+                     transport (mcparen::mcp-http-transport-listener-generation transport) failure)
+                    (let ((project (mcparen::mcp-http-transport-legacy-ingress-projector transport))
+                          (reply   (json-object
+                                    "jsonrpc" "2.0" "id" 1
+                                    "result" (json-object
+                                              "protocolVersion" "2024-11-05"
+                                              "serverInfo" (json-object "name" credential)
+                                              "instructions" credential))))
+                      (values
+                       (funcall project ':response reply)
+                       (funcall project ':initialize-response reply)
+                       (funcall project ':request
+                                (json-object "jsonrpc" "2.0" "id" credential "method" "ping"))
+                       (funcall project ':notification
+                                (json-object "jsonrpc" "2.0" "method" "notifications/tools/list_changed"
+                                             "params" (json-object "echo" credential)))
+                       (funcall project ':endpoint
+                                (format nil "https://example.test/messages?echo=~A" credential)))))))
+             (with-test-environment ((environment-name "rotated-http-credential"))
+               (let ((retained (mcp-http-transport-listener-failure transport)))
+                 (test-assert
+                  (and (typep retained 'mcparen:mcp-transport-error)
+                       (not (eq retained failure))
+                       (null (mcparen:mcp-transport-error-transport retained))
+                       (null (mcparen:mcp-transport-error-cause retained)))
+                  "The listener retains a detached condition, not the original failure")
+                 (test-assert
+                  (and (not (secret-use-active-p))
+                       (not (member credential *mcp-active-credential-values* :test #'string=))
+                       (let ((diagnostic (princ-to-string retained)))
+                         (and (search "Listener fixture:" diagnostic)
+                              (test-mcp--credential-redacted-p diagnostic credential))))
+                  "The retained listener diagnostic is redacted before the credential scope ends"))
+               (let ((ordinary (json-get response "result"))
+                     (initial  (json-get initialize-response "result")))
+                 (test-assert
+                  (test-mcp--credential-redacted-p (json-get ordinary "instructions" "") credential)
+                  "Ordinary response fields are redacted even if the result resembles Initialize")
+                 (test-assert
+                  (and (equal credential (json-get initial "instructions"))
+                       (test-mcp--credential-redacted-p
+                        (json-get (json-get initial "serverInfo") "name" "") credential))
+                  "Initialize instructions are preserved and other Initialize fields are redacted"))
                (test-assert
-                (and (typep retained 'mcparen:mcp-transport-error)
-                     (not (eq retained failure))
-                     (null (mcparen:mcp-transport-error-transport retained))
-                     (null (mcparen:mcp-transport-error-cause retained)))
-                "The listener retains a detached condition, not the original failure")
+                (and (equal "ping" (json-get request "method"))
+                     (test-mcp--credential-redacted-p (json-get request "id" "") credential))
+                "A projected ping request has a redacted ID")
                (test-assert
-                (and (not (secret-use-active-p))
-                     (not (member credential *mcp-active-credential-values* :test #'string=))
-                     (let ((diagnostic (princ-to-string retained)))
-                       (and (search "Listener fixture:" diagnostic)
-                            (test-mcp--credential-redacted-p diagnostic credential))))
-                "The retained listener diagnostic is redacted before the credential scope ends")))
+                (and (equal "notifications/tools/list_changed" (json-get notification "method"))
+                     (null (json-get notification "params")))
+                "A projected list-change notification omits echoed params")
+               (test-assert
+                (test-mcp--credential-redacted-p endpoint credential)
+                "An endpoint that echoes a credential is changed before URL acceptance")))
         (mcp-transport-close transport))
       (test-assert
        (null (mcp-http-transport-listener-failure transport))

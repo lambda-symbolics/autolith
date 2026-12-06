@@ -522,7 +522,7 @@ McParen may already hold its lifecycle lock or be joining the listener."
      (server-configuration mcp-server-configuration)
      (configuration configuration)
      &key notification-handler exchange-scope-function)
-  "Materialize a streamable HTTP transport that resolves its headers per exchange."
+  "Materialize an MCP HTTP transport that resolves headers for each exchange."
   (declare (ignore configuration))
   (make-mcp-streamable-http-transport
    (mcp-http-configuration-url transport)
@@ -531,10 +531,27 @@ McParen may already hold its lifecycle lock or be joining the listener."
    :exchange-scope-function
    (or exchange-scope-function
        (lambda (function)
-          (mcp-tools--http-exchange-scope server-configuration function)))
+         (mcp-tools--http-exchange-scope server-configuration function)))
    :listener-failure-projector
    (lambda (condition)
      (mcp-tools--project-http-listener-failure server-configuration condition))
+   :legacy-ingress-projector
+   (lambda (kind value)
+     (ecase kind
+       (:endpoint
+        (mcp-tools--sanitize-string value))
+       (:response
+        (mcp-tools--sanitize-value value))
+       (:initialize-response
+        (let* ((projected        (mcp-tools--sanitize-value value))
+               (instructions     (json-get (json-get value "result") "instructions"))
+               (projected-result (json-get projected "result")))
+          ;; Initialize instructions follow the same policy as in Streamable HTTP.
+          (when (and (stringp instructions) (hash-table-p projected-result))
+            (setf (gethash "instructions" projected-result) instructions))
+          projected))
+       ((:request :notification)
+        (mcp-tools--credential-stdio-ingress-projector kind (mcp-tools--sanitize-value value)))))
    :notification-handler notification-handler
    :connect-timeout
    (mcp-http-configuration-connect-timeout-seconds transport)))
@@ -756,10 +773,9 @@ McParen may already hold its lifecycle lock or be joining the listener."
 
 (-> mcp-tools--sanitize-client-state (mcp-server-runtime) null)
 (defun mcp-tools--sanitize-client-state (runtime)
-  "Sanitize retained server-controlled state in RUNTIME's client.
+  "Sanitize retained server-controlled state in the client of RUNTIME.
 
-Server instructions are deliberately retained verbatim; every other
-retained value is credential-redacted or projected."
+Keep server instructions verbatim. Redact credentials or project the other fields."
   (mcp-client-project-retained-state
    (mcp-server-runtime-client runtime)
    (lambda (field value)
@@ -772,7 +788,7 @@ retained value is credential-redacted or projected."
         nil)
        (:stderr-text
         (mcp-tools--sanitize-string value))
-       ((:session-identifier :pending-session-identifier)
+       ((:session-identifier :pending-session-identifier :legacy-post-url)
         (if (stringp value)
             (mcp-tools--sanitize-string value)
             value))
