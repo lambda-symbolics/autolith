@@ -83,6 +83,30 @@
 
 ;;;; -- Tool Bridging --
 
+(-> lode--tool-parameter-property (keyword string) json-object)
+(defun lode--tool-parameter-property (type description)
+  "Return the JSON schema of one declared tool parameter."
+  (ecase type
+    (:string
+     (tool-string-property description))
+    (:integer
+     (tool-integer-property description))
+    (:boolean
+     (tool-boolean-property description))))
+
+(-> lode--tool-parameters (autolith-asdf:tool-definition) json-object)
+(defun lode--tool-parameters (definition)
+  "Return the JSON schema of DEFINITION's declared parameters."
+  (let ((properties (json-object))
+        (required   nil))
+    (dolist (parameter (autolith-asdf:tool-definition-parameters definition))
+      (destructuring-bind (name type description required-p) parameter
+        (setf (gethash name properties)
+              (lode--tool-parameter-property type description))
+        (when required-p
+          (push name required))))
+    (tool-object-schema properties (nreverse required))))
+
 (-> lode--tool-from-definition (autolith-asdf:tool-definition string) lode-tool)
 (defun lode--tool-from-definition (definition system)
   "Return the model-visible tool that DEFINITION describes."
@@ -90,7 +114,7 @@
                  :namespace   system
                  :name        (autolith-asdf:definition-name definition)
                  :description (autolith-asdf:definition-description definition)
-                 :parameters  (tool-object-schema (json-object) nil)
+                 :parameters  (lode--tool-parameters definition)
                  :handler     (autolith-asdf:tool-handler definition)
                  :usage       (autolith-asdf:tool-usage definition)))
 

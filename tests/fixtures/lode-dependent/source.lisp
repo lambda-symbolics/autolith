@@ -8,7 +8,8 @@
 (autolith-asdf:defcommand dependent-echo
   "Return the text the caller passed."
   "(lode-dependent.dependent-echo)"
-  ()
+  :related    ()
+  :parameters ()
   (arguments)
   (declare (ignore arguments))
   "lode-dependent echo")

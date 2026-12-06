@@ -22,7 +22,8 @@
 (autolith-asdf:defcommand explode
   "Fail on purpose."
   "(lode-broken.explode)"
-  ()
+  :related    ()
+  :parameters ()
   (arguments)
   (declare (ignore arguments))
   nil)

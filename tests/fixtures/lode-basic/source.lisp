@@ -26,8 +26,9 @@
 
 (autolith-asdf:defcommand echo
   "Return the text the caller passed."
-  "(lode-basic.echo)"
-  ()
+  "(lode-basic.echo TEXT)"
+  :related    ()
+  :parameters ((text :string "The text to echo." :required t))
   (arguments)
   (declare (ignore arguments))
   "lode-basic echo")
