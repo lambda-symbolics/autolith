@@ -445,7 +445,8 @@
     test-lode-install-tool-verifies-and-enables
     test-lode-activate-tool-contributes
     test-lode-deactivate-tool-drains
-    test-lode-activate-registers-declared-source)
+    test-lode-activate-registers-declared-source
+    test-lode-tool-parameters)
 
 (define-test-suite fullscreen
   test-fullscreen-transcript-residency

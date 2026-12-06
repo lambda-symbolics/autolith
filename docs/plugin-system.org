@@ -132,14 +132,16 @@ instruction text and related links.
 (defcommand format-file
   "Format one source file."
   "(format-file PATH)"
-  ()
+  :related ()
+  :parameters ((path :string "The file to format." :required t))
   (arguments)
   ...)
 #+end_src
 
 =defcommand= records a =ToolDefinition= with a name, a description, usage text,
-a handler function and related links. The name =defcommand= does not create an
-interactive-command capability.
+a parameter list, a handler function and related links. A parameter declares a
+name, a type, a description and whether it is required. The name =defcommand=
+does not create an interactive-command capability.
 
 ** defcontext
 

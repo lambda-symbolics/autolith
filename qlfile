@@ -15,7 +15,7 @@ ql winhttp 2026-01-01
 ql yason 2026-01-01
 
 git agentcomms https://github.com/lambda-symbolics/agentcomms.git :ref 8775539a26ce125dc60899c1bed3f95a3f468a94
-git autolith-asdf https://github.com/lambda-symbolics/autolith-asdf.git :ref 402bc90446b3a651df722b1a666434f24bd764a2
+git autolith-asdf https://github.com/lambda-symbolics/autolith-asdf.git :ref df6ffe84ddbee3d7a28e02fd405b30aad1e850fb
 git fetch-gist https://github.com/lambda-symbolics/fetch-gist.git :ref d1ce830ef9b53c57b9c40a80b028ba8f2b2e3292
 git cl-colorist https://github.com/lambda-symbolics/cl-colorist.git :ref ea7dc43e58a5bf5c9ccb1288298ac666973ec8a0
 git cl+ssl https://github.com/cl-plus-ssl/cl-plus-ssl.git :ref d7a92f9ed0cbae10f07b1b9a9c3c5cc179798748
