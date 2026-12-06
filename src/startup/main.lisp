@@ -1800,7 +1800,7 @@ The line is colored as a failure when STREAM is a terminal that allows color."
 (-> main (list) null)
 (defun main (arguments)
   "Run the Autolith command described by ARGUMENTS with stable exit classification."
-  ;; Record how this image loaded before the caller's ASDF variables replace them.
+  ;; Save the loader environment before restoring the ASDF variables of the caller.
   (supervised-process-record-loader-environment)
   (main--restore-caller-asdf-environment)
   (shell-log-accounting-reset)

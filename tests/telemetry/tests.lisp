@@ -908,7 +908,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 
 (-> test-telemetry--install-fixture-core (pathname list) null)
 (defun test-telemetry--install-fixture-core (core record)
-  "Install an empty CORE whose manifest names build RECORD."
+  "Write the fixture file CORE and a manifest that contains RECORD."
   (ensure-directories-exist core)
   (with-open-file (stream core :direction ':output :if-exists ':supersede :if-does-not-exist ':create)
     (write-string "core" stream))
@@ -919,14 +919,14 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 
 (-> test-telemetry-worker-source-fallback () null)
 (defun test-telemetry-worker-source-fallback ()
-  "Telemetry and catalog workers load source when no matching active core is installed."
+  "Test that telemetry and catalog workers load from source without a matching active core."
   (with-test-configuration (configuration root)
     (let* ((core          (merge-pathnames "active/autolith-active.core" root))
            (configuration (configuration-copy configuration :active-image-core core))
            (source-root   (config :source-root configuration))
            (record        (active-image-build-record-create source-root)))
       (flet ((source-fallback-p (command worker)
-               "Return true when COMMAND loads source and ends with WORKER."
+               "Return true if COMMAND uses the source launcher and ends with WORKER."
                (and (member "--script" command :test #'string=)
                     (not (member "--core" command :test #'string=))
                     (string= worker (first (last command))))))
@@ -964,7 +964,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 
 (-> test-telemetry-worker-unavailable-logged-once () null)
 (defun test-telemetry-worker-unavailable-logged-once ()
-  "A worker that cannot start is reported once per controller, not on every upload."
+  "Test that a startup failure is logged at most once per controller."
   (test-telemetry--call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
@@ -976,7 +976,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                  (list (list 'uiop:launch-program
                            (lambda (command &rest options)
                              (declare (ignore options))
-                             ;; Checking the active core's source identity may launch other programs.
+                             ;; Count telemetry launches, not commands used to check the core.
                              (when (equal (last command) '("--telemetry-worker"))
                                (incf launches))
                              (error "Injected worker launch failure."))))
