@@ -312,3 +312,50 @@ Use it when a tool registry is created while lodes are active."
 (defmethod skill--metadata-instructions ((metadata lode-skill-metadata))
   "Return the instruction body that the lode installed."
   (lode-installed-skill-instructions (lode-skill-metadata-skill metadata)))
+
+
+;;;; -- Help --
+
+(-> lode-help--summary (string) string)
+(defun lode-help--summary (description)
+  "Return the first line of DESCRIPTION, cut to 120 characters."
+  (let* ((end  (or (position #\Newline description) (length description)))
+         (line (string-trim '(#\Space #\Tab #\Return) (subseq description 0 end))))
+    (if (<= (length line) 120)
+        line
+        (concatenate 'string (subseq line 0 117) "..."))))
+
+(-> application-help-lodes-document () string)
+(defun application-help-lodes-document ()
+  "Return the help section that lists the active lodes and their definitions."
+  (let ((installations (sort (loop for installation being the hash-values of *lode-installations*
+                                   collect installation)
+                             #'string< :key #'lode-installation-system)))
+    (if (null installations)
+        "# Lodes
+
+No lodes are active."
+        (with-output-to-string (stream)
+          (format stream "# Lodes~%")
+          (dolist (installation installations)
+            (let ((system (lode-installation-system installation))
+                  (tools  (lode-installation-tools installation))
+                  (skills (lode-installation-skills installation)))
+              (format stream "~%## ~A~%~%" system)
+              (format stream "Commands:~%")
+              (if tools
+                  (dolist (definition tools)
+                    (format stream "- `~A.~A` · ~A~%"
+                            system
+                            (autolith-asdf:definition-name definition)
+                            (lode-help--summary
+                             (autolith-asdf:definition-description definition))))
+                  (format stream "- None.~%"))
+              (format stream "~%Skills:~%")
+              (if skills
+                  (dolist (definition skills)
+                    (format stream "- `~A` · ~A~%"
+                            (autolith-asdf:definition-name definition)
+                            (lode-help--summary
+                             (autolith-asdf:definition-description definition))))
+                  (format stream "- None.~%"))))))))
