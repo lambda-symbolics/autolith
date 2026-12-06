@@ -325,6 +325,9 @@
                      "the lode help page points to lode.info")
         (test-assert (search "Active lodes: none" document)
                      "the lode help page reports when no lode is active"))
+        (test-assert (search "lode.info"
+                             (application-operation-help application "lode.info"))
+                     "the lode.info command has help")
       (let ((source (lode-registration-source "help-fixture")))
         (setf (gethash source *lode-installations*)
               (make-instance 'lode-installation
