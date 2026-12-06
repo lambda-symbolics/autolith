@@ -13,6 +13,11 @@
   ()
   (:documentation "A read-only tool for listing the commands and skills of one active lode."))
 
+(defmethod tool-user-callable-p ((tool lode-info-tool))
+  "Keep lode.info model-only; the lode.info command serves the prompt."
+  (declare (ignore tool))
+  nil)
+
 (defclass lode-install-tool (tool)
   ()
   (:documentation "A mutating tool that verifies one declared lode and adds it to the enabled set."))
