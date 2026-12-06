@@ -124,7 +124,8 @@
   (with-test-configuration (configuration)
     (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" nil)
                             ("AUTOLITH_PREFER_CODEX_CONTEXT_WINDOW" nil))
-      (let ((snapshot (provider--registry-snapshot)))
+      (let ((snapshot       (provider--registry-snapshot))
+            (selected-model (config :model configuration)))
         (unwind-protect
              (multiple-value-bind (identifiers providers)
                  (model-catalog-parse
@@ -145,7 +146,7 @@
                (provider-catalog--install
                 (model-catalog-create :identifiers identifiers :providers providers)
                 (provider-registration-find "chatgpt"))
-               (test-assert (= (provider-model-context-window-for *default-model*
+               (test-assert (= (provider-model-context-window-for selected-model
                                                                  :provider "chatgpt")
                                1050000)
                             "Public metadata is available when a configuration opts in.")
@@ -171,7 +172,7 @@
                          :data-root   (config :data-root configuration)
                          :cache-root  (config :cache-root configuration)
                          :state-root  (config :state-root configuration)
-                         :model *default-model* :model-provider "chatgpt")))
+                         :model selected-model :model-provider "chatgpt")))
                  (test-assert (not (config :prefer-codex-context-window-p (reload)))
                               "The public-window preference survives configuration reload.")
                  (with-test-environment (("AUTOLITH_PREFER_CODEX_CONTEXT_WINDOW" "on"))
@@ -187,7 +188,7 @@
                (test-assert (null (provider-registration-for-model "api-only-model"))
                             "Public API membership cannot grant subscription model access.")
                (register-provider "test-api"
-                                  :models  (list (list :name *default-model* :context-window 700000))
+                                  :models  (list (list :name selected-model :context-window 700000))
                                   :factory (provider-registration-factory
                                             (provider-registration-find "chatgpt"))
                                   :source  ':runtime)
@@ -198,7 +199,7 @@
                    700000)
                 "The same wire model on another provider uses that provider's metadata.")
                (register-provider "chatgpt"
-                                  :models  (list (list :name *default-model* :context-window 333333))
+                                  :models  (list (list :name selected-model :context-window 333333))
                                   :factory (provider-registration-factory
                                             (provider-registration-find "chatgpt"))
                                   :source  ':runtime)

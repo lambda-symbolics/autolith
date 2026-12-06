@@ -85,7 +85,7 @@
                                       (format nil "https://~A.invalid/completions" name))
                                 "endpoint metadata comes from the selected provider")
                    (let ((same  (configuration-copy configuration :model "shared"))
-                         (other (configuration-copy configuration :model *default-model*))
+                         (other (configuration-copy configuration :model (config :model base)))
                          (full  (configuration-copy configuration :model "selection-b/shared")))
                      (test-assert (equal (config :model-provider same) name)
                                   "copying the same bare model retains its provider")

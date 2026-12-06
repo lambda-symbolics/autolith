@@ -7965,7 +7965,7 @@
               (string= (getf preferences :reasoning-effort) "low")
               "switching effort saves the global effort default")
              (test-assert
-              (string= (getf preferences :model) *default-model*)
+              (string= (getf preferences :model) (config :model configuration))
               "switching effort saves the accompanying model default"))
            (let ((updated (application-configuration application)))
              (test-assert (equal (config :source-root updated)
@@ -8002,7 +8002,7 @@
              (test-assert (string= (getf (find t items
                                                :key (lambda (item) (getf item :current-p)))
                                          :model)
-                                   *default-model*)
+                                   (config :model configuration))
                           "the active model is marked current"))
            (application-set-model application "gpt-5.6-terra")
            (test-assert (string= (config :model

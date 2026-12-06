@@ -204,10 +204,10 @@ Source precedence, source recording, and value rejection belong to setinka."
                      (progn (provider-bootstrap-configuration created) t)
                    (model-selection-error () nil))
                  "unavailable durable selections do not abort startup")
-                (test-assert (string= (config :model created) *default-model*)
-                             "the default model replaces an unavailable saved model")
-                (test-assert (configuration-model-registration created)
-                             "the fallback pair resolves to a registered provider")
+                (test-assert (null (config :model created))
+                             "an unavailable saved model leaves no model selected")
+                (test-assert (null (configuration-model-registration created))
+                             "no provider registration resolves without a selected model")
                 (test-assert (non-empty-string-p (config :saved-model-selection-notice created))
                              "bootstrap records a visible dropped-selection notice")
                 (test-assert (string= (config :model-provider created) "")
@@ -231,8 +231,10 @@ Source precedence, source recording, and value rejection belong to setinka."
                 (let ((created (provider-bootstrap-configuration
                                 (preferences-tests--create
                                  configuration :defer-provider-validation-p t))))
-                  (test-assert (configuration-model-registration created)
-                               "each unavailable launch uses a registered fallback")
+                  (test-assert (and (null (config :model created))
+                                    (string= (config :model-provider created) "")
+                                    (null (configuration-model-registration created)))
+                               "each launch without the saved provider leaves the model unselected")
                   (test-assert (non-empty-string-p (config :saved-model-selection-notice created))
                                "a fresh startup reports recovery again")
                   (test-assert (equal saved (snapshot-read
@@ -256,15 +258,15 @@ Source precedence, source recording, and value rejection belong to setinka."
 
 (-> test-preferences-mixed-provider-selection () null)
 (defun test-preferences-mixed-provider-selection ()
-  "Validate recovered defaults and precedence using only local registrations."
+  "Validate model and provider precedence using local registrations."
   (preferences-tests--without-model-environment
    (lambda ()
      (provider-selection-tests--with-providers
       (lambda ()
-        (dolist (case '(("dead-model" nil nil (:model-provider "selection-a") nil)
-                        ("dead-model" nil "selection-a" nil nil)
-                        ("dead-model" nil nil (:model-provider "chatgpt") "chatgpt")
-                        ("dead-model" nil "chatgpt" nil "chatgpt")
+        (dolist (case '(("dead-model" "gpt-6.1-sol" nil (:model-provider "selection-a") nil)
+                        ("dead-model" "gpt-6.1-sol" "selection-a" nil nil)
+                        ("dead-model" "gpt-6.1-sol" nil (:model-provider "chatgpt") "chatgpt")
+                        ("gpt-6.1-sol" nil "chatgpt" nil "chatgpt")
                         ("shared" nil "selection-b" (:model-provider "selection-a") "selection-a")
                         ("shared" nil "selection-a" nil "selection-a")
                         ("dead-model" "shared" "selection-b" (:model-provider "selection-a") "selection-a")
@@ -292,7 +294,7 @@ Source precedence, source recording, and value rejection belong to setinka."
                         (test-assert (null failure) "the winning mixed-source pair is valid")
                         (test-assert (and (string= (config :model created)
                                                   (if (string= expected "chatgpt")
-                                                      *default-model* "shared"))
+                                                      "gpt-6.1-sol" "shared"))
                                           (string= (config :model-provider created) expected)
                                           (string= (provider-registration-name
                                                     (configuration-model-registration created))
@@ -363,7 +365,7 @@ Source precedence, source recording, and value rejection belong to setinka."
        (dolist (source '(:durable :environment))
          (with-test-configuration (configuration)
            (snapshot-write (configuration-preferences-path configuration)
-                           (list :preferences :version 8 :model *default-model*
+                           (list :preferences :version 8 :model (config :model configuration)
                                  :model-provider alias))
            (with-test-environment (("AUTOLITH_MODEL_PROVIDER"
                                     (and (eq source ':environment) alias)))

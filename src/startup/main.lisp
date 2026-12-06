@@ -639,9 +639,10 @@ dependencies."
               (provider-authenticate-with-method
                provider method :stream *standard-output* :open-browser-p t))
       (when-let ((model (provider-authenticated-model configuration provider)))
-        (setf (config :model configuration) model)
-        (format t "~&Active provider: ~A; model: ~A.~%"
-                (provider-model-provider-name model) model))))
+        (let ((provider-name (provider-registration-name (model-provider-registration provider))))
+          (setf (config :model-provider configuration) provider-name
+                (config :model configuration)          model)
+          (format t "~&Active provider: ~A; model: ~A.~%" provider-name model)))))
   nil)
 
 (-> main--site-root-arguments (clingon:command) list)

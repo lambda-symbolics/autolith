@@ -950,7 +950,7 @@
          (let ((conversation (conversation-create configuration
                                                   :identifier "model-choice")))
            (test-assert
-            (string= (conversation-model conversation) *default-model*)
+            (string= (conversation-model conversation) (config :model configuration))
             "new conversations inherit the configured model")
            (test-assert
             (string= (conversation-reasoning-effort conversation)

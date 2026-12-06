@@ -299,11 +299,13 @@
   "Login through startup and the application, then send a prompt without ChatGPT credentials."
   (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" nil) ("AUTOLITH_MODEL" nil))
     (with-test-configuration (configuration)
-      (let ((snapshot (provider--registry-snapshot))
-            (output   (make-string-output-stream))
-            (models-p t)
-            (deny-p   nil)
-            (streams  0))
+      (let ((snapshot         (provider--registry-snapshot))
+            (initial-model    (config :model configuration))
+            (initial-provider (config :model-provider configuration))
+            (output           (make-string-output-stream))
+            (models-p         t)
+            (deny-p           nil)
+            (streams          0))
         (unwind-protect
              (test-call-with-function-replacements
               (list
@@ -342,8 +344,10 @@
                   (main-authenticate configuration "copilot"))
                 (test-assert (equal (config :model configuration) "copilot/auto")
                              "startup login selects Copilot Auto")
-                (test-assert (equal (getf (preferences-load-values configuration) :model) "copilot/auto")
-                             "the selected backend is saved for subsequent launches")
+                (let ((preferences (preferences-load-values configuration)))
+                  (test-assert (and (equal (getf preferences :model) "copilot/auto")
+                                    (equal (getf preferences :model-provider) "copilot"))
+                               "the selected backend is saved for subsequent launches"))
                 (test-assert (search "Active provider: copilot; model: copilot/auto." (get-output-stream-string output))
                              "startup reports the actual selected provider and model")
                 (setf (config :model configuration) "copilot/other-test")
@@ -351,7 +355,8 @@
                   (main-authenticate configuration "copilot"))
                 (test-assert (equal (config :model configuration) "copilot/other-test")
                              "reauthentication preserves a model already served by Copilot")
-                (setf (config :model configuration) *default-model*)
+                (setf (config :model-provider configuration) initial-provider
+                      (config :model configuration)          initial-model)
                 (let* ((conversation (conversation-create configuration))
                        (application
                          (make-instance 'application
@@ -373,12 +378,14 @@
                                        (agent-run-user-turn (application-agent application) "hello" :tools-p nil)) "ok")
                                "a prompt after login succeeds without any ChatGPT credentials")
                   (test-assert (= streams 1) "the prompt makes exactly one Copilot request")
-                  (setf (config :model configuration) *default-model*
-                        deny-p t)
+                  (setf (config :model-provider configuration) initial-provider
+                        (config :model configuration)          initial-model
+                        deny-p                                 t)
                   (let ((*standard-output* output))
                     (test-assert (handler-case (progn (main-authenticate configuration "copilot") nil)
                                    (authentication-error () t)) "failed login propagates its error"))
-                  (test-assert (equal (config :model configuration) *default-model*)
+                  (test-assert (and (equal (config :model configuration) initial-model)
+                                    (equal (config :model-provider configuration) initial-provider))
                                "failed login does not change the selected backend")
                   (setf deny-p nil models-p nil)
                   (let ((*standard-output* output))
