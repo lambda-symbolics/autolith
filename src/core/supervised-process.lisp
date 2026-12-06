@@ -20,6 +20,41 @@ DYLD_LIBRARY_PATH and DYLD_FALLBACK_LIBRARY_PATH."
               for value = (uiop:getenv name)
               when value collect (concatenate 'string name "=" value))))
 
+(defparameter *supervised-process-loader-variables*
+  '("AUTOLITH_PROJECT_SETUP" "ASDF" "CL_SOURCE_REGISTRY" "ASDF_OUTPUT_TRANSLATIONS")
+  "Variables that select where a source-loaded Autolith finds its ASDF and dependency systems.")
+
+(defvar *supervised-process-loader-environment* ':unrecorded
+  "The loader variables this image was started with, as NAME=VALUE strings.
+MAIN records them on entry, before it restores the caller's own ASDF variables,
+because the restored process environment no longer says how this image loaded.")
+
+(-> supervised-process-capture-loader-environment () list)
+(defun supervised-process-capture-loader-environment ()
+  "Return the loader variables set in the current process environment as NAME=VALUE strings."
+  (loop for name in *supervised-process-loader-variables*
+        for value = (uiop:getenv name)
+        when value collect (concatenate 'string name "=" value)))
+
+(-> supervised-process-record-loader-environment () null)
+(defun supervised-process-record-loader-environment ()
+  "Record how this image loaded its systems for children that load Autolith from source."
+  (setf *supervised-process-loader-environment* (supervised-process-capture-loader-environment))
+  nil)
+
+(-> supervised-process-command-environment (list) list)
+(defun supervised-process-command-environment (command)
+  "Return the environment for a one-shot child running COMMAND.
+A child that boots a core gets only SUPERVISED-PROCESS-ENVIRONMENT. A child that
+loads Autolith from source, with no --core in COMMAND, also inherits the loader
+selection this image was started with, so it finds the same dependency systems."
+  (if (member "--core" command :test #'equal)
+      (supervised-process-environment)
+      (append (supervised-process-environment)
+              (if (eq *supervised-process-loader-environment* ':unrecorded)
+                  (supervised-process-capture-loader-environment)
+                  *supervised-process-loader-environment*))))
+
 (-> git-process-environment (&key (:overrides list) (:absolute-xdg-p boolean)) list)
 (defun git-process-environment (&key overrides absolute-xdg-p)
   "Assemble process-local Git bindings, excluding inherited repository selectors.

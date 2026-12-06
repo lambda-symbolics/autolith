@@ -21,7 +21,7 @@
   owner roots library listener
   (privacy-lock (bt:make-lock "telemetry checkpoint"))
   enabled diagnostics stopped closing (epoch 0) queue runs processes quiescent
-  upload-thread upload-now-p retired-upload-threads
+  upload-thread upload-now-p retired-upload-threads worker-unavailable-p worker-early-exit-p
   (upload-wakeup (bt:make-condition-variable :name "telemetry uploads")))
 
 (defstruct (telemetry-run (:constructor telemetry--make-run))
@@ -33,8 +33,8 @@
 
 (defstruct (telemetry-process (:include supervised-process)
                               (:constructor telemetry--make-process))
-  "One consent-owned child and its completion acknowledgement."
-  completed-p)
+  "One consent-owned child, its request kind and its completion acknowledgement."
+  completed-p kind)
 
 (defstruct telemetry-model
   "Projected identity and attempt metadata; nullable counters preserve unreported usage."
