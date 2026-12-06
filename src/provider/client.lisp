@@ -229,13 +229,13 @@ This follows the filtered fork-history behavior in Codex
     model-provider)
 (defun provider-create
     (configuration &key reasoning-summaries-p registration)
-  "Create the provider serving CONFIGURATION's model.
+  "Create a provider for the model selected in CONFIGURATION.
 
-REGISTRATION selects an explicit provider layer for callers such as /auth. When
-it is NIL, the effective registration for CONFIGURATION's model is used."
+Use REGISTRATION if supplied. Signal a configuration error if no model is
+selected."
   (unless (configuration-model-selected-p configuration)
     (error 'configuration-error
-           :message "No model is selected. Authenticate a provider and select a model with (model)."))
+           :message "No model is selected. Use (model) to select one. Sign in to the provider first if needed."))
   (let* ((model (config :model configuration))
          (effective-registration
            (or registration (configuration-model-registration configuration)))

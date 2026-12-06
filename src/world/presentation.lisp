@@ -1786,7 +1786,7 @@ A DELTA extends the source this UI already holds for the block."
 (defmethod presentation-apply
     ((ui terminal-ui) (operation (eql :context))
      &key used window compaction-limit estimated-p &allow-other-keys)
-  "Show the context meter, once the channel measured one."
+  "Update the context meter from the supplied counts, or clear it if the counts are invalid."
   (if (and (typep used '(integer 0)) (typep window '(integer 1))
            (typep compaction-limit '(integer 1)) (<= compaction-limit window))
       (terminal-ui-set-context-usage ui :used             used
@@ -1799,9 +1799,9 @@ A DELTA extends the source this UI already holds for the block."
 (defmethod presentation-apply
     ((ui terminal-ui) (operation (eql :idle-details))
      &key details suppress-position-p &allow-other-keys)
-  "Show the idle modeline details and whether its transcript position is hidden."
-  (terminal-ui-set-idle-status-details ui (presentation-wire->entry details))
+  "Update the idle modeline details. Hide the transcript position if SUPPRESS-POSITION-P is true."
   (setf (terminal-ui-status-position-suppressed-p ui) (not (null suppress-position-p)))
+  (terminal-ui-set-idle-status-details ui (presentation-wire->entry details))
   nil)
 
 (defmethod presentation-apply

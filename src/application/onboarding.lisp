@@ -51,7 +51,10 @@
 
 (-> application-onboarding--select-model (application &key (:provider (option string))) null)
 (defun application-onboarding--select-model (application &key provider)
-  "Pick a model from PROVIDER, or from any available provider, when none is selected."
+  "Offer a model picker if no model is selected.
+
+Offer models from PROVIDER if supplied. Otherwise, offer models from available
+providers."
   (unless (configuration-model-selected-p (application-configuration application))
     (let ((items (application--model-items application :provider provider)))
       (when items
@@ -63,12 +66,13 @@
 
 (-> application-onboarding--authenticate (application) keyword)
 (defun application-onboarding--authenticate (application)
-  "Pick a provider and method, then use the normal authentication boundary.
+  "Prompt for a provider and authenticate with the selected method.
 
-Skipping keeps the existing account and model. Escape cancels provider selection
-or returns from method selection to the providers. Ctrl-C interrupts the tour.
-Restore output suspension even when provider authentication fails. Never retain
-provider output or condition details in onboarding state."
+If the user skips sign-in, keep the current account. Offer the model picker
+if no model is selected, including if the user skips sign-in.
+
+Escape cancels provider selection or returns from method selection to the list
+of providers. Ctrl-C interrupts the tour."
   (let* ((ui          (application-ui application))
          (suspended-p (terminal-ui-live-output-suspended-p ui))
          (on-event    (lambda (event selector)

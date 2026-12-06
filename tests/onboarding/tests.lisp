@@ -417,20 +417,23 @@ its native method dispatch, terminal ownership, and the tour presenter real."
 
 (-> test-onboarding-openai-api () null)
 (defun test-onboarding-openai-api ()
-  "Enter an official API key through onboarding and discover its models."
+  "Test that a new user can sign in to the OpenAI API and select a discovered model."
   (let ((snapshot (provider--registry-snapshot)))
     (unwind-protect
          (onboarding-tests--call
           (lambda (application controller configuration terminal)
             (declare (ignore controller))
             (setf (application-configuration application)
-                  (configuration-copy configuration :boot-screen-linger-p nil))
+                  (configuration-copy configuration :boot-screen-linger-p nil
+                                                    :model                nil
+                                                    :model-provider       ""))
             (let* ((pages    (list (onboarding-ui-test--page "first-provider" ':authentication)
                                    (onboarding-ui-test--page "finish")))
                    (output   (make-string-output-stream))
                    (input    (make-string-input-stream (format nil "onboarding-fixture-key~%")))
                    (requests 0))
               (dolist (event '((:paste "(auth)") :submit (:paste "openai-api")
+                               :submit (:paste "openai-api/openai-onboarding-fixture")
                                :submit :submit :submit))
                 (queued-recording-terminal-enqueue terminal event))
               (test-call-with-function-replacements
@@ -471,20 +474,17 @@ its native method dispatch, terminal ownership, and the tour presenter real."
                 (test-assert (not (search "onboarding-fixture-key" transcript))
                              "the key is absent from prompts and the terminal transcript")
                 (test-assert (not (secret-use-active-p)) "authentication exits the secret-use scope"))
-              (let* ((selected
-                       (configuration-copy configuration :model "openai-onboarding-fixture"))
-                     (provider     (provider-create selected))
-                     (conversation (conversation-create selected :identifier "openai-onboarding-request"))
-                     (request      (provider-request-object provider conversation #())))
+              (let* ((provider (application-provider application))
+                     (request  (provider-request-object provider (application-conversation application) #())))
                 (test-assert
                  (and (string= "https://api.openai.com/v1/responses"
                                (config :provider-endpoint (provider-configuration provider)))
                       (string= "openai-api" (provider-account-label provider))
                       (string= "openai-onboarding-fixture" (json-get request "model"))
                       (vectorp (json-get request "input")))
-                 "a discovered API model resolves to the public Responses endpoint"))
+                 "The selected model is used in requests to the public Responses endpoint."))
               (test-assert (null (queued-recording-terminal-events terminal))
-                           "API-key entry does not open the subscription method picker")
+                           "The provider picker, model picker, and tour consume the queued input.")
               (test-assert (null (onboarding-state-pending configuration pages))
                            "successful onboarding acknowledges its pages"))))
       (provider--registry-restore snapshot)))

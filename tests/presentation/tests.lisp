@@ -614,7 +614,7 @@
 
 (-> test-presentation-applies () null)
 (defun test-presentation-applies ()
-  "Test a client's UI shows what a presentation's events describe, and ignores what it does not know."
+  "Test that a client applies live and replayed presentation events."
   (let ((model (presentation-tests--model)))
     (with-terminal-ui (ui (fullscreen-test--ui (make-instance 'recording-terminal :columns 60 :rows 20)))
       (flet ((apply-all ()
@@ -639,6 +639,31 @@
         (apply-all)
         (test-assert (= 1 (presentation-tests--shown ui "shown to the client"))
                      "a second replay clears first, so nothing shows twice"))))
+  (with-test-configuration (configuration)
+    (multiple-value-bind (host published) (presentation-tests--model)
+      (multiple-value-bind (client applied) (presentation-tests--model)
+        (let* ((publisher   (channel-presentation-publish-function host))
+               (unselected  (configuration-copy configuration :model nil :model-provider ""))
+               (application (make-instance 'application
+                                           :configuration configuration
+                                           :conversation  (conversation-create configuration)
+                                           :ui            host)))
+          (setf (channel-presentation-publish-function host) publisher)
+          (dolist (selection (list unselected configuration unselected))
+            (setf (application-configuration application) selection)
+            (application-refresh-context-meter application)
+            (let* ((event      (find ':idle-details (reverse (funcall published))
+                                     :key (lambda (packet) (getf (rest packet) :operation))))
+                   (suppressed (eq selection unselected)))
+              (apply #'presentation-apply client ':idle-details (rest event))
+              (let ((applied-event (first (last (funcall applied)))))
+                (test-assert
+                 (and (eq (getf (rest applied-event) :operation) ':idle-details)
+                      (eq (getf (rest event) :suppress-position-p) suppressed)
+                      (eq (getf (rest applied-event) :suppress-position-p) suppressed)
+                      (equal (terminal-ui-idle-status-details client)
+                             (terminal-ui-idle-status-details host)))
+                 "The selected model and transcript position reach the client together."))))))))
   nil)
 
 (-> presentation-tests--hosted-completion (application function function) null)

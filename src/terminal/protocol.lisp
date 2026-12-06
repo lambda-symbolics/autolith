@@ -327,7 +327,7 @@ hide its side panel while such frames show, as during the boot screen."))
     :initform      nil
     :accessor      terminal-ui-status-position-suppressed-p
     :type          boolean
-    :documentation "Whether the modeline hides the transcript position.")
+    :documentation "True if the transcript position is hidden in the modeline.")
    (context-used
     :initform      nil
     :accessor      terminal-ui-context-used

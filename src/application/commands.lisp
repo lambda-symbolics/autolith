@@ -1468,9 +1468,10 @@ searches every task directory."
     (application &key (:provider (option string)) (:items (option list)))
     (values (option string) (option string)))
 (defun application--pick-model (application &key provider items)
-  "Return the picked exact model and provider as two values, or two NILs.
+  "Prompt for a model and return the selected model ID and provider name.
 
-ITEMS supplies an already computed picker list."
+Use ITEMS for the choices if supplied. Return two NIL values if no model is
+selected."
   (let* ((configuration (application-configuration application))
          (registration  (configuration-model-registration configuration))
          (items         (or items (application--model-items application :provider provider)))

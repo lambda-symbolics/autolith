@@ -241,7 +241,7 @@ exist yet, and is only put in directory form."
 (define-setting :model (choice-setting)
   :label               "Model"
   :group               :model
-  :documentation       "The provider model identifier, or NIL when no model is selected."
+  :documentation       "The provider model identifier. NIL means that no model is selected."
   :type                '(option non-empty-string)
   :scope               :durable
   :environment         "AUTOLITH_MODEL"
@@ -401,7 +401,7 @@ exist yet, and is only put in directory form."
 (define-setting :provider-endpoint (derived-setting)
   :label                           "Provider endpoint"
   :group                           :model
-  :documentation                   "The streaming Responses endpoint, or NIL when no model is selected."
+  :documentation                   "The streaming endpoint for the selected model. The value is NIL if no model is selected."
   :type                            '(option non-empty-string)
   :visible-p                       nil
   :function                        (lambda (configuration)
