@@ -244,14 +244,20 @@ Omitted guards and bindings default to empty arrays."
   (annealing-progress-update configuration :phase "review" :completed 0 :total 0)
   (funcall check-function)
   (let* ((facts (annealing--fact-snapshot snapshot :facts (fact-list configuration :visibility ':all)))
-         (value (infer (annealing--review-task)
-                       :context             (annealing--review-context snapshot facts)
-                       :contract            *annealing-review-contract*
-                       :submission-tool     *annealing-review-submission-tool*
-                       :submission-envelope *annealing-review-envelope*
-                       :configuration       configuration
-                       :capabilities        ':read
-                       :budget              nil)))
+         (value
+           (multiple-value-bind (model model-provider effort)
+               (rlm--purpose-model-route configuration ':annealing-model)
+             (infer (annealing--review-task)
+                    :context             (annealing--review-context snapshot facts)
+                    :contract            *annealing-review-contract*
+                    :submission-tool     *annealing-review-submission-tool*
+                    :submission-envelope *annealing-review-envelope*
+                    :model               model
+                    :model-provider      model-provider
+                    :effort              effort
+                    :configuration       configuration
+                    :capabilities        ':read
+                    :budget              nil))))
     (multiple-value-bind (decisions failure) (annealing--decisions value snapshot)
       (let ((procedures nil)
             (rules      nil))

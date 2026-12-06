@@ -1615,6 +1615,37 @@ A frame sends its shared views and its task as consecutive user messages."
 (-> test-rlm-permission-classifier () null)
 (defun test-rlm-permission-classifier ()
   "Test automatic permission context, decisions, and fail-closed fallbacks."
+  (provider-selection-tests--with-providers
+   (lambda ()
+     (with-test-configuration (base)
+       (let* ((configuration (configuration-copy base :model "selection-a/shared" :reasoning-effort "high"))
+              (provider      (provider-create configuration))
+              (requests      nil))
+         (test-call-with-function-replacements
+          (list (list 'provider-stream-turn
+                      (lambda (selected conversation &rest options)
+                        (declare (ignore conversation options))
+                        (let ((route (provider-configuration selected)))
+                          (push (list (provider-registration-name (model-provider-registration selected))
+                                      (config :model route)
+                                      (config :reasoning-effort route)
+                                      *telemetry-request-role*) requests))
+                        (rlm-inference-test-result
+                         "route" "{\"decision\":\"sandboxed\",\"reason\":\"workspace build\"}" 20))))
+          (lambda ()
+            (dolist (selection '("" "selection-b/hf:zai-org/GLM-5.3-Flash"))
+              (test-assert
+               (eq ':sandboxed
+                   (permissions-model-classify-command
+                    "make" (config :working-directory configuration)
+                    :provider      provider
+                    :configuration (configuration-copy configuration :classifier-model selection)))
+               "the selected classifier returns the permission decision"))))
+         (test-assert
+          (equal (reverse requests)
+                 '(("selection-a" "shared" "low" :permission-classifier)
+                   ("selection-b" "hf:zai-org/GLM-5.3-Flash" "high" :permission-classifier)))
+          "the classifier requests use the main route or the configured route with supported effort")))))
   (let ((configuration (test-configuration)))
     (flet ((classify (&rest texts)
              (permissions-model-classify-command

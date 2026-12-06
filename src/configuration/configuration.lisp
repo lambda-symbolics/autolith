@@ -254,6 +254,26 @@ exist yet, and is only put in directory form."
                          (declare (ignore configuration))
                          *default-model*))
 
+(define-setting :classifier-model (string-setting)
+  :label                          "Classifier model"
+  :group                          :model
+  :documentation                  "The model for automatic command classification. An empty value uses the main model."
+  :scope                          :durable
+  :environment                    "AUTOLITH_CLASSIFIER_MODEL"
+  :deferrable-p                   t
+  :validator                      'configuration--purpose-model-problem
+  :default                        "")
+
+(define-setting :annealing-model (string-setting)
+  :label                         "Annealing model"
+  :group                         :model
+  :documentation                 "The model for annealing reviews. An empty value uses the main model."
+  :scope                         :durable
+  :environment                   "AUTOLITH_ANNEALING_MODEL"
+  :deferrable-p                  t
+  :validator                     'configuration--purpose-model-problem
+  :default                       "")
+
 (define-setting :reasoning-effort (choice-setting)
   :label                          "Reasoning effort"
   :group                          :model

@@ -1091,6 +1091,19 @@ and shows a notice. Register the provider again to recover the saved choice at
 next startup. Invalid command-line or environment choices produce an error.
 Use =--model= or =AUTOLITH_MODEL= to select a model served by the provider.
 
+To choose models for individual tasks, set either of these durable settings:
+
+- Use =(settings :classifier-model "anthropic/claude-haiku-4-5-20251001")= to
+  choose a model for automatic command classification. At startup, you can set
+  =AUTOLITH_CLASSIFIER_MODEL= instead.
+- Use =(settings :annealing-model "anthropic/claude-haiku-4-5-20251001")= to
+  choose a model for [[file:annealing.org][annealing reviews]]. At startup, you
+  can set =AUTOLITH_ANNEALING_MODEL= instead.
+
+Use a model ID from =(models)=. Use =provider/model= to select a specific
+provider. Set either value to =""= to use the main model and provider.
+If you select another provider, the request for that task goes to that provider.
+
 In Lisp, read settings with =(config :model)= or pass an explicit configuration
 with =(config :model configuration)=. Change the current value with
 =(setf (config :reasoning-traces-p) t)=. Use =configuration-copy= to make a

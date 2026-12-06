@@ -105,30 +105,35 @@ Every unavailable grant, failure, malformed answer, or exhausted budget denies."
   (handler-case
       (let* ((*telemetry-request-role* ':permission-classifier)
              (value
-               (infer *permissions-model-decision-guidance*
-                      :context
-                      (list (list ':label "current user instructions"
-                                  ':content
-                                  (if (non-empty-string-p user-instructions)
-                                      user-instructions
-                                      "unavailable; do not infer user approval"))
-                            (list ':label "command"
-                                  ':content command)
-                            (list ':label "working directory"
-                                  ':content (namestring directory))
-                            (list ':label "workspace sandbox"
-                                  ':content
-                                  (if sandbox-available-p
-                                      "available"
-                                      "unavailable; never choose sandboxed")))
-                      :contract      *permissions-model-decision-contract*
-                      :budget        (rlm-budget-create
-                                      :calls  *permissions-model-call-budget*
-                                      :tokens *permissions-model-token-budget*
-                                      :depth  0)
-                      :effort        "low"
-                      :provider      provider
-                      :configuration configuration))
+                 (multiple-value-bind (model model-provider effort)
+                     (rlm--purpose-model-route
+                      (or configuration (nth-value 1 (rlm--environment))) ':classifier-model :effort "low")
+                   (infer *permissions-model-decision-guidance*
+                          :context
+                          (list (list ':label "current user instructions"
+                                      ':content
+                                      (if (non-empty-string-p user-instructions)
+                                          user-instructions
+                                          "unavailable; do not infer user approval"))
+                                (list ':label "command"
+                                      ':content command)
+                                (list ':label "working directory"
+                                      ':content (namestring directory))
+                                (list ':label "workspace sandbox"
+                                      ':content
+                                      (if sandbox-available-p
+                                          "available"
+                                          "unavailable; never choose sandboxed")))
+                          :contract       *permissions-model-decision-contract*
+                          :budget         (rlm-budget-create
+                                           :calls  *permissions-model-call-budget*
+                                           :tokens *permissions-model-token-budget*
+                                           :depth  0)
+                          :model          model
+                          :model-provider model-provider
+                          :effort         effort
+                          :provider       provider
+                          :configuration  configuration)))
              (pairs                    (rest value))
              (decision                 (permissions--model-decision-keyword
                                         (second (assoc "decision" pairs :test #'string=))))

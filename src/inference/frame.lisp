@@ -196,13 +196,41 @@ root's effective registration, even when its provider setting is empty."
           (values model effort
                   (configuration-copy configuration :model-provider (or provider "")))))))
 
+(-> rlm--purpose-model-route
+    (configuration keyword &key (:effort (option string)))
+    (values (option string) (option string) (option string)))
+(defun rlm--purpose-model-route (configuration setting &key effort)
+  "Return the model, provider name and compatible effort for SETTING.
+
+An empty selection returns NIL for the model and provider, and returns EFFORT
+unchanged. For an explicit selection, prefer EFFORT or the main effort if EFFORT
+is NIL. If the selected model does not support that effort, use the lowest
+supported effort for an explicit EFFORT, or prefer medium otherwise."
+  (let ((selection (config setting configuration)))
+    (if (non-empty-string-p selection)
+        (multiple-value-bind (model registration) (provider-resolve-model selection)
+          (unless registration
+            (error 'rlm-inference-error :message (format nil "Unsupported model ~S." selection)))
+          (let* ((provider  (provider-registration-name registration))
+                 (efforts   (configuration--reasoning-efforts-for model provider))
+                 (preferred (or effort (config :reasoning-effort configuration))))
+            (values model provider
+                    (or (find preferred efforts :test #'string=)
+                        (if effort
+                            (find-if (lambda (item) (member item efforts :test #'string=))
+                                     *supported-reasoning-efforts*)
+                            (find "medium" efforts :test #'string=))
+                        (first efforts)))))
+        (values nil nil effort))))
+
 (-> rlm--resolve-environment
     (&key (:model (option string))
+          (:model-provider (option string))
           (:effort (option string))
           (:provider (option model-provider))
           (:configuration (option configuration)))
     (values model-provider configuration))
-(defun rlm--resolve-environment (&key model effort provider configuration)
+(defun rlm--resolve-environment (&key model model-provider effort provider configuration)
   "Return the provider and configuration one frame runs under."
   (multiple-value-bind (environment-provider environment-configuration)
       (if (and provider configuration)
@@ -210,25 +238,19 @@ root's effective registration, even when its provider setting is empty."
           (rlm--environment))
     (let* ((mission-parent-configuration (or configuration environment-configuration))
            (mission-context              (mission-context-find mission-parent-configuration))
+           (overrides
+             (append (and model (list :model model))
+                     (and model-provider (list :model-provider model-provider))
+                     (and effort (list :reasoning-effort effort))))
            (configuration
-             (if (and mission-context
-                      (eq mission-parent-configuration
-                          (application-configuration (mission-context-application mission-context))))
-                 (configuration-copy mission-parent-configuration)
+             (if (or overrides
+                     (and mission-context
+                          (eq mission-parent-configuration
+                              (application-configuration (mission-context-application mission-context)))))
+                 (apply #'configuration-copy mission-parent-configuration overrides)
                  mission-parent-configuration))
-           (configuration
-             (if model
-                 (configuration-copy configuration :model model)
-                 configuration))
-           (configuration
-             (if effort
-                 (configuration-copy configuration :reasoning-effort effort)
-                 configuration))
-           (provider
-             (if (or model effort)
-                 (provider-with-configuration
-                  (or provider environment-provider) configuration)
-                 (or provider environment-provider))))
+           (provider                     (or provider environment-provider))
+           (provider                     (if overrides (provider-with-configuration provider configuration) provider)))
       (mission-context-inherit mission-parent-configuration configuration)
       (values provider configuration))))
 
@@ -726,6 +748,7 @@ tranche after an aborted turn, and the third returns the billable tokens so far.
                  (:budget (option rlm-budget))
                  (:capabilities (option keyword))
                  (:model (option string))
+                 (:model-provider (option string))
                  (:effort (option string))
                  (:provider (option model-provider))
                  (:configuration (option configuration))
@@ -734,8 +757,8 @@ tranche after an aborted turn, and the third returns the billable tokens so far.
     (values t string (integer 0)))
 (defun infer
     (task &key context (contract ':text) submission-tool submission-envelope
-               (budget (rlm-budget-create)) capabilities model effort provider configuration
-               source-registry activity-callback)
+               (budget (rlm-budget-create)) capabilities model model-provider effort
+               provider configuration source-registry activity-callback)
   "Run one inference frame over CONTEXT and return TASK's value.
 
 CONTEXT is a list of view designators materialized once for the frame.
@@ -743,6 +766,8 @@ CONTRACT is ':TEXT or a task output schema; schema answers return
 portable tagged native data. CAPABILITIES is NIL for a pure call over
 the views, or ':READ to let the frame use workspace resource reads,
 content search, and nested rlm.infer from SOURCE-REGISTRY's tools.
+Use MODEL-PROVIDER to choose a registered provider for MODEL. Pass the provider
+object in PROVIDER.
 SUBMISSION-TOOL is the namespace and name of a native answer tool. It requires
 an object contract. Only the arguments of a completed call to that tool are
 accepted as the answer. In a read frame, submit in a response of its own.
@@ -775,9 +800,12 @@ with bounded public outputs and a durable trace, never an unvalidated answer."
   (when (and submission-envelope (not submission-tool))
     (error 'rlm-inference-error :task task :message "A submission envelope requires a submission tool."))
   (multiple-value-bind (provider configuration)
-      (rlm--resolve-environment :model model :effort effort
-                                :provider      provider
-                                :configuration configuration)
+      (rlm--resolve-environment
+       :model          model
+       :model-provider model-provider
+       :effort         effort
+       :provider       provider
+       :configuration  configuration)
     (let* ((views        (rlm-views-materialize (rlm--context-designators context)))
            (contract     (rlm-contract-normalize contract))
            (instructions

@@ -317,6 +317,17 @@ gpt-6.1-terra is assumed to support it, like gpt-5.6-terra, until upstream lists
     (model-selection-error (condition)
       (autolith-error-message condition))))
 
+(-> configuration--purpose-model-problem (string t) (option string))
+(defun configuration--purpose-model-problem (model configuration)
+  "Return why MODEL is unavailable, or NIL for an empty or registered selection."
+  (declare (ignore configuration))
+  (when (and (non-empty-string-p model) (fboundp 'provider-resolve-model))
+    (handler-case
+        (unless (nth-value 1 (provider-resolve-model model))
+          (format nil "Unsupported model ~S. Use (models) to list available models." model))
+      (model-selection-error (condition)
+        (autolith-error-message condition)))))
+
 (-> configuration--reasoning-effort-problem (string t) (option string))
 (defun configuration--reasoning-effort-problem (effort configuration)
   "Return why CONFIGURATION's model/provider does not support EFFORT."

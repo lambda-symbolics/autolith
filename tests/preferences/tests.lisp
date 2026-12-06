@@ -4,8 +4,10 @@
 
 (-> preferences-tests--without-model-environment (function) t)
 (defun preferences-tests--without-model-environment (function)
-  "Call FUNCTION while model, effort, and Fast mode overrides are absent."
+  "Call FUNCTION without environment overrides for model settings."
   (with-test-environment (("AUTOLITH_MODEL" nil)
+                          ("AUTOLITH_CLASSIFIER_MODEL" nil)
+                          ("AUTOLITH_ANNEALING_MODEL" nil)
                           ("AUTOLITH_REASONING_EFFORT" nil)
                           ("AUTOLITH_CODEX_FAST_MODE" nil))
     (funcall function)))
@@ -90,6 +92,28 @@ Source precedence, source recording, and value rejection belong to setinka."
             (handler-case (progn (setf (config :permission-mode created) ':sandboxed) nil)
               (setting-invalid () t))
             "session-only permission modes cannot be saved"))
+         (let ((created (preferences-tests--create configuration)))
+           (dolist (case '((:classifier-model "AUTOLITH_CLASSIFIER_MODEL")
+                           (:annealing-model "AUTOLITH_ANNEALING_MODEL")))
+             (destructuring-bind (setting variable) case
+               (test-assert (string= "" (config setting created))
+                            "an unset purpose model has an empty selection")
+               (setf (config setting created) "anthropic/claude-haiku-4-5-20251001")
+               (let ((reloaded (preferences-tests--create configuration)))
+                 (test-assert (and (string= (config setting reloaded) "anthropic/claude-haiku-4-5-20251001")
+                                   (eq ':durable (configuration-setting-source reloaded setting)))
+                              "the saved model selection reloads from preferences"))
+               (test-call-with-environment
+                (list (list variable "gpt-5.6-terra"))
+                (lambda ()
+                  (let ((reloaded (preferences-tests--create configuration)))
+                    (test-assert (and (string= (config setting reloaded) "gpt-5.6-terra")
+                                      (eq ':environment (configuration-setting-source reloaded setting)))
+                                 "the environment takes precedence over the saved model selection"))))
+               (test-assert (handler-case
+                                (progn (setf (config setting created) "anthropic/not-a-registered-model") nil)
+                              (setting-invalid () t))
+                            "an explicit selection must name a registered model"))))
          (with-test-environment (("AUTOLITH_MODEL" "gpt-5.6-terra")
                                  ("AUTOLITH_CODEX_FAST_MODE" "on"))
            (let ((created (preferences-tests--create configuration)))

@@ -117,6 +117,10 @@ Annealing is a background review for improving *workspace procedures and rules*.
   review and request cancellation of an active review.
 - *Enable:* =(settings :annealing-p t)=. Annealing is experimental and off by default.
 - *Enable at startup:* set =AUTOLITH_ANNEALING= to =on=.
+- *Choose a review model:* use
+  =(settings :annealing-model "anthropic/claude-haiku-4-5-20251001")= or set
+  =AUTOLITH_ANNEALING_MODEL= at startup. Use =provider/model= to select a
+  specific provider. An empty value uses the main model and provider.
 - *Token use:* background reviews use additional model tokens.
 - *See progress:* read the modeline. The colored =◈ annealing= completion
   entry contains the changes or the no-change result.

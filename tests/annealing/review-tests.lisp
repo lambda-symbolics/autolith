@@ -93,7 +93,11 @@
 (defun test-annealing-forced-submission ()
   "Test that a review can gather evidence but only a valid native submission publishes it."
   (with-test-configuration (base root)
-    (let* ((configuration (configuration-copy base :working-directory root :annealing-p t))
+    (let* ((configuration
+             (configuration-copy base :working-directory root :annealing-p t
+                                      :model "gpt-5.6-luna" :reasoning-effort "xhigh"))
+           (main-provider (provider-create configuration))
+           (routes        nil)
            (conversation  (conversation-create configuration))
            (identifier    (conversation-identifier conversation))
            (registry      (make-default-tool-registry :configuration configuration))
@@ -128,13 +132,24 @@
                                            :name "read" :arguments (json-encode arguments)))
                     :usage (json-object "input_tokens" 15000 "output_tokens" 1)))
 
-                 (review (provider)
-                   ;; Restricted frame requests still run the background scheduler hook.
-                   (test-call-with-function-replacements
-                    (list (list 'annealing-start (constantly nil))
-                          (list 'rlm--environment (lambda () (values provider configuration)))
-                          (list 'rlm--environment-registry (lambda () registry)))
-                    (lambda () (annealing-review configuration snapshot))))
+                 (review (scripted &optional (selection ""))
+                   (let ((stream-turn (symbol-function 'provider-stream-turn)))
+                     (setf routes nil)
+                     ;; Restricted frame requests still run the background scheduler hook.
+                     (test-call-with-function-replacements
+                      (list (list 'annealing-start (constantly nil))
+                            (list 'rlm--environment (lambda () (values main-provider configuration)))
+                            (list 'rlm--environment-registry (lambda () registry))
+                            (list 'provider-stream-turn
+                                  (lambda (provider conversation &rest arguments)
+                                    (let ((route (provider-configuration provider)))
+                                      (pushnew (list (provider-registration-name (model-provider-registration provider))
+                                                     (config :model route)
+                                                     (config :reasoning-effort route))
+                                               routes :test #'equal))
+                                    (apply stream-turn scripted conversation arguments))))
+                      (lambda ()
+                        (annealing-review (configuration-copy configuration :annealing-model selection) snapshot)))))
 
                  (rejected (results)
                    (let* ((failure  (make-condition 'provider-error :message "The scripted review stopped."))
@@ -157,6 +172,9 @@
             (test-assert (and (eq (item-role (first (last history))) ':user)
                               (notany #'function-call-output-item-p history))
                          "a text-only response is followed by a user repair message"))
+          (test-assert (equal routes (list (list (configuration-model-provider-name configuration)
+                                                "gpt-5.6-luna" "xhigh")))
+                       "an unset annealing model uses the main model, provider and effort")
           (let* ((provider
                    (rejected
                     (list (agent-test-result "mixed"
@@ -205,11 +223,14 @@
                      (list (agent-test-result "unfinished" (list unfinished))
                            (agent-test-result "accepted" (list (submit "accepted" mixed-decisions))))))))
             (setf (gethash "status" unfinished) "incomplete")
-            (multiple-value-bind (status accepted) (review provider)
+            (multiple-value-bind (status accepted)
+                (review provider "anthropic/claude-haiku-4-5-20251001")
               (test-assert (and (eq status ':published) (= 1 (length accepted))
                                 (equal "timing" (getf (first accepted) :id))
                                 (getf (first accepted) :supported-p))
                            "A native submission publishes its valid row despite malformed siblings after twelve evidence reads."))
+            (test-assert (equal routes '(("anthropic" "claude-haiku-4-5-20251001" "medium")))
+                         "annealing requests use the selected provider and a supported effort")
             (let* ((history (first (scripted-provider-input-snapshots provider)))
                    (calls   (remove-if-not #'function-call-item-p history))
                    (outputs (remove-if-not #'function-call-output-item-p history)))
