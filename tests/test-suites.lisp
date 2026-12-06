@@ -1873,7 +1873,8 @@
   test-help-selection-and-bounds
   test-help-dynamic-discovery-and-completion
   test-help-public-invocation
-  test-help-markdown-rendering)
+  test-help-markdown-rendering
+  help-tests--lodes-section)
 
 (define-test-suite recovery-input-vault
   test-recovery-input-vault-corruption
