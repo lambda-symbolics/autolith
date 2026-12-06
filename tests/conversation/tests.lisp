@@ -1628,18 +1628,21 @@ process without releasing the lease, exercising kernel cleanup."
 
 (-> test-conversation-process-lease () null)
 (defun test-conversation-process-lease ()
-  "Test live-owner exclusion and automatic lease release after process death."
+  "Test that processes with different state roots cannot both acquire a lease in the same data root."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
+         (child-configuration
+           (configuration-copy configuration :state-root (merge-pathnames "child-state/" root)))
          (identifier    "K8vQ2mp")
          (conversation
            (conversation-create configuration :identifier identifier)))
     (unwind-protect
          (progn
            (configuration-ensure-directories configuration)
+           (configuration-ensure-directories child-configuration)
            (conversation-append-user-message conversation "persist this session")
            (test-conversation--call-with-child-lease
-            configuration
+            child-configuration
             identifier
             (lambda ()
               (test-assert
@@ -1657,7 +1660,9 @@ process without releasing the lease, exercising kernel cleanup."
                     (equal
                      (conversation-error-pathname condition)
                      (conversation-pathname conversation)))))
-               "a second process cannot own the active conversation")
+               "a second process cannot acquire the lease through a different state root")
+              (test-assert (conversation-lease-busy-p configuration identifier)
+                           "the child still holds the lease after the second process tries to acquire it")
               (test-assert
                (and
                 (find
@@ -1686,8 +1691,8 @@ process without releasing the lease, exercising kernel cleanup."
                     (test-assert
                      (handler-case
                          (progn
-                           (conversation-lease-acquire
-                            configuration identifier)
+                           (conversation-lease-release
+                            (conversation-lease-acquire configuration identifier))
                            nil)
                        (conversation-in-use ()
                          t))
@@ -1695,7 +1700,7 @@ process without releasing the lease, exercising kernel cleanup."
                     (test-assert
                      (not
                       (test-conversation--child-can-acquire-lease-p
-                       configuration identifier))
+                       child-configuration identifier))
                      "the process-local guard retains the kernel lease"))
                (conversation-lease-release lease))))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
@@ -1828,33 +1833,36 @@ process without releasing the lease, exercising kernel cleanup."
 
 (-> test-conversation-lease-owner-diagnostic () null)
 (defun test-conversation-lease-owner-diagnostic ()
-  "Own the contention snapshot, diagnostic isolation, non-pruning and lock-preservation contracts."
+  "Test that startup reports the lock owner and only checks the configured endpoint directory."
   (with-test-fixture (:posix-adapter "POSIX conversation owner diagnostics")
-    (with-test-configuration (configuration)
+    (with-test-configuration (configuration root)
       (let* ((identifier "K8vQ2mp")
              (record     (world-channel-endpoint-pathname configuration identifier)))
         (test-conversation--call-with-diagnostic-holder
          configuration identifier
          (lambda (pid request)
-            (flet ((observe (phase expected)
-                     (let* ((condition   (test-conversation--busy-condition configuration identifier))
-                            (text        (main--startup-error-text condition))
-                            (actual      (world-terminal-owner-reachability record identifier pid))
-                            (stop-advice (search (format nil "kill ~D" pid) text)))
-                       (test-assert (= pid (conversation-in-use-owner-pid condition))
-                                    "the OS snapshot names the actual launched holder")
-                       (test-assert (equal record (main--conversation-owner-record condition))
-                                    "startup diagnostics query the holder's image selection")
-                       (test-assert (eq expected actual)
-                                    (format nil "~A: expected ~A, got ~A (record present: ~A)"
-                                            phase expected actual (not (null (probe-file record)))))
-                       (test-assert (and (search (write-to-string pid) text)
-                                         (if (eq expected ':reachable)
-                                             (not (search "kill " text))
-                                             stop-advice))
-                                    (format nil "~A: only a definitely absent record offers stop advice"
-                                            phase)))))
+           (flet ((observe (phase expected &optional (contender configuration))
+                    (let* ((condition   (test-conversation--busy-condition contender identifier))
+                           (candidate   (world-channel-endpoint-pathname contender identifier))
+                           (text        (main--startup-error-text condition))
+                           (actual      (world-terminal-owner-reachability candidate identifier pid))
+                           (stop-advice (search (format nil "kill ~D" pid) text)))
+                      (test-assert (= pid (conversation-in-use-owner-pid condition))
+                                   "the reported PID matches the owner process")
+                      (test-assert (equal candidate (main--conversation-owner-record condition))
+                                   "startup diagnostics use the configured state root")
+                      (test-assert (eq expected actual)
+                                   (format nil "~A: expected ~A, got ~A (record present: ~A)"
+                                           phase expected actual (not (null (probe-file candidate)))))
+                      (test-assert (and (search (write-to-string pid) text)
+                                        (if (eq expected ':reachable)
+                                            (not (search "kill " text))
+                                            stop-advice))
+                                   (format nil "~A: startup reports the PID and offers stop advice if the record is absent"
+                                           phase)))))
              (observe ':initial ':reachable)
+             (observe ':different-state ':no-reachable-endpoint
+                      (configuration-copy configuration :state-root (merge-pathnames "other-state/" root)))
              (test-conversation--owner-query-cases record identifier pid)
              (test-conversation--owner-quiesced
                configuration request (lambda () (observe ':quiesced ':no-reachable-endpoint)))

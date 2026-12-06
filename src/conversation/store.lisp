@@ -656,19 +656,21 @@ compaction checkpoint cites records by these."
    (make-pathname :name identifier :type "lock")
    (merge-pathnames
     "conversation-leases/"
-    (config :state-root configuration))))
+    (config :data-root configuration))))
 
 (-> conversation--lease-guard-pathname (configuration) pathname)
 (defun conversation--lease-guard-pathname (configuration)
   "Return the shared lock serializing conversation lease-file lifecycle."
   (merge-pathnames "conversation-leases.lock"
-                   (config :state-root configuration)))
+                   (config :data-root configuration)))
 
 (declaim (inline conversation--lease-in-use))
 
-(-> conversation--lease-in-use (string pathname pathname &key (:owner-pid (option (integer 1)))) null)
+(-> conversation--lease-in-use
+    (string pathname pathname &key (:state-root (option pathname)) (:owner-pid (option (integer 1))))
+    null)
 (defun conversation--lease-in-use
-    (identifier conversation-pathname lease-pathname &key owner-pid)
+    (identifier conversation-pathname lease-pathname &key state-root owner-pid)
   "Signal that normalized IDENTIFIER already has a live primary owner."
   (error
    'conversation-in-use
@@ -681,6 +683,7 @@ compaction checkpoint cites records by these."
    :sequence       nil
    :identifier     identifier
    :lease-pathname lease-pathname
+   :state-root     state-root
    :owner-pid      owner-pid))
 
 (-> conversation-lease-held-p (conversation-lease) boolean)
@@ -730,7 +733,9 @@ a crash may leave one that a later lease acquisition can reuse safely."
                 (ls-flock:file-lock-busy-p lease-pathname :guard-pathname guard-pathname)
               (when busy-p
                 (conversation--lease-in-use
-                 normalized conversation-pathname lease-pathname :owner-pid owner-pid))
+                 normalized conversation-pathname lease-pathname
+                 :state-root (config :state-root configuration)
+                 :owner-pid  owner-pid))
               nil)
             (make-instance 'conversation-lease
                            :identifier normalized
@@ -738,7 +743,8 @@ a crash may leave one that a later lease acquisition can reuse safely."
       (file-lock-busy (condition)
         (conversation--lease-in-use
          normalized conversation-pathname lease-pathname
-         :owner-pid (and (equal lease-pathname (ls-flock:file-lock-error-pathname condition))
+         :state-root (config :state-root configuration)
+         :owner-pid  (and (equal lease-pathname (ls-flock:file-lock-error-pathname condition))
                          (ls-flock:file-lock-busy-owner-pid condition))))
       (conversation-error (condition)
         (error condition))

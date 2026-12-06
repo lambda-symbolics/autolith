@@ -455,6 +455,12 @@ treats it like any other refused item."))
     :reader        conversation-in-use-lease-pathname
     :type          pathname
     :documentation "The process-shared lease file whose lock is held.")
+   (state-root
+    :initarg       :state-root
+    :initform      nil
+    :reader        conversation-in-use-state-root
+    :type          (option pathname)
+    :documentation "The state root of the contender, or NIL if unspecified.")
    (owner-pid
     :initarg       :owner-pid
     :initform      nil

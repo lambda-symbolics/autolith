@@ -1720,19 +1720,20 @@ release and exits without starting a session.
 
 (-> main--conversation-owner-record (conversation-in-use) (option pathname))
 (defun main--conversation-owner-record (condition)
-  "Locate this image selection's channel record from a structurally valid lease path."
+  "Return the channel record pathname for the state root in CONDITION and this image selection."
   (let* ((lease      (conversation-in-use-lease-pathname condition))
          (identifier (conversation-in-use-identifier condition))
-         (directory  (pathname-directory lease)))
-    (when (and (eq (first directory) ':absolute)
+         (directory  (pathname-directory lease))
+         (state-root (conversation-in-use-state-root condition)))
+    (when (and state-root
+               (uiop:absolute-pathname-p state-root)
+               (uiop:directory-pathname-p state-root)
+               (eq (first directory) ':absolute)
                (equal (first (last directory)) "conversation-leases")
                (equal (pathname-name lease) identifier)
                (equal (pathname-type lease) "lock"))
       (image-daemon:daemon-registry-pathname
-       (merge-pathnames
-        "channels/"
-        (world--endpoint-directory
-         (make-pathname :directory (butlast directory) :name nil :type nil :defaults lease)))
+       (merge-pathnames "channels/" (world--endpoint-directory state-root))
        identifier))))
 
 (-> main--startup-error-text (condition) string)
@@ -1760,7 +1761,7 @@ release and exits without starting a session.
                               (format nil "A matching channel endpoint is reachable in this image selection. Inspect it with ~A status or attach with ~:*~A open ID."
                                       (product-command-name)))
                              (:no-reachable-endpoint
-                              (format nil "No matching channel endpoint was found in this image selection. Inspect and recheck PID ~D; if you choose to stop it, run kill ~D, then retry. The owner may have changed since this snapshot." pid pid))
+                              (format nil "No matching channel endpoint was found under this state root for this image selection. Inspect and recheck PID ~D. If you choose to stop it, run kill ~D, then retry. The owner may have changed since this snapshot." pid pid))
                              (otherwise
                               "Channel endpoint reachability is unknown. Inspect and recheck the observed PID before retrying; the owner may have changed since this snapshot.")))))))
             original)
