@@ -976,7 +976,8 @@
   skill-tests--extra-root-discovery
   skill-tests--ephemeral-selection
   skill-tests--concurrent-parent-child-selection
-  skill-tests--selection-failures-and-limits)
+  skill-tests--selection-failures-and-limits
+  skill-tests--lode-skill-catalog)
 
 (define-test-suite skill-tool
   test-skill-load-tool

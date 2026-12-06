@@ -148,7 +148,7 @@ SKILL.LOAD selects a skill; catalog text and durable conversation text do not."
 (defun skill--catalog-prefix ()
   "Return the Autolith model-visible skill catalog introduction."
   (format nil
-          "## Skills~2%An Autolith skill is a reusable instruction set stored in SKILL.sexp or standard SKILL.md. The entries below contain names and descriptions only. A description that ends in ... is shortened; `resource.read` of `skill:NAME` returns it whole.~2%### Available skills~%"))
+            "## Skills~2%An Autolith skill is a reusable instruction set stored in SKILL.sexp, standard SKILL.md, or a lode definition. The entries below contain names and descriptions only. A description that ends in ... is shortened; `resource.read` of `skill:NAME` returns it whole.~2%### Available skills~%"))
 
 (-> skill--catalog-guidance () string)
 (defun skill--catalog-guidance ()
@@ -200,12 +200,25 @@ bundled, then the configured extra skill roots in their given order."
    :test     #'equal
    :from-end t))
 
+(defgeneric skill--lode-catalog (catalog)
+  (:documentation "Return CATALOG extended with the skills that active lodes installed."))
+
+(defmethod skill--lode-catalog ((catalog t))
+  catalog)
+
+(defgeneric skill--metadata-instructions (metadata)
+  (:documentation "Return the complete instruction body of METADATA."))
+
+(defmethod skill--metadata-instructions ((metadata skill-metadata))
+  (cl-skills:skill-metadata-read metadata))
+
 (-> skill-catalog-for-configuration (configuration) skill-catalog)
 (defun skill-catalog-for-configuration (configuration)
   "Discover the current request's skill catalog for CONFIGURATION."
-  (skill-catalog-discover
-   (skill-roots configuration)
-   :cache-root (config :cache-root configuration)))
+  (skill--lode-catalog
+   (skill-catalog-discover
+    (skill-roots configuration)
+    :cache-root (config :cache-root configuration))))
 
 (-> skill-global-root (configuration) pathname)
 (defun skill-global-root (configuration)
@@ -397,7 +410,7 @@ bundled, then the configured extra skill roots in their given order."
         selected-characters))
       (t
        (handler-case
-           (let* ((instructions (skill-metadata-read metadata))
+             (let* ((instructions (skill--metadata-instructions metadata))
                   (instruction
                     (skill--explicit-instruction metadata instructions))
                   (next-total   (+ selected-characters (length instruction))))

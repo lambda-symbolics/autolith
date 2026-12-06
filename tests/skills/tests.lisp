@@ -769,3 +769,60 @@
                  "a fresh selected-file size failure becomes an ephemeral warning")))))
       (skill-tests--delete-root root)))
   nil)
+
+(-> skill-tests--lode-skill-catalog () null)
+(defun skill-tests--lode-skill-catalog ()
+  "Test that the catalog serves the skills that active lodes installed."
+  (with-test-configuration (configuration root)
+    (let* ((source   (skill-tests--write root "lode/source.lisp" ";;; A lode source.\n"))
+           (registry (make-hash-table :test #'equal))
+           (*lode-skill-registry* registry))
+      (flet ((install (name description instructions)
+               (setf (gethash name registry)
+                     (make-instance 'lode-installed-skill
+                                    :name         name
+                                    :description  description
+                                    :instructions instructions
+                                    :form         (list :autolith-skill
+                                                        :version 1
+                                                        :name name
+                                                        :description description
+                                                        :instructions instructions)
+                                    :pathname     source
+                                    :source       (lode-registration-source "lode-skill-fixture")
+                                    :system       "lode-skill-fixture"))))
+        (install "lode-skill" "Lode skill." "Lode instructions.")
+        (install "lode-extra" "Lode extra." "Extra instructions.")
+        (let* ((catalog (skill-catalog-for-configuration configuration))
+               (found   (skill-catalog-find catalog "lode-skill")))
+          (test-assert found "an installed lode skill joins the catalog")
+          (test-assert (string= (skill-metadata-description found) "Lode skill.")
+                       "the catalog uses the lode description")
+          (test-assert (string= (skill--metadata-instructions found) "Lode instructions.")
+                       "selection reads the installed lode instructions")
+          (test-assert (eq (skill-metadata-source-format found) ':native)
+                       "lode metadata is a native skill")
+          (test-assert (search "lode-skill" (skill-catalog-render catalog))
+                       "the rendered catalog lists the lode skill"))
+        (let* ((root         (uiop:pathname-directory-pathname source))
+               (file-skill   (make-instance 'skill-metadata
+                                            :name               "lode-skill"
+                                            :description        "File skill."
+                                            :pathname           source
+                                            :canonical-pathname source
+                                            :root               root
+                                            :confinement-roots  (list root)
+                                            :root-index         0
+                                            :source-format      ':native))
+               (merged       (skill--lode-catalog
+                              (make-instance 'cl-skills:skill-catalog
+                                             :skills      (list file-skill)
+                                             :diagnostics nil))))
+          (test-assert (eq (skill-catalog-find merged "lode-skill") file-skill)
+                       "a discovered skill shadows a lode skill of the same name"))
+        (remhash "lode-extra" registry)
+        (test-assert
+         (null (skill-catalog-find (skill-catalog-for-configuration configuration)
+                                   "lode-extra"))
+         "removing a lode skill removes it from the catalog")
+        nil))))
