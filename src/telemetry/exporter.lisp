@@ -241,27 +241,27 @@ Adding a new span to a full queue drops the oldest span.")
   "Maximum live telemetry workers per controller.")
 
 (defparameter *telemetry-source-worker-limit* 1
-  "Maximum live non-catalog telemetry workers per controller when they load Autolith from source.
-A source boot costs far more time and memory than booting a core, so a launch over
-this limit is refused like a launch over *TELEMETRY-WORKER-LIMIT*. Catalog fetches
-are already serialized by the model catalog, so they do not count against it and
-cannot take the only slot from uploads.")
+  "Maximum live telemetry workers that load from source, excluding catalog workers.
+The limit applies per controller.")
 
-(-> telemetry--admit-worker-p (telemetry-controller list list) boolean)
-(defun telemetry--admit-worker-p (controller command request)
-  "Return true when CONTROLLER may start a worker running COMMAND for REQUEST.
-Call with CONTROLLER's lock held."
+(-> telemetry--admit-worker-p (telemetry-controller telemetry-process) boolean)
+(defun telemetry--admit-worker-p (controller record)
+  "Return true if RECORD fits the worker limits of CONTROLLER."
   (let ((processes (telemetry-controller-processes controller)))
     (and (< (length processes) *telemetry-worker-limit*)
-         (or (and (member "--core" command :test #'equal) t)
-             (eq (first request) ':catalog)
-             (< (count-if-not (lambda (process) (eq (telemetry-process-kind process) ':catalog)) processes)
+         (or (not (telemetry-process-source-p record))
+             (eq (telemetry-process-kind record) ':catalog)
+             (< (count-if (lambda (process)
+                            (and (telemetry-process-source-p process)
+                                 (not (eq (telemetry-process-kind process) ':catalog))))
+                          processes)
                 *telemetry-source-worker-limit*)))))
 
 (-> telemetry--worker-command (configuration) (values list (option string)))
 (defun telemetry--worker-command (configuration)
-  "Return the one-shot worker argv, booting a matching active core or loading source.
-The second value explains why no worker can start, when that is known before launch."
+  "Return the command for one telemetry worker.
+Use a matching active core if available. Otherwise, use the source launcher.
+Return a diagnostic as the second value if the source launcher is missing."
   (let* ((command (active-image-process-command configuration '("--telemetry-worker")))
          (script  (second (member "--script" command :test #'equal))))
     (values command
@@ -270,8 +270,7 @@ The second value explains why no worker can start, when that is known before lau
 
 (-> telemetry--note-worker-unavailable (telemetry-controller string) null)
 (defun telemetry--note-worker-unavailable (controller reason)
-  "Report REASON once per CONTROLLER when no telemetry worker can start.
-Call with CONTROLLER's lock held."
+  "Log REASON as a worker startup warning at most once per CONTROLLER."
   (unless (telemetry-controller-worker-unavailable-p controller)
     (setf (telemetry-controller-worker-unavailable-p controller) t)
     (telemetry--log ':warning (format nil "telemetry worker unavailable: ~A" reason)))
@@ -279,7 +278,7 @@ Call with CONTROLLER's lock held."
 
 (-> telemetry--early-exit-status (t) (option integer))
 (defun telemetry--early-exit-status (process)
-  "Return PROCESS's exit status when it has already exited on its own, else NIL."
+  "Return the exit status of PROCESS if it has exited, or NIL otherwise."
   (handler-case
       (when (and process (not (uiop:process-alive-p process)))
         (uiop:wait-process process))
@@ -287,9 +286,7 @@ Call with CONTROLLER's lock held."
 
 (-> telemetry--note-worker-early-exit (telemetry-controller integer) null)
 (defun telemetry--note-worker-early-exit (controller status)
-  "Report once per CONTROLLER that a worker exited with STATUS before answering.
-A worker that answers always exits with status 0, so a nonzero status means it
-failed during start-up, for example while loading Autolith from source."
+  "Log the early exit STATUS at most once per CONTROLLER."
   (bt:with-lock-held ((telemetry-controller-lock controller))
     (unless (telemetry-controller-worker-early-exit-p controller)
       (setf (telemetry-controller-worker-early-exit-p controller) t)
@@ -299,8 +296,7 @@ failed during start-up, for example while loading Autolith from source."
 (-> telemetry--process (telemetry-run list) (values t (option keyword)))
 (defun telemetry--process (run request)
   "Run REQUEST in a supervised child and return the result.
-If consent is valid and a worker limit keeps the child from starting, return :REFUSED
-as the second value instead of starting it."
+If consent is valid and the worker limit has been reached, return NIL and :REFUSED."
   (unless (bt:with-lock-held ((telemetry-controller-lock (telemetry-run-controller run)))
             (telemetry--live-p run))
     (return-from telemetry--process nil))
@@ -317,12 +313,13 @@ as the second value instead of starting it."
               record request
               :start
               (lambda (install)
-                ;; Admission, registration, and I/O thread installation share the
-                ;; owner lock, so retirement cannot miss any part of the operation.
+                ;; Hold the controller lock until the worker and I/O thread are registered for retirement.
                 (bt:with-lock-held ((telemetry-controller-lock controller))
                   (when (telemetry--live-p run)
                     (multiple-value-bind (command unavailable) (telemetry--worker-command configuration)
-                      (if (not (telemetry--admit-worker-p controller command request))
+                      (setf (telemetry-process-source-p record) (not (member "--core" command :test #'equal)))
+                      ;; Catalog refreshes are serialized separately. Leave a source slot for uploads.
+                      (if (not (telemetry--admit-worker-p controller record))
                           (setf refused-p t)
                           (let ((process
                                   (if unavailable
@@ -347,9 +344,12 @@ as the second value instead of starting it."
                           (bt:with-lock-held ((telemetry-controller-lock controller))
                             (when (telemetry--live-p run) (funcall response))))
               :stop     (lambda (record)
-                          ;; A child that already exited was not stopped by us.
-                          (setf exit-status (telemetry--early-exit-status (supervised-process-process record)))
-                          (telemetry--stop-process-once record))
+                          (supervised-process-stop
+                           record
+                           :terminate (lambda (process)
+                                        ;; Distinguish an early exit from termination by the supervisor.
+                                        (setf exit-status (telemetry--early-exit-status process))
+                                        (telemetry--stop-process process))))
               :complete (lambda (record) (telemetry--complete-process controller record)))
              (when refused-p ':refused))
           (when (and (integerp exit-status) (/= exit-status 0))

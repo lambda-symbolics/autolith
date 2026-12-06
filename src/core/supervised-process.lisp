@@ -21,13 +21,12 @@ DYLD_LIBRARY_PATH and DYLD_FALLBACK_LIBRARY_PATH."
               when value collect (concatenate 'string name "=" value))))
 
 (defparameter *supervised-process-loader-variables*
-  '("AUTOLITH_PROJECT_SETUP" "ASDF" "CL_SOURCE_REGISTRY" "ASDF_OUTPUT_TRANSLATIONS")
-  "Variables that select where a source-loaded Autolith finds its ASDF and dependency systems.")
+  '("AUTOLITH_PROJECT_SETUP" "ASDF" "CL_SOURCE_REGISTRY" "ASDF_OUTPUT_TRANSLATIONS"
+    "AUTOLITH_NIX_SOURCE_ROOT" "AUTOLITH_ASDF_CACHE")
+  "Variables that select the dependency systems and compilation cache for source workers.")
 
 (defvar *supervised-process-loader-environment* ':unrecorded
-  "The loader variables this image was started with, as NAME=VALUE strings.
-MAIN records them on entry, before it restores the caller's own ASDF variables,
-because the restored process environment no longer says how this image loaded.")
+  "The recorded loader environment as a list of NAME=VALUE strings, or :UNRECORDED.")
 
 (-> supervised-process-capture-loader-environment () list)
 (defun supervised-process-capture-loader-environment ()
@@ -38,16 +37,15 @@ because the restored process environment no longer says how this image loaded.")
 
 (-> supervised-process-record-loader-environment () null)
 (defun supervised-process-record-loader-environment ()
-  "Record how this image loaded its systems for children that load Autolith from source."
+  "Save the current loader environment in *SUPERVISED-PROCESS-LOADER-ENVIRONMENT*."
   (setf *supervised-process-loader-environment* (supervised-process-capture-loader-environment))
   nil)
 
 (-> supervised-process-command-environment (list) list)
 (defun supervised-process-command-environment (command)
-  "Return the environment for a one-shot child running COMMAND.
-A child that boots a core gets only SUPERVISED-PROCESS-ENVIRONMENT. A child that
-loads Autolith from source, with no --core in COMMAND, also inherits the loader
-selection this image was started with, so it finds the same dependency systems."
+  "Return the environment for a supervised child running COMMAND.
+Add the recorded loader variables if COMMAND has no --core argument.
+Use the current loader variables if none were recorded."
   (if (member "--core" command :test #'equal)
       (supervised-process-environment)
       (append (supervised-process-environment)

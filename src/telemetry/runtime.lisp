@@ -33,8 +33,8 @@
 
 (defstruct (telemetry-process (:include supervised-process)
                               (:constructor telemetry--make-process))
-  "One consent-owned child, its request kind and its completion acknowledgement."
-  completed-p kind)
+  "One consent-owned child. KIND identifies the request, and SOURCE-P identifies a source boot."
+  completed-p kind source-p)
 
 (defstruct telemetry-model
   "Projected identity and attempt metadata; nullable counters preserve unreported usage."
