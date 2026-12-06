@@ -201,7 +201,8 @@
               (register-openai-compatible-provider
                :name "telemetry-e2e" :family ':openai :models (list model)
                :endpoint "http://127.0.0.1:1/v1/chat/completions")
-              (setf (config :model configuration) model)
+              (setf (config :model-provider configuration) "telemetry-e2e"
+                    (config :model configuration)          model)
               (let* ((provider (provider-create configuration))
                      (caught   nil)
                      (body     (first (test-telemetry-hooks--capture

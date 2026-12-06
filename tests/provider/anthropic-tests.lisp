@@ -47,7 +47,8 @@
 (defun anthropic-provider-test--tool-schemas ()
   "Project the default tool registry for Messages and enforce search arguments locally."
   (with-test-configuration (configuration)
-    (setf (config :model configuration) "claude-haiku-4-5-20251001")
+    (setf (config :model-provider configuration) "anthropic"
+          (config :model configuration)          "claude-haiku-4-5-20251001")
     (let* ((provider     (anthropic-provider-create configuration))
            (registry     (make-default-tool-registry :configuration configuration))
            (conversation (conversation-create configuration))
@@ -91,7 +92,8 @@
 (defun anthropic-provider-test--thinking-continuation ()
   "Replay signed thinking after durable conversation reload and a user follow-up."
   (with-test-configuration (configuration)
-    (setf (config :model configuration) "claude-haiku-4-5-20251001")
+    (setf (config :model-provider configuration) "anthropic"
+          (config :model configuration)          "claude-haiku-4-5-20251001")
     (dolist (thinking '("reasoning text" ""))
       (let* ((provider     (anthropic-provider-create configuration))
              (conversation (conversation-create configuration))
@@ -281,7 +283,8 @@
   (with-test-configuration (configuration)
     (dolist (model '("claude-haiku-4-5-20251001" "claude-fable-5-2" "claude-opus-5-5"
                      "claude-sonnet-5-5" "claude-haiku-5-5"))
-      (setf (config :model configuration) model
+      (setf (config :model-provider configuration)   "anthropic"
+            (config :model configuration)            model
             (config :reasoning-effort configuration) "high")
       (let* ((provider     (anthropic-provider-create configuration))
              (conversation (conversation-create configuration))
@@ -322,7 +325,8 @@
 (defun anthropic-provider-test--forced-submission ()
   "Test that a forced submission sets the named choice without adaptive thinking."
   (with-test-configuration (configuration)
-    (setf (config :model configuration) "claude-opus-5-5"
+    (setf (config :model-provider configuration)   "anthropic"
+          (config :model configuration)            "claude-opus-5-5"
           (config :reasoning-effort configuration) "high")
     (let* ((provider     (anthropic-provider-create configuration))
            (conversation (conversation-create configuration))
@@ -424,7 +428,8 @@
 (defun anthropic-provider-test--binding-recovery ()
   "Exercise signature-scoped binding recovery at the request transport boundary."
   (with-test-configuration (configuration)
-    (setf (config :model configuration) "claude-opus-5-5"
+    (setf (config :model-provider configuration)   "anthropic"
+          (config :model configuration)            "claude-opus-5-5"
           (config :reasoning-effort configuration) "high")
     (let* ((provider         (anthropic-provider-create configuration))
            (conversation     (conversation-create configuration))
@@ -522,7 +527,8 @@
   "Check configured effort and effective default thinking at the wire boundary."
   (with-test-configuration (configuration)
     (dolist (model '("claude-fable-5-2" "claude-opus-5-5" "claude-sonnet-5-5" "claude-haiku-5-5"))
-      (setf (config :model configuration) model)
+      (setf (config :model-provider configuration) "anthropic"
+            (config :model configuration)          model)
       (dolist (effort '("low" "medium" "high" "xhigh" "max"))
         (setf (config :reasoning-effort configuration) effort)
         (let ((request (provider-request-object (anthropic-provider-create configuration)
@@ -559,7 +565,8 @@
           (*context-last-delivery-order* nil)
           (body                          "PREFIX-CONTEXT-ONE"))
       (with-test-configuration (configuration)
-        (setf (config :model configuration) "claude-haiku-5-5")
+        (setf (config :model-provider configuration) "anthropic"
+              (config :model configuration)          "claude-haiku-5-5")
         (register-context-contributor
          "anthropic-tool-prefix-test"
          (lambda (context)

@@ -549,7 +549,8 @@
                      (declare (ignore configuration hurry-up-p))
                      "")))
        (lambda ()
-         (setf (config :model configuration) "grok-4.5")
+         (setf (config :model-provider configuration) "grok"
+               (config :model configuration)          "grok-4.5")
          (let ((codex (application-context-usage application)))
            (test-assert
              (> codex 1000)

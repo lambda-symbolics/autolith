@@ -349,6 +349,14 @@
     (destructuring-bind (class model ttl override lifetime) case
       (with-test-configuration (configuration)
         (setf (configuration-validation-deferred-p configuration) t
+              (config :model-provider configuration)
+              (case class
+                (anthropic-api-key-provider
+                 "anthropic")
+                (openrouter-chat-completions-provider
+                 "openrouter")
+                (otherwise
+                 ""))
               (config :model configuration) model
               (config :prompt-cache-ttl configuration) ttl
               (config :prompt-cache-retention-seconds configuration) override)

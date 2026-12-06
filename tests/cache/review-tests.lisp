@@ -19,7 +19,11 @@
     (dolist (route '((anthropic-api-key-provider "claude-sonnet-5")
                      (openrouter-chat-completions-provider "openrouter/anthropic/claude-sonnet-4.5")))
       (destructuring-bind (class model) route
-        (setf (config :model configuration) model)
+        (setf (config :model-provider configuration)
+              (if (eq class 'anthropic-api-key-provider)
+                  "anthropic"
+                  "openrouter")
+              (config :model configuration) model)
         (let ((provider (if (eq class 'anthropic-api-key-provider)
                             (anthropic-provider-create configuration)
                             (openrouter-provider-create configuration))))
@@ -51,7 +55,8 @@
           (test-assert (= 1234 (provider-prompt-cache-retention-seconds provider configuration))
                        "an explicit retention estimate overrides the requested TTL")
           (setf (config :prompt-cache-retention-seconds configuration) 0))))
-    (setf (config :model configuration) "openrouter/openai/gpt-test")
+    (setf (config :model-provider configuration) "openrouter"
+          (config :model configuration)          "openrouter/openai/gpt-test")
     (test-assert (null (provider-prompt-cache-retention-estimate
                         (make-instance 'openrouter-chat-completions-provider :configuration configuration
                                                                             :family         ':openrouter)))
@@ -63,7 +68,8 @@
   "Observe routing fields and marker locations only after final request construction."
   (with-test-configuration (configuration)
     (setf (configuration-validation-deferred-p configuration) t)
-    (setf (config :model configuration) "openrouter/anthropic/claude-sonnet-4.5")
+    (setf (config :model-provider configuration) "openrouter"
+          (config :model configuration)          "openrouter/anthropic/claude-sonnet-4.5")
     (let* ((provider                         (make-instance 'cache-review-test-provider :configuration configuration
                                                                                      :family           ':openrouter))
            (conversation                     (conversation-create configuration))

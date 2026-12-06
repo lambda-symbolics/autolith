@@ -197,9 +197,7 @@
              (unregister-provider "bootstrap-openai" :source ':runtime)
              (let ((selected (preferences-tests--create configuration)))
                (test-assert
-                (and (not (string= (config :model selected) model))
-                     (string= (config :model selected)
-                              (config :model configuration))
+                (and (null (config :model selected))
                      (string= (config :reasoning-effort selected)
                               (config :reasoning-effort configuration)))
                 "a saved model no registered provider serves is dropped"))
@@ -1167,7 +1165,8 @@
                 (test-assert (null (provider-refresh-models configuration :provider-name "openai-api"))
                              "the public API catalog is discovered successfully")))
              (dolist (model '("gpt-4.1" "gpt-6-astra" "gpt-6.1-sol"))
-               (let* ((selected     (configuration-copy configuration :model model))
+               (let* ((selected     (configuration-copy configuration :model          model
+                                                                      :model-provider "openai-api"))
                       (provider     (provider-create selected))
                       (conversation (conversation-create selected))
                       (request      (provider-request-object

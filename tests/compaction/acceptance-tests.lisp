@@ -559,7 +559,9 @@ it submits a checkpoint."
               :status nil :code nil :request-id nil :response-id nil :response nil))
       (:refuse
        (provider-open-response-stream
-        provider (json-object "input" "short" "max_output_tokens" 6000)
+        provider
+        (json-object "input" "short" "max_output_tokens"
+                     (1+ (provider-effective-context-window provider)))
         :conversation conversation))))
   (call-next-method))
 

@@ -13,6 +13,7 @@
   (declare (ignore provider-endpoint))
   (let ((configuration (configuration-copy (test-configuration))))
     (setf (configuration-validation-deferred-p configuration) t
+          (config :model-provider configuration) "opencode-go"
           (config :model configuration) model
           (config :reasoning-effort configuration) *default-reasoning-effort*)
     configuration))

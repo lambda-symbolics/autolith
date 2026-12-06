@@ -17,6 +17,7 @@
   (declare (ignore provider-endpoint))
   (let ((configuration (configuration-copy (test-configuration))))
     (setf (configuration-validation-deferred-p configuration) t
+          (config :model-provider configuration) "openrouter"
           (config :model configuration) model
           (config :reasoning-effort configuration) reasoning-effort)
     configuration))
@@ -278,6 +279,7 @@
   (with-test-environment (("AUTOLITH_OPENROUTER_PROVIDER_ROUTING" nil))
     (with-test-configuration (configuration)
       (setf (configuration-validation-deferred-p configuration) t
+            (config :model-provider configuration) "openrouter"
             (config :model configuration) (openrouter--model-name "openai/gpt-5-mini"))
       (let* ((provider             (openrouter-provider-create configuration))
              (conversation         (conversation-create configuration))
@@ -464,6 +466,7 @@
   (with-test-environment (("AUTOLITH_OPENROUTER_PROVIDER_ROUTING" nil))
     (with-test-configuration (configuration)
       (setf (configuration-validation-deferred-p configuration) t
+            (config :model-provider configuration) "openrouter"
             (config :model configuration) (openrouter--model-name "anthropic/claude-haiku-4.5"))
       (dolist (durable-call-p '(nil t))
         (let ((conversation (conversation-create configuration)))

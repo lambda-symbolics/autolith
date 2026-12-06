@@ -316,7 +316,8 @@
               "resample retries surface immediate retry events")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   (with-test-configuration (configuration)
-    (setf (config :model configuration) "grok-4.7")
+    (setf (config :model-provider configuration) "grok"
+          (config :model configuration)          "grok-4.7")
     (let* ((provider                          (grok-provider-create configuration))
            (conversation                      (conversation-create configuration))
            (*provider-tool-choice*            '("annealing" "submit"))

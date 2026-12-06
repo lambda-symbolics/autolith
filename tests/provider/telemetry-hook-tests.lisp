@@ -38,7 +38,8 @@
   "Record empty and reasoning-only Grok retries as failed attempts before a valid response."
   (test-telemetry--call
    (lambda (configuration)
-     (setf (config :model configuration) "grok-4.7")
+     (setf (config :model-provider configuration) "grok"
+           (config :model configuration)          "grok-4.7")
      (let* ((provider                       (grok-provider-create configuration))
             (conversation                   (conversation-create configuration))
             (outputs                        (list nil

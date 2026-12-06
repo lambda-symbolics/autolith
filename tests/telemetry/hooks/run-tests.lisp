@@ -575,7 +575,8 @@
               (register-openai-compatible-provider
                :name "telemetry-e2e" :family ':openai :models (list model)
                :endpoint "http://127.0.0.1:1/v1/chat/completions")
-              (setf (config :model configuration) model)
+              (setf (config :model-provider configuration) "telemetry-e2e"
+                    (config :model configuration)          model)
               (multiple-value-bind (spans results)
                   (test-telemetry-hooks--run-job configuration (provider-create configuration))
                 (test-assert (eq (first results) ':failed) "The real job fails without credentials.")
