@@ -316,48 +316,21 @@
 
 (-> help-tests--lodes-section () null)
 (defun help-tests--lodes-section ()
-  "Test that help lists the active lodes and their definitions."
+  "Test that help explains lodes and names the active ones."
   (with-help-tests-application (application terminal)
     (declare (ignore terminal))
     (let ((*lode-installations* (make-hash-table :test #'eq)))
-      (test-assert (search "No lodes are active"
-                           (application-operation-help application :lodes))
-                   "help reports when no lode is active")
-      (let* ((source (lode-registration-source "help-fixture"))
-             (lode   (make-instance 'autolith-asdf:system
-                                    :name "help-fixture"
-                                    :capabilities '(:skill :tool)))
-             (tool   (make-instance 'autolith-asdf:tool-definition
-                                    :lode lode
-                                    :name "echo"
-                                    :description "Echo the text."
-                                    :related nil
-                                    :usage "(help-fixture.echo)"
-                                    :parameters nil
-                                    :handler #'identity))
-             (skill  (make-instance 'autolith-asdf:skill-definition
-                                    :lode lode
-                                    :name "help-fixture.usage"
-                                    :description "How to use the fixture."
-                                    :related nil
-                                    :instructions "Use the echo command."
-                                    :form '(:autolith-skill
-                                            :version 1
-                                            :name "help-fixture.usage"
-                                            :description "How to use the fixture."
-                                            :instructions "Use the echo command.")
-                                    :source-pathname #p"/tmp/help-fixture.lisp")))
+      (let ((document (application-operation-help application :lodes)))
+        (test-assert (search "lode.info" document)
+                     "the lode help page points to lode.info")
+        (test-assert (search "Active lodes: none" document)
+                     "the lode help page reports when no lode is active"))
+      (let ((source (lode-registration-source "help-fixture")))
         (setf (gethash source *lode-installations*)
               (make-instance 'lode-installation
                              :source source
-                             :system "help-fixture"
-                             :tools  (list tool)
-                             :skills (list skill)))
-        (let ((document (application-operation-help application :lodes)))
-          (test-assert (search "help-fixture" document)
-                       "the lode section names the active lode")
-          (test-assert (search "help-fixture.echo" document)
-                       "the lode section lists the lode commands")
-          (test-assert (search "help-fixture.usage" document)
-                       "the lode section lists the lode skills")))))
+                             :system "help-fixture"))
+        (test-assert (search "Active lodes: help-fixture"
+                             (application-operation-help application :lodes))
+                     "the lode help page lists the active lode names"))))
   nil)

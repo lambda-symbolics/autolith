@@ -263,3 +263,58 @@
                       (zerop (hash-table-count properties)))
                  "a command with no parameters publishes an empty property map"))
   nil)
+
+(-> test-lode-info-tool () null)
+(defun test-lode-info-tool ()
+  "Test that lode.info lists one active lode and rejects an unknown one."
+  (with-test-configuration (configuration)
+    (let* ((source (lode-registration-source "info-fixture"))
+           (lode   (make-instance 'autolith-asdf:system
+                                  :name "info-fixture"
+                                  :capabilities '(:skill :tool)))
+           (tool   (make-instance 'autolith-asdf:tool-definition
+                                  :lode lode
+                                  :name "echo"
+                                  :description "Echo the text."
+                                  :related nil
+                                  :usage "(info-fixture.echo)"
+                                  :parameters nil
+                                  :handler #'identity))
+           (skill  (make-instance 'autolith-asdf:skill-definition
+                                  :lode lode
+                                  :name "info-fixture.usage"
+                                  :description "How to use the fixture."
+                                  :related nil
+                                  :instructions "Use the echo command."
+                                  :form '(:autolith-skill
+                                          :version 1
+                                          :name "info-fixture.usage"
+                                          :description "How to use the fixture."
+                                          :instructions "Use the echo command.")
+                                  :source-pathname #p"/tmp/info-fixture.lisp"))
+           (*lode-installations* (make-hash-table :test #'eq))
+           (*lode-skill-registry* (make-hash-table :test #'equal)))
+      (setf (gethash source *lode-installations*)
+            (make-instance 'lode-installation
+                           :source source
+                           :system "info-fixture"
+                           :tools  (list tool)
+                           :skills (list skill)))
+      (let ((registry (make-instance 'tool-registry)))
+        (lode-register-tools registry)
+        (let ((result (lode-tool-tests--call configuration registry
+                                             :name "info" :system "info-fixture")))
+          (test-assert (tool-result-success-p result)
+                       (format nil "lode.info reads an active lode: ~A"
+                               (tool-result-content result)))
+          (test-assert (search "info-fixture.echo" (tool-result-content result))
+                       "lode.info lists the lode commands")
+          (test-assert (search "info-fixture.usage" (tool-result-content result))
+                       "lode.info lists the lode skills"))
+        (let ((result (lode-tool-tests--call configuration registry
+                                             :name "info" :system "missing")))
+          (test-assert (not (tool-result-success-p result))
+                       "lode.info rejects an inactive lode")
+          (test-assert (eq (tool-result-error-code result) ':unknown-lode)
+                         "lode.info reports the unknown-lode code")))))
+  nil)
