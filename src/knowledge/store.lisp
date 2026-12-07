@@ -690,6 +690,9 @@ into the copy leaves BASE, which readers may still be using, unchanged."
   "Return the advisory lock serializing writers of the common fact ledger."
   (readable-state-lock-pathname (configuration-fact-path configuration) "facts.lock"))
 
+(defvar *annealing-replay-revisions* nil
+  "A table of annealing revisions by entry identity, or NIL outside a full replay.")
+
 (-> knowledge--fold-from (pathname knowledge-base integer)
     (values knowledge-base integer boolean))
 (defun knowledge--fold-from (pathname base position)
@@ -697,7 +700,8 @@ into the copy leaves BASE, which readers may still be using, unchanged."
 
 Return BASE, the position after the last complete record, and whether an
 incomplete final record remains. Position zero starts with the header."
-  (let ((header-p (zerop position)))
+  (let* ((header-p                     (zerop position))
+         (*annealing-replay-revisions* (and header-p (make-hash-table :test #'eq :weakness ':key))))
     (multiple-value-bind (next incomplete-p)
         (sexp-store:log-map
          (lambda (form)

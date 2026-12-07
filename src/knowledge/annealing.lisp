@@ -50,11 +50,17 @@
 (defun annealing--revision (kind entry)
   "Return the revision of ENTRY of KIND."
   (when entry
-    (ecase kind
-      (:procedure
-       (annealing-procedure-revision entry))
-      (:rule
-       (knowledge-digest-identifier #\a (list (getf entry :active) (getf entry :versions)))))))
+    ;; The reducer replaces procedure and rule entries instead of changing them.
+    (or (and *annealing-replay-revisions*
+             (gethash entry *annealing-replay-revisions*))
+        (let ((revision (ecase kind
+                          (:procedure
+                           (annealing-procedure-revision entry))
+                          (:rule
+                           (knowledge-digest-identifier #\a (list (getf entry :active) (getf entry :versions)))))))
+          (when *annealing-replay-revisions*
+            (setf (gethash entry *annealing-replay-revisions*) revision))
+          revision))))
 
 (-> annealing--entries (knowledge-base string) list)
 (defun annealing--entries (base workspace)
