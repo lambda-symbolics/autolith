@@ -2052,37 +2052,37 @@
 
 (-> test-self-source-optional-components () null)
 (defun test-self-source-optional-components ()
-  "Test source lookup respects loaded optional, shared and feature-gated owners."
+  "Test that source lookup respects optional systems after moving the source root."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
-    (let* ((source-configuration (test-configuration-for-source-root root))
+    (let* ((original-root        (merge-pathnames "original/" root))
+           (moved-root           (merge-pathnames "moved/" root))
+           (source-configuration (test-configuration-for-source-root moved-root))
            (identifier           (make-identifier))
            (loaded-name          (format nil "autolith/source-reader-~A-loaded" identifier))
            (unloaded-name        (format nil "autolith/source-reader-~A-unloaded" identifier))
-           (shared-pathname      (merge-pathnames "src/shared.lisp" root))
-           (foreign-pathname     (merge-pathnames "src/foreign.lisp" root))
-           (gated-pathname       (merge-pathnames "src/gated.lisp" root))
-           (unowned-pathname     (merge-pathnames "src/unowned.lisp" root))
+           (unowned-pathname     (merge-pathnames "src/unowned.lisp" moved-root))
            (source               "(defun test-source-reader-shared () :shared)")
            (unreadable           "(defun test-source-reader-unavailable () autolith-absent-optional-reader:value)"))
       (unwind-protect
            (progn
              (test-assert (null (find-package "AUTOLITH-ABSENT-OPTIONAL-READER"))
                           "optional reader fixture has no dependency package")
-             (dolist (entry (list (cons shared-pathname source)
-                                 (cons foreign-pathname unreadable)
-                                 (cons gated-pathname unreadable)))
-               (ensure-directories-exist (first entry))
-               (with-open-file (stream (first entry) :direction ':output
-                                                    :if-exists  ':supersede)
-                 (format stream "(in-package #:autolith)~%~A~%" (rest entry))))
+             (dolist (directory (list original-root moved-root))
+               (dolist (entry (list (cons "src/shared.lisp" source)
+                                   (cons "src/foreign.lisp" unreadable)
+                                   (cons "src/gated.lisp" unreadable)))
+                 (let ((pathname (merge-pathnames (first entry) directory)))
+                   (ensure-directories-exist pathname)
+                   (with-open-file (stream pathname :direction ':output :if-exists ':supersede)
+                     (format stream "(in-package #:autolith)~%~A~%" (rest entry))))))
              (eval `(asdf:defsystem ,loaded-name
-                      :pathname ,root
+                      :pathname   ,original-root
                       :components ((:file "src/shared")
                                    (:file       "src/gated"
                                     :if-feature :autolith-absent-source-reader-feature))))
              (eval `(asdf:defsystem ,unloaded-name
-                      :pathname ,root
+                      :pathname   ,original-root
                       :components ((:file "src/shared") (:file "src/foreign"))))
              (test-assert
               (null (self-tracked-definitions source-configuration

@@ -438,7 +438,7 @@ before deleting the listed directories."
     (and (probe-file core)
          (probe-file (launcher-context-active-manifest context))
          (launcher-manifest-header-p (launcher-context-active-manifest context)
-                                     "(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 1")
+                                     "(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2")
          (zerop (launcher-run (launcher-core-command
                                context core "--autolith-internal-active-image-probe")
                               :output nil :error-output nil)))))

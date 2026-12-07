@@ -958,7 +958,7 @@ printf 'BOOTSTRAP\\n' >> \"$AUTOLITH_TEST_LOG\"
 active=$XDG_DATA_HOME/autolith/active
 mkdir -p \"$active\"
 : > \"$active/autolith-active.core\"
-printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 1\\n)\\n' > \"$active/manifest.sexp\"
+printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifest.sexp\"
 ")
     (dolist (pathname (list launcher fake-sbcl bootstrap))
       (release-script-tests--chmod "755" pathname))
@@ -2119,7 +2119,7 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
         (test-write-text pathname "core"))
       (test-write-text
        (merge-pathnames "manifest.sexp" active-root)
-       "(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 1)\n")
+       "(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2)\n")
       (test-write-text
        (merge-pathnames "manifest.sexp" recovery-root)
        "(:RECOVERY-IMAGE :VERSION 2)\n")
@@ -2410,7 +2410,7 @@ mv -Tf \"$temporary\" \"$AUTOLITH_INSTALL_ROOT/current\"
         (test-write-text pathname "core"))
       (test-write-text
        (merge-pathnames "manifest.sexp" active-root)
-       "(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 1)\n")
+       "(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2)\n")
       (test-write-text
        (merge-pathnames "manifest.sexp" recovery-root)
        "(:RECOVERY-IMAGE :VERSION 2)\n")
@@ -2500,7 +2500,7 @@ case \" $* \" in
     fi
     mkdir -p \"$(dirname \"$target\")\"
     : > \"$target\"
-    printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 1 :fixture t)\\n' > \"$(dirname \"$target\")/manifest.sexp\"
+    printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2 :fixture t)\\n' > \"$(dirname \"$target\")/manifest.sexp\"
     ;;
 esac
 ")
@@ -4122,7 +4122,7 @@ esac
            (active      (merge-pathnames "active/manifest.sexp" stage))
            (recovery    (merge-pathnames "recovery/manifest.sexp" stage))
            (active-record
-             (list ':sbcl-generations-image-manifest :version 1
+             (list ':sbcl-generations-image-manifest :version 2
                    :core                                      (namestring (merge-pathnames "active/autolith-active.core" stage))
                    :source                                    '(:commit "fixture" :files ("a.lisp" "b.lisp"))))
            (recovery-record

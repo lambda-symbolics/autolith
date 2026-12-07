@@ -15,7 +15,7 @@
   "Record DESTINATION's core paths before publishing the complete STAGE directory."
   (let ((updates
           (loop for (directory name tag version) in
-                '(("active/" "autolith-active.core" :sbcl-generations-image-manifest 1)
+                '(("active/" "autolith-active.core" :sbcl-generations-image-manifest 2)
                   ("recovery/" "autolith-recovery.core" :recovery-image 2))
                 for relative = (concatenate 'string directory name)
                 for manifest = (merge-pathnames (concatenate 'string directory "manifest.sexp") stage)

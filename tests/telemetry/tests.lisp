@@ -913,7 +913,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
   (with-open-file (stream core :direction ':output :if-exists ':supersede :if-does-not-exist ':create)
     (write-string "core" stream))
   (snapshot-write (merge-pathnames "manifest.sexp" core)
-                  (list :sbcl-generations-image-manifest :version 1 :core (namestring core)
+                  (list :sbcl-generations-image-manifest :version 2 :core (namestring core)
                         :built-at (get-universal-time) :record record))
   nil)
 

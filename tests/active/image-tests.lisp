@@ -72,7 +72,7 @@
                  (write-string "core" stream))
                (snapshot-write (merge-pathnames "manifest.sexp" core)
                                (list :sbcl-generations-image-manifest
-                                     :version 1
+                                     :version  2
                                      :core     (namestring core)
                                      :built-at (get-universal-time)
                                      :record   record))))
@@ -92,7 +92,7 @@
           (test-assert (member "--script" (command) :test #'string=)
                        "a core built from other source is never booted"))
         (snapshot-write (merge-pathnames "manifest.sexp" core)
-                        '(:sbcl-generations-image-manifest :version 1))
+                        '(:sbcl-generations-image-manifest :version 2))
         (test-assert (member "--script" (command) :test #'string=)
                      "an incomplete manifest falls back to source"))))
   nil)

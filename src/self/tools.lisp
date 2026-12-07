@@ -1144,48 +1144,55 @@ A failed read is remembered and signaled again for every later lookup."
        :name        symbol
        :path-prefix (format nil "~A:" (asdf:component-name system))))))
 
-(-> self-source--withheld-files (&key (:root pathname)) list)
-(defun self-source--withheld-files
-    (&key (root (asdf:system-source-directory (asdf:find-system "autolith"))))
-  "Return source paths unavailable in this image through ASDF component boundaries.
+(-> self-source--component-relative-pathname ((option pathname) (option pathname)) pathname)
+(defun self-source--component-relative-pathname (pathname system-root)
+  "Return PATHNAME relative to SYSTEM-ROOT or signal SOURCE-MUTATION-ERROR."
+  (let ((relative (and pathname system-root (uiop:subpathp pathname system-root))))
+    (unless (and relative
+                 (not (intersection (pathname-directory relative) '(:up :back))))
+      (error 'source-mutation-error
+             :message   (format nil "The ASDF source path ~A is outside the system root ~A."
+                                pathname system-root)
+             :tool-name "lisp.source"
+             :pathname  pathname))
+    relative))
 
-Feature-withheld components and unloaded optional Autolith systems may refer to
-packages absent from this image. Do not read those files during source lookup.
-Files shared with a loaded system are available through that system."
+(-> self-source--withheld-files () list)
+(defun self-source--withheld-files ()
+  "Return the relative paths of source files that are unavailable in this image.
+
+Paths are relative to the ASDF system that declares each file. A file shared
+with a loaded system is available if that system loads it."
   (let* ((loaded    (asdf:already-loaded-systems))
          (systems   (loop for name in (asdf:registered-systems)
                           when (or (string= name "autolith")
                                    (uiop:string-prefix-p "autolith/" name))
-                            collect (asdf:find-system name)))
-         (available (mapcan #'surgeon:asdf-source-pathnames
-                            (remove-if-not
-                             (lambda (component)
-                               (member (asdf:component-name component) loaded
-                                       :test #'string-equal))
-                             systems))))
-    (labels ((collect (component withheld-p)
-               "Return withheld files below COMPONENT, respecting loaded owners."
+                            collect (asdf:registered-system name)))
+         (available (loop for system in systems
+                          when (member (asdf:component-name system) loaded :test #'string-equal)
+                            append (surgeon:asdf-source-pathnames system))))
+    (labels ((collect (component system-root withheld-p)
+               "Return the relative paths of withheld files below COMPONENT."
                (let* ((feature    (asdf/component:component-if-feature component))
                       (withheld-p (or withheld-p
                                       (and feature (not (uiop:featurep feature))))))
                  (cond
                    ((typep component 'asdf:module)
-                    (mapcan (lambda (child) (collect child withheld-p))
+                    (mapcan (lambda (child) (collect child system-root withheld-p))
                             (asdf:component-children component)))
-                   ((and (typep component 'asdf:cl-source-file) withheld-p
-                         (not (member (asdf:component-pathname component) available
-                                      :test #'uiop:pathname-equal)))
-                    (list (enough-namestring (asdf:component-pathname component)
-                                             root)))
+                   ((and (typep component 'asdf:cl-source-file) withheld-p)
+                    (let ((pathname (asdf:component-pathname component)))
+                      (unless (member pathname available :test #'uiop:pathname-equal)
+                        (list (self-source--component-relative-pathname pathname system-root)))))
                    (t
                     nil)))))
       (remove-duplicates
-       (mapcan (lambda (component)
-                 (collect component
-                          (not (member (asdf:component-name component) loaded
+       (mapcan (lambda (system)
+                 (collect system (asdf:component-pathname system)
+                          (not (member (asdf:component-name system) loaded
                                        :test #'string-equal))))
                systems)
-       :test #'string=))))
+       :test #'uiop:pathname-equal))))
 
 (-> self-tracked-definitions (configuration t) list)
 (defun self-tracked-definitions (configuration name)
@@ -1209,10 +1216,10 @@ Inside WITH-TRACKED-DEFINITION-SNAPSHOT the source is read once for all lookups.
 
 Files belonging only to unloaded optional systems or withheld features are left out."
   (let* ((source-root (config :source-root configuration))
-         (withheld    (self-source--withheld-files :root source-root)))
+         (withheld    (self-source--withheld-files)))
     (remove-if (lambda (pathname)
-                 (member (enough-namestring pathname source-root) withheld
-                         :test #'string=))
+                 (member (self-source--component-relative-pathname pathname source-root)
+                         withheld :test #'uiop:pathname-equal))
                (source-lisp-pathnames (merge-pathnames "src/" source-root)))))
 
 (-> self-tracked-definition (configuration list) (option tracked-definition))
