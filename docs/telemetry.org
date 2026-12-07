@@ -212,8 +212,10 @@ worker Lisp host-call results expose them as =:code= and now receive
 execution-job records retain codes; ordinary conversation tool-result records
 omit them. No retry or authorization decisions depend on the former OS code.
 
-Public model membership comes from https://models.dev/api.json through the neutral
-=src/models/catalog.lisp= module. Telemetry supplies its consent context and supervised
+Public model membership comes from https://models.autolith.org/api.json, with
+https://models.dev/api.json as a fallback, through the neutral
+=src/models/catalog.lisp= module. AL tries the sources in order and uses the
+first valid response. Telemetry supplies its consent context and supervised
 transport to the module's refresh protocol. With telemetry
 consent, AL loads a validated last-good cache under
 =:cache-root=/models/models-dev.json and starts a background refresh when
@@ -225,7 +227,7 @@ Cold offline starts use explicit aliases or =custom= until public membership is 
 Disabled telemetry loads no cache and starts no fetch thread or subprocess.
 An explicit provider/model-picker refresh may independently use this public cache.
 
-The fixed public URL receives an anonymous request for the whole catalog. AL
+Each public URL receives an anonymous request for the whole catalog. AL
 never sends a model name for lookup or reads private provider discovery results.
 Native model keys must equal each record's =id=. Optional =canonical_model_id=
 values also enter the exact membership set. IDs are printable ASCII, 1 through

@@ -437,7 +437,10 @@ If consent is valid and the worker limit has been reached, return NIL and :REFUS
                         (:upload
                          (telemetry--worker-upload request))
                         (:catalog
-                         (model-catalog--http-fetch)))))
+                         (and (= (length request) 2)
+                              (stringp (second request))
+                              (member (second request) *model-catalog-sources* :test #'equal)
+                              (model-catalog--http-fetch (second request)))))))
                 (error () nil))))
         (let ((*print-readably* t) (*print-pretty* nil))
           (write result :stream output) (terpri output) (finish-output output)))))

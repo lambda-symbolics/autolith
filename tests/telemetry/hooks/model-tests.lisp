@@ -85,8 +85,8 @@
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (let ((*model-catalog-fetch-function*
-             (lambda (run)
-               (declare (ignore run))
+             (lambda (run source)
+               (declare (ignore run source))
                (test-model-catalog--fixture '("gpt-5.4-2026-03-05")))))
        (telemetry-attach configuration)
        (test-model-catalog--await *telemetry-controller*))

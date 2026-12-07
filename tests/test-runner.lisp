@@ -53,7 +53,7 @@ Reloading a suite replaces its registration without duplicating cases."
                                 (*telemetry-process-function*
                                   (lambda (run request) (declare (ignore run request)) nil))
                                 (*model-catalog-fetch-function*
-                                  (lambda (context) (declare (ignore context)) nil)))
+                                  (lambda (context source) (declare (ignore context source)) nil)))
                             (with-test-environment (("AUTOLITH_TELEMETRY" "off"))
                               (test-call-with-case-identifiers #',name)))))
        (setf *test-suites*

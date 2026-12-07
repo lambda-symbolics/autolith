@@ -215,6 +215,7 @@
   test-provider-catalog-failures
   test-provider-catalog-subscriptions
   test-model-catalog-standalone-http
+  test-model-catalog-source-fallback
   test-model-catalog-parser
   test-model-catalog-http-stream)
 

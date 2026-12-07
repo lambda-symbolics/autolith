@@ -7,7 +7,7 @@
 (defun test-telemetry--call (function &key telemetry-defaults-p background-uploads-p)
   "Run a private telemetry fixture; projection tests use deterministic upload scheduling.
 BACKGROUND-UPLOADS-P selects the real scheduler for upload lifecycle tests."
-  (let ((*model-catalog-fetch-function* (lambda (run) (declare (ignore run)) nil)))
+  (let ((*model-catalog-fetch-function* (lambda (run source) (declare (ignore run source)) nil)))
     (let* ((configuration (test-configuration :telemetry-defaults-p telemetry-defaults-p))
            (root          (test-configuration-root configuration)))
       (telemetry-shutdown)
@@ -314,8 +314,8 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (let ((*model-catalog-fetch-function*
-             (lambda (run)
-               (declare (ignore run))
+             (lambda (run source)
+               (declare (ignore run source))
                (test-model-catalog--fixture '("gpt-4.1")))))
        (telemetry-attach configuration)
        (test-model-catalog--await *telemetry-controller*))
@@ -371,8 +371,8 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
            '(("gpt-6.1-sol" . "owner-public-alias")
              ("private-local-model" . "local-public-alias")))
      (let ((*model-catalog-fetch-function*
-             (lambda (run)
-               (declare (ignore run))
+             (lambda (run source)
+               (declare (ignore run source))
                (test-model-catalog--fixture
                 '("gpt-6.1-sol" "gpt-5.4" "claude-opus-5"
                   "gemini-3.5-flash" "grok-4.7")))))
@@ -623,7 +623,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                           "DO_NOT_TRACK=1 prevents new roots even if the owner opted in.")
              (telemetry-note-report :run run :summary-function (lambda () (incf reads) "fixture"))
              (telemetry--upload-batch upload)
-             (model-catalog-context-fetch run)
+             (model-catalog-context-fetch run (first *model-catalog-sources*))
              (test-assert (and (zerop reads) (null requests))
                           "Existing contexts cannot inspect diagnostics, upload or fetch the telemetry catalog.")
              (let ((item (application-client--setting-item
@@ -956,7 +956,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                        (lambda (platform) (declare (ignore platform)) t))
                  (list 'uiop:launch-program launch))
            (lambda ()
-             (ignore-errors (model-catalog--worker-fetch configuration))))
+             (ignore-errors (model-catalog--worker-fetch (first *model-catalog-sources*) configuration))))
          (test-assert (find-if (lambda (command) (source-fallback-p command "--model-catalog-worker"))
                                commands)
                       "A missing core starts the catalog worker from source.")))))

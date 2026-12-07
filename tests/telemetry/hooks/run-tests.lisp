@@ -272,7 +272,7 @@
            (let* ((output (merge-pathnames (format nil "attempt-~D.json" index) (config :cache-root configuration)))
                   (worker (lisp-worker-create configuration :name (format nil "trace-attempt-~D" index)))
                   (form
-                    `(let* ((*model-catalog-fetch-function* (lambda (run) (declare (ignore run)) nil))
+                    `(let* ((*model-catalog-fetch-function* (lambda (run source) (declare (ignore run source)) nil))
                             (configuration
                               (make-configuration
                                ,@(loop for key in '(:source-root :working-directory :config-root :data-root :state-root :cache-root)

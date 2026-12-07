@@ -101,9 +101,9 @@
   "Keep model catalog I/O and publication inside this exact telemetry consent epoch."
   (telemetry--live-p context))
 
-(defmethod model-catalog-context-fetch ((context telemetry-run))
-  "Fetch the public catalog in telemetry's consent-supervised disposable process."
-  (telemetry--process context '(:catalog)))
+(defmethod model-catalog-context-fetch ((context telemetry-run) source)
+  "Fetch SOURCE in telemetry's consent-supervised disposable process."
+  (telemetry--process context (list :catalog source)))
 
 (-> telemetry--ensure-model-catalog (telemetry-controller) null)
 (defun telemetry--ensure-model-catalog (controller)

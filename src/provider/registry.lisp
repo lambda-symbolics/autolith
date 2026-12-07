@@ -122,10 +122,10 @@ sources are shadowed."
     (configuration &key (:provider-name (option string)))
     list)
 (defun provider-refresh-models (configuration &key provider-name)
-  "Refresh models.dev metadata and account-specific discovery; return failures.
+  "Refresh public model catalog metadata and account-specific discovery; return failures.
 
 When PROVIDER-NAME is supplied, refresh only that effective registration. Static
-registrations use models.dev when mapped. Failures retain the last successful list."
+registrations use the public model catalog when mapped. Failures retain the last successful list."
   (let* ((registrations (if provider-name
                             (list (or (provider-registration-find provider-name)
                                       (error 'configuration-error :message "Unknown provider.")))
@@ -139,7 +139,7 @@ registrations use models.dev when mapped. Failures retain the last successful li
           (handler-case (provider-catalog--install catalog registration)
             (error (cause)
               (push (make-condition 'provider-model-discovery-error
-                                    :message       "Could not load provider models from models.dev."
+                                    :message       "Could not load provider models from the public model catalog."
                                     :provider-name (provider-registration-name registration)
                                     :cause         cause)
                     failures)))

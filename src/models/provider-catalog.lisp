@@ -22,10 +22,10 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
   (declare (ignore context))
   t)
 
-(defmethod model-catalog-context-fetch ((context provider-catalog-context))
-  "Fetch public metadata without provider credentials."
+(defmethod model-catalog-context-fetch ((context provider-catalog-context) source)
+  "Fetch SOURCE without provider credentials."
   (declare (ignore context))
-  (model-catalog--worker-fetch))
+  (model-catalog--worker-fetch source))
 
 (-> provider-catalog--source (provider-registration) list)
 (defun provider-catalog--source (registration)
