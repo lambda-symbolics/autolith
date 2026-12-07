@@ -1630,7 +1630,9 @@ use =autolith models= to list locally known IDs and =(models)= to refresh them.
 
 Startup uses built-in model metadata and the last successful local catalog.
 It makes no catalog request. Use =(models)= to refresh the picker. For several
-built-in providers, Autolith reads public metadata from [[https://models.dev/][models.dev]]. Custom
+built-in providers, Autolith reads public metadata from
+[[https://models.autolith.org/][models.autolith.org]] and falls back to
+[[https://models.dev/][models.dev]] if the first source fails. Custom
 registrations use the discovery URL that you configure. Copilot and Nous use
 account-specific catalogs. Subscription clients list models that the transport
 supports, which can differ from the public API catalog.
@@ -1716,7 +1718,7 @@ integration uses GitHub's internal Copilot endpoints, following pi and VS Code,
 so it may require updates when GitHub changes that service.
 
 ChatGPT models use Codex's default context windows, currently 272,000 tokens,
-instead of public OpenAI API limits from models.dev. In =(settings)=, toggle
+instead of public OpenAI API limits from the public catalog. In =(settings)=, toggle
 =prefer-codex-context-window-p= off to use public catalog limits, or evaluate
 =(setf (config :prefer-codex-context-window-p) nil)=. This saved choice applies only to
 the built-in ChatGPT provider. Set =AUTOLITH_PREFER_CODEX_CONTEXT_WINDOW=off= to
@@ -1824,13 +1826,13 @@ Autolith stores Nous OAuth state separately at =nous-auth.sexp= under its state
 root and serializes rotating refresh-token updates across processes sharing that
 root.
 
-Mistral models come from models.dev and support tool calls and text output.
+Mistral models come from the public model catalog and support tool calls and text output.
 =MISTRAL_API_KEY= takes precedence
 over Autolith's private Mistral key. =AUTOLITH_MISTRAL_PROVIDER_ENDPOINT= and
 =AUTOLITH_MISTRAL_MODELS_ENDPOINT= override the chat and discovery endpoints
 independently.
 
-OpenRouter models come from models.dev and use
+OpenRouter models come from the public model catalog and use
 =openrouter/<vendor>/<model>= identifiers locally. The picker includes models
 that emit text and advertise tool calls. =OPENROUTER_API_KEY= takes
 precedence over Autolith's private OpenRouter key. Authenticate with

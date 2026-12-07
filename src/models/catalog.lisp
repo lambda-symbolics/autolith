@@ -12,8 +12,8 @@
 (defgeneric model-catalog-context-active-p (context)
   (:documentation "Check CONTEXT's authorization epoch while holding the catalog lock."))
 
-(defgeneric model-catalog-context-fetch (context)
-  (:documentation "Fetch public JSON through CONTEXT's authorized, bounded transport."))
+(defgeneric model-catalog-context-fetch (context source)
+  (:documentation "Fetch SOURCE through CONTEXT's authorized, bounded transport."))
 
 (-> model-catalog-known-p (model-catalog t) boolean)
 (defun model-catalog-known-p (catalog identifier)
@@ -21,14 +21,15 @@
   (and (model-catalog-identifiers catalog)
        (gethash identifier (model-catalog-identifiers catalog)) t))
 
-(defparameter *model-catalog-source* "https://models.dev/api.json"
-  "Fixed public catalog source, never a provider discovery endpoint.")
+(defparameter *model-catalog-sources*
+  '("https://models.autolith.org/api.json" "https://models.dev/api.json")
+  "Fixed public catalog sources in preference order. The first valid response wins.")
 
 (defparameter *model-catalog-maximum-bytes* (* 16 1024 1024)
   "Maximum UTF-8 size of the public catalog.")
 
 (defvar *model-catalog-fetch-function* nil
-  "Scoped test transport. Receives an authorized context and returns catalog JSON.")
+  "Scoped test transport. Receives an authorized context and source URL and returns catalog JSON.")
 
 (defparameter *model-catalog-poll-seconds* 60
   "Interval for checking the daily refresh and failure backoff, including idle sessions.")
@@ -154,7 +155,7 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
              (time    (and (hash-table-p cache) (gethash "fetched_at" cache)))
              (body    (and (hash-table-p cache) (gethash "body" cache))))
         (unless (and (hash-table-p cache)
-                     (equal (gethash "source" cache) *model-catalog-source*)
+                     (member (gethash "source" cache) *model-catalog-sources* :test #'equal)
                      (eql (gethash "version" cache) 1)
                      (typep time '(integer 0)) (<= time (get-universal-time))
                      (stringp body))
@@ -165,16 +166,18 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
                 (model-catalog-fetched-at controller) time)))))
   nil)
 
-(-> model-catalog--publish (model-catalog string (integer 0)) null)
-(defun model-catalog--publish (controller body time)
-  "Atomically publish one validated last-good catalog with source and time metadata."
+(-> model-catalog--publish
+    (model-catalog &key (:source string) (:body string) (:time (integer 0)))
+    null)
+(defun model-catalog--publish (controller &key source body time)
+  "Atomically publish one validated last-good catalog with its source and time metadata."
   (let* ((path      (model-catalog--path controller))
          (temporary (make-pathname :name (string-downcase
                                           (format nil "models-dev-~{~2,'0X~}"
                                                   (coerce (ironclad:random-data 8) 'list)))
                                    :type "tmp" :defaults path))
          (maximum   (model-catalog--cache-limit))
-         (content   (json-encode (json-object "version" 1 "source" *model-catalog-source*
+         (content   (json-encode (json-object "version" 1 "source" source
                                             "fetched_at" time "body" body)
                                  :limits (model-catalog--limits maximum))))
     (ensure-directories-exist path)
@@ -187,11 +190,11 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
       (when (probe-file temporary) (delete-file temporary))))
   nil)
 
-(-> model-catalog--http-fetch () (option string))
-(defun model-catalog--http-fetch ()
-  "Read one anonymous, complete, byte-bounded response in the current process."
+(-> model-catalog--http-fetch (string) (option string))
+(defun model-catalog--http-fetch (source)
+  "Read one anonymous, complete, byte-bounded response from SOURCE."
   (multiple-value-bind (stream status)
-      (platform-public-http-response *platform* *model-catalog-source*)
+      (platform-public-http-response *platform* source)
     (unwind-protect
          (when (eql status 200)
            (let ((bytes (make-array 0 :element-type '(unsigned-byte 8)
@@ -204,14 +207,14 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
              (babel:octets-to-string bytes :encoding :utf-8)))
       (when (streamp stream) (close stream)))))
 
-(-> model-catalog--worker-fetch (&optional (option configuration)) (option string))
-(defun model-catalog--worker-fetch (&optional configuration)
-  "Fetch the public catalog, supervising native blocking transports."
+(-> model-catalog--worker-fetch (string &optional (option configuration)) (option string))
+(defun model-catalog--worker-fetch (source &optional configuration)
+  "Fetch SOURCE, supervising native blocking transports."
   (if (platform-http-supervision-required-p *platform*)
       (let* ((configuration (or configuration (make-configuration :provider-validation-p nil)))
              (record        (supervised-process-create)))
         (supervised-process-request
-         record (list *model-catalog-source* *model-catalog-maximum-bytes*)
+         record (list source *model-catalog-maximum-bytes*)
          :start   (lambda (install)
                     (let ((command (active-image-process-command configuration '("--model-catalog-worker"))))
                       (funcall install
@@ -220,7 +223,7 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
                                 :input :stream :output :stream :error-output nil
                                 :external-format :utf-8
                                 :environment     (supervised-process-command-environment command)))))))
-      (model-catalog--http-fetch)))
+      (model-catalog--http-fetch source)))
 
 (-> model-catalog--worker-main () nil)
 (defun model-catalog--worker-main ()
@@ -236,34 +239,49 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
                     (when (and (listp request) (= (length request) 2)
                                (stringp (first request))
                                (typep (second request) `(integer 0 ,*model-catalog-maximum-bytes*)))
-                      (let ((*model-catalog-source*        (first request))
-                            (*model-catalog-maximum-bytes* (second request)))
-                        (model-catalog--http-fetch))))
+                      (let ((*model-catalog-maximum-bytes* (second request)))
+                        (model-catalog--http-fetch (first request)))))
                 (error () nil))))
         (let ((*print-readably* t) (*print-pretty* nil))
           (write result :stream output) (terpri output) (finish-output output)))))
   (uiop:quit 0))
 
+(-> model-catalog--try-sources (model-catalog t (option function)) (option list))
+(defun model-catalog--try-sources (controller context fetch)
+  "Return (SOURCE BODY IDENTIFIERS PROVIDERS) for the first usable source."
+  (block nil
+    (dolist (source *model-catalog-sources*)
+      (unless (bt:with-lock-held ((model-catalog-lock controller))
+                (model-catalog-context-active-p context))
+        (return nil))
+      (let ((body
+              ;; A transport failure selects the next source and keeps the last-good catalog.
+              ; mallet:suppress no-ignore-errors -- transport failure selects the next source
+              (ignore-errors
+                (if fetch
+                    (funcall fetch context source)
+                    (model-catalog-context-fetch context source)))))
+        (when (stringp body)
+          (multiple-value-bind (identifiers providers)
+              (handler-case (model-catalog-parse body)
+                ((or model-catalog-invalid json-error) ()
+                  (values nil nil)))
+            (when identifiers
+              (return (list source body identifiers providers)))))))))
+
 (-> model-catalog--refresh (model-catalog t (option function)) null)
 (defun model-catalog--refresh (controller context fetch)
-  "Fetch outside the owner's lock; publish only while the original CONTEXT is active."
-  (let ((body
-          ; mallet:suppress no-ignore-errors -- any transport failure keeps the last-good catalog
-          (ignore-errors (if fetch (funcall fetch context)
-                             (model-catalog-context-fetch context)))))
-    (multiple-value-bind (identifiers providers)
-        (and (stringp body)
-             (handler-case (model-catalog-parse body)
-               ((or model-catalog-invalid json-error) ()
-                 nil)))
-      (bt:with-lock-held ((model-catalog-lock controller))
-        (when (model-catalog-context-active-p context)
-          (let ((time (get-universal-time)))
-            (setf (model-catalog-attempt-at controller) time)
-            (when identifiers
+  "Try each source outside the owner's lock; publish only while the original CONTEXT is active."
+  (let ((result (model-catalog--try-sources controller context fetch)))
+    (bt:with-lock-held ((model-catalog-lock controller))
+      (when (model-catalog-context-active-p context)
+        (let ((time (get-universal-time)))
+          (setf (model-catalog-attempt-at controller) time)
+          (when result
+            (destructuring-bind (source body identifiers providers) result
               ;; Keep valid membership even when the last-good disk cache cannot be updated.
               ; mallet:suppress no-ignore-errors -- the disk cache write is best effort
-              (ignore-errors (model-catalog--publish controller body time))
+              (ignore-errors (model-catalog--publish controller :source source :body body :time time))
               (setf (model-catalog-identifiers controller) identifiers
                     (model-catalog-providers controller) providers
                     (model-catalog-fetched-at controller) time)))))))

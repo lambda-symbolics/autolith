@@ -759,8 +759,8 @@
                               (provider-registration-find "opencode-zen")))
                        "the hint grants no Zen membership")
                       (let ((*model-catalog-fetch-function*
-                              (lambda (context)
-                                (declare (ignore context))
+                              (lambda (context source)
+                                (declare (ignore context source))
                                 (error 'simple-error :format-control "offline"))))
                         (test-call-with-function-replacements
                          (list (list 'dexador:get
@@ -795,8 +795,8 @@
                               (null (provider-refresh-models created :provider-name "opencode-go"))
                               "tier-specific account discovery replaces the hint")))
                           (let ((*model-catalog-fetch-function*
-                                  (lambda (context)
-                                    (declare (ignore context))
+                                  (lambda (context source)
+                                    (declare (ignore context source))
                                    (format nil "{\"opencode-go\":{\"models\":{\"~A\":{\"id\":\"~A\",\"tool_call\":true,\"modalities\":{\"output\":[\"text\"]},\"limit\":{\"context\":1000000}}}}}" fresh-id fresh-id))))
                             (test-assert
                              (null (provider-refresh-models created :provider-name "opencode-go"))

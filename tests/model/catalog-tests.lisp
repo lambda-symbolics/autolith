@@ -12,9 +12,9 @@
   (declare (ignore context))
   t)
 
-(defmethod model-catalog-context-fetch ((context model-catalog-test-context))
+(defmethod model-catalog-context-fetch ((context model-catalog-test-context) source)
   "Use the real bounded HTTP reader without telemetry's consent adapter."
-  (model-catalog--worker-fetch (model-catalog-test-configuration context)))
+  (model-catalog--worker-fetch source (model-catalog-test-configuration context)))
 
 (-> test-model-catalog--http-fixture
     (keyword (option string) function
@@ -63,11 +63,11 @@ Call ON-REQUEST, when supplied, after reading the request headers."
                                           :encoding ':utf-8) stream)
                                         (write-sequence bytes stream)
                                         (finish-output stream)))))
-                              (usocket:socket-close connection)))))
+                                (usocket:socket-close connection)))))
                       :name "standalone model catalog HTTP fixture")))
            (funcall function (format nil "http://127.0.0.1:~D/api.json" port) port))
-      (when server (bt:join-thread server))
-      (ignore-errors (usocket:socket-close listener)))))
+        (when server (bt:join-thread server))
+        (ignore-errors (usocket:socket-close listener)))))
 
 (-> test-model-catalog-standalone-http () null)
 (defun test-model-catalog-standalone-http ()
@@ -85,7 +85,7 @@ Call ON-REQUEST, when supplied, after reading the request headers."
             (test-model-catalog--http-fixture
              ':ready (test-model-catalog--fixture '("fixture-new-model"))
              (lambda (source source-port)
-               (let ((*model-catalog-source* source))
+               (let ((*model-catalog-sources* (list source)))
                  (setf port source-port)
                  (model-catalog--refresh catalog context nil)
                  (test-assert (model-catalog-known-p catalog "fixture-new-model")
@@ -100,7 +100,7 @@ Call ON-REQUEST, when supplied, after reading the request headers."
            mode nil
            (lambda (source source-port)
              (declare (ignore source-port))
-             (let ((*model-catalog-source* source))
+             (let ((*model-catalog-sources* (list source)))
                (model-catalog--refresh catalog context nil)
               (test-assert (eq (model-catalog-known-p catalog "fixture-new-model") warm-p)
                            "Warm failures use cache; cold failures do not invent membership.")
@@ -134,9 +134,8 @@ Call ON-REQUEST, when supplied, after reading the request headers."
             mode body
             (lambda (source port)
               (declare (ignore port))
-              (let* ((*model-catalog-source*        source)
-                     (*model-catalog-maximum-bytes* (if (eq mode ':oversized) 32 (* 16 1024 1024)))
-                     (result                        (model-catalog--worker-fetch configuration)))
+              (let* ((*model-catalog-maximum-bytes* (if (eq mode ':oversized) 32 (* 16 1024 1024)))
+                     (result                        (model-catalog--worker-fetch source configuration)))
                 (test-assert (if (eq mode ':ready) (equal result body) (null result))
                              "The private worker returns a complete bounded body or no result.")))))
          (test-assert (= (length children) 3) "Each neutral request starts exactly one saved-core worker.")
@@ -152,9 +151,8 @@ Call ON-REQUEST, when supplied, after reading the request headers."
           ':redirect target
           (lambda (source port)
             (declare (ignore port))
-            (let ((*model-catalog-source* source))
-              (test-assert (null (model-catalog--worker-fetch configuration))
-                           "A redirect is rejected before fetching its target.")))))
+            (test-assert (null (model-catalog--worker-fetch source configuration))
+                         "A redirect is rejected before fetching its target."))))
        :on-request (lambda () (setf contacted-p t)))
       (test-assert (not contacted-p) "Redirect targets receive no request.")))
   nil)
@@ -248,21 +246,121 @@ Call ON-REQUEST, when supplied, after reading the request headers."
                                   (usocket:socket-close connection))))
                           (error (condition) (setf server-error condition))))
                       :name "public catalog HTTP fixture"))
-               (let ((*model-catalog-source*
-                       (format nil "http://127.0.0.1:~D/api.json" (usocket:get-local-port listener)))
-                     (*model-catalog-maximum-bytes*
-                       (if oversized (1- (length bytes)) (length bytes))))
+               (let* ((source                        (format nil "http://127.0.0.1:~D/api.json"
+                                                             (usocket:get-local-port listener)))
+                      (*model-catalog-maximum-bytes* (if oversized (1- (length bytes)) (length bytes))))
                  (if oversized
                      (test-assert
                       (if (platform-http-supervision-required-p *platform*)
-                          (null (model-catalog--worker-fetch configuration))
-                          (handler-case (progn (model-catalog--worker-fetch configuration) nil)
+                          (null (model-catalog--worker-fetch source configuration))
+                          (handler-case (progn (model-catalog--worker-fetch source configuration) nil)
                             (model-catalog-invalid () t)))
                       "The real HTTP stream enforces the byte limit.")
-                     (test-assert (equal (model-catalog--worker-fetch configuration) body)
+                     (test-assert (equal (model-catalog--worker-fetch source configuration) body)
                                   "JSON content type does not change the binary stream contract.")))
                (bt:join-thread server)
                (test-assert (null server-error) "The local HTTP fixture completes without an error."))
           (when server (ignore-errors (bt:join-thread server)))
           (usocket:socket-close listener)))))
+  nil)
+
+(-> test-model-catalog-source-fallback () null)
+(defun test-model-catalog-source-fallback ()
+  "Prefer the primary source, fall back on transport or schema failure, and reload either cache."
+  (test-assert (equal *model-catalog-sources*
+                      '("https://models.autolith.org/api.json" "https://models.dev/api.json"))
+               "Default catalog sources prefer models.autolith.org with models.dev as fallback.")
+  ;; Unreachable primary falls back to secondary, publishes the winning source and reloads.
+  (with-test-configuration (configuration)
+    (let* ((root    (config :cache-root configuration))
+           (catalog (model-catalog-create :cache-root root))
+           (context (make-instance 'model-catalog-test-context :configuration configuration)))
+      (test-model-catalog--http-fixture
+       ':unreachable nil
+       (lambda (dead-source dead-port)
+         (declare (ignore dead-port))
+         (test-model-catalog--http-fixture
+          ':ready (test-model-catalog--fixture '("fallback-model"))
+          (lambda (source source-port)
+            (declare (ignore source-port))
+            (let ((*model-catalog-sources* (list dead-source source)))
+              (model-catalog--refresh catalog context nil)
+              (test-assert (model-catalog-known-p catalog "fallback-model")
+                           "An unreachable first source falls back to the next valid source.")
+              (let ((cache (json-decode (uiop:read-file-string (model-catalog--path catalog)))))
+                (test-assert (equal (gethash "source" cache) source)
+                             "Published cache records the source that succeeded."))
+              (let ((reloaded (model-catalog-create :cache-root root)))
+                (model-catalog--load reloaded)
+                (test-assert (model-catalog-known-p reloaded "fallback-model")
+                             "A cache published from the fallback source reloads cleanly.")))))))))
+  ;; Invalid JSON or schema-invalid response from primary falls back to secondary.
+  (dolist (invalid '("{broken" "{}"))
+    (with-test-configuration (configuration)
+      (let* ((root    (config :cache-root configuration))
+             (catalog (model-catalog-create :cache-root root))
+             (context (make-instance 'model-catalog-test-context :configuration configuration)))
+        (test-model-catalog--http-fixture
+         ':ready invalid
+         (lambda (bad-source bad-port)
+           (declare (ignore bad-port))
+           (test-model-catalog--http-fixture
+            ':ready (test-model-catalog--fixture '("valid-fallback-model"))
+            (lambda (good-source good-port)
+              (declare (ignore good-port))
+              (let ((*model-catalog-sources* (list bad-source good-source)))
+                (model-catalog--refresh catalog context nil)
+                (test-assert (model-catalog-known-p catalog "valid-fallback-model")
+                             "Invalid data from the first source falls back to the next valid source.")))))))))
+  ;; A valid primary response short-circuits without contacting secondary.
+  (with-test-configuration (configuration)
+    (let ((catalog   (model-catalog-create :cache-root (config :cache-root configuration)))
+          (context   (make-instance 'model-catalog-test-context :configuration configuration))
+          (requested nil))
+      (model-catalog--refresh
+       catalog context
+       (lambda (active-context source)
+         (declare (ignore active-context))
+         (push source requested)
+         (test-model-catalog--fixture '("primary-model"))))
+      (test-assert (equal requested (list (first *model-catalog-sources*)))
+                   "A valid primary response stops before requesting fallback sources.")
+      (test-assert (model-catalog-known-p catalog "primary-model")
+                   "A valid primary response populates membership.")))
+  ;; Existing last-good caches from either default source reload cleanly.
+  (dolist (source *model-catalog-sources*)
+    (with-test-configuration (configuration)
+      (let* ((catalog (model-catalog-create :cache-root (config :cache-root configuration)))
+             (path    (model-catalog--path catalog))
+             (body    (test-model-catalog--fixture '("cached-source-model"))))
+        (ensure-directories-exist path)
+        (with-open-file (stream path :direction ':output :if-exists ':supersede
+                                     :external-format ':utf-8)
+          (write-string (json-encode (json-object "version" 1 "source" source
+                                                  "fetched_at" (get-universal-time) "body" body))
+                        stream))
+        (model-catalog--load catalog)
+        (test-assert (model-catalog-known-p catalog "cached-source-model")
+                     "A cached catalog from any configured public source reloads cleanly."))))
+  ;; Revoking the context after the first source fails stops before trying fallback sources.
+  (with-test-configuration (configuration)
+    (let ((catalog   (model-catalog-create :cache-root (config :cache-root configuration)))
+          (context   (make-instance 'model-catalog-test-context :configuration configuration))
+          (active-p  t)
+          (requested nil))
+      (test-call-with-function-replacements
+       (list (list 'model-catalog-context-active-p
+                   (lambda (candidate)
+                     (declare (ignore candidate))
+                     active-p)))
+       (lambda ()
+         (model-catalog--refresh
+          catalog context
+          (lambda (active-context source)
+            (declare (ignore active-context))
+            (push source requested)
+            (setf active-p nil)
+            nil))))
+      (test-assert (equal requested (list (first *model-catalog-sources*)))
+                   "Revoking context during the first source prevents fallback requests.")))
   nil)

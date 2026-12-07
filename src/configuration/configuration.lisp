@@ -319,7 +319,7 @@ exist yet, and is only put in directory form."
 (define-setting :prefer-codex-context-window-p (boolean-setting)
   :label                                       "Prefer Codex context window"
   :group                                       :model
-  :documentation                               "Whether built-in ChatGPT models use Codex context defaults instead of public models.dev limits. AUTOLITH_CONTEXT_WINDOW overrides either choice."
+  :documentation                               "Whether built-in ChatGPT models use Codex context defaults instead of public catalog limits. AUTOLITH_CONTEXT_WINDOW overrides either choice."
   :scope                                       :durable
   :environment                                 "AUTOLITH_PREFER_CODEX_CONTEXT_WINDOW"
   :default                                     t)

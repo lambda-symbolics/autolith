@@ -23,8 +23,8 @@
            (refreshed                    (sb-thread:make-semaphore))
            (calls                        0))
        (let ((*model-catalog-fetch-function*
-               (lambda (run)
-                 (declare (ignore run))
+               (lambda (run source)
+                 (declare (ignore run source))
                  (incf calls)
                  (when (> calls 1) (sb-thread:signal-semaphore refreshed))
                  (test-model-catalog--fixture '("idle-public-model")))))
@@ -54,8 +54,8 @@
               (refreshed                    (sb-thread:make-semaphore))
               (calls                        0)
               (*model-catalog-fetch-function*
-                (lambda (run)
-                  (declare (ignore run))
+                (lambda (run source)
+                  (declare (ignore run source))
                   (when (> (incf calls) 1) (sb-thread:signal-semaphore refreshed))
                   (test-model-catalog--fixture '("checkpoint-model")))))
          (setf (config :telemetry-enabled-p configuration) t)
@@ -85,8 +85,12 @@
   (test-telemetry--call
    (lambda (configuration)
      (let ((calls 0) (response nil))
-       (let ((*model-catalog-fetch-function*
-               (lambda (run) (declare (ignore run)) (incf calls) response)))
+        (let ((*model-catalog-fetch-function*
+                (lambda (run source)
+                  (declare (ignore run))
+                  (when (equal source (first *model-catalog-sources*))
+                    (incf calls))
+                  response)))
          (setf (config :telemetry-enabled-p configuration) t)
          (telemetry-attach configuration)
          (test-model-catalog--await *telemetry-controller*)
@@ -147,13 +151,13 @@
      (let ((path (model-catalog--path *telemetry-controller*))
            (body (test-model-catalog--fixture '("public-model"))))
        (dolist (cache (list "{"
-                           (json-encode (json-object "version" 2 "source" *model-catalog-source*
+                           (json-encode (json-object "version" 2 "source" (first *model-catalog-sources*)
                                                      "fetched_at" 0 "body" body))
                            (json-encode (json-object "version" 1 "source" "https://private.invalid/"
                                                      "fetched_at" 0 "body" body))
-                           (json-encode (json-object "version" 1 "source" *model-catalog-source*
+                           (json-encode (json-object "version" 1 "source" (first *model-catalog-sources*)
                                                      "fetched_at" (+ (get-universal-time) 86400) "body" body))
-                           (json-encode (json-object "version" 1 "source" *model-catalog-source*
+                           (json-encode (json-object "version" 1 "source" (first *model-catalog-sources*)
                                                      "fetched_at" 0 "body" "{}"))))
          (telemetry-shutdown)
          (ensure-directories-exist path)
@@ -172,7 +176,7 @@
    (lambda (configuration)
      (let ((calls 0))
        (let ((*model-catalog-fetch-function*
-               (lambda (run) (declare (ignore run)) (incf calls) nil)))
+                (lambda (run source) (declare (ignore run source)) (incf calls) nil)))
          (telemetry-attach configuration)
          (telemetry--ensure-model-catalog *telemetry-controller*)
          (test-assert (zerop calls) "Default-off performs no fetch.")
@@ -189,8 +193,8 @@
              (finished (sb-thread:make-semaphore))
              (calls 0) (revoker nil) (controller nil))
          (let ((*model-catalog-fetch-function*
-                 (lambda (run)
-                   (declare (ignore run))
+                  (lambda (run source)
+                    (declare (ignore run source))
                    (incf calls)
                    (sb-thread:signal-semaphore entered)
                    (sb-thread:wait-on-semaphore release :timeout 10)
@@ -267,7 +271,7 @@
             (body                          (concatenate 'string fixture
                                                         (make-string (- 1024 (length fixture)) :initial-element #\Newline))))
        (test-model-catalog--refresh controller (telemetry-controller-epoch controller)
-                                    (lambda (run) (declare (ignore run)) body))
+                                     (lambda (run source) (declare (ignore run source)) body))
        (test-assert (probe-file path) "A maximum body with escape expansion can be cached.")
        (telemetry-shutdown)
        (telemetry-attach configuration)
@@ -283,8 +287,8 @@
           (lambda ()
             (test-model-catalog--refresh
              controller (telemetry-controller-epoch controller)
-             (lambda (run)
-               (declare (ignore run))
+              (lambda (run source)
+                (declare (ignore run source))
                (test-model-catalog--fixture '("memory-model"))))))
          (test-assert (gethash "memory-model" (model-catalog-identifiers controller))
                       "A disk error does not discard validated in-memory membership.")
@@ -305,20 +309,21 @@
      (let ((controller *telemetry-controller*) (calls 0) (completed (get-universal-time)))
        (setf (model-catalog-attempt-at controller) nil)
        (let ((*model-catalog-fetch-function*
-               (lambda (run)
+               (lambda (run source)
                  (declare (ignore run))
-                 (incf calls)
-                 ;; Represent an attempt started more than five minutes ago.
-                 (setf (model-catalog-attempt-at controller)
-                       (- (get-universal-time) 600))
+                 (when (equal source (first *model-catalog-sources*))
+                   (incf calls)
+                   ;; Represent an attempt started more than five minutes ago.
+                   (setf (model-catalog-attempt-at controller)
+                         (- (get-universal-time) 600)))
                  nil)))
-         (telemetry--ensure-model-catalog controller)
-         (test-model-catalog--await controller)
-         (test-assert (>= (model-catalog-attempt-at controller) completed)
-                      "Failure records its completion time.")
-         (telemetry--ensure-model-catalog controller)
-         (test-model-catalog--await controller)
-         (test-assert (= calls 1) "A slow failed attempt receives the full retry backoff.")))))
+        (telemetry--ensure-model-catalog controller)
+        (test-model-catalog--await controller)
+        (test-assert (>= (model-catalog-attempt-at controller) completed)
+                     "Failure records its completion time.")
+        (telemetry--ensure-model-catalog controller)
+        (test-model-catalog--await controller)
+        (test-assert (= calls 1) "A slow failed attempt receives the full retry backoff.")))))
   nil)
 
 (-> test-model-catalog-shutdown-settings-race () null)
@@ -385,7 +390,7 @@
                  (thread (bt:make-thread
                           (lambda ()
                             (let ((*telemetry-process-function* nil))
-                              (telemetry--process run '(:catalog))))
+                              (telemetry--process run (list ':catalog (first *model-catalog-sources*)))))
                           :name "test inflight catalog")))
             (unwind-protect
                  (progn
@@ -429,14 +434,16 @@
                        (setf opened (cl:open path :element-type '(unsigned-byte 8)))
                        (values opened status))))
          (lambda ()
-           (test-assert (equal (model-catalog--http-fetch) body) "Complete public body is returned.")
+            (test-assert (equal (model-catalog--http-fetch "https://models.dev/api.json") body)
+                         "Complete public body is returned.")
            (test-assert (not (open-stream-p opened)) "Successful request closes the response.")
            (setf status 302)
-           (test-assert (null (model-catalog--http-fetch)) "Redirect status has no body result.")
+           (test-assert (null (model-catalog--http-fetch "https://models.dev/api.json"))
+                        "Redirect status has no body result.")
            (test-assert (not (open-stream-p opened)) "Rejected status closes the response.")
            (setf status 200)
            (let ((*model-catalog-maximum-bytes* (1- (length body))))
-             (test-assert (handler-case (progn (model-catalog--http-fetch) nil)
+              (test-assert (handler-case (progn (model-catalog--http-fetch "https://models.dev/api.json") nil)
                             (model-catalog-invalid () t))
                           "Unknown-length responses have a hard streaming byte bound."))
            (test-assert (not (open-stream-p opened)) "Oversized response closes the stream."))))))
@@ -454,7 +461,8 @@
             (epoch      (telemetry-controller-epoch controller))
             (body       (test-model-catalog--fixture '("cached-model")))
             (path       (model-catalog--path controller)))
-       (test-model-catalog--refresh controller epoch (lambda (run) (declare (ignore run)) body))
+       (test-model-catalog--refresh controller epoch
+                                    (lambda (run source) (declare (ignore run source)) body))
        (let ((saved      (uiop:read-file-string path))
              (fetched-at (model-catalog-fetched-at controller)))
          (dolist (trickle-p '(nil t))
@@ -486,10 +494,12 @@
                                          (usocket:socket-close connection))))))
                                :name "trickling catalog fixture"))
                         (usocket:socket-close listener))
-                    (let ((*model-catalog-source* (format nil "http://127.0.0.1:~D/api.json" port)))
+                    (let* ((source                  (format nil "http://127.0.0.1:~D/api.json" port))
+                           (*model-catalog-sources* (list source)))
                       (test-model-catalog--refresh controller epoch
-                                                  (lambda (run) (declare (ignore run))
-                                                    (model-catalog--worker-fetch configuration))))
+                                                   (lambda (run source)
+                                                     (declare (ignore run))
+                                                     (model-catalog--worker-fetch source configuration))))
                     (test-assert (gethash "cached-model" (model-catalog-identifiers controller))
                                  "Network failure retains cached membership.")
                     (test-assert (= fetched-at (model-catalog-fetched-at controller))
