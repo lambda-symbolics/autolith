@@ -289,7 +289,11 @@
                       (handler-case
                           (zerop (sb-posix:access (posix--namestring candidate) sb-posix:x-ok))
                         (sb-posix:syscall-error () nil)))
-              return (uiop:native-namestring (platform-truename *platform* candidate)))
+              ;; Multicall binaries such as GNU Coreutils dispatch on the invocation name.
+              return (let ((directory (uiop:pathname-directory-pathname candidate)))
+                       (uiop:native-namestring
+                        (merge-pathnames (file-namestring candidate)
+                                         (platform-truename *platform* directory)))))
       (error 'platform-capability-unavailable :capability ':shell-sessions
              :message                                     (format nil "Reusable shells require ~A on PATH." name))))
 
