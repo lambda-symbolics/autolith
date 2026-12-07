@@ -211,26 +211,41 @@
   "Fold RECORD into BASE without modifying shared review metadata."
   (let* ((properties (rest record))
          (workspace  (getf properties :workspace))
-         (state      (copy-list (annealing--state base workspace))))
-    (labels ((save-object (object)
+         (state      (copy-list (annealing--state base workspace)))
+         (objects    (getf state :objects))
+         (index      nil)
+         (saved      nil))
+    (labels ((object-index ()
+               (or index
+                   (let ((table (make-hash-table :test #'equal)))
+                     (dolist (object objects)
+                       (let ((key (annealing--key object)))
+                         (unless (gethash key table)
+                           (setf (gethash key table) object))))
+                     (setf index table))))
+
+             (save-object (object &optional (key (annealing--key object)))
                (let ((object (copy-list object)))
                  (unless (member :turns object)
                    (setf (getf object :age) (1+ (getf object :age 0))
                          (getf object :turns) 0)
-                   (dolist (key '(:maturity :uses :successes :failures :last-signal
-                                  :success-ids :failure-ids :urgent-p))
-                     (remf object key)))
-                 (setf (getf state :objects)
-                       (cons object (remove (annealing--key object) (getf state :objects)
-                                            :key #'annealing--key :test #'equal)))))
+                   (dolist (field '(:maturity :uses :successes :failures :last-signal
+                                    :success-ids :failure-ids :urgent-p))
+                     (remf object field)))
+                 (setf (gethash key (object-index)) object)
+                 ;; Reserve the plist field before the review adds :LAST-REVIEW.
+                 (unless saved
+                   (setf (getf state :objects) objects))
+                 (push key saved)))
 
              (credit (turns &optional response-time)
                (loop for (kind . entry) in (annealing--entries base workspace)
                      when (and (if (eq kind ':rule) (getf entry :active) (not (getf entry :retired-p)))
                                (or (not response-time)
                                    (<= (or (annealing--entry-time kind entry) 0) response-time)))
-                       do (let* ((revision (annealing--revision kind entry))
-                                 (prior    (annealing--object-state state (getf entry :id) kind))
+                       do (let* ((key      (list kind (getf entry :id)))
+                                 (revision (annealing--revision kind entry))
+                                 (prior    (gethash key (object-index)))
                                  (object   (if (equal revision (getf prior :revision))
                                                (copy-list prior)
                                                (list :kind kind :id (getf entry :id) :revision revision
@@ -239,7 +254,7 @@
                                                                         (annealing--dependencies base workspace entry))
                                                      :urgent-p     (and prior (eq kind ':rule))))))
                             (incf (getf object :turns 0) turns)
-                            (save-object object))))
+                            (save-object object key))))
 
              (advance (key conversation sequence)
                (let ((positions (getf state key)))
@@ -268,6 +283,16 @@
          (setf (getf state :last-review) properties))
         (:annealing-rules-reviewed
          (mapc #'save-object (getf properties :objects))))
+      (when saved
+        ;; Keep the last save for each key, then keep untouched objects in order.
+        (setf (getf state :objects)
+              (nconc (loop for key in saved
+                           for object = (gethash key index)
+                           when object
+                             collect object
+                             and do (remhash key index))
+                     (when (plusp (hash-table-count index))
+                       (remove-if-not (lambda (object) (gethash (annealing--key object) index)) objects)))))
       (setf (gethash workspace (knowledge-base-annealing-table base)) state)))
   nil)
 
