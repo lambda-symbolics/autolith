@@ -672,28 +672,31 @@
                   (test-assert
                    (eq (application-permission-mode application) ':ask)
                    "noninteractive classification preserves ask mode")))
-               (conversation-append-user-message
-                conversation
-                "Run the exact pending command with the access it needs.")
-               (test-call-with-function-replacements
-                (list
-                 (list 'permissions-model-classify-command
-                       (lambda (command directory &key provider configuration
-                                                       sandbox-available-p
-                                                       user-instructions)
-                         (declare (ignore command directory provider configuration
-                                          sandbox-available-p))
-                         (test-assert
-                          (string= user-instructions
-                                   "Run the exact pending command with the access it needs.")
-                          "classification cache keys include current user instructions")
-                         (values ':full-access "explicitly requested"))))
-                (lambda ()
-                  (test-assert
-                   (eq (application-authorize-command
-                        application "printf unknown" root)
-                       ':full-access)
-                   "changed user instructions trigger fresh classification")))
+               (multiple-value-bind (item record)
+                   (conversation-append-user-message conversation "Run the requested network check.")
+                 (declare (ignore item))
+                 (let ((*application-permission-turn* (cons conversation (getf (rest record) :seq))))
+                   (conversation-append-provider-item
+                    conversation
+                    (json-object "type" "message" "role" "assistant"
+                                 "content" (json-array (json-object "type" "output_text"
+                                                                    "text" "Use any access needed."))))
+                   (conversation-append-user-message conversation "Please. Do not write to the remote host.")
+                   (test-call-with-function-replacements
+                    (list
+                     (list 'permissions-model-classify-command
+                           (lambda (command directory &key provider configuration
+                                                           sandbox-available-p user-instructions)
+                             (declare (ignore command directory provider configuration sandbox-available-p))
+                             (test-assert
+                              (string= user-instructions
+                                       (format nil "Run the requested network check.~2%Please. Do not write to the remote host."))
+                              "classification receives the ordered user messages of the current turn")
+                             (values ':full-access "explicitly requested"))))
+                    (lambda ()
+                      (test-assert
+                       (eq (application-authorize-command application "printf unknown" root) ':full-access)
+                       "changed user instructions trigger fresh classification")))))
                (permissions-allow :configuration configuration
                                   :state         state
                                   :command       "printf saved"

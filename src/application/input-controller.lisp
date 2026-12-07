@@ -2166,27 +2166,72 @@ as the terminal UI's exclusive-input function."
    :command command :directory directory :denied-p (eq decision ':deny))
   decision)
 
-(-> application--current-user-instructions (application) (option string))
+(defparameter *application-permission-instructions-maximum-records* 512
+  "The maximum number of durable records considered for one permission decision.")
+
+(defparameter *application-permission-instructions-maximum-characters* 12000
+  "The maximum total length of the user instructions for one permission decision.")
+
+(-> application--current-user-instructions (application) (values (option string) (option keyword)))
 (defun application--current-user-instructions (application)
-  "Return the most recent user instructions in APPLICATION's conversation."
-  (when (slot-boundp application 'conversation)
-    (let ((item (find-if (lambda (item)
-                           (and (json-object-p item)
-                                (eq (item-role item) ':user)))
-                         (conversation-input-items (application-conversation application))
-                         :from-end t)))
-      (and item (context--message-text item)))))
+  "Return the complete user instructions in chronological order.
+
+The second value is :UNAVAILABLE if the user instructions cannot be read in
+full. Without a turn observer, read the newest uninterrupted block of ordinary
+user messages."
+  (unless (slot-boundp application 'conversation)
+    (return-from application--current-user-instructions (values nil nil)))
+  (let* ((conversation (application-conversation application))
+         (scope        *application-permission-turn*)
+         (start        (and (consp scope) (eq (first scope) conversation) (rest scope)))
+         (messages     nil)
+         (records      0)
+         (characters   0))
+    (when (and scope (not (typep start '(integer 1))))
+      (return-from application--current-user-instructions (values nil ':unavailable)))
+    (block collect
+      (handler-case
+          (conversation-map-records-reverse
+           conversation
+           (lambda (record)
+             (let* ((kind       (first record))
+                    (properties (rest record))
+                    (sequence   (getf properties :seq)))
+               (when (or (> (incf records) *application-permission-instructions-maximum-records*)
+                         (and start (< sequence start)))
+                 (return-from application--current-user-instructions (values nil ':unavailable)))
+               (cond
+                 ((or (member kind '(:turn-aborted :context-adoption :inherited-reference))
+                      (getf properties :adoption-transition)
+                      (and (eq kind ':provider) (getf (getf properties :metadata) :context-adoption)))
+                  (when start
+                    (return-from application--current-user-instructions (values nil ':unavailable)))
+                  (return-from collect))
+                 ((conversation-replay--user-turn-record-p record)
+                  (let ((text (getf properties :content)))
+                    (when (non-empty-string-p text)
+                      (incf characters (+ (length text) (if messages 2 0)))
+                      (when (> characters *application-permission-instructions-maximum-characters*)
+                        (return-from application--current-user-instructions (values nil ':unavailable)))
+                      (push text messages))))
+                 ((and (not start)
+                       (or (member kind '(:message :provider-item :provider :tool-result :async-lisp-event))
+                           (conversation--compaction-record-p record)))
+                  (return-from collect)))
+               (when (eql sequence start)
+                 (return-from collect)))))
+        (conversation-invariant-error ()
+          (return-from application--current-user-instructions (values nil ':unavailable))))
+      (when start
+        (return-from application--current-user-instructions (values nil ':unavailable))))
+    (values (when messages (format nil "~{~A~^~2%~}" messages)) nil)))
 
 (defparameter *application-command-classification-limit* 256
   "Maximum cached permission decisions under one set of user instructions.")
 
 (-> application--command-classification-cache (application (option string)) hash-table)
 (defun application--command-classification-cache (application instructions)
-  "Return APPLICATION's permission cache for INSTRUCTIONS, emptied when they changed.
-
-Decisions depend on the latest user instructions, so a new instruction makes
-every earlier decision unreachable; dropping them keeps the cache bounded by
-the commands of one instruction rather than the whole session."
+  "Return the permission cache for INSTRUCTIONS and clear it if the instructions changed."
   (let ((cache (application-command-classifications application)))
     (unless (equal instructions (application-command-classification-instructions application))
       (clrhash cache)
@@ -2214,49 +2259,48 @@ the commands of one instruction rather than the whole session."
                (application-provider application))
     (return-from application--model-command-permission
       (values ':deny "no provider is available to classify operations")))
-  (let* ((user-instructions
-           (application--current-user-instructions application))
-         (cache  (application--command-classification-cache application user-instructions))
-         (key
-           (format nil "sandbox=~:[unavailable~;available~]~%~A~%~A"
-                   sandbox-available-p
-                   command
-                   (namestring directory)))
-         (cached (gethash key cache)))
-    (if cached
-        (let ((decision
-                (application--automatic-command-decision (first cached))))
-          (values (if (and (eq decision ':sandboxed) (not sandbox-available-p))
-                      ':deny
-                      decision)
-                  (if (and (eq decision (first cached))
-                           (non-empty-string-p (rest cached)))
-                      (rest cached)
-                      "the cached classifier decision was unusable")))
-        (multiple-value-bind (inferred-decision inferred-reason)
-            (terminal-ui-call-with-judgment
-             (and (slot-boundp application 'ui) (application-ui application))
-             command
-             (lambda ()
-               (permissions-model-classify-command
-                command directory
-                :provider            (application-provider application)
-                :configuration       (application-configuration application)
-                :sandbox-available-p sandbox-available-p
-                :user-instructions   user-instructions)))
-          (let* ((decision
-                   (application--automatic-command-decision inferred-decision))
-                 (decision
-                   (if (and (eq decision ':sandboxed) (not sandbox-available-p))
-                       ':deny
-                       decision))
-                 (reason
-                   (if (and (eq inferred-decision decision)
-                            (non-empty-string-p inferred-reason))
-                       inferred-reason
-                       "the model returned an unavailable automatic grant")))
-            (setf (gethash key cache) (cons decision reason))
-            (values decision reason))))))
+  (multiple-value-bind (user-instructions status) (application--current-user-instructions application)
+    (when status
+      (return-from application--model-command-permission
+        (values ':deny "the complete user instructions are unavailable")))
+    (let* ((cache  (application--command-classification-cache application user-instructions))
+           (key    (format nil "sandbox=~:[unavailable~;available~]~%~A~%~A"
+                           sandbox-available-p command (namestring directory)))
+           (cached (gethash key cache)))
+      (if cached
+          (let ((decision
+                  (application--automatic-command-decision (first cached))))
+            (values (if (and (eq decision ':sandboxed) (not sandbox-available-p))
+                        ':deny
+                        decision)
+                    (if (and (eq decision (first cached))
+                             (non-empty-string-p (rest cached)))
+                        (rest cached)
+                        "the cached classifier decision was unusable")))
+          (multiple-value-bind (inferred-decision inferred-reason)
+              (terminal-ui-call-with-judgment
+               (and (slot-boundp application 'ui) (application-ui application))
+               command
+               (lambda ()
+                 (permissions-model-classify-command
+                  command directory
+                  :provider            (application-provider application)
+                  :configuration       (application-configuration application)
+                  :sandbox-available-p sandbox-available-p
+                  :user-instructions   user-instructions)))
+            (let* ((decision
+                     (application--automatic-command-decision inferred-decision))
+                   (decision
+                     (if (and (eq decision ':sandboxed) (not sandbox-available-p))
+                         ':deny
+                         decision))
+                   (reason
+                     (if (and (eq inferred-decision decision)
+                              (non-empty-string-p inferred-reason))
+                         inferred-reason
+                         "the model returned an unavailable automatic grant")))
+              (setf (gethash key cache) (cons decision reason))
+              (values decision reason)))))))
 
 (-> application--auto-command-permission
     (application string pathname)
