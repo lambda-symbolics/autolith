@@ -21,53 +21,69 @@
      &key (:port (integer 0 65535)) (:on-request (option function)))
     t)
 (defun test-model-catalog--http-fixture (mode body function &key (port 0) on-request)
-  "Call FUNCTION with a local HTTP source and port, then join its server.
-Call ON-REQUEST, when supplied, after reading the request headers."
+  "Call FUNCTION with a local HTTP source and port. Return the values of FUNCTION.
+Call ON-REQUEST after reading the request headers, if supplied."
   (let* ((listener (usocket:socket-listen "127.0.0.1" port :reuse-address     t
                                                                 :element-type '(unsigned-byte 8)))
          (port     (usocket:get-local-port listener))
+         (lock     (bt:make-lock))
          (server   nil))
-    (unwind-protect
-         (progn
-           (if (eq mode ':unreachable)
+    (flet ((close-listener ()
+             "Close the listener if it is open."
+             (when listener
                (usocket:socket-close listener)
-               (setf server
-                     (bt:make-thread
-                      (lambda ()
-                        (when (usocket:wait-for-input listener :timeout 2 :ready-only t)
-                          (let* ((connection (usocket:socket-accept listener))
-                                 (stream     (usocket:socket-stream connection))
-                                 (text       (flexi-streams:make-flexi-stream stream :external-format ':utf-8))
-                                 (crlf       (format nil "~C~C" #\Return #\Newline)))
+               (setf listener nil))))
+      (unwind-protect
+           (progn
+             (if (eq mode ':unreachable)
+                 (close-listener)
+                 (setf server
+                       (bt:make-thread
+                        (lambda ()
+                          (let ((connection nil))
                             (unwind-protect
                                  (progn
-                                   (loop for line = (read-line text nil nil)
-                                         while (and line (plusp (length (string-trim '(#\Return) line)))))
-                                   (when on-request (funcall on-request))
-                                   (case mode
-                                     (:stalled
-                                      (sleep 0.4))
-                                     (:redirect
-                                      (write-sequence
-                                       (babel:string-to-octets
-                                        (format nil "HTTP/1.1 302 Found~ALocation: ~A~AContent-Length: 0~AConnection: close~A~A"
-                                                crlf body crlf crlf crlf crlf)
-                                        :encoding ':utf-8) stream)
-                                      (finish-output stream))
-                                     (otherwise
-                                      (let ((bytes (babel:string-to-octets body :encoding ':utf-8)))
-                                        (write-sequence
-                                         (babel:string-to-octets
-                                          (format nil "HTTP/1.1 200 OK~AContent-Type: application/json~AContent-Length: ~D~AConnection: close~A~A"
-                                                  crlf crlf (length bytes) crlf crlf crlf)
-                                          :encoding ':utf-8) stream)
-                                        (write-sequence bytes stream)
-                                        (finish-output stream)))))
-                                (usocket:socket-close connection)))))
-                      :name "standalone model catalog HTTP fixture")))
-           (funcall function (format nil "http://127.0.0.1:~D/api.json" port) port))
-        (when server (bt:join-thread server))
-        (ignore-errors (usocket:socket-close listener)))))
+                                   (unwind-protect
+                                        (setf connection (usocket:socket-accept listener))
+                                     (bt:with-lock-held (lock)
+                                       (close-listener)))
+                                   (let* ((stream (usocket:socket-stream connection))
+                                          (text   (flexi-streams:make-flexi-stream stream :external-format ':utf-8))
+                                          (crlf   (format nil "~C~C" #\Return #\Newline)))
+                                     (when (read-line text nil nil)
+                                       (loop for line = (read-line text nil nil)
+                                             while (and line (plusp (length (string-trim '(#\Return) line)))))
+                                       (when on-request (funcall on-request))
+                                       (case mode
+                                         (:stalled
+                                          (sleep 0.4))
+                                         (:redirect
+                                          (write-sequence
+                                           (babel:string-to-octets
+                                            (format nil "HTTP/1.1 302 Found~ALocation: ~A~AContent-Length: 0~AConnection: close~A~A"
+                                                    crlf body crlf crlf crlf crlf)
+                                            :encoding ':utf-8) stream)
+                                          (finish-output stream))
+                                         (otherwise
+                                          (let ((bytes (babel:string-to-octets body :encoding ':utf-8)))
+                                            (write-sequence
+                                             (babel:string-to-octets
+                                              (format nil "HTTP/1.1 200 OK~AContent-Type: application/json~AContent-Length: ~D~AConnection: close~A~A"
+                                                      crlf crlf (length bytes) crlf crlf crlf)
+                                              :encoding ':utf-8) stream)
+                                            (write-sequence bytes stream)
+                                            (finish-output stream)))))))
+                              (when connection (usocket:socket-close connection)))))
+                        :name "standalone model catalog HTTP fixture")))
+             (funcall function (format nil "http://127.0.0.1:~D/api.json" port) port))
+        (unwind-protect
+             (when server
+               (bt:with-lock-held (lock)
+                 ;; Close an empty connection to release a server waiting in SOCKET-ACCEPT.
+                 (when listener
+                   (usocket:socket-close (usocket:socket-connect "127.0.0.1" port))))
+               (bt:join-thread server))
+          (close-listener))))))
 
 (-> test-model-catalog-standalone-http () null)
 (defun test-model-catalog-standalone-http ()
