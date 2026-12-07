@@ -1026,6 +1026,10 @@ authoritative; entries without the record are judged by source revision."
     :reader        tracked-definition-snapshot-source-root
     :type          pathname
     :documentation "The source root whose tracked definitions the snapshot holds.")
+   (scan-root
+    :accessor      tracked-definition-snapshot--scan-root
+    :type          pathname
+    :documentation "The root used to display paths relative to the scanned tree.")
    (table
     :initform      nil
     :accessor      tracked-definition-snapshot--table
@@ -1095,15 +1099,16 @@ A failed read is remembered and signaled again for every later lookup."
     (error failure))
   (unless (tracked-definition-snapshot--table snapshot)
     (handler-case
-        (setf (tracked-definition-snapshot--table snapshot)
-              (surgeon:source-definition-index
-               (self--tracked-source-pathnames configuration)
-               :package (find-package '#:autolith)))
+        (multiple-value-bind (pathnames scan-root)
+            (self--tracked-source-pathnames configuration)
+          (setf (tracked-definition-snapshot--scan-root snapshot) scan-root
+                (tracked-definition-snapshot--table snapshot)
+                (surgeon:source-definition-index pathnames :package (find-package '#:autolith))))
       (error (condition)
         (setf (tracked-definition-snapshot--failure snapshot) condition)
         (error condition))))
   (self-source--tracked-definitions (gethash name (tracked-definition-snapshot--table snapshot))
-                                    (config :source-root configuration)))
+                                    (tracked-definition-snapshot--scan-root snapshot)))
 
 (-> self-source--dependency-system (package (option string)) (option t))
 (defun self-source--dependency-system (package requested-name)
@@ -1205,22 +1210,28 @@ Inside WITH-TRACKED-DEFINITION-SNAPSHOT the source is read once for all lookups.
              (uiop:pathname-equal (tracked-definition-snapshot-source-root snapshot)
                                   (config :source-root configuration)))
         (tracked-definition-snapshot--definitions snapshot configuration name)
-        (self-source--definitions (self--tracked-source-pathnames configuration)
-                                  :root    (config :source-root configuration)
-                                  :package (find-package '#:autolith)
-                                  :name    name))))
+        (multiple-value-bind (pathnames scan-root)
+            (self--tracked-source-pathnames configuration)
+          (self-source--definitions pathnames
+                                    :root    scan-root
+                                    :package (find-package '#:autolith)
+                                    :name    name)))))
 
-(-> self--tracked-source-pathnames (configuration) list)
+(-> self--tracked-source-pathnames (configuration) (values list pathname))
 (defun self--tracked-source-pathnames (configuration)
-  "Return CONFIGURATION's tracked src/ files this image loads.
+  "Return the tracked src/ files and the scan root for CONFIGURATION.
 
-Files belonging only to unloaded optional systems or withheld features are left out."
+Use the existing directory pathname as the scan root if available. Otherwise
+use the configured source root. Exclude files that belong only to unloaded
+optional systems or withheld features."
   (let* ((source-root (config :source-root configuration))
+         (scan-root   (or (uiop:directory-exists-p source-root) source-root))
          (withheld    (self-source--withheld-files)))
-    (remove-if (lambda (pathname)
-                 (member (self-source--component-relative-pathname pathname source-root)
-                         withheld :test #'uiop:pathname-equal))
-               (source-lisp-pathnames (merge-pathnames "src/" source-root)))))
+    (values (remove-if (lambda (pathname)
+                         (member (self-source--component-relative-pathname pathname scan-root)
+                                 withheld :test #'uiop:pathname-equal))
+                       (source-lisp-pathnames (merge-pathnames "src/" scan-root)))
+            scan-root)))
 
 (-> self-tracked-definition (configuration list) (option tracked-definition))
 (defun self-tracked-definition (configuration definition)
