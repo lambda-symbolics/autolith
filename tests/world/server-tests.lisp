@@ -3439,7 +3439,7 @@ the version the client says it is, when it says one."
 
 (-> test-world-server-stop () null)
 (defun test-world-server-stop ()
-  "Test stopping the server ending every channel and the main thread."
+  "Test that the stop reply is flushed before the server starts to shut down."
   (with-test-configuration (configuration root)
     (configuration-ensure-directories configuration)
     (test-call-with-function-replacements
@@ -3454,22 +3454,32 @@ the version the client says it is, when it says one."
                      (opened    (world-server-tests--open entry workspace)))
                 (test-assert (getf (rest opened) :session-id)
                              "a channel opens before the stop")
-                (world-terminal--print-response (world-terminal-query-record entry ':stop)
-                                            (make-string-output-stream))
-                (test-assert (task-tests--wait-until
-                              (lambda () (not (thread-alive-p main))) 30)
-                             "a stop request ends every channel and the main thread")
-                (test-assert (and (null (world-server--hosts server))
-                                  (null (world-terminal-endpoint-records configuration))
-                                  (null (join-thread main)))
-                             "the stopped server leaves no channel endpoints and no exit status")
-                (test-assert (handler-case
-                                 (progn
-                                   (world-server-tests--open entry workspace)
-                                   nil)
-                               (world-terminal-error (condition)
-                                 (search "stopping" (autolith-error-message condition))))
-                             "a stopping server opens no channel"))
+               (let ((stopping-at-reply ':unobserved)
+                     (write-packet      (symbol-function 'daemon-write-packet)))
+                 (test-call-with-function-replacements
+                  (list (list 'daemon-write-packet
+                              (lambda (stream packet)
+                                (funcall write-packet stream packet)
+                                (when (and (eq (first packet) ':ok) (eq (getf (rest packet) :operation) ':stop))
+                                  (setf stopping-at-reply (world-server-stopping-p server))))))
+                  (lambda ()
+                    (world-terminal--print-response (world-terminal-query-record entry ':stop)
+                                                    (make-string-output-stream))))
+                 (test-assert (task-tests--wait-until
+                               (lambda () (not (thread-alive-p main))) 30)
+                              "a stop request ends every channel and the main thread")
+                 (test-assert (null stopping-at-reply) "the stop reply is flushed before shutdown begins"))
+               (test-assert (and (null (world-server--hosts server))
+                                 (null (world-terminal-endpoint-records configuration))
+                                 (null (join-thread main)))
+                            "the stopped server leaves no channel endpoints and no exit status")
+               (test-assert (handler-case
+                                (progn
+                                  (world-server-tests--open entry workspace)
+                                  nil)
+                              (world-terminal-error (condition)
+                                (search "stopping" (autolith-error-message condition))))
+                            "a stopping server opens no channel"))
            (image-daemon:daemon-stop-thread main)
            (world-server--shutdown server)
            (test-assert (null (world-client-entry configuration))

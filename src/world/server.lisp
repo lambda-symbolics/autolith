@@ -836,8 +836,8 @@ REASON, when given, is what each attached terminal is told before it lets go."
       (return-from world-server--handle-request nil))
     (flet ((answer ()
              "Dispatch the request and flush its response before releasing admission."
-             (let ((response
-                    (handler-case
+             (multiple-value-bind (response stop)
+                 (handler-case
                      (handler-bind ((channel-loading-progress
                                      (lambda (progress)
                                        (when (getf arguments :progress-p)
@@ -849,25 +849,29 @@ REASON, when given, is what each attached terminal is told before it lets go."
                                                                     :description
                                                                     (channel-loading-progress-description
                                                                      progress)))))))
-                       (world-server--dispatch server operation arguments))
-                     (serious-condition (condition)
-                            (append
-                             (list :error :message
-                                   (condition--report-text condition))
-                             (when
-                                 (and (typep condition 'world-error)
-                                      (member (world-error-operation condition)
-                                              '(:checkpointing :recovering)))
-                               (list :retry-p t)))))))
-               (daemon-write-packet stream response))))
+                       (if (eq operation ':stop)
+                           (world-server--dispatch server operation arguments :defer-stop-p t)
+                           (values (world-server--dispatch server operation arguments))))
+                   (serious-condition (condition)
+                     (append
+                      (list :error :message (condition--report-text condition))
+                      (when (and (typep condition 'world-error)
+                                 (member (world-error-operation condition) '(:checkpointing :recovering)))
+                        (list :retry-p t)))))
+               ;; Finish the reply before starting shutdown, which can close this socket.
+               (unwind-protect (daemon-write-packet stream response)
+                 (when stop (funcall stop))))))
       (if (eq operation ':open)
           (world-server--call-with-open-admission server #'answer :check-p nil)
           (answer))))
   nil)
 
-(-> world-server--dispatch (world-server keyword t) list)
-(defun world-server--dispatch (server operation arguments)
-  "Return SERVER's response to OPERATION with ARGUMENTS."
+(-> world-server--dispatch (world-server keyword t &key (:defer-stop-p boolean))
+    (values list &optional function))
+(defun world-server--dispatch (server operation arguments &key defer-stop-p)
+  "Return SERVER's response to OPERATION with ARGUMENTS.
+
+If DEFER-STOP-P is true, return a successful stop action as a second value."
   (case operation
     (:status
      (list :ok :status (world-server-status server)))
@@ -889,8 +893,11 @@ REASON, when given, is what each attached terminal is told before it lets go."
     (:tell
      (world-server-tell server (getf arguments :channel) (getf arguments :text)))
     (:stop
-     (world-server-stop server :reason "world server stopped by autolith stop")
-     (list :ok :operation ':stop :session-id *world-server-identifier*))
+     (let ((response (list :ok :operation ':stop :session-id *world-server-identifier*))
+           (stop     (lambda () (world-server-stop server :reason "world server stopped by autolith stop"))))
+       (if defer-stop-p
+           (values response stop)
+           (progn (funcall stop) response))))
     (otherwise
      (list :error :message (format nil "Unknown world operation ~S." operation)))))
 
