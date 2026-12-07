@@ -142,118 +142,170 @@ adopted context brought from another conversation."
 (defparameter *conversation-compaction-publication-function* nil
   "Internal bookkeeping callback for the exact committed compaction record.")
 
-(-> conversation-compaction--publish
+(-> conversation-compaction--prepare
     (conversation &key (:compaction conversation-compaction)
                        (:replacement-items list) (:record list)
-                       (:unfinished-work list) (:validate-projection (option function))
-                        (:experience-p boolean) (:workspace (option string)))
-    list)
-(defun conversation-compaction--publish
-    (conversation &key compaction replacement-items record unfinished-work validate-projection
-                        (experience-p t) workspace)
-  "Validate carry-forward state, publish one checkpoint, then install it.
+                       (:experience-p boolean) (:workspace (option string)))
+    clinker-transcript:projection)
+(defun conversation-compaction--prepare
+    (conversation &key compaction replacement-items record experience-p workspace)
+  "Build a detached projection and fill in the carry-forward fields of RECORD."
+  (unless (continuation-p (getf (rest record) :continuation))
+    (error 'conversation-invariant-error
+           :message  "The compaction checkpoint is invalid."
+           :pathname (conversation-pathname conversation)
+           :sequence (conversation-next-sequence conversation)))
+  (let* ((arrivals (conversation-compaction--arrivals conversation compaction))
+         (projection
+           (clinker-transcript:compaction-plan-projection
+            (conversation-compaction--plan compaction)
+            :replacement-items replacement-items
+            :additional-items  arrivals
+            :repair-output     #'conversation-compaction--repair-output))
+         (items    (clinker-transcript:projection-items projection))
+         (ephemeral-items
+           (mapcar (lambda (entry) (getf entry :item))
+                   (conversation-ephemeral-input-entries conversation))))
+    (clinker-transcript:projection-copy-metadata
+     (conversation-projection conversation) projection)
+    (conversation-compaction--mark-checkpoint
+     projection (lastcar replacement-items) (getf (rest record) :continuation))
+    (setf (getf (rest record) :through-seq)
+          (1- (conversation-next-sequence conversation))
+          (getf (rest record) :cutoff-seq)
+          (conversation-compaction-cutoff-sequence compaction)
+          (getf (rest record) :carry-forward)
+          (mapcar (lambda (item)
+                    (conversation-compaction--serialize-item projection item))
+                  (nthcdr (length replacement-items) items)))
+    ;; Publish flat traces with the summary before indexing the knowledge log.
+    (when (and experience-p workspace)
+      (setf (getf (rest record) :annealing-turns) (annealing-compaction-turns conversation))
+      (when-let ((traces (experience-checkpoint conversation (getf (rest record) :continuation)
+                                                 :workspace workspace
+                                                 :cutoff    (getf (rest record) :cutoff-seq))))
+        (setf (getf (rest record) :experience-traces) traces)))
+    (clinker-transcript:projection-replace projection (append items ephemeral-items))
+    (let ((remap (make-hash-table :test #'eq)))
+      (dolist (item ephemeral-items) (setf (gethash item remap) item))
+      (clinker-transcript:projection-copy-metadata
+       (conversation-projection conversation) projection :remap remap))
+    projection))
 
-The cutoff describes the provider snapshot. THROUGH-SEQ covers the commit
-boundary, including arrivals encoded in CARRY-FORWARD, as required by chunks."
-  (let ((publication-function                           *conversation-compaction-publication-function*)
-        (*conversation-compaction-publication-function* nil))
-   (with-recursive-lock-held ((conversation-append-lock conversation))
-     (when (and unfinished-work
-                (not (and (task-unfinished-work-snapshot-p unfinished-work)
-                          (equal (getf unfinished-work :owner-conversation)
-                                 (conversation-identifier conversation)))))
-       (error 'conversation-invariant-error
-              :message  "The compaction job snapshot is invalid or belongs to another conversation."
-              :pathname (conversation-pathname conversation)
-              :sequence (conversation-next-sequence conversation)))
-     (unless (continuation-p (getf (rest record) :continuation))
-       (error 'conversation-invariant-error
-              :message  "The compaction checkpoint is invalid."
-              :pathname (conversation-pathname conversation)
-              :sequence (conversation-next-sequence conversation)))
-     (let* ((arrivals (conversation-compaction--arrivals conversation compaction))
-            (projection
-              (clinker-transcript:compaction-plan-projection
-               (conversation-compaction--plan compaction)
-               :replacement-items replacement-items
-               :additional-items  arrivals
-               :repair-output     #'conversation-compaction--repair-output))
-            (items    (clinker-transcript:projection-items projection))
-            (ephemeral-items
-              (mapcar (lambda (entry) (getf entry :item))
-                      (conversation-ephemeral-input-entries conversation))))
-        (clinker-transcript:projection-copy-metadata
-         (conversation-projection conversation) projection)
-        (conversation-compaction--mark-checkpoint
-         projection (lastcar replacement-items) (getf (rest record) :continuation))
-        (setf (getf (rest record) :through-seq)
-              (1- (conversation-next-sequence conversation))
-              (getf (rest record) :cutoff-seq)
-              (conversation-compaction-cutoff-sequence compaction)
-              (getf (rest record) :carry-forward)
-              (mapcar (lambda (item)
-                        (conversation-compaction--serialize-item projection item))
-                      (nthcdr (length replacement-items) items))
-              (getf (rest record) :unfinished-work) unfinished-work)
-        ;; Publish flat traces with the summary before indexing the knowledge log.
-        (when (and experience-p workspace)
-          (setf (getf (rest record) :annealing-turns) (annealing-compaction-turns conversation))
-          (when-let ((traces (experience-checkpoint conversation (getf (rest record) :continuation)
-                                                     :workspace workspace
-                                                     :cutoff    (getf (rest record) :cutoff-seq))))
-            (setf (getf (rest record) :experience-traces) traces)))
-        ;; Prepare all state before durable publication, including transient items.
-        (clinker-transcript:projection-replace
-         projection (append items ephemeral-items))
-        (let ((remap (make-hash-table :test #'eq)))
-          (dolist (item ephemeral-items) (setf (gethash item remap) item))
-          (clinker-transcript:projection-copy-metadata
-           (conversation-projection conversation) projection :remap remap))
-       (when validate-projection
-         (let ((candidate (conversation-compaction-summary-view conversation nil)))
-           (setf (slot-value candidate 'projection) projection)
-           (funcall validate-projection candidate)))
-       (let* ((previous-function *conversation-append-publication-function*)
-              (*conversation-append-publication-function*
-                (lambda (published-conversation published-record)
-                  (when (and publication-function
-                             (eq published-conversation conversation)
-                             (eq published-record record))
-                    (funcall publication-function))
-                  (when previous-function
-                    (funcall previous-function published-conversation published-record)))))
-         (sb-sys:without-interrupts
-           (let ((published (conversation-append-record conversation record)))
-             (setf (slot-value conversation 'projection) projection
-                   (conversation-last-total-tokens conversation) 0)
-             published)))))))
+(-> conversation-compaction--commit
+    (conversation list clinker-transcript:projection &key (:unfinished-work list)) list)
+(defun conversation-compaction--commit (conversation record projection &key unfinished-work)
+  "Append RECORD and install the validated PROJECTION."
+  (when (and unfinished-work
+             (not (and (task-unfinished-work-snapshot-p unfinished-work)
+                       (equal (getf unfinished-work :owner-conversation)
+                              (conversation-identifier conversation)))))
+    (error 'conversation-invariant-error
+           :message  "The compaction job snapshot is invalid or belongs to another conversation."
+           :pathname (conversation-pathname conversation)
+           :sequence (conversation-next-sequence conversation)))
+  (setf (getf (rest record) :unfinished-work) unfinished-work)
+  (let* ((publication-function                           *conversation-compaction-publication-function*)
+         (*conversation-compaction-publication-function* nil)
+         (previous-function                              *conversation-append-publication-function*)
+         (*conversation-append-publication-function*
+           (lambda (published-conversation published-record)
+             (when (and publication-function
+                        (eq published-conversation conversation)
+                        (eq published-record record))
+               (funcall publication-function))
+             (when previous-function
+               (funcall previous-function published-conversation published-record)))))
+    (sb-sys:without-interrupts
+      (let ((published (conversation-append-record conversation record)))
+        (setf (slot-value conversation 'projection) projection
+              (conversation-last-total-tokens conversation) 0)
+        published))))
+
+(-> conversation-compaction--state (conversation) list)
+(defun conversation-compaction--state (conversation)
+  "Return the publication state of CONVERSATION under the append lock."
+  ;; Request-local changes can replace items without advancing the sequence.
+  (list (conversation-next-sequence conversation)
+        (conversation-projection conversation)
+        (conversation-input-items conversation)
+        (conversation-ephemeral-input-entries conversation)
+        (conversation-model conversation)
+        (conversation-model-provider conversation)
+        (conversation-reasoning-effort conversation)))
 
 (-> conversation-append-summary
     (conversation list &key (:compaction (option conversation-compaction))
-                            (:unfinished-work list) (:validate-projection (option function))
-                              (:recovery list) (:experience-p boolean) (:workspace (option string)))
+                            (:unfinished-work list) (:refresh-unfinished-work (option function))
+                            (:validate-projection (option function)) (:recovery list)
+                            (:experience-p boolean) (:workspace (option string))
+                            (:configuration (option configuration)))
     list)
 (defun conversation-append-summary
-    (conversation continuation &key compaction unfinished-work validate-projection recovery
-                                    (experience-p t) workspace)
+    (conversation continuation &key compaction unfinished-work refresh-unfinished-work
+                                    validate-projection recovery (experience-p t) workspace
+                                    configuration)
   "Persist CONTINUATION with captured protocol context and arrivals as one checkpoint.
 
-The record also holds the checkpoint's rendered text, for search and for
-readers that do not know the typed form."
-  (unless experience-p
-    (setf continuation (copy-list continuation))
-    (remf continuation :experiences))
-  (let ((content (continuation-render continuation)))
-    (conversation-compaction--publish
-     conversation
-     :compaction          (or compaction (conversation-compaction-capture conversation))
-     :replacement-items   (list (conversation-summary-item content))
-     :record              (list :summary :content content :continuation continuation
-                                :recovery recovery)
-     :experience-p        experience-p
-     :workspace           workspace
-     :unfinished-work     unfinished-work
-     :validate-projection validate-projection)))
+If CONFIGURATION is supplied, use the workspace annealing setting to decide
+whether to publish experiences. VALIDATE-PROJECTION receives a detached
+request view without either storage lock held. If the publication inputs
+change during validation, prepare and validate another candidate. If supplied,
+REFRESH-UNFINISHED-WORK returns the job snapshot under the append lock."
+  (let ((capture (or compaction (conversation-compaction-capture conversation))))
+    (labels ((call-with-experience-setting (function)
+               "Call FUNCTION with the effective experience setting."
+               (if (and experience-p configuration)
+                   (knowledge-call-with-locked-base
+                    configuration
+                    (lambda (base)
+                      (funcall function (annealing-enabled-p configuration base))))
+                   (funcall function experience-p)))
+
+             (prepare (enabled-p)
+               "Return the record and projection for the effective setting ENABLED-P."
+               (let* ((checkpoint (if enabled-p continuation (copy-list continuation)))
+                      (content    (progn
+                                    (unless enabled-p (remf checkpoint :experiences))
+                                    (continuation-render checkpoint)))
+                      (record     (list :summary :content content :continuation checkpoint
+                                        :recovery recovery))
+                      (projection (conversation-compaction--prepare
+                                   conversation
+                                   :compaction        capture
+                                   :replacement-items (list (conversation-summary-item content))
+                                   :record            record
+                                   :experience-p      enabled-p
+                                   :workspace         workspace)))
+                 (values record projection)))
+
+             (commit (record projection)
+               "Publish RECORD and install PROJECTION with a current job snapshot."
+               (conversation-compaction--commit
+                conversation record projection
+                :unfinished-work (if refresh-unfinished-work
+                                     (funcall refresh-unfinished-work)
+                                     unfinished-work))))
+      (loop
+        (multiple-value-bind (state enabled-p record candidate)
+            (with-recursive-lock-held ((conversation-append-lock conversation))
+              (call-with-experience-setting
+               (lambda (enabled-p)
+                 (multiple-value-bind (record projection) (prepare enabled-p)
+                   (unless validate-projection
+                     (return-from conversation-append-summary (commit record projection)))
+                   (values (conversation-compaction--state conversation) enabled-p record
+                           (conversation-compaction-summary-view conversation projection))))))
+          ;; Context contributors can acquire storage locks during request encoding.
+          (funcall validate-projection candidate)
+          (with-recursive-lock-held ((conversation-append-lock conversation))
+            (when (equal state (conversation-compaction--state conversation))
+              (call-with-experience-setting
+               (lambda (current-enabled-p)
+                 ;; Validation may write knowledge usage records. Compare only the setting.
+                 (when (eq enabled-p current-enabled-p)
+                   (return-from conversation-append-summary
+                      (commit record (conversation-projection candidate)))))))))))))
 
 
 ;;;; -- Checkpoint Replay --

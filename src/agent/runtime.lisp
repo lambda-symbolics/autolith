@@ -2126,20 +2126,16 @@ Return issued request count and optional next-request details."
                              :maximum-output-tokens next-output-tokens
                              :tool-restriction-p    tool-restriction-p
                              :tool-allowlist        tool-allowlist)))))
-             (with-recursive-lock-held ((conversation-append-lock conversation))
-               (setf unfinished-work (task-unfinished-work-snapshot agent))
-               (let ((*conversation-compaction-publication-function*
-                       (lambda () (setf (compaction-report-published-p report) t))))
-                (knowledge-call-with-locked-base
-                 (agent-configuration agent)
-                 (lambda (base)
-                   (apply #'conversation-append-summary
-                          conversation continuation
-                          :unfinished-work unfinished-work
-                           :workspace      (knowledge--workspace (agent-configuration agent))
-                          :experience-p    (and experience-p
-                                                (annealing-enabled-p (agent-configuration agent) base))
-                          publication)))))
+             (let* ((configuration (agent-configuration agent))
+                    (*conversation-compaction-publication-function*
+                      (lambda () (setf (compaction-report-published-p report) t))))
+               (apply #'conversation-append-summary
+                      conversation continuation
+                      :refresh-unfinished-work (lambda () (task-unfinished-work-snapshot agent))
+                      :configuration           configuration
+                      :workspace               (knowledge--workspace configuration)
+                      :experience-p            experience-p
+                      publication))
              (annealing-prepare (agent-configuration agent) conversation :observer observer)
              (agent-observer-status
               observer :compaction-completed (list :provider-requests issued))
