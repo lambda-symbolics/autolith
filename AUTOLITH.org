@@ -27,15 +27,30 @@ generations, and the original pointer archived as
 
 - Problem: full procedure and papercut collections exceeded the tool-result
   limit, and collection search did not select individual procedure definitions.
-- Behavior: inspect one saved definition with =workspace-procedure-source=.
+- Behavior: inspect one saved definition with =workspace-procedure-source=,
+  or find names and signatures with =workspace-procedure-find=.
   Search current-workspace papercut summaries with =papercut-find-active=,
-  then read the exact report before assessing it. Run both with =procedure.run=.
+  then read the exact report before assessing it. Run these with =procedure.run=.
 - Scope and location: workspace-local saved procedures using the caller's
   existing tool context. Only this ledger entry is tracked.
 - Verification: retrieved complete test-probe and reviewed Git definitions,
-  selected the known =D74f2XS= report, and returned a bounded no-match result.
+  found bounded procedure signatures, selected the known =D74f2XS= report,
+  and returned a bounded no-match result.
 - Retirement: replace them when the resource interface supports exact
   procedure lookup and scoped papercut search.
+
+** Reviewed live probes
+
+- Problem: nested check forms sent as strings failed during reading before
+  verification could run.
+- Behavior: use =autolith-self-exercise-lambda-artifact= with a reviewed,
+  delimiter-checked anonymous lambda and its SHA-256. The complete form is
+  embedded in the journaled exercise through the caller's tool context.
+- Scope and location: a workspace-local saved procedure. Only this ledger
+  entry is tracked.
+- Verification: the installed annealing revision memo passed the checked
+  procedure/rule digest and changed-entry probe.
+- Retirement: replace it when the native exercise tool accepts checked artifacts.
 
 ** Reviewed commit messages
 
