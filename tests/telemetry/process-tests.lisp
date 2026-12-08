@@ -264,7 +264,8 @@
                      (setf owners nil)
                      (test-assert (zerop (live-count)) "Finished workers leave the registry.")
                      (unless core-p
-                       (setf blocking-p t)
+                       (setf release    (bt:make-semaphore)
+                             blocking-p t)
                        (start-owner '(:catalog))
                        (test-assert (loop repeat 400 thereis (= (live-count) 1) do (sleep 0.005))
                                     "A catalog fetch is live.")
