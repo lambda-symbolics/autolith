@@ -98,8 +98,7 @@
 (defun windows-sandbox-tests--successful-exit-p (result)
   "Return whether RESULT reports a successful shell exit."
   (and (tool-result-success-p result)
-       (search "exit 0" (tool-result-content result))
-       t))
+       (eql (getf (tool-result-details result) :exit-code) 0)))
 
 (-> test-windows-sandbox-bundle-installation () null)
 (defun test-windows-sandbox-bundle-installation ()
@@ -183,9 +182,11 @@
                       workspace
                       (format nil "& ~A ~A; exit $LASTEXITCODE"
                               (test-fixture-shell-quote *platform* git) arguments)))
-                   (content (tool-result-content result)))
+                   (content (tool-result-content result))
+                   (details (tool-result-details result)))
               (test-assert
-               (and (search (format nil "exit ~D" expected-status) content)
+               (and (eq (getf details :execution-status) ':exited)
+                    (eql (getf details :exit-code) expected-status)
                     (search expected-output content))
                (format nil "Sandboxed Git ~A failed: ~A" arguments content))))))))
   nil)
