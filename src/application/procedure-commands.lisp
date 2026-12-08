@@ -54,6 +54,8 @@ Include the parameters and documentation of the procedures."
                                    (sanitize-text
                                     (procedure-run (application-tool-context application)
                                                    identifier arguments)))))
+    (shell-command-error (condition)
+      (application-failure-line (autolith-error-message condition)))
     (knowledge-error (condition)
       (application-failure-line (autolith-error-message condition)))))
 

@@ -1464,12 +1464,11 @@ declared operation coordinates."
               (/ real 1000000.0d0)))))
 
 (-> application--tool-result-entry
-    (application list &key (:detail (option string)) (:rows list))
-    list)
-(defun application--tool-result-entry (application record &key detail rows)
+    (application list &key (:detail (option string)) (:rows list) (:success-p boolean)) list)
+(defun application--tool-result-entry
+    (application record &key detail rows (success-p (application--tool-result-success-p record)))
   "Return RECORD's status header with optional DETAIL and styled ROWS."
-  (let* ((success-p (application--tool-result-success-p record))
-         (tool-name (application--tool-display-name
+  (let* ((tool-name (application--tool-display-name
                      application (getf (rest record) :tool)))
          (timing    (application--tool-result-timing record))
          (complete-detail
@@ -1735,7 +1734,7 @@ lists, independently of the producer's transport limits."
                                   (or (json-get result "summary") (json-get result "label")
                                       (json-get result "output") (json-get result "content")))
                              (json-get object "summary") (json-get object "description"))))
-         (failure      (or (and (json-object-p result) (json-get result "error"))
+         (failure      (or (and (not shell-p) (json-object-p result) (json-get result "error"))
                            (json-get object "cause") (json-get object "condition-report")
                            (json-get object "cancellation-reason")))
          (duration     (or (and (json-object-p progress) (json-get progress "duration-ms"))
@@ -1771,7 +1770,7 @@ lists, independently of the producer's transport limits."
                           :value (bounded-string (application--presentation-value value) :limit 200)
                           :style style)))
      (when shell-p
-       (application--native-shell-result-rows application result)))))
+         (application--native-shell-result-rows result)))))
 
 (-> application--native-details-rows (application list) list)
 (defun application--native-details-rows (application record)
@@ -1827,9 +1826,20 @@ The same projection is used for retained tool details and inspector snapshots."
     (or (and (consp details) (eq (first details) ':tool-execution))
         (and (application--tool-result-success-p record)
              (not (null (member (getf properties :tool)
-                                '("shell.run" "child.spawn" "task.run" "task.agents" "job.list"
-                                  "job.get" "job.cancel" "job.send" "job.continuity")
+                                '("child.spawn" "task.run" "task.agents" "job.list" "job.get"
+                                  "job.cancel" "job.send" "job.continuity")
                                 :test #'equal)))))))
+
+(-> application--procedure-result-entry (application list) list)
+(defun application--procedure-result-entry (application record)
+  "Show procedure output and values without nested tool metadata."
+  (let ((output (or (getf (rest record) :output) "")))
+    (application--tool-result-entry
+     application record
+     :rows (or (application--evaluation-result-rows record)
+               (if (application--tool-result-success-p record)
+                   (application--tool-text-rows output)
+                   (application--failure-result-rows output))))))
 
 (-> application--generic-tool-result-entry (application list) list)
 (defun application--generic-tool-result-entry (application record)
@@ -1910,7 +1920,9 @@ the call itself."
       (handoff
        (application--tool-execution-handoff-entry application name handoff))
       ((equal name "shell.run")
-       (or (application--shell-result-entry application record) (call-next-method)))
+       (application--shell-result-entry application record))
+      ((equal name "procedure.run")
+       (application--procedure-result-entry application record))
       (t
        (call-next-method)))))
 
@@ -1987,120 +1999,57 @@ Mark reports that repeat an active papercut as already reported."
          :rows   rows))
       (call-next-method)))
 
-(-> application--shell-section-rows (application list boolean) list)
-(defun application--shell-section-rows (application section labeled-p)
-  "Return SECTION's bounded stream samples without interpreting output prose."
-  (declare (ignore application))
-  (let* ((stream   (getf section :stream))
-         (stderr-p (eq stream ':stderr))
-         (text     (concatenate 'string (or (getf section :head) "")
-                                (if (getf section :omitted-p) (format nil "~%…~%") "")
-                                (or (getf section :tail) ""))))
-    (append
-     (when labeled-p
-       (list (application--tool-section-row
-              (ecase stream
-                (:stdout
-                 "stdout")
-                (:stderr
-                 "stderr")
-                (:combined
-                 "output")))))
-     (cond
-       ((getf section :unavailable-p)
-        (list (list (terminal-span ':notice "output preview unavailable"))))
-       ((not (getf section :complete-p))
-        (list (list (terminal-span ':notice "output truncated")))))
-     (unless (string= text "")
-       (application--preview-rows text (if stderr-p ':failure ':dim)
-                                  *application-tool-output-lines* :gutter "│ ")))))
+(-> application--shell-result-rows (list) list)
+(defun application--shell-result-rows (details)
+  "Render the retained output of nonempty streams in DETAILS."
+  (let ((sections (getf details :output-streams)))
+    (loop for section in sections
+          for stderr-p = (eq (getf section :stream) ':stderr)
+          for text = (shell-output-section-text section)
+          when (non-empty-string-p text)
+            append (append (when (rest sections)
+                             (list (application--tool-section-row (if stderr-p "stderr" "stdout"))))
+                           (application--preview-rows text (if stderr-p ':failure ':dim)
+                                                      *application-tool-output-lines* :gutter "│ ")))))
 
-(-> application--shell-result-rows (application list) list)
-(defun application--shell-result-rows (application details)
-  "Return useful execution outcomes and bounded streams from typed DETAILS."
-  (let* ((log      (first (getf details :shell-logs)))
-         (sections (getf details :output-streams)))
-    (append
-     (when (or (getf details :timed-out-p) (getf log :timed-out-p))
-       (list (list (terminal-span ':failure "timed out"))))
-     (when (or (getf details :cancelled-p) (getf log :cancelled-p))
-       (list (list (terminal-span ':notice "cancelled"))))
-     (when (getf details :capture-diagnostic)
-       (list (list (terminal-span ':notice "output capture problem"))))
-     (loop for section in sections
-           append (application--shell-section-rows application section (and (rest sections) t))))))
-
-(-> application--native-shell-result-rows (application t) list)
-(defun application--native-shell-result-rows (application result)
-  "Render a projected deferred shell RESULT through the ordinary semantic rows."
+(-> application--native-shell-result-rows (t) list)
+(defun application--native-shell-result-rows (result)
+  "Render the retained streams of RESULT."
   (when (json-object-p result)
     (let* ((details (json-get result "details"))
-           (logs    (and (json-object-p details) (json-get details "shell-logs")))
-           (log     (and (vectorp logs) (plusp (length logs)) (aref logs 0)))
-           (exit    (or (and (json-object-p details) (json-get details "exit-code"))
-                        (and (json-object-p log) (json-get log "exit-code"))))
            (streams (and (json-object-p details) (json-get details "output-streams"))))
-      (append
-       (when (integerp exit)
-         (list (list (terminal-span (if (zerop exit) ':success ':failure)
-                                    (format nil "exit ~D" exit)))))
-       (application--shell-result-rows
-        application
-        (list :timed-out-p (or (and (json-object-p details) (eq t (json-get details "timed-out-p")))
-                              (and (json-object-p log) (eq t (json-get log "timed-out-p"))))
-              :cancelled-p (or (and (json-object-p details) (eq t (json-get details "cancelled-p")))
-                               (and (json-object-p log) (eq t (json-get log "cancelled-p"))))
-              :output-streams
-              (when (and (vectorp streams) (not (stringp streams)))
-                (loop for section across streams
-                      when (json-object-p section)
-                        collect (list :stream        (cond
-                                                       ((equal (json-get section "stream") "stderr")
-                                                        ':stderr)
-                                                       ((equal (json-get section "stream") "stdout")
-                                                        ':stdout)
-                                                       (t
-                                                        ':combined))
-                                      :head          (json-get section "head")
-                                      :tail          (json-get section "tail")
-                                      :omitted-p     (eq t (json-get section "omitted-p"))
-                                      :complete-p    (eq t (json-get section "complete-p"))
-                                      :unavailable-p (eq t (json-get section "unavailable-p")))))))))))
+      (when (and (vectorp streams) (not (stringp streams)))
+        (application--shell-result-rows
+         (list :output-streams
+               (loop for section across streams
+                     when (json-object-p section)
+                       collect (list :stream (if (equal (json-get section "stream") "stderr")
+                                                 ':stderr ':stdout)
+                                     :head   (json-get section "head")
+                                     :tail   (json-get section "tail")))))))))
 
-(-> application--shell-result-entry (application list) (option list))
+(-> application--shell-result-entry (application list) list)
 (defun application--shell-result-entry (application record)
-  "Present typed shell outcomes and stream previews, never model-facing metadata prose."
-  (let* ((raw       (getf (rest record) :details))
-         (details   (and (proper-list-p raw) (evenp (length raw))
-                         (every #'keywordp (plist-keys raw)) raw))
-         (log       (first (getf details :shell-logs)))
-         (exit-code (or (getf details :exit-code) (getf log :exit-code)))
-         (success-p (and (application--tool-result-success-p record)
-                         (or (not (integerp exit-code)) (zerop exit-code)))))
-    (if (and details (not (getf details :shell-command-denial)))
-        (application--tool-entry
-         application
-         :style  (if success-p ':success ':failure)
-         :header (format nil "~:[!~;✓~] ~A ~A"
-                         success-p (getf (rest record) :tool)
-                         (if (integerp exit-code)
-                             (format nil "exit ~D" exit-code)
-                             "exit unavailable"))
-         :detail (application--tool-result-timing record)
-         :rows   (application--shell-result-rows application details))
-        nil)))
-
-(-> application--shell-completion-rows (application t) list)
-(defun application--shell-completion-rows (application details)
-  "Show a completion's retained shell metadata and bounded stream samples."
-  (let* ((valid-p (and (proper-list-p details) (evenp (length details))
-                       (every #'keywordp (plist-keys details))))
-         (log     (and valid-p (first (getf details :shell-logs))))
-         (exit    (and valid-p (or (getf details :exit-code) (getf log :exit-code)))))
-    (append (when (integerp exit)
-              (list (list (terminal-span (if (zerop exit) ':success ':failure)
-                                         (format nil "exit ~D" exit)))))
-            (when valid-p (application--shell-result-rows application details)))))
+  "Show shell output, or a refusal or invocation diagnostic."
+  (let* ((properties (rest record))
+         (details    (getf properties :details)))
+    (cond
+      ((shell-output-captured-p details)
+       (application--tool-result-entry
+        application record
+        :success-p (and (application--tool-result-success-p record)
+                        (let ((code (getf details :exit-code)))
+                          (or (not (integerp code)) (zerop code))))
+        :rows      (application--shell-result-rows details)))
+      ((or (and (consp details) (eq (first details) ':shell-command-denial))
+           (and (proper-list-p details) (evenp (length details))
+                (getf details :shell-invocation-diagnostic-p))
+           (eq (getf properties :category) ':mechanics))
+       (application--tool-result-entry
+        application record :rows (application--failure-result-rows (or (getf properties :output) "")
+                                                                  :tool-name "shell.run")))
+      (t
+       (application--tool-result-entry application record :rows nil)))))
 
 (-> application--first-line-summary (string) string)
 (defun application--first-line-summary (output)

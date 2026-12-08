@@ -446,9 +446,7 @@
            (let ((result
                   (tool-execute shell child-context (json-object "command" command))))
              (test-assert
-              (and (tool-result-success-p result)
-                   (uiop/utility:string-prefix-p (format nil "exit 0~%")
-                                                 (tool-result-content result)))
+               (tool-result-success-p result)
               "Ordinary sandboxed child commands can stage and commit.")))
          (let ((result
                 (tool-execute shell child-context
@@ -457,9 +455,7 @@
                                                    "git config --file ~S fixture.unrelated denied"
                                                    (namestring unrelated))))))
            (test-assert
-            (not
-             (uiop/utility:string-prefix-p (format nil "exit 0~%")
-                                           (tool-result-content result)))
+             (not (tool-result-success-p result))
             "The child's sandbox denies unrelated source writes.")
            (test-assert (not (probe-file unrelated))
                         "Denied commands leave the unrelated path absent."))

@@ -414,7 +414,7 @@
                                   "directory" "/")))
                  (test-assert
                   (and (tool-result-success-p result)
-                       (search (format nil "~%/~%")
+                       (search (format nil "/~%")
                                (tool-result-content result)))
                   "full-access shell execution accepts a directory outside workspace roots")))
              (test-assert
@@ -440,7 +440,6 @@
                 (and (tool-result-success-p result)
                      (eq (tool-result-category result) ':success)
                      (= 0 (getf (tool-result-details result) :exit-code))
-                     (search "exit 0" (tool-result-content result))
                      (search "fast-shell" (tool-result-content result))
                      (= (execution-count) (1+ before))
                      (= authorization-count (1+ authorizations-before)))

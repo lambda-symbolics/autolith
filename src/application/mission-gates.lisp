@@ -135,7 +135,7 @@ satisfied by an accepted explicit negation."
          (let* ((result (mission--gate-tool-result context "shell" "run" :arguments arguments))
                 (text   (tool-result-content result)))
            (values (and (tool-result-success-p result)
-                        (uiop:string-prefix-p (format nil "exit 0~%") text))
+                        (not (tool-result-handed-off-p result)))
                    (mission--bounded-text text)
                    (conversation--bounded-tool-details (tool-result-details result))))))
       (:artifact

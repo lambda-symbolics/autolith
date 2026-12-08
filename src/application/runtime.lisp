@@ -2599,15 +2599,19 @@ A channel message shows its sender and channel instead of an operation."
                         "cancelled")
                        (otherwise
                         "result received"))))
-    (application--transcript-entry
-     application
-     :style     (if (eq outcome ':failure) ':failure ':notice)
-     :header    (format nil "▸ job ~A" status)
-     :detail    (when (stringp identifier) identifier)
-     :timestamp (getf properties :time)
-     :body      (when (and (not shell) (eq outcome ':cancellation-pending)
-                           (non-empty-string-p summary))
-                  (text--bounded-ellipsis summary 500 :ellipsis "…" :prefix-limit 500)))))
+    (append
+     (application--transcript-entry
+      application
+      :style     (if (eq outcome ':failure) ':failure ':notice)
+      :header    (format nil "▸ job ~A" status)
+      :detail    (when (stringp identifier) identifier)
+      :timestamp (getf properties :time)
+      :body      (when (and (not shell) (eq outcome ':cancellation-pending)
+                            (non-empty-string-p summary))
+                   (text--bounded-ellipsis summary 500 :ellipsis "…" :prefix-limit 500)))
+     (when (shell-output-captured-p (getf shell :details))
+       (application--tool-outcome-body application
+                                      (application--shell-result-rows (getf shell :details)))))))
 
 (-> application--transcript-source-value (list function) t)
 (defun application--transcript-source-value (key build)

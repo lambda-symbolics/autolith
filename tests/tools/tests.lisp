@@ -992,7 +992,7 @@
                (test-assert (and (not (tool-result-success-p result))
                                  (eq (tool-result-error-code result) ':nonzero-exit))
                             "shell.run reports a nonzero command completion as failure")
-               (test-assert (search "exit 3" (tool-result-content result))
+               (test-assert (eql 3 (getf (tool-result-details result) :exit-code))
                             "shell.run reports nonzero exit codes")
                (test-assert (search "autolith-shell-works"
                                     (tool-result-content result))

@@ -32,85 +32,72 @@
   (let ((message "The user denied this command."))
     (tool-failure message :denied-p t :details (list :shell-command-denial message))))
 
-(-> shell-output--render-capture
-    (cl-exec-sandbox:sandbox-capture string string &key (:budget (integer 0))) string)
-(defun shell-output--render-capture (capture reference label &key (budget 6000))
-  "Render CAPTURE's head and tail samples, retained and observed byte counts, and stable REFERENCE."
-  (handler-case
-      (multiple-value-bind (head tail omitted)
-          (cl-exec-sandbox:sample-capture
-           capture :head-bytes (floor budget 4) :tail-bytes (- budget (floor budget 4)))
-        (with-output-to-string (stream)
-          (format stream "~A: ~D bytes retained, ~D bytes observed; capture-complete ~A; status ~(~A~)~%Log: ~A~%"
-                  label (cl-exec-sandbox:sandbox-capture-byte-count capture)
-                  (cl-exec-sandbox:sandbox-capture-observed-byte-count capture)
-                  (if (cl-exec-sandbox:sandbox-capture-complete-p capture) "yes" "no")
-                  (cl-exec-sandbox:sandbox-capture-status capture) reference)
-          (write-string (cl-exec-sandbox:decode-capture-bytes head) stream)
-          (when (plusp omitted)
-            (format stream "~%[~D retained bytes omitted from preview]~%" omitted))
-          (write-string (cl-exec-sandbox:decode-capture-bytes tail) stream)))
-    (file-error (condition)
-      (format nil "~A preview unavailable: ~A~%Log: ~A~%"
-              label (bounded-string (princ-to-string condition) :limit 300) reference))))
+(define-condition shell-command-error (tool-error)
+  ((result
+    :initarg       :result
+    :reader        shell-command-error-result
+    :type          tool-result
+    :documentation "The original shell result, which includes the capture details if available."))
+  (:documentation "A Lisp shell.run call returned a failed tool result."))
 
-(-> shell-output--render-result
-    (cl-exec-sandbox:sandbox-result shell-log-artifact (integer 0)
-     &key (:diagnostic (option string))) string)
-(defun shell-output--render-result (result artifact budget &key diagnostic)
-  "Render RESULT with bounded samples, using most of BUDGET for separately captured stderr."
-  (let* ((output        (cl-exec-sandbox:sandbox-result-output-capture result))
-         (error-output  (cl-exec-sandbox:sandbox-result-error-capture result))
-         (separate-p    (and error-output t))
-         (budget        (min 6000 budget))
-         (output-budget (if separate-p (floor budget 3) budget)))
-    (with-output-to-string (stream)
-      (if (sandbox-result-exit-code result)
-          (format stream "exit ~D~%" (sandbox-result-exit-code result))
-          (format stream "exit unavailable~%"))
-      (format stream "Execution: ~(~A~); timeout ~A; cancelled ~A~%"
-              (cl-exec-sandbox:sandbox-result-status result)
-              (if (sandbox-result-timed-out-p result) "yes" "no")
-              (if (cl-exec-sandbox:sandbox-result-cancelled-p result) "yes" "no"))
-      (if output
-          (write-string
-           (shell-output--render-capture
-            output (shell-log-reference artifact)
-             (if separate-p "stdout" "combined output") :budget output-budget)
-           stream)
-          (format stream "Output capture unavailable. Log: ~A~%"
-                  (shell-log-reference artifact)))
-      (when error-output
-        (terpri stream)
-        (write-string
-         (shell-output--render-capture
-          error-output (shell-log-reference artifact ':error)
-          "stderr" :budget (- budget output-budget))
-         stream))
-      (when diagnostic
-        (format stream "~%Log metadata diagnostic: ~A~%" diagnostic)))))
+(-> shell-output-metadata (list) list)
+(defun shell-output-metadata (details)
+  "Return execution and capture metadata without the output samples."
+  (loop for (key value) on details by (lambda (tail) (rest (rest tail)))
+        append (list key
+                     (if (eq key ':output-streams)
+                         (loop for section in value
+                               collect (loop for (field data) on section by (lambda (tail) (rest (rest tail)))
+                                             unless (member field '(:head :tail))
+                                               append (list field data)))
+                         value))))
+
+(-> shell-output-section-text (list) string)
+(defun shell-output-section-text (section)
+  "Join the retained head and tail of one output stream."
+  (concatenate 'string (or (getf section :head) "") (or (getf section :tail) "")))
+
+(-> shell-output--text (list) string)
+(defun shell-output--text (sections)
+  "Join captured streams in stdout, then stderr order."
+  (with-output-to-string (output)
+    (let ((newline-needed-p nil))
+      (dolist (section sections)
+        (let ((text (shell-output-section-text section)))
+          (when (non-empty-string-p text)
+            (when newline-needed-p
+              (terpri output))
+            (write-string text output)
+            (setf newline-needed-p (char/= (char text (1- (length text))) #\Newline))))))))
+
+(-> shell-output-captured-p (t) boolean)
+(defun shell-output-captured-p (details)
+  "Recognize shell execution details, including older captures without samples."
+  (and (proper-list-p details) (evenp (length details))
+       (not (null (get-properties details '(:output-streams :execution-status :exit-code))))))
 
 (-> shell-output--capture-details
     ((option cl-exec-sandbox:sandbox-capture) keyword (integer 0)) list)
 (defun shell-output--capture-details (capture stream budget)
-  "Return STREAM's bounded decoded samples and explicit omission state."
+  "Return the bounded samples of STREAM and the number of omitted bytes.
+If CAPTURE is unavailable, return the stream name and an unavailability flag."
   (if capture
       (handler-case
           (multiple-value-bind (head tail omitted)
               (cl-exec-sandbox:sample-capture
                capture :head-bytes (floor budget 4) :tail-bytes (- budget (floor budget 4)))
-            (list :stream     stream
-                  :head       (cl-exec-sandbox:decode-capture-bytes head)
-                  :tail       (cl-exec-sandbox:decode-capture-bytes tail)
-                  :omitted-p  (plusp omitted)
-                  :complete-p (cl-exec-sandbox:sandbox-capture-complete-p capture)))
+              (list :stream        stream
+                    :head          (cl-exec-sandbox:decode-capture-bytes head)
+                    :tail          (cl-exec-sandbox:decode-capture-bytes tail)
+                    :omitted-bytes omitted
+                    :complete-p    (cl-exec-sandbox:sandbox-capture-complete-p capture)))
         (file-error ()
           (list :stream stream :unavailable-p t)))
       (list :stream stream :unavailable-p t)))
 
 (-> shell-output--stream-details (cl-exec-sandbox:sandbox-result (integer 0)) list)
 (defun shell-output--stream-details (result budget)
-  "Return RESULT's stream previews using the model preview's byte allocation."
+  "Sample the retained streams of RESULT. Reserve most of BUDGET for separate stderr."
   (let* ((output        (cl-exec-sandbox:sandbox-result-output-capture result))
          (error-output  (cl-exec-sandbox:sandbox-result-error-capture result))
          (budget        (min 6000 budget))
@@ -182,26 +169,27 @@ Keep publication ownership through preview construction and native cleanup."
                           (setf diagnostic (bounded-string (princ-to-string condition) :limit 500))
                           (or (cl-exec-sandbox:sandbox-execution-error-result condition)
                               (return-from workspace-tool-run-shell-command
-                                (tool-failure diagnostic))))
+                                 (tool-failure diagnostic :details (list :shell-invocation-diagnostic-p t)))))
                         (cl-exec-sandbox:sandbox-execution-error (condition)
                           (setf diagnostic (bounded-string (princ-to-string condition) :limit 500))
                           (or (cl-exec-sandbox:sandbox-execution-error-result condition)
                               (return-from workspace-tool-run-shell-command
-                                (tool-failure diagnostic)))))))
-              (when result-function (funcall result-function result))
-              (shell-command-result
-               (shell-output--render-result result artifact output-limit :diagnostic diagnostic)
-               (list :exit-code          (sandbox-result-exit-code result)
-                     :execution-status   (cl-exec-sandbox:sandbox-result-status result)
-                      :timed-out-p       (sandbox-result-timed-out-p result)
-                      :cancelled-p       (cl-exec-sandbox:sandbox-result-cancelled-p result)
-                      :output-streams    (shell-output--stream-details result output-limit)
-                     :shell-logs         (list (shell-log--public-metadata
-                                                (shell-log-artifact-metadata artifact)))
-                     :capture-diagnostic diagnostic)
-               (and (null diagnostic)
-                    (eql (sandbox-result-exit-code result) 0)
-                    (eq (cl-exec-sandbox:sandbox-result-status result) ':exited)))))
+                                 (tool-failure diagnostic :details (list :shell-invocation-diagnostic-p t))))))))
+                (when result-function (funcall result-function result))
+                (let ((sections (shell-output--stream-details result output-limit)))
+                  (shell-command-result
+                   (shell-output--text sections)
+                   (list :exit-code          (sandbox-result-exit-code result)
+                         :execution-status   (cl-exec-sandbox:sandbox-result-status result)
+                         :timed-out-p        (sandbox-result-timed-out-p result)
+                         :cancelled-p        (cl-exec-sandbox:sandbox-result-cancelled-p result)
+                         :output-streams     sections
+                         :shell-logs         (list (shell-log--public-metadata
+                                                    (shell-log-artifact-metadata artifact)))
+                         :capture-diagnostic diagnostic)
+                   (and (null diagnostic)
+                        (eql (sandbox-result-exit-code result) 0)
+                        (eq (cl-exec-sandbox:sandbox-result-status result) ':exited))))))
         (when artifact
           ; mallet:suppress no-ignore-errors -- releasing the log must not mask the command result or failure
           (ignore-errors (shell-log-release-artifact artifact))))))))

@@ -80,15 +80,12 @@
          (summary    (getf completion :summary)))
     (when job-key
       (list :kind ':completion :job-key job-key :state state
-            :retain-output-p (not (eq state ':success))
+            :retain-output-p (or (not (eq state ':success))
+                                 (not (null (getf completion :transcript-shell))))
             :body            (unless metadata-only-p
                                (cond
                                  ((getf completion :transcript-shell)
-                                  (when (eq state ':failure)
-                                    (application--tool-outcome-body
-                                     application
-                                     (application--shell-completion-rows
-                                      application (getf (getf completion :transcript-shell) :details)))))
+                                  (application--entry-body entry))
                                  ((and (eq state ':failure) (non-empty-string-p summary))
                                   (application--tool-outcome-body
                                    application

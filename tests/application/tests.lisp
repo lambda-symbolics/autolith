@@ -1766,7 +1766,7 @@
             (case
              (list (list "test.output" output nil output)
                    (list "shell.run" envelope details output)
-                   (list "shell.run" envelope nil "result details unavailable")))
+                   (list "shell.run" envelope nil "shell.run")))
           (destructuring-bind
               (tool text metadata expected)
               case
@@ -1788,7 +1788,7 @@
                           (conversation-record-entry application source))))
                     (test-assert
                      (and (search expected shown) (not (search envelope shown)))
-                     "live and replay preserve literal text without displaying a missing native envelope")))))))
+                     "Live display and replay show literal output or a shell header without the envelope.")))))))
         (let* ((entry
                 (conversation-record-entry application
                                            (list :message :role ':user :automatic-p t
@@ -1799,9 +1799,9 @@
                                                        (list :details details)))))
                (shown (test-terminal-row-text entry)))
           (test-assert
-           (and (search "completed" shown) (not (search output shown))
-                (not (search envelope shown)))
-           "a successful background shell completion omits capture and envelope"))))))
+            (and (search "completed" shown) (search output shown)
+                 (not (search envelope shown)))
+            "a successful background shell completion shows the command output"))))))
 
 (-> test-native-continuity-presentation nil null)
 (defun test-native-continuity-presentation ()
@@ -2583,33 +2583,31 @@
                           :details '(:exit-code 3 :output-streams
                                      ((:stream :combined :head "command output" :complete-p t))))))
            (text  (test-terminal-row-text entry)))
-      (test-assert (and (search "exit 3" text)
-                        (search "command output" text))
-                   "shell.run results separate exit status from command output"))
+      (test-assert (search "command output" text)
+                   "shell.run shows command output"))
     (dolist (case
               (list
                (list "a clean run" ':ok
                      '(:exit-code 0 :output-streams
                        ((:stream :combined :head "hello world" :complete-p t)))
-                     ':success "✓ shell.run exit 0" '("hello world"))
+                      ':success '("hello world"))
                (list "a failing exit" ':ok
                      '(:exit-code 2 :output-streams
                        ((:stream :combined :head "oops" :complete-p t)))
-                     ':failure "! shell.run exit 2" '("oops"))
+                      ':failure '("oops"))
                (list "a timeout with truncated separate streams" ':error
                      '(:execution-status :timed-out :timed-out-p t
                        :output-streams ((:stream :stdout :head "partial" :complete-p nil)
                                         (:stream :stderr :head "boom" :complete-p t)))
-                     ':failure "! shell.run exit unavailable"
-                     '("timed out" "output truncated" "stdout" "partial" "stderr" "boom"))))
-      (destructuring-bind (label status details style header shown) case
+                      ':failure '("stdout" "partial" "stderr" "boom"))))
+      (destructuring-bind (label status details style shown) case
         (let* ((entry (conversation-record-entry
                        application
                        (list :tool-result :seq 7 :time 0 :call-id "shell"
                               :tool "shell.run" :status status :details details)))
                (text  (test-terminal-row-text entry)))
           (test-assert
-           (and (equal (first entry) (terminal-span style header))
+            (and (eq (terminal-span-style (first entry)) style)
                 (every (lambda (expected) (search expected text)) shown)
                 (notany (lambda (metadata) (search metadata text))
                         '("Execution" "bytes retained" "shell-log:" "Log:")))

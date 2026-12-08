@@ -247,7 +247,9 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
                 (tool-context-authorize-command context command directory)
               (command-authorization-unavailable (condition)
                 (return-from tool-execute
-                  (tool-failure (princ-to-string condition) :denied-p t))))))
+                  (tool-failure (princ-to-string condition)
+                                :denied-p t
+                                :details  (list :shell-invocation-diagnostic-p t)))))))
       (if (eq authorization ':deny)
           (shell-command-denial-result)
           (let ((configuration (tool-context-configuration context))

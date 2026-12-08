@@ -584,17 +584,19 @@ is unavailable. Without a URI, the result's tail is discarded.")
                  :category   ':mechanics
                  :error-code code))
 
+(-> tool-execution-handoff-p (t) boolean)
+(defun tool-execution-handoff-p (details)
+  "Recognize the native record of a call handed off to a job."
+  (and (consp details)
+       (eq (first details) ':tool-execution)
+       (proper-list-p details)
+       (evenp (length (rest details)))
+       (eq (getf (rest details) :handed-off-p) t)))
+
 (-> tool-result-handed-off-p (tool-result) boolean)
 (defun tool-result-handed-off-p (result)
-  "Return true when RESULT only reports a call handed off to a background job.
-
-Such a result succeeds as soon as the job starts, so it says nothing yet about
-what the call did."
-  (let ((details (tool-result-details result)))
-    (and (consp details)
-         (eq (first details) ':tool-execution)
-         (getf (rest details) :handed-off-p)
-         t)))
+  "Return true when RESULT reports admission to a background job."
+  (tool-execution-handoff-p (tool-result-details result)))
 
 (defgeneric tool-execute (tool context arguments)
   (:documentation "Execute TOOL with validated JSON ARGUMENTS inside CONTEXT."))
@@ -1605,8 +1607,11 @@ signals with the candidate canonical names."
         (tool-failure
          (format nil "~A failed: ~A" canonical-name condition)
          :code     (tool-failure-code condition)
-         :details  (when (typep condition 'self-correctable-error)
-                     (list :evaluation (self-correctable-error-sections condition)))
+         :details  (cond
+                     ((typep condition 'self-correctable-error)
+                      (list :evaluation (self-correctable-error-sections condition)))
+                     ((string= canonical-name "shell.run")
+                      (list :shell-invocation-diagnostic-p t)))
          :denied-p (typep condition '(or tool-authority-denied command-authorization-unavailable)))))))
 
 (-> tool-registry-execute-call

@@ -653,7 +653,11 @@
                (multiple-value-bind (passed-p evidence)
                    (mission-gate-execute (mission-gate-normalize specification) context)
                  (test-assert passed-p "the configured execution gate passes")
-                 (test-assert (non-empty-string-p evidence) "each gate returns concrete evidence")))
+                 (test-assert
+                  (if (eq (getf specification :kind) ':command)
+                      (string= evidence "")
+                      (non-empty-string-p evidence))
+                  "Evidence is empty for the silent command and nonempty for the other gates.")))
              (test-assert (not (mission-gate-execute
                                 (mission-gate-normalize '(:id "failure" :kind :command :command "exit 7")) context))
                           "a nonzero exit is not acceptance")

@@ -2485,6 +2485,25 @@ output for one identifier, so it fails instead of poisoning replay."
     ((or sexp-config-error print-not-readable) ()
       (list :omitted-p t :reason ':metadata-not-portable))))
 
+(-> conversation--shell-wire-output (string string t &key (:success-p boolean)) string)
+(defun conversation--shell-wire-output (tool-name output details &key success-p)
+  "Append serialized shell metadata to the text sent to the provider."
+  (let ((metadata
+          (cond
+            ((and (equal tool-name "shell.run") (shell-output-captured-p details))
+             (list :success-p success-p :details (shell-output-metadata details)))
+            ((and (equal tool-name "procedure.run") (proper-list-p details) (evenp (length details))
+                  (getf details :shell-calls))
+             (list :shell-calls         (getf details :shell-calls)
+                   :shell-calls-omitted (getf details :shell-calls-omitted))))))
+    (if (and metadata (stringp output))
+        (let* ((suffix (format nil "~%~%Shell result metadata: ~A" (task--write-readable-sexp metadata)))
+               (limit  (- 8000 (length suffix))))
+          (if (plusp limit)
+              (concatenate 'string (subseq output 0 (min (length output) limit)) suffix)
+              output))
+        output)))
+
 (-> conversation-append-tool-result
     (conversation string
      &key (:tool-name string)
@@ -2548,7 +2567,7 @@ output for one identifier, so it fails instead of poisoning replay."
            (let* ((wire-output
                     (if attachments
                         (conversation--tool-content-output blocks)
-                        output))
+                        (conversation--shell-wire-output tool-name output details :success-p success-p)))
                   (item (function-call-output-item call-id wire-output)))
              (ecase persistence
                (:durable

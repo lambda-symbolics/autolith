@@ -879,7 +879,7 @@ snapshot."
     (context tool arguments &key (registry (tool-context-registry context)))
   "Call TOOL of REGISTRY in CONTEXT with native keyword ARGUMENTS or a JSON object.
 
-Signal TOOL-ERROR if the call fails. Returns the tool result."
+Signal TOOL-ERROR if the call fails. Return the tool result."
   (let ((result (tool-registry-execute-native-call
                  registry
                  (json-object "namespace" (tool-namespace tool)
@@ -889,6 +889,15 @@ Signal TOOL-ERROR if the call fails. Returns the tool result."
                                               arguments
                                               (application-operation--tool-arguments arguments tool)))
                  context)))
+    (when (typep tool 'shell-run-tool)
+      (when *procedure-shell-result-function*
+        (funcall *procedure-shell-result-function* result))
+      (unless (tool-result-success-p result)
+        (error 'shell-command-error
+               :message   (tool-result-content result)
+               :code      (tool-result-error-code result)
+               :tool-name (tool-canonical-name tool)
+               :result    result)))
     (unless (tool-result-success-p result)
       (error 'tool-error
              :message   (tool-failure-summary tool (tool-result-content result))
@@ -975,8 +984,10 @@ Otherwise it calls the operation NAME of the active local application."
        (let ((tool (tool-registry-resolve (tool-context-registry *tool-lisp-context*) name)))
          (unless tool
            (error 'tool-error :message (format nil "No tool is named ~A." name) :tool-name name))
-         (tool-result-content
-          (application-operation--call-tool *tool-lisp-context* tool arguments))))
+         (let ((result (application-operation--call-tool *tool-lisp-context* tool arguments)))
+           (if (and (typep tool 'shell-run-tool) (tool-result-handed-off-p result))
+               (tool-result-details result)
+               (tool-result-content result)))))
       ((typep *application-operation-application* 'application)
        (apply #'application-operation-call
               *application-operation-application* name arguments))
