@@ -77,8 +77,10 @@
                          (list (list "sha256sum" "--" native)
                                (list "shasum" "-a" "256" "--" native))))
       (let ((output (ignore-errors
-                     (uiop:run-program command :output :string :error-output nil
-                                               :ignore-error-status t))))
+                     (uiop:run-program command :output              ':string
+                                               :error-output        nil
+                                               :ignore-error-status t
+                                               :external-format     ':latin-1))))
         (when output
           (dolist (line (uiop:split-string output :separator '(#\Newline #\Return)))
             (let ((token (remove #\Space (runtime-trimmed line))))
