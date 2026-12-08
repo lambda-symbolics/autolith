@@ -17,9 +17,11 @@
   nixConfig = {
     extra-substituters = [
       "https://symbolics.cachix.org"
+      "https://ci.chakany.systems/projects/autolith/nix-cache"
     ];
     extra-trusted-public-keys = [
       "symbolics.cachix.org-1:Wdgpxequ4fzP4FAckIf4MqMG9OpNxWz6CttNwiGf4AI="
+      "ci.chakany.systems-1:ddcAi38+Jg66LGr9n74yz4Qb5iBTRdBxMWk6exKKJyc="
     ];
   };
 
