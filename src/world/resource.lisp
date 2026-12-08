@@ -74,15 +74,15 @@
 (-> channel-resource--history (tool-context channel) (option conversation))
 (defun channel-resource--history (context channel)
   "Return CHANNEL's history through the shared stable storage locator."
-  (let ((configuration (tool-context-configuration context))
-        (identifier    (channel-identifier channel))
-        (current       (tool-context-conversation context)))
-    (if (string= identifier (conversation-identifier current))
-        current
-        (handler-case
-         (conversation-replay-load-identity
-          (conversation-pathname-for-id configuration identifier))
-         (autolith-error nil nil)))))
+  (handler-case
+      (let ((identity (conversation-pathname-for-id (tool-context-configuration context)
+                                                    (channel-identifier channel)))
+            (current  (tool-context-conversation context)))
+        (if (equal identity (conversation-storage-identity-pathname (conversation-pathname current)))
+            current
+            (conversation-replay-load-identity identity)))
+    (autolith-error ()
+      nil)))
 
 (-> channel-resource--make
     (channel-resolver &key (:uri-identifier string) (:context tool-context) (:world world)
