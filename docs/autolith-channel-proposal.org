@@ -84,7 +84,7 @@ Client
   localState      : ImplementationDefined
 #+end_src
 
-- Human and agent clients use the same participant operations. Agent model/role
+- Human and agent clients use the same participant operations. Agent model
   settings belong to participant configuration and follow that identity.
 - Client views and execution interfaces are implementation-defined, outside the
   shared world schema. Human and agent clients may use different interfaces.
@@ -219,14 +219,14 @@ Client
 * Delegation and jobs
 
 - Delegate by creating an ordinary child participant and channel, configuring its
-  agent client and model/role, and sending an assignment through channel messages.
+  agent client and model, and sending an assignment through channel messages.
 - A delegation convenience helper is a procedure over those operations, not
   another helper agent or a separate child communication model.
 - Creating a child with its initial residence is distinct from moving an existing participant.
 - The parent can read or steer the child without subscribing to all its activity.
 - A child's agent is the resident of its nested channel and uses the channel
-  tools like any participant, under its role's ordinary tool policy: it sends,
-  subscribes and unsubscribes as itself. (Decided 2026-11-04.)
+  tools like any participant: it sends, subscribes and unsubscribes as itself.
+  (Decided 2026-11-04.)
 - Notify the parent of completion using the same channel-bound job routing.
 - Jobs stay in their starting channel when participants move. Jobs cannot be detached
   from that channel.

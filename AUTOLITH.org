@@ -486,21 +486,17 @@ generations, and the original pointer archived as
 
 ** Lower-cost delegated inference
 
-- Problem: General task children and unqualified RLM calls inherited the primary
-  model and reasoning effort, consuming the user's subscription allowance on
-  routine delegated work.
+- Problem: Unqualified RLM calls inherited the primary model and reasoning
+  effort, consuming the user's subscription allowance on routine delegated work.
 - Behavior: Top-level RLM calls default to =gpt-5.6-luna= at =low= effort.
   Explicit model/effort arguments override those defaults; supplied Lisp
-  configurations and nested runs retain their selected route. The user-level
-  =task= role selects =@smol= at =medium= effort.
+  configurations and nested runs retain their selected route.
 - Scope and location: RLM routing is private image commit
   =fc16f9e6-e071-4dcc-9360-039c7b3b1e4d=, private Git commit
-  =0ed468c50d3e825a2c52c586ee27aca47128980b=. Task routing is declarative user
-  configuration in =~/.config/autolith/agents/task.sexp=; project role overrides
-  take precedence. The other bundled roles are unchanged.
-- Verification: 31 routing cases passed, covering defaults, explicit routes,
-  inherited configurations, rejected nested overrides and effective task
-  configuration. Live inference trace =y1bBiLs= records =gpt-5.6-luna= at =low=
+  =0ed468c50d3e825a2c52c586ee27aca47128980b=.
+- Verification: Routing checks covered defaults, explicit routes,
+  inherited configurations and rejected nested overrides. Live inference
+  trace =y1bBiLs= records =gpt-5.6-luna= at =low=
   effort and a successful response. The private commit passed its clean-process
   replay probe.
 - Removal condition: equivalent RLM defaults become configurable in tracked
@@ -934,22 +930,18 @@ generations, and the original pointer archived as
   conversation-scoped atomic persistence, explicit crash recovery, exact ordering,
   corruption preservation, and transactional restore without this vault layer.
 
-** Async-first delegation and inspectable execution jobs
+** Inspectable execution jobs
 
-- Problem: =task.run= made independent work block unless each caller opted into
-  asynchronous execution. Long =shell.run= and Lisp execution calls also held
-  the provider tool turn until completion, preventing useful concurrent work and
-  inspectable cancellation; retrying after an apparent stall risked duplicate
-  side effects.
-- Behavior: every non-blocking child role now detaches by default and
-  =blocking: true= is the explicit wait policy; the inverse =async= argument
-  remains a compatibility input. Authorized shell commands and execution-oriented
-  Lisp calls are admitted to one shared session job runtime exactly once.
+- Problem: Long =shell.run= and Lisp execution calls held the provider tool
+  turn until completion, preventing useful concurrent work and inspectable
+  cancellation. Retrying after an apparent stall risked duplicate side effects.
+- Behavior: Authorized shell commands and execution-oriented Lisp calls are
+  admitted to one shared session job runtime exactly once.
   =async: true= hands off immediately. An ordinary call waits for a reloadable
   ten-second grace and returns normally when already complete, otherwise it hands
-  off the same live job without rerunning it. =job.list=, =job.wait=, and
-  =job.cancel= expose bounded state and terminal results; zero-second waits
-  inspect. Shell cancellation terminates and reaps the external process.
+  off the same live job without rerunning it. =job.list=, =job.get=, and
+  =job.cancel= expose job state and terminal results. Shell cancellation
+  terminates and reaps the external process.
   Lisp cancellation stops the selected named worker; its next request restarts
   from the same base image and a clean protocol stream.
 - Scope and location: tracked project work in =src/task/=,
@@ -958,17 +950,15 @@ generations, and the original pointer archived as
   =src/tools/defaults.lisp=, the prompt, guide, dependency locks, Nix pins, and
   task, shell, and Lisp regressions. The pinned command sandbox fix
   is =cl-exec-sandbox= revision =0a5c7a2=.
-- Verification: default and explicit blocking delegation, compatibility argument
-  conflicts, mixed batches, exact job identities, session visibility, retention,
-  fast results, grace-period handoff, exactly-once side effects, synchronous shell
+- Verification: Mixed batches, exact job identities, session visibility,
+  retention, fast results, grace-period handoff, exactly-once side effects, synchronous shell
   authorization, bounded captured policy, shell process cancellation, named REPL
   affinity, Lisp cancellation and restart, system loading, and scratchpad loading
   pass. The command sandbox passes 65 tests, and the complete Autolith repository
   check passes 3,835 tests.
 - Removal condition: a replacement execution protocol natively provides the same
-  asynchronous default, explicit blocking, exactly-once handoff, session-scoped
-  inspection, bounded retention, cancellation cleanup, and worker restart
-  guarantees with less project-specific scheduling code.
+  exactly-once handoff, session-scoped inspection, bounded retention, cancellation
+  cleanup, and worker restart guarantees with less project-specific scheduling code.
 
 ** Lisp-family delimiter checking
 

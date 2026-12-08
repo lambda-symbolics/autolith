@@ -986,7 +986,7 @@ reload reports the pathname if a configuration file cannot be read or evaluated.
 
 Packagers can set a read-only site root with =--site-config-root DIRECTORY=
 or =AUTOLITH_SITE_CONFIG_ROOT=. Use an existing absolute directory. It can
-contain =init.lisp=, =mcp.sexp=, =skills/= and =agents/=. A site
+contain =init.lisp=, =mcp.sexp= and =skills/=. A site
 =init.lisp= runs with the same privileges as personal configuration. Use an
 explicit site root in place of =XDG_CONFIG_DIRS=.
 

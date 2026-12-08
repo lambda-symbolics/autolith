@@ -48,8 +48,8 @@ developers, but I consider correct for self-modifiability.
 * Configuration layers
 
 Autolith keeps packaged defaults separate from the user's XDG configuration.
-An optional absolute site configuration root supplies =init.lisp=, =mcp.sexp=,
-=skills/=, and =agents/=. Site definitions have lower precedence than the
+An optional absolute site configuration root supplies =init.lisp=, =mcp.sexp=
+and =skills/=. Site definitions have lower precedence than the
 corresponding user definitions. Trusted directory configuration follows user
 native MCP configuration, while the user XDG =init.lisp= loads last among
 filesystem Lisp configuration. Live registrations remain independent runtime
@@ -485,7 +485,7 @@ values retain source access state before ordered moves remove their source paths
 
 ** Headless jobs
 
-=src/task/job-boundary.lisp= runs one contracted role through the application
+=src/task/job-boundary.lisp= runs one assignment through the application
 runtime and publishes the result atomically. CLI status is written to stderr.
 
 ** Native language servers

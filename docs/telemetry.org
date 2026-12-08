@@ -369,7 +369,6 @@ Run and tool events include =error.type= categories as well. Recoverable tool
 failures do not change a successful root's outcome. Missing resource reads fail
 with =not-found= while retaining their revision for subsequent file creation.
 A nonzero =shell.run= exit is a failure.
-Roles used by =run-job= may explicitly grant =papercut.report= to export reports.
 Instrumentation revision 5 distinguishes tool-to-report links and raw cache-write
 presence from earlier exports. Collector migration =06_run_context.sql= makes
 the run's unrelated tool and request-role columns nullable.
@@ -397,8 +396,7 @@ Add this registration to the =init.lisp= loaded by the test configuration:
 
 Use a Chat Completions fixture server at that endpoint that accepts the model
 ID, authenticate =telemetry-e2e= through the normal API-key store, enable
-telemetry for that configuration, and select =gpt-e2e-unlisted-9= in the job
-role's =:models=. Then run:
+telemetry for that configuration. Then run:
 
 #+begin_src sh
 AUTOLITH_MODEL=gpt-e2e-unlisted-9 autolith --permissions full-access \

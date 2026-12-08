@@ -122,7 +122,6 @@ still be selected.
   changed =SKILL.md= is rehashed and reconverted before its current Markdown
   body is injected.
 - Selected Skills stack in catalog order.
-- Child agents may load Skills only when their role permits =skill.load=.
 
 * Diagnostics
 

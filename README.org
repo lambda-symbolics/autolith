@@ -19,7 +19,7 @@ Autolith (or AL), is an agent plopped into a live [[https://en.wikipedia.org/wik
 - *Large-scale data processing:* Use [[https://arxiv.org/abs/2512.24601][Recursive Language Models (RLM)]] to process
   enormous amounts of information without flooding its context window.
 - *Multi-agent coordination:* Coordinate self-organizing councils and hierarchies
-  of persistent agents through a /World of Channels/, with different models, reasoning efforts, and roles.
+  of persistent agents through a /World of Channels/, with different models and reasoning efforts.
 - *Long-horizon autonomy:* Pursue goals autonomously, with explicit verification
   criteria, scheduled continuations, and persistent plans.
 - *Extensibility:* Extend its capabilities through tools, skills, [[https://modelcontextprotocol.io/][MCP]] servers, and direct integration with editors and other software.

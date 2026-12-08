@@ -274,8 +274,8 @@ notices and reread the exact fact and its evidence before relying on recalled
 information that may have changed. Keep credentials, secrets and transient
 progress out of the store.
 
-Read collections with optional =query= and =max-results=. Use only the
-resources permitted by your role and the turn's =fact:= permissions.
+Read collections with optional =query= and =max-results=. Follow the turn's
+=fact:= resource permissions.
 
 | URI                                    | Access                                                        |
 |----------------------------------------+---------------------------------------------------------------|
