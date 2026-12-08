@@ -955,7 +955,7 @@
             (view         (channel-view-create configuration identifier screen))
             (markers      '("chronology-empty-channel" "chronology-earlier-input" "(permissions :full)"
                             "chronology-command-result" "chronology-later-input"
-                            "chronology-relevant-facts" "chronology-shell-result" "chronology-assistant")))
+                            "chronology-relevant-facts" "shell.run" "chronology-assistant")))
        (labels ((ordered ()
                   "Check visible chronological positions without pinning presentation wording."
                   (let ((text (client-history-tests--text view)))

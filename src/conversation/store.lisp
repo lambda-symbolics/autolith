@@ -2485,7 +2485,7 @@ output for one identifier, so it fails instead of poisoning replay."
     ((or sexp-config-error print-not-readable) ()
       (list :omitted-p t :reason ':metadata-not-portable))))
 
-(-> conversation--shell-wire-output (string string t &key (:success-p boolean)) string)
+(-> conversation--shell-wire-output ((option string) string t &key (:success-p boolean)) string)
 (defun conversation--shell-wire-output (tool-name output details &key success-p)
   "Append serialized shell metadata to the text sent to the provider."
   (let ((metadata
