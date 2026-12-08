@@ -108,7 +108,5 @@ Edit-QlotSource 'src\utils\distify.lisp' @(
   }
 )
 
-$env:QLOT_NO_CACHE = '1'
-
 & $runtime --install --script (Join-Path $sourceRoot 'script\bootstrap.lisp') @args
 exit $LASTEXITCODE

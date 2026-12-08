@@ -104,6 +104,8 @@ without following them."
   (autolith-script-configure-cffi)
   (uiop:symbol-call '#:ql '#:quickload :qlot :silent t)
   (when (uiop:os-windows-p)
+    (unless (uiop:getenvp "QLOT_NO_CACHE")
+      (autolith-script-setenv "QLOT_NO_CACHE" "1"))
     (qlot-install--tolerate-windows-unsafe-tar-entries)
     (qlot-install--use-windows-directory-cleanup script-directory)
     (let ((exclusions (find-symbol "*EXCLUDE-DIRECTORIES*" "QLOT/UTILS/ASDF")))
