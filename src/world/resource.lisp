@@ -213,19 +213,19 @@
 
 (-> channel-resource--child-text (world channel configuration) string)
 (defun channel-resource--child-text (world channel configuration)
-  "Return one line naming the child agent in nested CHANNEL, its role, its channel, and whether it is busy."
+  "Return a line of text for the child in CHANNEL. Include the agent name, the
+channel path, and whether the child is busy."
   (let* ((identifier (channel-identifier channel))
          (agent      (find ':agent (world-channel-residents world identifier) :key #'participant-kind))
          (pathname   (conversation-task-pathname-for-id configuration identifier))
          (header     (and pathname (rest (conversation-peek-header pathname)))))
-    (format nil "  ~A~@[ (~A)~] channel ~A, ~:[idle~;busy~]~%"
+    (format nil "  ~A channel ~A, ~:[idle~;busy~]~%"
             (cond
               (agent
                (participant-name agent))
               ((getf header :agent-name))
               (t
                "no agent"))
-            (getf header :role)
             (world-channel-path world channel)
             (conversation-lease-busy-p configuration identifier))))
 

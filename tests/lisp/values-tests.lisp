@@ -24,8 +24,9 @@
                            (format nil "quotes \" and backslash \\~%next line")
                            :|Mixed case| :|has space| 'application-lisp-render-value
                            '(1 . 2) '(a b (c . d))
-                           '(:name "scout" :source :bundled :models ("fixture-model")
-                             :tools ("resource.read" "search.*" "web_search"))
+                           '(:title "Source inventory" :status :ready
+                             :report (:path #P"index.sexp" :format :sexp)
+                             :roots ("src" "tests" "docs"))
                            '(:outer (:first "value" :second (one two three))
                              :other "another value")))
         (let ((text (application-lisp-render-value value :columns columns)))
@@ -38,8 +39,9 @@
 (-> test-application-lisp-value-layout () null)
 (defun test-application-lisp-value-layout ()
   "Use structural line breaks and aligned fields within the supplied width."
-  (let* ((value  '(:name "scout" :source :bundled :models ("fixture-model")
-                   :tools ("resource.read" "search.*" "web_search")))
+  (let* ((value  '(:title "Source inventory" :status :ready
+                   :report (:path #P"index.sexp" :format :sexp)
+                   :roots ("src" "tests" "docs")))
          (narrow (application-lisp-render-value value :columns 60))
          (wide   (application-lisp-render-value value :columns 120)))
     (test-assert (find #\Newline narrow)
@@ -74,7 +76,7 @@
            (restored (read-from-string (application-lisp-render-value value))))
       (test-assert (eq (first restored) (second restored))
                    "Shared list tails must retain identity."))
-    (let* ((shared   (list :name "shared" :models (list "fixture-model")))
+    (let* ((shared   (list :title "Source inventory" :report (list :path #P"index.sexp")))
            (value    (list :first shared :second shared))
            (restored (read-from-string (application-lisp-render-value value :columns 60))))
       (test-assert (and (eq (getf restored :first) (getf restored :second))

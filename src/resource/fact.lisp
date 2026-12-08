@@ -78,9 +78,9 @@
 (defun fact-resource--principal (context)
   "Return the durable owner and shared-write authority carried by CONTEXT.
 
-Local user calls without an agent retain shared access. Registered agents
-have the same authority regardless of parentage. Residency and runtime role
-are not substitutes for a registered identity."
+Local user calls without an agent retain shared access. For an agent, use the
+registered participant ID as the owner. Shared writes by agents require that
+registration regardless of parentage."
   (let ((agent (tool-context-agent context)))
     (if (null agent)
         (values nil t)

@@ -164,21 +164,23 @@
      (lambda (application configuration)
        (let* ((root (conversation-identifier (application-conversation application)))
               (child
-               (world-tests--child-conversation configuration "delete-role-child" :root
-                                                root :parent root :name "helper"
+               (world-tests--child-conversation configuration "delete-local-child"
+                                                :root       root
+                                                :parent     root
+                                                :name       "helper"
                                                 :created-at 1001))
               (inbox
                (channel-identifier (world-inbox-channel (world-load configuration)))))
          (setf (application-configuration application)
                (application--configuration-for-conversation configuration child))
          (application-install-conversation application child)
-         (let ((lease (application-conversation-lease application))
-               (roled (application-configuration application)))
+         (let ((lease               (application-conversation-lease application))
+               (child-configuration (application-configuration application)))
            (test-assert
             (handler-case
              (progn (application--resume-deletion-inbox application root) nil)
              (configuration-error nil t))
-            "the deletion handoff cannot install an ordinary roleless conversation")
+            "The deletion handoff rejects a conversation that is not the inbox.")
            (test-call-with-function-replacements
             (list
              (list 'application--prepare-runtime-replacement
@@ -195,8 +197,8 @@
            (test-assert
             (and (eq child (application-conversation application))
                  (eq lease (application-conversation-lease application))
-                 (eq roled (application-configuration application))
-                 (conversation-lease-busy-p configuration "delete-role-child")
+                 (eq child-configuration (application-configuration application))
+                 (conversation-lease-busy-p configuration "delete-local-child")
                  (not (conversation-lease-busy-p configuration inbox)))
             "failed handoffs retain the child runtime and release the inbox lease")
            (channel-deletion-tests--choose ':remove
@@ -218,12 +220,12 @@
              (eq (agent-configuration (application-agent application))
                  (application-configuration application))
              (conversation-lease-busy-p configuration inbox)
-             (not (conversation-lease-busy-p configuration "delete-role-child"))
-             (null (world-channel-find (world-load configuration) "delete-role-child"))
+             (not (conversation-lease-busy-p configuration "delete-local-child"))
+             (null (world-channel-find (world-load configuration) "delete-local-child"))
              (if ancestor-p
                  (null (world-channel-find (world-load configuration) root))
                  (world-channel-find (world-load configuration) root)))
-            "the roleless inbox has a fresh runtime and sole lease after child subtree removal"))))))
+            "After deletion, the application has a fresh runtime and only the inbox lease."))))))
   nil)
 
 (-> test-delete-channel-hosted () null)

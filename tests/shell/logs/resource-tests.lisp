@@ -1374,7 +1374,7 @@
                                 (:unrelated
                                  '(:offset 0))
                                 (:tagged
-                                 '(:task-agents :offset 0))
+                                 '(:files :offset 0))
                                 (:odd
                                  (list :shell-logs (list receipt) :bad-tail))
                                 (:atom
@@ -1839,7 +1839,7 @@
        (setf (getf metadata :detached-p) nil (getf metadata :parent-call-id) nil)
        (shell-log--write-manifest artifact)
        (conversation-append-record owner
-         (list :tool-result :status :ok :details '(:task-agents :offset 0)))
+         (list :tool-result :status :ok :details '(:files :offset 0)))
        (conversation-append-record owner
          (list :goal :gates (list (list :status      :passed
                                        :tool-details (list :shell-logs (list (shell-log--public-metadata metadata)))))))

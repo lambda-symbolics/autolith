@@ -919,12 +919,8 @@
           (lambda ()
             (dolist (case
                      (list
-                      (list '(:task-agents :offset 0 :count 1 :total 1 :next-offset nil
-                              :entries ((:kind :agent :name "scout" :source :bundled
-                                         :description      "All original fields."
-                                         :pathname #P"roles/scout.md" :models ("fixture-model")
-                                         :reasoning-effort :medium
-                                         :tools ("resource.read" "search.*") :spawns nil))) nil)
+                      (list '(:files :offset 0 :count 1 :total 1 :next-offset nil
+                              :entries ((:path #P"src/index.lisp" :size 128 :modified-p nil))) nil)
                       (list '(:goal :id "review" :objective "Retain native data"
                               :status :active :gates ((:id "output" :accepted-p nil))
                               :budget (:tokens 10000000 :calls 1000)) t)
@@ -1099,15 +1095,16 @@
       (unwind-protect
            (let* ((evaluation
                     (application-lisp-evaluate
-                     "(list :name \"scout\" :source :bundled :models '(\"fixture-model\") :tools '(\"resource.read\" \"search.*\" \"web_search\"))"
+                     "'(:title \"Source inventory\" :status :ready :report (:path #P\"index.sexp\" :format :sexp) :roots (\"src\" \"tests\" \"docs\"))"
                      :application application))
                   (text  (terminal--spans-text (application-lisp--result-entry evaluation)))
                   (lines (uiop:split-string text :separator '(#\Newline))))
              (test-assert (every (lambda (line) (< (text-cell-width line) columns)) lines)
                           "Breakable result rows and their prefix fit the terminal width.")
              (test-assert (equal (read-from-string (subseq text 2))
-                                 '(:name "scout" :source :bundled :models ("fixture-model")
-                                   :tools ("resource.read" "search.*" "web_search")))
+                                 '(:title "Source inventory" :status :ready
+                                   :report (:path #P"index.sexp" :format :sexp)
+                                   :roots ("src" "tests" "docs")))
                           "Prefix-aware terminal layout preserves the displayed Lisp value."))
         (ignore-errors (terminal-ui-stop (application-ui application)))
         (ignore-errors (tool-registry-close-runtime-state (application-tool-registry application)))

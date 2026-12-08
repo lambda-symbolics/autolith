@@ -112,7 +112,7 @@ turn, external work on another thread, pending input, and live asynchronous jobs
 
 (-> application--resume-deletion-inbox (application string) application)
 (defun application--resume-deletion-inbox (application identifier)
-  "Claim and install the roleless inbox before releasing the channel being deleted."
+  "Claim the inbox identified by IDENTIFIER and install it in APPLICATION."
   (multiple-value-bind (conversation lease acquired-p)
       (application--conversation-load-owned
        application (application-configuration application) identifier)
