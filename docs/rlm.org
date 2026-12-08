@@ -72,7 +72,7 @@ lifetime.
 * Contracts
 
 A contract names the shape of the value a frame must return. Contracts
-reuse the task output schema language documented for task agent roles;
+reuse the task output schema language;
 =task-output-schema-normalize= validates the definition and
 =task-output-schema-valid-p= validates the value. Two contract forms
 exist:
