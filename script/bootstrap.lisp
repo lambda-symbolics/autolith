@@ -143,7 +143,10 @@
     (let* ((process (uiop:launch-program
                      (list (or (uiop:getenv "AUTOLITH_SBCL") "sbcl") "--script"
                            (uiop:native-namestring script-path) "--worker")
-                     :input nil :output ':stream :error-output ':output :external-format ':utf-8))
+                     :input           nil
+                     :output          ':stream
+                     :error-output    ':output
+                     :external-format '(:utf-8 :replacement #\?)))
            (prefix  "AUTOLITH-BOOTSTRAP-STEP:")
            (step    0)
            (start   0)
