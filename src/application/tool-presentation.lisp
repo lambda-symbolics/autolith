@@ -91,11 +91,6 @@ letters but no lowercase letters."
     (t
      (prin1-to-string name))))
 
-(-> application--tool-header (application string) string)
-(defun application--tool-header (application header)
-  "Parenthesize and fit HEADER to APPLICATION's transcript width."
-  (application--tool-header-at-columns (application--transcript-columns application) header))
-
 (-> application--tool-header-at-columns ((integer 1) string) string)
 (defun application--tool-header-at-columns (columns header)
   "Parenthesize call names, then sanitize and clip HEADER to COLUMNS."
@@ -137,19 +132,11 @@ letters but no lowercase letters."
   (and row
        (eq (terminal-span-style (first row)) ':syntax-keyword)))
 
-(-> application--inline-tool-call-header
-    (application string list &key (:style terminal-style))
-    (values (option list) list))
-(defun application--inline-tool-call-header (application header rows &key (style ':tool))
-  "Fold call arguments into HEADER at APPLICATION's transcript width."
-  (application--inline-tool-call-header-at-columns
-   (application--transcript-columns application) header rows :style style))
-
 (-> application--inline-tool-call-header-at-columns
-    ((integer 1) string list &key (:style terminal-style))
+    ((integer 1) string list &key (:style terminal-style) (:detail (option string)))
     (values (option list) list))
-(defun application--inline-tool-call-header-at-columns (columns header rows &key (style ':tool))
-  "Fold complete leading argument rows into HEADER when they fit one line.
+(defun application--inline-tool-call-header-at-columns (columns header rows &key (style ':tool) detail)
+  "Fold complete leading argument rows into HEADER when they fit with DETAIL.
 
 Return the inline header spans and remaining body rows, or NIL and the original
 ROWS. Wrapped arguments retain their table. Specialized body rows follow the
@@ -181,7 +168,10 @@ header without participating in compaction."
                                 '(#\Space) (terminal-span-text (first row))))
                               (terminal-span ':plain " ")
                               (third row)))
-                (list (terminal-span style ")"))))
+                (list (terminal-span style ")"))
+                (when detail
+                  (list (terminal-span ':dim
+                                       (format nil "  ~A" (sanitize-text detail :single-line-p t)))))))
              (available-width
               (max 1 (1- columns))))
         (when (<= (termdown:spans-width spans) available-width)
@@ -229,46 +219,24 @@ header without participating in compaction."
             (charge (termdown:widget-action span)))))
       t)))
 
-(-> application--wrapped-tool-header
-    ((integer 1) string &key (:detail (option string)) (:style terminal-style)) list)
-(defun application--wrapped-tool-header (columns header &key detail (style ':tool))
-  "Return HEADER wrapped to COLUMNS, followed by dim DETAIL if supplied."
-  (let* ((width   (max 1 (1- columns)))
-         (lines   (wrap-text (sanitize-text header) width))
-         (detail  (and detail (sanitize-text detail :single-line-p t)))
-         (newline (terminal-span ':plain (string #\Newline))))
-    (append
-     (loop for line in lines
-           for first-p = t then nil
-           for span = (terminal-span style line)
-           append (if first-p (list span) (list newline span)))
-     (when detail
-       (if (<= (+ (text-cell-width (first (last lines))) 2 (text-cell-width detail)) width)
-           (list (terminal-span ':dim (concatenate 'string "  " detail)))
-           (loop for line in (wrap-text detail width)
-                 append (list newline (terminal-span ':dim line))))))))
-
 (-> application--tool-entry-from-description (list (integer 1)) list)
 (defun application--tool-entry-from-description (description columns)
-  "Fit bounded pre-clipping tool data to the client's current COLUMNS."
+  "Fit a tool entry's header and rows to COLUMNS."
   (let ((*application-provider-call-presentation* (getf description :provider-call-p))
         (*application-tool-call-invocation*       (getf description :invocation))
-        (*application-tool-input-expanded-p*      nil))
+        (header                                   (getf description :header))
+        (detail                                   (getf description :detail))
+        (style                                    (getf description :style))
+        (rows                                     (getf description :rows)))
     (multiple-value-bind (inline-header body-rows)
         (if (getf description :inline-p)
-            (application--inline-tool-call-header-at-columns
-             columns (getf description :header) (getf description :rows) :style (getf description :style))
-            (values nil (getf description :rows)))
+            (application--inline-tool-call-header-at-columns columns header rows :style style :detail detail)
+            (values nil rows))
       (append
        (application--tool-call-header-actions
-         (or inline-header
-             (if (getf description :wrap-header-p)
-                 (application--wrapped-tool-header
-                  columns (getf description :header)
-                  :detail (getf description :detail) :style (getf description :style))
-                 (application--transcript-header
-                  (application--tool-header-at-columns columns (getf description :header))
-                  (getf description :detail) columns :style (getf description :style)))))
+        (or inline-header
+            (application--transcript-header
+             (application--tool-header-at-columns columns header) detail columns :style style)))
        (loop for row in body-rows
              append (list (terminal-span ':plain (string #\Newline)))
              when row
@@ -276,44 +244,22 @@ header without participating in compaction."
 
 (-> application--tool-entry
     (application &key (:style terminal-style) (:header string)
-                  (:detail (option string)) (:rows list) (:wrap-header-p boolean))
+                  (:detail (option string)) (:rows list))
     list)
-(defun application--tool-entry
-    (application &key (style ':plain) (header "") detail rows wrap-header-p)
-  "Return a tool entry. If WRAP-HEADER-P is true, wrap the complete HEADER."
-  (when (or wrap-header-p (not (eq *application-tool-entry-description* ':inactive)))
-    (let* ((display-detail  (or detail (application--turn-timestamp-text application nil)))
-           (provider-call-p (not (null *application-provider-call-presentation*)))
-           (description     (list :version 1 :style style :header header :detail display-detail :rows rows
-                                  :provider-call-p provider-call-p
-                                  :inline-p        (and provider-call-p (not wrap-header-p) (null detail))
-                                  :invocation      *application-tool-call-invocation*)))
-      (when wrap-header-p
-        (setf (getf description :wrap-header-p) t))
-      (unless (eq *application-tool-entry-description* ':inactive)
-        (setf *application-tool-entry-description*
-              (when (application--tool-entry-wire-p
-                     header rows :detail display-detail :invocation *application-tool-call-invocation*)
-                description)))
-      (when wrap-header-p
-        (return-from application--tool-entry
-          (application--tool-entry-from-description description (application--transcript-columns application))))))
-  (multiple-value-bind (inline-header body-rows)
-      (if (and *application-provider-call-presentation* (null detail))
-          (application--inline-tool-call-header application header rows :style style)
-          (values nil rows))
-    (append
-     (application--tool-call-header-actions
-      (or inline-header
-          (application--transcript-entry
-           application
-           :style  style
-           :header (application--tool-header application header)
-           :detail detail)))
-     (loop for row in body-rows
-           append (list (terminal-span ':plain (string #\Newline)))
-           when row
-             append (application--tool-row-spans application row)))))
+(defun application--tool-entry (application &key (style ':plain) (header "") detail rows)
+  "Render a tool entry and retain its layout data when requested."
+  (let* ((display-detail  (or detail (application--turn-timestamp-text application nil)))
+         (provider-call-p (not (null *application-provider-call-presentation*)))
+         (description     (list :version 1 :style style :header header :detail display-detail :rows rows
+                                :provider-call-p provider-call-p
+                                :inline-p        provider-call-p
+                                :invocation      *application-tool-call-invocation*)))
+    (unless (eq *application-tool-entry-description* ':inactive)
+      (setf *application-tool-entry-description*
+            (when (application--tool-entry-wire-p
+                   header rows :detail display-detail :invocation *application-tool-call-invocation*)
+              description)))
+    (application--tool-entry-from-description description (application--transcript-columns application))))
 
 (-> application--tool-call-header-actions (list) list)
 (defun application--tool-call-header-actions (spans)
@@ -664,17 +610,21 @@ structural discriminator as a readable heading instead."
              :rainbow-parentheses-p t
              :limit                 *application-tool-call-lines*)))))
 
-(-> application--generic-tool-call-entry (application json-object) list)
-(defun application--generic-tool-call-entry (application call)
-  "Return a readable fallback entry for a function CALL."
+(-> application--generic-tool-call-entry
+    (application json-object &key (:name (option string)) (:arguments (option json-object))
+                                  (:detail (option string)))
+    list)
+(defun application--generic-tool-call-entry
+    (application call &key (name (or *application-tool-presentation-label* (function-call-canonical-name call)))
+                           (arguments (application--function-call-arguments call))
+                           detail)
+  "Render CALL with the given NAME and decoded ARGUMENTS."
   (application--tool-entry
    application
    :style  ':tool
-   :header (format nil "▸ ~A" (or *application-tool-presentation-label*
-                                  (function-call-canonical-name call)))
-   :rows   (application--generic-argument-rows
-            application
-            (application--function-call-arguments call))))
+   :header (format nil "▸ ~A" name)
+   :detail detail
+   :rows   (application--generic-argument-rows application arguments)))
 
 (defmethod application-tool-call-entry :around
     ((tool t) (application application) (call hash-table))
@@ -716,17 +666,6 @@ structural discriminator as a readable heading instead."
 
 ;;; Tool call specializations
 
-(-> application--procedure-key-token (string) string)
-(defun application--procedure-key-token (name)
-  "Return the Lisp keyword token for the uppercased procedure argument NAME."
-  (let* ((uppercase (string-upcase name))
-         (lowercase (string-downcase uppercase)))
-    (concatenate 'string ":"
-                 (if (and (string= (string-upcase lowercase) uppercase)
-                          (application--lisp-simple-symbol-name-p lowercase))
-                     lowercase
-                     (application--lisp-escaped-symbol-name uppercase)))))
-
 (-> application--procedure-call-entry (application json-object) (option list))
 (defun application--procedure-call-entry (application call)
   "Return the named procedure call, or NIL if CALL has no faithful display form."
@@ -736,14 +675,11 @@ structural discriminator as a readable heading instead."
       (multiple-value-bind (keywords present-p) (gethash "arguments" arguments)
         (when (and (= (hash-table-count arguments) (if present-p 2 1))
                    (or (not present-p) (json-object-p keywords)))
-          (application--tool-entry
-           application
-           :style         ':tool
-           :header        (format nil "▸ ~A"
-                                  (application-operation-tool-call-form
-                                   name keywords :key-token #'application--procedure-key-token))
-           :detail        "procedure"
-           :wrap-header-p t))))))
+          (application--generic-tool-call-entry
+           application call
+           :name      (application--lisp-symbol-token name)
+           :arguments keywords
+           :detail    "procedure"))))))
 
 (defmethod application-tool-call-entry
     ((tool procedure-run-tool) (application application) (call hash-table))
