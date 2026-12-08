@@ -109,6 +109,7 @@ A style this version does not know shows as plain text."
            (typep (getf description :invocation) '(or null string))
            (typep (getf description :provider-call-p) 'boolean)
            (typep (getf description :inline-p) 'boolean)
+           (typep (getf description :wrap-header-p) 'boolean)
            (listp (getf description :rows)) (every #'listp (getf description :rows)))
     (type-error () nil)))
 

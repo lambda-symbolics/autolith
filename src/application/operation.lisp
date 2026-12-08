@@ -618,19 +618,19 @@ such as :|filePath|, was escaped on purpose and keeps its case."
                                                value)))
     object))
 
-(-> application-operation-tool-call-form (string (option json-object)) string)
-(defun application-operation-tool-call-form (name arguments)
-  "Return the local Lisp call invoking tool NAME with decoded JSON ARGUMENTS.
+(-> application-operation-tool-call-form
+    (string (option json-object) &key (:key-token function)) string)
+(defun application-operation-tool-call-form (name arguments &key (key-token #'application--lisp-key-token))
+  "Return a Lisp call to NAME with decoded JSON ARGUMENTS.
 
-Evaluating it at the prompt sends the same arguments again. Keys are spelled
-as presented call keys, and values as APPLICATION-OPERATION--LISP-VALUE
-spells them, in the order the arguments were decoded."
+KEY-TOKEN spells the argument keys. Values use APPLICATION-OPERATION--LISP-VALUE.
+The arguments appear in the order they were decoded."
   (with-output-to-string (stream)
     (format stream "(~A" (application--lisp-symbol-token name))
     (when arguments
       (maphash (lambda (key value)
                  (format stream " ~A ~A"
-                         (application--lisp-key-token key)
+                         (funcall key-token key)
                          (application-operation--lisp-value value)))
                arguments))
     (write-char #\) stream)))
