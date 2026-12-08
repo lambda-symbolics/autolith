@@ -480,7 +480,12 @@ skips the repository check."
                 (push (make-condition 'platform-error :operation ':terminate
                                       :message                   "The retained launcher tree did not end during cleanup.")
                       failures))))
-        (attempt (lambda () (platform-release-process *platform* process)))))
+        (attempt (lambda () (platform-release-process *platform* process))))
+      (attempt (lambda ()
+                 (unless (task-tests--wait-until
+                          (lambda () (not (world-server-running-p configuration))) 10)
+                   (error 'platform-error :operation ':stop
+                                         :message    "The world server did not stop during cleanup.")))))
     (when failures
       (error 'world-restart-test-cleanup-error :failures (nreverse failures))))
   nil)

@@ -31,6 +31,14 @@
     :type boolean :documentation "Whether the registry consumes the reserved correction annotation."))
   (:documentation "A documented, model-visible operation."))
 
+(defgeneric tool-user-callable-p (tool)
+  (:documentation "Return whether TOOL belongs to the local user's operation surface."))
+
+(defmethod tool-user-callable-p ((tool tool))
+  "Expose ordinary primary-session tools to explicit local user calls."
+  (declare (ignore tool))
+  t)
+
 (defclass resource-tool (tool)
   ((resource-registry
     :initarg       :resource-registry
@@ -771,6 +779,71 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
   "Leave an ordinary stateless TOOL unchanged."
   nil)
 
+(-> tool--argument-name-canonical-form (string) string)
+(defun tool--argument-name-canonical-form (name)
+  "Return NAME as one lowercase identifier without separator characters.
+
+A transport can deliver BASE_REVISION or startLine where the declared
+schema says BASE-REVISION or START-LINE. Lowercasing NAME and dropping
+its hyphen and underscore characters compares those spellings."
+  (string-downcase
+   (remove-if (lambda (character)
+                (member character '(#\- #\_) :test #'char=))
+              name)))
+
+(-> tool--equivalent-argument-name-p (string string) boolean)
+(defun tool--equivalent-argument-name-p (left right)
+  "Return true when LEFT and RIGHT name one tool argument.
+
+A transport can deliver BASE_REVISION or startLine where the declared
+schema says BASE-REVISION or START-LINE. Equal canonical forms name one
+argument."
+  (string= (tool--argument-name-canonical-form left)
+           (tool--argument-name-canonical-form right)))
+
+(-> tool--supplied-argument-value
+    (json-object string) (values t boolean))
+(defun tool--supplied-argument-value (arguments declared-name)
+  "Return the value ARGUMENTS supplies for DECLARED-NAME, when unambiguous.
+
+The transport can spell DECLARED-NAME with other case or with an
+underscore in place of a hyphen. An ambiguous spelling supplies no value."
+  (let ((candidates '()))
+    (maphash (lambda (name value)
+               (when (and (not (string= name declared-name))
+                          (tool--equivalent-argument-name-p name declared-name))
+                 (push (cons name value) candidates)))
+             arguments)
+    (if (= (length candidates) 1)
+        (values (rest (first candidates)) t)
+        (values nil nil))))
+
+(-> tool--declared-argument-object (tool t) t)
+(defun tool--declared-argument-object (tool arguments)
+  "Return ARGUMENTS with every property name TOOL declares bound.
+
+A transport can rename an argument. Copy such a value to the name TOOL
+declares, so required-name validation and argument lookup agree with
+TOOL's own schema. An ambiguous rename stays unbound."
+  (if (not (json-object-p arguments))
+      arguments
+      (let ((properties (json-get (tool-parameters tool) "properties"))
+            (declared   (json-object)))
+        (maphash (lambda (name value)
+                   (setf (gethash name declared) value))
+                 arguments)
+        (when (json-object-p properties)
+          (maphash
+           (lambda (name schema)
+             (declare (ignore schema))
+             (unless (nth-value 1 (gethash name declared))
+               (multiple-value-bind (value present-p)
+                   (tool--supplied-argument-value arguments name)
+                 (when present-p
+                   (setf (gethash name declared) value)))))
+           properties))
+        declared)))
+
 (-> tool-argument (json-object string &key (:required boolean)) t)
 (defun tool-argument (arguments name &key required)
   "Return NAME from ARGUMENTS, signaling TOOL-ERROR when REQUIRED and absent."
@@ -1012,6 +1085,12 @@ so direct adapter calls never accumulate notes in the global value.")
     :type     ordered-map
     :documentation
     "Canonical dotted tool names mapped to tools in presentation order.")
+   (sources
+    :initform (make-ordered-map :test #'equal)
+    :reader   tool-registry-source-map
+    :type     ordered-map
+    :documentation
+    "Canonical dotted tool names mapped to the registration source that added them.")
    (namespace-descriptions
     :initform (make-hash-table :test #'equal)
     :reader   tool-registry-namespace-descriptions
@@ -1207,26 +1286,54 @@ RETAIN lists runtime identities another registry shares and still owns."
    (lambda (tool)
      (tool-runtime-prune-checkpoint-state tool registry))))
 
-(-> tool-registry-register (tool-registry tool) tool)
-(defun tool-registry-register (registry tool)
-  "Register TOOL, preserving an existing name's presentation position."
-  (prog1 (ordered-map-set (tool-registry-tool-map registry)
-                          (tool-canonical-name tool)
-                          tool)
+(-> tool-registry-register
+    (tool-registry tool &key (:source registration-source-designator))
+    tool)
+(defun tool-registry-register (registry tool &key (source (current-registration-source)))
+  "Register TOOL under SOURCE and return TOOL.
+
+The registry records each tool's source, so a plugin removes its own tools as a
+group. An existing name keeps its presentation position."
+  (let ((canonical-name (tool-canonical-name tool))
+        (source         (registration-source-coerce source)))
+    (with-extension-registry-transaction
+      (ordered-map-set (tool-registry-tool-map registry) canonical-name tool)
+      (ordered-map-set (tool-registry-source-map registry) canonical-name source)
       (extension-registry--advance-generation)))
+  tool)
+
+(-> tool-registry-source (tool-registry tool) (option registration-source-designator))
+(defun tool-registry-source (registry tool)
+  "Return the registration source that added TOOL to REGISTRY, when present."
+  (ordered-map-get (tool-registry-source-map registry)
+                   (tool-canonical-name tool)))
+
+(-> tool-registry-remove-source (tool-registry registration-source-designator) list)
+(defun tool-registry-remove-source (registry source)
+  "Remove every tool REGISTRY attributes to SOURCE and return the removed tools."
+  (let ((source  (registration-source-coerce source))
+        (removed nil))
+    (tool-registry-delete-if
+     registry
+     (lambda (tool)
+       (when (eq source (tool-registry-source registry tool))
+         (push tool removed)
+         t)))
+    (nreverse removed)))
 
 (-> tool-registry-delete-if (tool-registry function) tool-registry)
 (defun tool-registry-delete-if (registry predicate)
   "Delete every tool satisfying PREDICATE from REGISTRY and return REGISTRY."
-  (with-extension-registry-transaction
-    (unwind-protect
-         (ordered-map-delete-if
-          (lambda (canonical-name tool)
-            (declare (ignore canonical-name))
-            (funcall predicate tool))
-          (tool-registry-tool-map registry))
-      (extension-registry--advance-generation)))
-  registry)
+ (with-extension-registry-transaction
+     (unwind-protect
+          (ordered-map-delete-if
+           (lambda (canonical-name tool)
+             (when (funcall predicate tool)
+               (ordered-map-delete (tool-registry-source-map registry) canonical-name)
+               t))
+           (tool-registry-tool-map registry))
+       (extension-registry--advance-generation)))
+ registry)
 
 (-> tool-registry-restrict (tool-registry function &key (:retain list)) tool-registry)
 (defun tool-registry-restrict (registry predicate &key retain)
@@ -1333,6 +1440,43 @@ nested workers and accepts only compact, content-free phase descriptions."))
 (defun function-call-canonical-name (call)
   "Return the dotted or bare canonical name carried by function CALL."
   (cl-llm-provider-api:provider-call-canonical-name call))
+
+(-> tool--missing-required-names (tool json-object) list)
+(defun tool--missing-required-names (tool arguments)
+  "Return one unsatisfied required-name group for TOOL and ARGUMENTS."
+  (cl-llm-provider-api:provider-schema-missing-required-names
+   (tool-parameters tool) arguments))
+
+(-> tool--missing-arguments-result (tool json-object list) tool-result)
+(defun tool--missing-arguments-result (tool arguments missing-names)
+  "Return a mechanics result with a concrete retry skeleton for MISSING-NAMES."
+  (let* ((one-of-p           (eq (first missing-names) ':one-of))
+         (names              (if one-of-p (rest missing-names) missing-names))
+         (skeleton-names     (if one-of-p (list (first names)) names))
+         (skeleton-arguments (json-object))
+         (properties         (json-get (tool-parameters tool) "properties")))
+    (maphash
+     (lambda (name value)
+       (setf (gethash name skeleton-arguments) value))
+     arguments)
+    (dolist (name skeleton-names)
+      (setf (gethash name skeleton-arguments)
+            (cl-llm-provider-api:provider-schema-argument-placeholder
+             (and (json-object-p properties)
+                  (json-get properties name)))))
+    (tool-mechanics
+     (format nil
+             (if one-of-p
+                 "Tool ~A was not executed because exactly one of ~{~A~^ or ~} is required.~%Call skeleton: ~A"
+                 "Tool ~A was not executed because required arguments are missing: ~{~A~^, ~}.~%Call skeleton: ~A")
+             (tool-canonical-name tool)
+             names
+             (json-encode
+              (json-object
+               "namespace" (tool-namespace tool)
+               "name" (tool-name tool)
+               "arguments" skeleton-arguments)))
+     :code ':missing-required-arguments)))
 
 
 ;;;; -- Argument Name Correction --

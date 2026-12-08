@@ -1,0 +1,384 @@
+#+TITLE: Plugin System: Lodes
+#+STARTUP: content
+
+* Status
+
+The lode system implements two Allium specifications:
+
+- =autolith-asdf/systems/asdf/module.allium= defines the manifest schema and the
+  definition records that a lode creates while it loads.
+- =autolith-asdf/systems/manager/module.allium= defines activation runs,
+  definition installation, deactivation, draining and cleanup.
+
+Where this document and a specification disagree, the specification wins.
+Behavior that needs a specification change is an open question here.
+
+The =autolith-asdf= library provides the manifest schema, the =:depends-on=
+parser, the system class and its shape checks, and the definition recording
+API. The =autolith-manager= system provides activation runs, registration
+tracking, definition installation, unwind, drain and cleanup. Autolith provides
+lode declarations, the git resolver, the preflight worker, the store, the
+distribution client, the =:file= and =:http= fetchers, boot and image layers,
+install verification, the read-only tools =lode.list= and =lode.status=, the
+mutating tools =lode.install=, =lode.activate= and =lode.deactivate=, and the
+=(lodes)= command.
+
+
+* The three layers
+
+| Layer               | Duty                                                                                                                   |
+|---------------------+------------------------------------------------------------------------------------------------------------------------|
+| Distribution client | Obtains sources, selects releases, verifies artifacts, maintains the dependency lock.                                   |
+| autolith-asdf       | Defines the system class and slot schema. Records definitions at load. Checks definition kinds. Never activates.        |
+| autolith-manager    | Activates and deactivates loaded systems. Installs and removes definitions. Tracks registrations, drains and cleans up. |
+| Autolith            | Approves activation, registers capabilities in its registries, manages runtime instances, deactivates and diagnoses.    |
+
+ASDF loads the system. Loading creates definitions and definition records. It
+does not activate anything.
+
+* The manifest
+
+** System declaration
+
+A lode declares itself with the =autolith-asdf:system= class:
+
+#+begin_src lisp
+(defsystem "example-lode"
+  :defsystem-depends-on ("autolith-asdf")
+  :class "autolith-asdf:system"
+  :version "0.1.0"
+  :depends-on ("alexandria"
+               (:version "serapeum" "0.1.0")
+               ("example-helper" :git "https://example.com/helper.git"
+                :ref (:tag "v1.2.0")
+                :version "1.2.0"))
+  :activate "example-lode:activate"
+  :capabilities ("skill" "tool" "context")
+  :activation-depends-on ("base-lode"))
+#+end_src
+
+The schema version is the library's own version. A manifest carries no schema
+version key. Compatibility comes from the minimum version in
+=:defsystem-depends-on=.
+
+** Dependencies
+
+Each =:depends-on= entry is one of three forms:
+
+- A plain system name: =("alexandria")=.
+- A version requirement: =(:version "serapeum" "0.1.0")=.
+- A full entry: =("name" KIND "location" OPTIONS...)=.
+
+A full entry has a name string, a source-kind keyword, a location string, then
+options in any order: =:ref=, =:hash=, =:version=. Each option key appears at
+most once. A repeated key is a shape error.
+
+The source kinds are =:git=, =:http=, =:file=, and custom kinds. The option
+rules per kind:
+
+- =:git= accepts =:ref= and =:hash=.
+- =:http= accepts =:hash= only.
+- =:file= accepts neither =:ref= nor =:hash=.
+- =:version= is allowed on every kind.
+- A custom kind accepts all three option keys.
+
+A ref is =(:tag "v1.0.0")=, =(:branch "main")= or =(:commit "abc123")=. A pin
+is one Git hash for =:git= and one content digest for every other kind.
+
+Every entry contributes a load requirement on its name only. The source data
+does not change which system ASDF loads. Outside Autolith, the user provides
+the named systems.
+
+The library parses every entry, including two entries with the same name. The
+consumer resolves one implementation per name. The same origin with different
+refs is not a conflict. Different origins are a conflict and fail resolution. A
+name conflict that appears after resolution also fails.
+
+** Capabilities
+
+The closed capability set is =skill=, =tool= and =context=. A manifest declares
+the kinds it uses.
+
+The specifications do not define records for interactive commands, MCP
+servers, providers or skill-directory roots. These capabilities need a
+specification extension before a lode can declare them. =defcommand= creates a
+=ToolDefinition=; it does not create an interactive-command capability.
+
+The library treats capability names as opaque. It checks each definition kind
+against the declared set. The consumer owns the closed vocabulary and every
+other semantic check.
+
+* Definitions
+
+A lode author writes definition forms in the lode's source. The library records
+them while the lode loads and attributes each one to the lode that owns the
+file.
+
+** defskill
+
+#+begin_src lisp
+(defskill "code-review"
+  "Review a change for defects."
+  "Read the diff. Report defects with file and line."
+  :related ("testing"))
+#+end_src
+
+=defskill= records a =SkillDefinition= with a name, a description, the
+instruction text and related links.
+
+** defcommand
+
+#+begin_src lisp
+(defcommand format-file
+  "Format one source file."
+  "(format-file PATH)"
+  :related ()
+  :parameters ((path :string "The file to format." :required t))
+  (arguments)
+  ...)
+#+end_src
+
+=defcommand= records a =ToolDefinition= with a name, a description, usage text,
+a parameter list, a handler function and related links. A parameter declares a
+name, a type, a description and whether it is required. The name =defcommand=
+does not create an interactive-command capability.
+
+** defcontext
+
+#+begin_src lisp
+(defcontext "release-notes"
+  "Release note conventions."
+  :related ("changelog"))
+#+end_src
+
+=defcontext= records a =ContextDefinition= with a name, a description and
+links. The exact authoring form is an open question in the specification.
+
+** Registry and invariants
+
+- One registry is keyed by lode and name. A definition name is unique within
+  one lode across all three kinds.
+- The registry answers queries by name and by related link.
+- A related name with no matching definition in the lode is reported at load.
+- An undeclared definition kind fails the load.
+- A declared kind with no recorded definition at the end of the load produces
+  a warning.
+- The manager does not repeat the kind check during activation.
+
+* Loading
+
+Loading has one stage. ASDF loads the system, the library records the
+definitions in the system's source files, checks their kinds and reports links
+and unused declared kinds.
+
+Outside Autolith, loading creates the definition records. It performs no
+Autolith registration and no activation. The definition records stay in the
+library registry for any consumer to read.
+
+* Activation
+
+** Two stages
+
+1. ASDF loading creates the definitions and the definition records.
+2. Activation creates one =ActivationRun= for a loaded system.
+3. The manager resolves the activation entry point at activation time.
+4. The entry point performs stateful setup and returns a cleanup handle.
+5. The manager installs the recorded definitions when activation succeeds.
+6. A system with capabilities but no activation entry point activates from its
+   recorded definitions alone.
+7. A system without an activation entry point or capabilities is a library
+   lode. It never activates.
+
+The activation entry point is a =package:symbol= string. The manager resolves
+it at activation time. Definition-time checking covers the name's shape only.
+
+The runtime context is opaque. The manager builds it. The entry point
+interprets it. No other party reads it. The library never sees it.
+
+** Declared sources
+
+Autolith registers the declaration's source with ASDF before activation when
+ASDF does not know the system. It loads each manifest in the source, then
+loads and activates the system. A manifest defines the system only. Activation
+loads the code.
+
+** Activation runs
+
+One activation attempt is one =ActivationRun=. Each retry is a new run. A run
+has these states:
+
+#+begin_example
+running -> active
+running -> unwinding
+unwinding -> failed
+active -> draining
+draining -> done
+terminal: failed, done
+#+end_example
+
+These states describe one activation attempt. They are separate from the lode
+lifecycle states: declared, registered, loaded, active, failed.
+
+** Registrations
+
+The entry point registers each completed stateful setup step through the
+manager primitives: connections, files, timers. Each call tracks one
+registration on the current run.
+
+- Each registration receives the next position on its run. Position 1 is the
+  first registration.
+- Each registration has a kind label, an unwind action and a drain policy:
+  =wait= or =cancel=.
+- Activation starts only when the system has no other live run.
+- Every system named in =activation_depends_on= must already have an active
+  run.
+
+** Failure and unwind
+
+A signaled failure of the entry point moves the run to =unwinding=. The
+manager runs each tracked registration's unwind action in reverse position
+order. The unwind path never uses a cleanup handle; no handle exists for a
+failed run.
+
+After the unwind, the run is terminal =failed=. The system stays loaded and
+inactive. A retry is a new activation run.
+
+** Deactivation and drain
+
+Deactivation moves an active run to =draining=. The manager:
+
+1. Stops new work.
+2. Drains each registration's in-flight work in reverse position order,
+   applying the registration's drain policy.
+3. Removes every installed definition.
+4. Runs the cleanup handle.
+5. Moves the run to =done=.
+
+Across systems, deactivation runs in reverse activation order. A cleanup step
+that fails does not stop the remaining steps. The manager continues, then
+reports all failures as one list.
+
+** Dependents
+
+The manager refuses to deactivate a run while another active run's system
+depends on it. The refusal reports the dependents. The consumer deactivates
+the dependents first, then retries.
+
+* Installation
+
+When activation succeeds, the manager installs every recorded definition.
+Deactivation removes every installed definition before the cleanup handle runs.
+
+The manager does not recheck kinds. The library checked them at load. The entry
+point's own registrations cover stateful setup only.
+
+The manager specification carries the invariant =InstalledAtActivation=. The
+installation adapters are the consumer's implementation. The installation
+boundary covers activation, deactivation, application reload, child registry
+restriction and snapshots.
+
+* Verification
+
+- A kind check fails the load when the manifest does not declare the kind.
+- The probe covers setup, installation, deactivation and cleanup.
+- An image holds manifests and definitions. It holds no runs, registrations,
+  threads, sockets or processes.
+- Boot creates fresh runs for the enabled set.
+- Reporting separates loaded, active and failed lodes.
+- Counts separate definitions from resources.
+
+* Distribution
+
+** Source records
+
+One source-spec record serves declarations, dependency entries, fetchers,
+identities, locks and permissions. The record carries:
+
+- system name
+- kind
+- location
+- revision
+- version
+- requirers
+- strengths
+- rejected alternatives
+
+** Resolution
+
+Resolution selects one implementation per system name. It reads the
+environment and the manifest declarations. It reports conflicts with the
+requirers and the rejected alternatives. A resolution that cannot satisfy a
+version requirement fails and reports the requirement and the candidates.
+
+The environment key covers the workspace, the platform and the enabled lode
+set. Image keys carry no workspace path.
+
+** Lock
+
+The lock records the selected source, revision and version for each resolved
+system. It records the requirers and the rejected alternatives. The lock is
+the input to a reproducible boot.
+
+=src/lodes/lock.lisp= and =src/lodes/layers.lisp= are superseded. They predate
+the specifications and do not define behavior.
+
+** Permissions
+
+A permission record approves one source. Two forms exist:
+
+- A pinned permission approves one exact revision.
+- A live permission approves a source and follows its ref.
+
+A permission covers the capabilities it lists. The manager re-prompts when the
+resolved revision changes and when the activation requests a capability
+outside the approved set. The permission record names the source, the
+revision, the capabilities and the decision.
+
+* Boot and images
+
+Boot activates the enabled set in activation-dependency order. Each system's
+activation waits for the systems in =activation_depends_on=.
+
+An image holds the loaded systems and their definitions. It holds no
+activation runs. Boot creates fresh runs after it loads the image.
+
+A rebuild reports a mutation that needs a system the image does not contain.
+
+* Observability
+
+- The =(lodes)= command lists the declared lodes.
+- =lode.list= lists every lode declaration with its source, declaration file,
+  configuration hook and registered ASDF load state.
+- =lode.status= reports one declared lode system. It does not discover an ASDF
+  system.
+- =lode.install= fetches one declared lode, verifies it in a disposable worker
+  and adds it to the enabled set. A blocking verification leaves it disabled.
+- =lode.activate= activates one declared lode and installs its tool and skill
+  definitions into the calling registry.
+- =lode.deactivate= drains one active lode and removes its tool and skill
+  definitions.
+
+Status reporting separates loaded, active and failed lodes. Counts separate
+definitions from resources.
+
+* Implementation status
+
+Implemented:
+
+- =autolith-asdf=: manifest schema, dependency parser, system class, shape
+  checks, definition recording, kind checks, link queries and the unused-kind
+  warning.
+- =autolith-manager=: activation runs, registration tracking, reverse unwind,
+  drain, cleanup, dependent refusal and definition installation.
+- Autolith: lode declarations, the git resolver, the preflight worker, the
+  store, the distribution client, the =:file=, =:http= and git fetchers, boot
+  and image layers, install verification, =lode.list=, =lode.status=,
+  =lode.install=, =lode.activate=, =lode.deactivate= and =(lodes)=.
+
+* Open questions
+
+- =defcontext=: the specification asks what the authoring form takes.
+- Interactive commands, MCP servers, providers and skill-directory roots: the
+  specifications define no records for these capabilities.
+- The mapping from =SkillDefinition= and =ToolDefinition= records to the
+  Autolith skill and tool registries.

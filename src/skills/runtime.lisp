@@ -148,7 +148,7 @@ SKILL.LOAD selects a skill; catalog text and durable conversation text do not."
 (defun skill--catalog-prefix ()
   "Return the Autolith model-visible skill catalog introduction."
   (format nil
-          "## Skills~2%An Autolith skill is a reusable instruction set stored in SKILL.sexp or standard SKILL.md. The entries below contain names and descriptions only. A description that ends in ... is shortened; `resource.read` of `skill:NAME` returns it whole.~2%### Available skills~%"))
+            "## Skills~2%An Autolith skill is a reusable instruction set stored in SKILL.sexp, standard SKILL.md, or a lode definition. The entries below contain names and descriptions only. A description that ends in ... is shortened; `resource.read` of `skill:NAME` returns it whole.~2%### Available skills~%"))
 
 (-> skill--catalog-guidance () string)
 (defun skill--catalog-guidance ()
@@ -200,12 +200,27 @@ bundled, then the configured extra skill roots in their given order."
    :test     #'equal
    :from-end t))
 
+(defgeneric skill--lode-catalog (catalog)
+  (:documentation "Return CATALOG extended with the skills that active lodes installed."))
+
+(defmethod skill--lode-catalog ((catalog t))
+  "Return CATALOG unchanged when no lode contributes skills."
+  catalog)
+
+(defgeneric skill--metadata-instructions (metadata)
+  (:documentation "Return the complete instruction body of METADATA."))
+
+(defmethod skill--metadata-instructions ((metadata skill-metadata))
+  "Read the instruction body of a discovered skill."
+  (cl-skills:skill-metadata-read metadata))
+
 (-> skill-catalog-for-configuration (configuration) skill-catalog)
 (defun skill-catalog-for-configuration (configuration)
   "Discover the current request's skill catalog for CONFIGURATION."
-  (skill-catalog-discover
-   (skill-roots configuration)
-   :cache-root (config :cache-root configuration)))
+  (skill--lode-catalog
+   (skill-catalog-discover
+    (skill-roots configuration)
+    :cache-root (config :cache-root configuration))))
 
 (-> skill-global-root (configuration) pathname)
 (defun skill-global-root (configuration)
@@ -397,39 +412,39 @@ bundled, then the configured extra skill roots in their given order."
         selected-characters))
       (t
        (handler-case
-           (let* ((instructions (skill-metadata-read metadata))
-                  (instruction
-                    (skill--explicit-instruction metadata instructions))
-                  (next-total   (+ selected-characters (length instruction))))
-             (if (> next-total *skill-selection-character-limit*)
-                 (values
-                  (append
-                   contributions
-                   (list
-                    (skill--warning-contribution
-                     metadata
-                     (format nil
-                             "Skill ~A was selected but omitted because selected skill instructions exceed the ~D-character aggregate limit. Continue with the best fallback and report the omission."
-                             (skill-metadata-name metadata)
-                             *skill-selection-character-limit*))))
-                  selected-characters)
-                 (values
-                  (append
-                   contributions
-                   (list
-                    (make-context-contribution
-                     :identifier
-                     (skill--context-identifier
-                      "skill-selected"
-                      (skill-metadata-name metadata))
-                     :instruction instruction
-                     :priority    920
-                     :class       ':mandatory
-                     :deduplication-key
-                     (skill--context-identifier
-                      "skill-selected"
-                      (skill-metadata-name metadata)))))
-                  next-total)))
+             (let* ((instructions (skill--metadata-instructions metadata))
+                    (instruction
+                      (skill--explicit-instruction metadata instructions))
+                    (next-total   (+ selected-characters (length instruction))))
+              (if (> next-total *skill-selection-character-limit*)
+                  (values
+                   (append
+                    contributions
+                    (list
+                     (skill--warning-contribution
+                      metadata
+                      (format nil
+                              "Skill ~A was selected but omitted because selected skill instructions exceed the ~D-character aggregate limit. Continue with the best fallback and report the omission."
+                              (skill-metadata-name metadata)
+                              *skill-selection-character-limit*))))
+                   selected-characters)
+                  (values
+                   (append
+                    contributions
+                    (list
+                     (make-context-contribution
+                      :identifier
+                      (skill--context-identifier
+                       "skill-selected"
+                       (skill-metadata-name metadata))
+                      :instruction instruction
+                      :priority    920
+                      :class       ':mandatory
+                      :deduplication-key
+                      (skill--context-identifier
+                       "skill-selected"
+                       (skill-metadata-name metadata)))))
+                   next-total)))
          (skill-read-error (condition)
            (values
             (append
@@ -516,9 +531,8 @@ bundled, then the configured extra skill roots in their given order."
 
 (-> skill-context-contributor (request-context) list)
 (defun skill-context-contributor (request)
-  "Return skill contributions for ordinary requests that offer skill.load."
-  (when (and (not (request-context-compaction-p request))
-             (skill--load-tool-visible-p request))
+  "Return skill contributions for requests that offer skill.load."
+  (when (skill--load-tool-visible-p request)
     (skill-request-contributions
      (request-context-configuration request)
      (request-context-conversation request))))

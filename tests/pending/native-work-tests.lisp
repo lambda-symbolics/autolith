@@ -250,7 +250,8 @@
       (unwind-protect
            (flet ((run ()
                     "Create the real controller using the selected complete decoder."
-                    (setf controller (application-input-controller-create application))))
+                      (setf controller (application-input-controller-create application
+                                                                          :start-reader-p nil))))
              (if old-p (test-pending-native--call-old #'run) (run))
              (cond
                (empty-p

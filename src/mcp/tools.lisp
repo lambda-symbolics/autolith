@@ -651,8 +651,9 @@ McParen may already hold its lifecycle lock or be joining the listener."
             mcp-server-runtime-configuration :type mcp-server-configuration
             :documentation "The native immutable server configuration.")
            (registration-source :initarg :registration-source :reader
-            mcp-server-runtime-registration-source :type keyword :documentation
-            "The source layer providing this effective server.")
+            mcp-server-runtime-registration-source :type
+            registration-source-designator :documentation
+            "The layer and optional plugin providing this effective server.")
            (provider-namespace :initarg :provider-namespace :reader
             mcp-server-runtime-provider-namespace :type non-empty-string
             :documentation "The deterministic provider namespace for this server."))
@@ -1385,6 +1386,21 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
            :tool-name "mcp"))
   (coerce value 'list))
 
+(-> mcp-tools--mime-extension (string) (option string))
+(defun mcp-tools--mime-extension (mime-type)
+  "Return a supported temporary image extension for MIME-TYPE."
+  (cond
+    ((string-equal mime-type "image/png")
+     "png")
+    ((string-equal mime-type "image/jpeg")
+     "jpg")
+    ((string-equal mime-type "image/gif")
+     "gif")
+    ((string-equal mime-type "image/webp")
+     "webp")
+    (t
+     nil)))
+
 (-> mcp-tools--image-attachment
     (tool-context string
      &key (:mime-type string) (:source-name string) (:index integer))
@@ -1966,8 +1982,13 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
      (let* ((configuration       (mcp-server-runtime-configuration runtime))
             (tools               (and snapshot (mcparen:mcp-discovery-snapshot-tools snapshot)))
             (task-required-count (mcp-tools--task-required-tool-count tools)))
-       (list :name (mcp-server-runtime-name runtime) :source
-             (mcp-server-runtime-registration-source runtime) :transport
+       (list :name    (if snapshot
+                          (mcparen:mcp-discovery-snapshot-name snapshot)
+                          (mcp-server-runtime-name runtime))
+             :source
+             (registration-source-layer
+              (mcp-server-runtime-registration-source runtime))
+             :transport
              (mcp-tools--transport-kind configuration) :required-p
              (mcp-server-configuration-required-p configuration) :state
              (if snapshot (mcparen:mcp-discovery-snapshot-state snapshot) ':pending) :tool-count
@@ -2318,7 +2339,10 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                              :test #'string=)))))
         (dolist (name names)
           (when-let ((tool (find name held :test #'string= :key #'tool-canonical-name)))
-            (tool-registry-register registry tool)))))
+            (tool-registry-register
+             registry tool
+             :source (mcp-server-runtime-registration-source
+                      (mcp-provider-tool-runtime tool)))))))
     registry))
 
 (-> mcp-tool-registry-activate-tools (tool-registry list) (option list))
@@ -2359,7 +2383,10 @@ Evict the oldest activation first when either activation bound is exceeded."
               (loop while (and order (not (fits-p tool)))
                     do (evict-oldest))
               (when (fits-p tool)
-                (tool-registry-register registry tool)
+                (tool-registry-register
+                 registry tool
+                 :source (mcp-server-runtime-registration-source
+                          (mcp-provider-tool-runtime tool)))
                 (setf order (append order (list name)))))))
         (setf (mcp-registry-binding-activation-order binding) order)
         (copy-list order)))))

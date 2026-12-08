@@ -4,6 +4,7 @@
   ()
   (:documentation "An Autolith source file, loaded without SBCL's self-redeclaration reports."))
 
+; Workaround for 'no lode owns this load'
 (defmethod asdf:perform :around ((operation asdf:load-op) (component autolith-source-file))
   "Load COMPONENT, muffling the report that its -> declarations differ from themselves."
   (handler-bind (#+sbcl
@@ -27,6 +28,8 @@
   :serial                  t
   :depends-on              (#:agentcomms
                             #:argo
+                            #:autolith-asdf
+                            #:autolith-manager
                             #:cl-base64
                             #:cl+ssl
                             #:cl-colorist
@@ -108,6 +111,7 @@
                                           (:file "core/types")
                                           (:file "core/conditions")
                                           (:file "core/lists")
+                                          (:file "core/registration-source")
                                           (:file "core/portable-values")
                                           (:file "core/version")
                                           (:file "world/transport/protocol")
@@ -262,6 +266,25 @@
                                           (:file "state/durable-mutations")
                                           (:file "state/image-commits")
                                           (:file "startup/user-init")
+                                          (:module     "lodes"
+                                           :serial     t
+                                           :components ((:file "identity")
+                                                        (:file "source")
+                                                        (:file "store")
+                                                        (:file "fetchers")
+                                                        (:file "declaration")
+                                                        (:file "status")
+                                                        (:file "lock")
+                                                        (:file "resolve")
+                                                        (:file "layers")
+                                                        (:file "git")
+                                                        (:file "preflight")
+                                                        (:file "permissions")
+                                                        (:file "verify")
+                                                        (:file "tools")
+                                                        (:file "installation")
+                                                        (:file "runtime")
+                                                        (:file "boot")))
                                           (:file "state/generations")
                                           (:file "self/status")
                                           (:file "self/discard")
@@ -356,6 +379,7 @@
                                           (:file "application/recovery")
                                           (:file "application/context-presentation")
                                           (:file "application/retention")
+                                          (:file "lodes/commands")
                                           (:file "application/commands")
                                           (:file "application/channel-deletion")
                                           (:file "application/fact-commands")
@@ -506,6 +530,17 @@
                                           (:file "permissions/tests")
                                           (:file "context/tests")
                                           (:file "context/rule-tests")
+                                          (:file "registration-source-tests")
+                                          (:file "lode-tests")
+                                          (:file "lode-distribution-tests")
+                                          (:file "lode-verification-tests")
+                                          (:file "lode-boot-tests")
+                                          (:file "lode-declaration-tests")
+                                          (:file "lode-status-tests")
+                                          (:file "lode-git-tests")
+                                          (:file "lode-preflight-tests")
+                                          (:file "lode-activation-tests")
+                                          (:file "lode-tool-tests")
                                           (:file "saved/context-rule-tests")
                                           (:file "interpreter/discipline-tests")
                                           (:file "resume/context-tests")

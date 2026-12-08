@@ -55,7 +55,7 @@ let
   # added to the qlfile without a buildASDFSystem entry fails evaluation here
   # instead of quietly shipping a release that never loaded it.
   qlotLibrariesWithBuildMetadata = [
-    "agentcomms" "argo" "cl+ssl" "cl-colorist" "cl-exec-sandbox" "cl-hashline" "cl-jobpond"
+    "agentcomms" "argo" "autolith-asdf" "cl+ssl" "cl-colorist" "cl-exec-sandbox" "cl-hashline" "cl-jobpond"
     "cl-jpeg" "cl-llm-provider-api" "cl-lsp" "cl-resources" "cl-rfc8252" "cl-rfc8628"
     "cl-skills" "cl-termdown" "cl-worktree" "clasted" "clermaid" "clifff" "clinedi"
     "clinker-transcript" "colordiff" "colorlisp" "daphne" "datalisp" "defingerprinter" "fetch-gist"
@@ -121,6 +121,13 @@ let
     touch "$out"
   '';
 
+    autolithAsdf = pkgs.sbcl.buildASDFSystem {
+      pname = "autolith-asdf";
+      version = qlotVersion "autolith-asdf";
+      src = qlotSource "autolith-asdf";
+      systems = [ "autolith-asdf" "autolith-manager" ];
+      lispLibs = [];
+    };
   agentcomms = pkgs.sbcl.buildASDFSystem {
     pname = "agentcomms";
     version = qlotVersion "agentcomms";
@@ -640,6 +647,7 @@ let
     lispLibs = with lispPackages; [
       agentcomms
       argo
+      autolithAsdf
       bordeaux-threads
       cl-base64
       cffi

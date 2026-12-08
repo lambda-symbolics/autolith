@@ -1418,6 +1418,7 @@
                 #:priority-queue-push
                 #:make-ordered-map
                 #:ordered-map
+                #:ordered-map-delete
                 #:ordered-map-delete-if
                 #:ordered-map-get
                 #:ordered-map-map
@@ -1449,6 +1450,7 @@
            #:application-command-terminal-behavior
            #:application-command-terminal-owner-p
            #:application-command-tip
+           #:declare-lode
            #:define-application-command
            #:main
            #:context-contributor-registrations
