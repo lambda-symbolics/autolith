@@ -202,26 +202,34 @@ root's effective registration, even when its provider setting is empty."
 (defun rlm--purpose-model-route (configuration setting &key effort)
   "Return the model, provider name and compatible effort for SETTING.
 
-An empty selection returns NIL for the model and provider, and returns EFFORT
-unchanged. For an explicit selection, prefer EFFORT or the main effort if EFFORT
-is NIL. If the selected model does not support that effort, use the lowest
-supported effort for an explicit EFFORT, or prefer medium otherwise."
-  (let ((selection (config setting configuration)))
-    (if (non-empty-string-p selection)
-        (multiple-value-bind (model registration) (provider-resolve-model selection)
-          (unless registration
-            (error 'rlm-inference-error :message (format nil "Unsupported model ~S." selection)))
-          (let* ((provider  (provider-registration-name registration))
-                 (efforts   (configuration--reasoning-efforts-for model provider))
+If the selection in SETTING is empty, return NIL for the model and provider.
+If EFFORT is supplied, use the main model to choose a compatible effort.
+Otherwise return NIL for the effort too.
+
+For an explicit selection, prefer EFFORT or the main effort if EFFORT is NIL.
+If the model does not support EFFORT, use the lowest supported effort. If
+EFFORT is NIL and the model does not support the main effort, prefer medium."
+  (flet ((compatible-effort (model provider)
+           "Choose an effort from the levels supported by MODEL in PROVIDER."
+           (let ((efforts   (configuration--reasoning-efforts-for model provider))
                  (preferred (or effort (config :reasoning-effort configuration))))
-            (values model provider
-                    (or (find preferred efforts :test #'string=)
-                        (if effort
-                            (find-if (lambda (item) (member item efforts :test #'string=))
-                                     *supported-reasoning-efforts*)
-                            (find "medium" efforts :test #'string=))
-                        (first efforts)))))
-        (values nil nil effort))))
+             (or (find preferred efforts :test #'string=)
+                 (if effort
+                     (find-if (lambda (item) (member item efforts :test #'string=))
+                              *supported-reasoning-efforts*)
+                     (find "medium" efforts :test #'string=))
+                 (first efforts)))))
+    (let ((selection (config setting configuration)))
+      (if (non-empty-string-p selection)
+          (multiple-value-bind (model registration) (provider-resolve-model selection)
+            (unless registration
+              (error 'rlm-inference-error :message (format nil "Unsupported model ~S." selection)))
+            (let ((provider (provider-registration-name registration)))
+              (values model provider (compatible-effort model provider))))
+          (values nil nil
+                  (when effort
+                    (compatible-effort (config :model configuration)
+                                       (config :model-provider configuration))))))))
 
 (-> rlm--resolve-environment
     (&key (:model (option string))

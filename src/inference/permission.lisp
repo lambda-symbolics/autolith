@@ -98,7 +98,7 @@ instructions. Keep the reason to one clause of at most twelve words."
      &key provider configuration (sandbox-available-p t) user-instructions)
   "Classify COMMAND in DIRECTORY with one bounded inference frame.
 
-Return :SANDBOXED, :FULL-ACCESS, or :DENY plus the model's reason.
+Return :SANDBOXED, :FULL-ACCESS, or :DENY and a reason.
 USER-INSTRUCTIONS supplies the current user's authorization-relevant request.
 Every unavailable grant, failure, malformed answer, or exhausted budget denies."
   (handler-case
@@ -148,5 +148,24 @@ Every unavailable grant, failure, malformed answer, or exhausted budget denies."
           (t
            (values ':deny "the model returned an unknown decision"))))
     (error (condition)
-      (declare (ignore condition))
-      (values ':deny "the model classifier failed, so the command was denied"))))
+      (values
+       ':deny
+       (handler-case
+           (format nil "The command classifier failed: ~A"
+                   (single-line-excerpt
+                    (typecase condition
+                      (autolith-error
+                       (autolith-error-message condition))
+                      (rlm-inference-error
+                       (rlm-inference-error-message condition))
+                      (rlm-budget-exhausted
+                       (condition--report-text condition))
+                      (provider-error
+                       (format nil "~S~@[ (HTTP ~D)~]"
+                               (type-of condition) (provider-error-status condition)))
+                      (t
+                       (format nil "~S.~@[ ~A~]"
+                               (type-of condition) (safe-condition-report condition))))
+                    400))
+         (error ()
+           "The command classifier failed."))))))
