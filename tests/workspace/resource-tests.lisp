@@ -1375,47 +1375,22 @@
                  (equalp (json-get (json-get edit-schema "parameters") "required")
                          #( "uri" "operations"))
                  "resource.edit permits collection writes without a base revision")
-                (let* ((properties
-                         (json-get (json-get edit-schema "parameters")
-                                   "properties"))
-                       (operation-items
-                         (json-get (json-get properties "operations") "items"))
-                       (variants (json-get operation-items "oneOf")))
+                (let* ((parameters (json-get edit-schema "parameters"))
+                       (operation  (json-get (json-get (json-get parameters "properties") "operations") "items"))
+                       (properties (json-get operation "properties"))
+                       (names      (json-get (json-get properties "op") "enum")))
                   (test-assert
-                   (let ((operations
-                           (map 'list
-                                (lambda (variant)
-                                  (let ((op (json-get
-                                             (json-get variant "properties")
-                                             "op")))
-                                    (and op (aref (json-get op "enum") 0))))
-                                variants)))
-                     (every (lambda (operation)
-                              (member operation operations :test #'equal))
-                            '("replace-lines" "scratchpad-delete" "agenda-add"
-                               "fact-assert" "papercut-close")))
+                   (every (lambda (name) (find name names :test #'string=))
+                          '("replace-lines" "scratchpad-delete" "agenda-add" "fact-assert" "papercut-close"))
                    "resource.edit exposes workspace, scratchpad, agenda, fact, and papercut operations")
                   (test-assert
-                   (every (lambda (variant)
-                            (and (json-get variant "required")
-                                 (json-false-p (gethash "additionalProperties" variant))))
-                          variants)
-                   "every resource edit operation schema requires its fields and rejects extras")
-                  (let* ((replace-variant
-                           (find "replace-lines" variants
-                                 :key  (lambda (variant)
-                                         (let ((op
-                                                 (json-get
-                                                  (json-get variant "properties")
-                                                  "op")))
-                                           (and op (aref (json-get op "enum") 0))))
-                                 :test #'string=))
-                         (replace-properties
-                           (json-get replace-variant "properties")))
-                    (test-assert
-                     (and (json-get replace-properties "start-anchor")
-                          (json-get replace-properties "end-anchor"))
-                     "resource.edit schema exposes optional range-boundary anchors"))))
+                   (and (equalp (json-get operation "required") #("op"))
+                        (json-false-p (gethash "additionalProperties" operation)))
+                   "resource.edit requires op and rejects unknown operation fields")
+                  (test-assert
+                   (and (json-get properties "start-anchor")
+                        (json-get properties "end-anchor"))
+                   "resource.edit schema exposes optional range-boundary anchors")))
               (let* ((directory    (merge-pathnames "listing/" workspace))
                      (subdirectory (merge-pathnames "nested/" directory))
                      (file         (merge-pathnames "alpha.txt" directory))

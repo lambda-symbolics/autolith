@@ -267,37 +267,14 @@
                                 (gethash "operations"
                                          (gethash "properties"
                                                   (tool-parameters resource-edit)))))
-                     (variants (gethash "oneOf" operations))
-                     (names
-                       (loop for variant across variants
-                             for properties = (gethash "properties" variant)
-                             for operation = (gethash "op" properties)
-                             collect (aref (gethash "enum" operation) 0)))
-                     (assessment-variant
-                       (find "papercut-assess" variants
-                             :test #'string=
-                             :key  (lambda (variant)
-                                     (aref
-                                      (gethash
-                                       "enum"
-                                       (gethash
-                                        "op"
-                                        (gethash "properties" variant)))
-                                      0))))
-                     (verdicts
-                       (gethash
-                        "enum"
-                        (gethash
-                         "verdict"
-                         (gethash "properties" assessment-variant)))))
-                (test-assert
-                 (and (member "papercut-assess" names :test #'string=)
-                      (member "papercut-close" names :test #'string=)
-                      (equalp verdicts
-                              #("improved" "worse" "unchanged" "too-early"))
-                      (every (lambda (variant)
-                               (json-false-p (gethash "additionalProperties" variant)))
-                             variants))
-                 "resource.edit advertises closed papercut assessment schemas"))))
+                     (properties (gethash "properties" operations))
+                     (names      (gethash "enum" (gethash "op" properties)))
+                     (verdicts   (gethash "enum" (gethash "verdict" properties))))
+                 (test-assert
+                  (and (find "papercut-assess" names :test #'string=)
+                       (find "papercut-close" names :test #'string=)
+                       (equalp verdicts #("improved" "worse" "unchanged" "too-early"))
+                       (json-false-p (gethash "additionalProperties" operations)))
+                  "The closed resource.edit schema lists papercut operations and verdicts"))))
           (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
    nil))

@@ -299,26 +299,16 @@
                          (json-get (tool-parameters resource-edit) "properties")
                          "operations")
                         "items"))
-                     (variants (json-get operation-schema "oneOf"))
-                     (names
-                       (loop for variant across variants
-                             collect
-                             (aref
-                              (json-get
-                               (json-get
-                                (json-get variant "properties") "op")
-                               "enum")
-                              0))))
-                (test-assert
-                 (and (member "replace-lines" names :test #'string=)
-                      (member "agenda-add" names :test #'string=)
-                      (member "agenda-update" names :test #'string=)
-                      (member "agenda-remove" names :test #'string=))
-                 "resource.edit schema retains workspace and agenda variants")
-                (test-assert
-                 (every (lambda (variant)
-                          (json-false-p (gethash "additionalProperties" variant)))
-                        variants)
-                 "every resource.edit operation variant remains closed"))))
+                     (properties (json-get operation-schema "properties"))
+                     (names      (json-get (json-get properties "op") "enum")))
+                 (test-assert
+                  (and (find "replace-lines" names :test #'string=)
+                       (find "agenda-add" names :test #'string=)
+                       (find "agenda-update" names :test #'string=)
+                       (find "agenda-remove" names :test #'string=))
+                  "resource.edit lists workspace and agenda operations")
+                 (test-assert
+                  (json-false-p (gethash "additionalProperties" operation-schema))
+                  "resource.edit rejects unknown operation fields in the schema"))))
           (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
    nil))

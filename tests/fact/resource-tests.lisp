@@ -862,28 +862,20 @@
                      (eq (tool-result-error-code denied) ':access-denied))
                 "an unregistered agent cannot modify shared facts"))
              (let* ((edit-tool (tool-registry-find registry "resource" "edit"))
-                    (operations
+                    (operation
                       (json-get
                        (json-get
                         (json-get (tool-parameters edit-tool) "properties")
                         "operations")
                        "items"))
-                    (variants  (json-get operations "oneOf"))
-                    (fact-variants
-                      (remove-if-not
-                       (lambda (variant)
-                         (let* ((properties (json-get variant "properties"))
-                                (op         (json-get properties "op"))
-                                (values     (and op (json-get op "enum"))))
-                           (and values
-                                (search "fact-"(aref values 0)))))
-                       (coerce variants 'list))))
+                    (op        (json-get (json-get operation "properties") "op"))
+                    (fact-operations
+                      (remove-if-not (lambda (name) (uiop:string-prefix-p "fact-" name))
+                                     (coerce (json-get op "enum") 'list))))
                (test-assert
-                (and (= (length fact-variants) 3)
-                     (every (lambda (variant)
-                              (json-false-p (gethash "additionalProperties" variant)))
-                            fact-variants))
-                "resource.edit advertises three closed fact operation variants")))
+                (and (equal (sort fact-operations #'string<) '("fact-assert" "fact-replace" "fact-retract"))
+                     (json-false-p (gethash "additionalProperties" operation)))
+                "The closed edit operation schema lists assert, replace and retract for facts")))
           (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
    nil))
 
