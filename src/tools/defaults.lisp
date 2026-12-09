@@ -210,27 +210,27 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
           (list
            'resource-read-tool
            "resource" "read"
-           "Read a model-addressable resource."
+            "Read a resource. See docs/agent-reference/tools.org under the source root."
            (tool-object-schema
             (json-object
              "uri" (tool-string-property
-                    "A resource URI, SCHEME:IDENTIFIER with a listed scheme, or a native file path; a relative path without a scheme means workspace:PATH.")
+                     "Use a resource URI or a relative or absolute file path.")
              "start-line" (tool-integer-property
-                           "The first line to return, starting at 1. This option is ignored on fact resources and rejected on other resources without line windows.")
+                            "The first line of the window, starting at 1.")
              "line-count" (tool-integer-property
-                             "The number of lines requested. The default is 400 and the maximum is 1000. Only lines listed in the Visible lines field can be edited. This option is ignored on fact resources and rejected on other resources without line windows.")
+                            "The number of lines. Defaults to 400, up to 1000.")
              "byte-offset" (tool-integer-property
-                            "Zero-based byte offset for a shell-log: range or search page; defaults to 0.")
+                             "The zero-based shell-log byte offset. Defaults to 0.")
              "byte-count" (tool-integer-property
-                           "Raw bytes in a shell-log: range; default and maximum 4096. Larger values return 4096 bytes with a note; continue from the reported next byte offset.")
+                            "The shell-log byte count. Defaults to 4096, the maximum.")
              "start-sequence" (tool-integer-property
-                                "The first durable record sequence a channel history window returns; without it the window ends at the newest record.")
+                                 "The first channel record sequence. Omit for the latest window.")
              "record-count" (tool-integer-property
-                              "How many records a channel history window returns; default 20, maximum 200.")
+                               "The number of channel records. Defaults to 20, up to 200.")
              "query" (tool-string-property
-                          "A fact or channel history query, a definition name or selector, or literal shell-log: text.")
+                           "Search facts, catalogs, channel history or literal log text.")
               "max-results" (tool-integer-property
-                              "The result limit for facts, definitions, channel history, or shell-log: search (maximum 50)."))
+                               "The search result limit, up to 50."))
             '("uri"))
            :resource-registry resource-registry)
           (list

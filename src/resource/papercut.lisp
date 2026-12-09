@@ -134,7 +134,7 @@
 (defmethod resource-resolver-read-documentation ((resolver papercut-resolver))
   "Document papercut: reads."
   (declare (ignore resolver))
-  "papercut: exposes revisioned papercut reports, always read in full: papercut:current or a canonical papercut:id/<percent-encoded-stable-id> URI.")
+  "Read full reports at papercut:current or papercut:id/<percent-encoded-stable-id>.")
 
 (defmethod resource-resolver-edit-documentation ((resolver papercut-resolver))
   "Document papercut: edits."

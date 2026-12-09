@@ -94,7 +94,7 @@
 (defmethod resource-resolver-read-documentation ((resolver agenda-resolver))
   "Document agenda: reads."
   (declare (ignore resolver))
-  "agenda:current exposes the revisioned workspace agenda, always read in full.")
+  "Read the full agenda at agenda:current.")
 
 (defmethod resource-resolver-edit-documentation ((resolver agenda-resolver))
   "Document agenda: edits."

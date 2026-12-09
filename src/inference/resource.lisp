@@ -48,7 +48,7 @@
 (defmethod resource-resolver-read-documentation ((resolver inference-trace-resolver))
   "Document inference: reads."
   (declare (ignore resolver))
-  "inference: exposes bounded, line-windowed inference frame traces: inference:index lists them.")
+  "Read inference:index or inference:<trace-id> for frame traces.")
 
 (defmethod resource-resolver-resolve
     ((resolver inference-trace-resolver) identifier (context tool-context))
@@ -365,7 +365,7 @@ requested window rather than the complete trace."
 (defmethod resource-resolver-read-documentation ((resolver context-object-resolver))
   "Document context: reads."
   (declare (ignore resolver))
-  "context: exposes bounded, line-windowed stored context objects by digest: context:index lists them.")
+  "Read context:index or context:<sha256> for stored context.")
 
 (defmethod resource-resolver-resolve
     ((resolver context-object-resolver) identifier (context tool-context))

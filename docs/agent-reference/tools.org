@@ -165,6 +165,31 @@ knowledge.
 - Definition scopes, except for workspace-only rules, are =global= and
   =workspace=. The default is =workspace=.
 
+** Resource reads
+
+- Use =workspace:.= for the workspace directory. For files and directories,
+  pass absolute or workspace-relative paths, with or without =workspace:=.
+  Spaces may be literal or percent-encoded in the URI. Full access is required
+  for paths outside the workspace and source roots.
+- Use =start-line= and =line-count= for line windows. Fact resources ignore
+  these fields. Other resources without line windows reject them.
+- Use =start-sequence= and =record-count= for channel history, or =query= and
+  =max-results= to search. Read another channel at =channel:id/<id>=. Use
+  =channel:list= with those search parameters to filter recently changed channels.
+  Status includes residents, subscribers, the workspace and the children.
+- Use =byte-offset= and =byte-count= to read a UTF-8 window of retained shell
+  output. Use =query=, =byte-offset= and =max-results= for paginated literal
+  search. Continue from the next offset shown in the result. Share the exact
+  =shell-log:= reference to let another agent read without approval. Missing
+  or pruned artifacts have a diagnostic. Reads are bounded and do not load
+  the full log into the conversation or context storage.
+- Read facts and definition catalogs using the URIs in
+  =docs/agent-reference/knowledge.org= under the source root. Use =query= for
+  a name fragment or a catalog label =NAME SCOPE [vN] [STATE]=. Use the version
+  for exact predicate, rule and contract selectors. The state is optional.
+  If you supply a query, up to 16 definitions are shown by default. Override
+  that count with =max-results= up to 50. Omit both fields for the full catalog.
+
 ** Jobs
 
 =shell.run=, =lisp.eval=, =lisp.load-system=, =lisp.run-tests=,

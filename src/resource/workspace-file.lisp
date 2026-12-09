@@ -117,7 +117,7 @@
 (defmethod resource-resolver-read-documentation ((resolver workspace-file-resolver))
   "Document workspace: reads."
   (declare (ignore resolver))
-  "workspace: URIs return bounded, line-windowed file or directory observations. Identifiers are workspace-relative or absolute paths, for example workspace:src/main.lisp, workspace:src/ for a directory listing, and workspace:. for the workspace root; spaces may stay literal or be percent-encoded. Absolute native paths are also accepted and use the same full-access authorization outside the workspace and source roots.")
+  "Use workspace:PATH for a file or directory. Relative or absolute paths are accepted. Paths outside the workspace and source roots require full access.")
 
 (defmethod resource-resolver-edit-documentation ((resolver workspace-file-resolver))
   "Document workspace: edits."

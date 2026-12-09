@@ -184,7 +184,7 @@
      registry (make-instance 'workspace-file-resolver :scheme "workspace"))
     (resource-registry-register
      registry (make-instance 'channel-resolver :scheme "channel"))
-    (test-assert (and (search "workspace:src/main.lisp" (tool-description read))
+    (test-assert (and (search "workspace:PATH" (tool-description read))
                       (search "channel:current" (tool-description read)))
                  "the read description documents every registered scheme")
     (test-assert (not (search "agenda:" (tool-description read)))

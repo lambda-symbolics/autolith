@@ -26,7 +26,7 @@
 (defmethod resource-resolver-read-documentation ((resolver shell-log-resolver))
   "Document shell-log: reads."
   (declare (ignore resolver))
-  "shell-log: reads retained raw output as bounded UTF-8 text: use byte-offset/byte-count for ranges, or query with byte-offset/max-results for paginated literal search. Share the exact reference with another agent to let it read without approval. A missing or pruned artifact returns a diagnostic. Reads never load an entire log into conversation or context storage.")
+  "Use shell-log: references for retained output. Supply byte-offset and byte-count for a window, or query for literal search.")
 
 (defmethod resource-resolver-resolve
     ((resolver shell-log-resolver) identifier (context tool-context))

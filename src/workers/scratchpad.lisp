@@ -125,7 +125,7 @@
 (defmethod resource-resolver-read-documentation ((resolver scratchpad-resolver))
   "Document scratchpad: reads."
   (declare (ignore resolver))
-  "scratchpad: URIs return bounded, line-windowed file or directory observations of the conversation's scratchpad, for example scratchpad:. or scratchpad:program.lisp.")
+  "Use scratchpad:PATH for files or directories in this conversation. Use scratchpad:. for the root.")
 
 (defmethod resource-resolver-edit-documentation ((resolver scratchpad-resolver))
   "Document scratchpad: edits."
