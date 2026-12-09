@@ -320,7 +320,10 @@ it submits a checkpoint."
                (conversation-append-user-message conversation (make-string 12000 :initial-element #\h))
                (conversation-append-user-message conversation "continue")
                (test-call-with-function-replacements
-                (list (list 'system-prompt (lambda (c) (declare (ignore c)) "small"))
+                (list (list 'system-prompt
+                            (lambda (c &key web-run-p hosted-web-search-p)
+                              (declare (ignore c web-run-p hosted-web-search-p))
+                              "small"))
                       (list 'request-context-session-state
                             (lambda (c &key hurry-up-p) (declare (ignore c hurry-up-p)) ""))
                       ;; Isolate final admission: the prepared soft check would
@@ -411,7 +414,10 @@ it submits a checkpoint."
                                          :provider provider :tool-registry (make-instance 'tool-registry))))
         (conversation-append-user-message conversation (make-string 12000 :initial-element #\h))
         (test-call-with-function-replacements
-         (list (list 'system-prompt (lambda (c) (declare (ignore c)) "small"))
+         (list (list 'system-prompt
+                     (lambda (c &key web-run-p hosted-web-search-p)
+                       (declare (ignore c web-run-p hosted-web-search-p))
+                       "small"))
                (list 'request-context-session-state
                      (lambda (c &key hurry-up-p) (declare (ignore c hurry-up-p)) "")))
          (lambda ()
@@ -481,7 +487,10 @@ it submits a checkpoint."
                                         (json-object "value" (tool-string-property "The value to echo."))
                                         '("value")))))
         (test-call-with-function-replacements
-         (list (list 'system-prompt (lambda (c) (declare (ignore c)) "small policy"))
+         (list (list 'system-prompt
+                     (lambda (c &key web-run-p hosted-web-search-p)
+                       (declare (ignore c web-run-p hosted-web-search-p))
+                       "small policy"))
                (list 'request-context-session-state
                      (lambda (c &key hurry-up-p) (declare (ignore c hurry-up-p)) "")))
          (lambda ()
@@ -603,7 +612,10 @@ it submits a checkpoint."
                                  :results       (list (agent-test-result "prior" (list (agent-test-message "prior")))))
                   conversation))
                (test-call-with-function-replacements
-                (list (list 'system-prompt (lambda (c) (declare (ignore c)) "small"))
+                (list (list 'system-prompt
+                            (lambda (c &key web-run-p hosted-web-search-p)
+                              (declare (ignore c web-run-p hosted-web-search-p))
+                              "small"))
                       (list 'request-context-session-state
                             (lambda (c &key hurry-up-p) (declare (ignore c hurry-up-p)) "")))
                 (lambda ()

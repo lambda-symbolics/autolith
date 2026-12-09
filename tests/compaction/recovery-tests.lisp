@@ -17,7 +17,10 @@
   (let ((*context-contributors* nil)
         (*context-resolver*     (cl-llm-provider-api:make-context-resolver)))
     (test-call-with-function-replacements
-     (list (list 'system-prompt (lambda (configuration) (declare (ignore configuration)) "small"))
+     (list (list 'system-prompt
+                 (lambda (configuration &key web-run-p hosted-web-search-p)
+                   (declare (ignore configuration web-run-p hosted-web-search-p))
+                   "small"))
            (list 'request-context-session-state
                  (lambda (conversation &key hurry-up-p) (declare (ignore conversation hurry-up-p)) "")))
      function)))

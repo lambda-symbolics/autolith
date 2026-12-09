@@ -103,8 +103,10 @@
              (agent        (agent-create :configuration configuration :conversation conversation
                                          :provider provider :tool-registry (make-instance 'tool-registry))))
         (test-call-with-function-replacements
-         (list (list 'system-prompt (lambda (configuration)
-                                     (declare (ignore configuration)) "small prompt"))
+         (list (list 'system-prompt
+                     (lambda (configuration &key web-run-p hosted-web-search-p)
+                       (declare (ignore configuration web-run-p hosted-web-search-p))
+                       "small prompt"))
                (list 'request-context-session-state
                      (lambda (configuration &key hurry-up-p)
                        (declare (ignore configuration hurry-up-p)) ""))
@@ -388,7 +390,9 @@ admission."
             (append       #'conversation-append-record))
        (test-call-with-function-replacements
         (list (list 'system-prompt
-                    (lambda (configuration) (declare (ignore configuration)) "small policy č")))
+                    (lambda (configuration &key web-run-p hosted-web-search-p)
+                      (declare (ignore configuration web-run-p hosted-web-search-p))
+                      "small policy č")))
         (lambda ()
           (test-call-with-function-replacements
            (list (list 'conversation-append-record
@@ -837,7 +841,9 @@ admission."
                                          :provider provider :tool-registry (make-instance 'tool-registry))))
         (test-call-with-function-replacements
          (list (list 'system-prompt
-                     (lambda (configuration) (declare (ignore configuration)) "small policy"))
+                     (lambda (configuration &key web-run-p hosted-web-search-p)
+                       (declare (ignore configuration web-run-p hosted-web-search-p))
+                       "small policy"))
                (list 'request-context-session-state
                      (lambda (configuration &key hurry-up-p)
                        (declare (ignore configuration hurry-up-p)) ""))
@@ -932,7 +938,9 @@ admission."
                       "the next request reuses the measured input"))
        (test-call-with-function-replacements
         (list (list 'system-prompt
-                    (lambda (configuration) (declare (ignore configuration)) "changed policy")))
+                    (lambda (configuration &key web-run-p hosted-web-search-p)
+                      (declare (ignore configuration web-run-p hosted-web-search-p))
+                      "changed policy")))
         (lambda ()
           (let* ((*provider-context-request* (provider-context-request-create provider conversation #()))
                  (request                    (provider-request-object provider conversation #())))
@@ -1147,7 +1155,9 @@ admission."
               (prompt        "small policy č😊"))
          (test-call-with-function-replacements
           (list (list 'system-prompt
-                      (lambda (configuration) (declare (ignore configuration)) prompt))
+                       (lambda (configuration &key web-run-p hosted-web-search-p)
+                         (declare (ignore configuration web-run-p hosted-web-search-p))
+                         prompt))
                 (list 'tool-registry-provider-schemas
                       (lambda (registry &key canonical-names)
                         (declare (ignore registry canonical-names)) tools)))
@@ -1257,7 +1267,9 @@ admission."
                         "genuine fingerprint-only format-two records load without invented text")
            (test-call-with-function-replacements
             (list (list 'system-prompt
-                        (lambda (configuration) (declare (ignore configuration)) "small policy č")))
+                         (lambda (configuration &key web-run-p hosted-web-search-p)
+                           (declare (ignore configuration web-run-p hosted-web-search-p))
+                           "small policy č")))
             (lambda ()
               (test-assert (= 15 (provider-context--header-charge
                                   loaded (provider-context--header-components provider #())))
@@ -1388,7 +1400,10 @@ admission."
            (conversation (conversation-create before))
            (reasoning    (json-object "type" "reasoning" "summary" #() "encrypted_content" "old state")))
       (test-call-with-function-replacements
-       (list (list 'system-prompt (lambda (configuration) (declare (ignore configuration)) "same prompt"))
+       (list (list 'system-prompt
+                   (lambda (configuration &key web-run-p hosted-web-search-p)
+                     (declare (ignore configuration web-run-p hosted-web-search-p))
+                     "same prompt"))
              (list 'provider-effective-context-window (lambda (provider) (declare (ignore provider)) 32768))
              (list 'context-resolve-request
                    (lambda (configuration conversation tools &key goal-context compaction-p)
@@ -1424,8 +1439,8 @@ admission."
            (dolist (case '(("same prompté" 2) ("same 🙂 prompt" 5) ("same" 0)))
              (test-call-with-function-replacements
               (list (list 'system-prompt
-                          (lambda (configuration)
-                            (declare (ignore configuration))
+                          (lambda (configuration &key web-run-p hosted-web-search-p)
+                            (declare (ignore configuration web-run-p hosted-web-search-p))
                             (first case))))
               (lambda ()
                 (let* ((*provider-context-request* (provider-context-request-create new-provider loaded #()))

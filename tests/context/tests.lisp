@@ -399,8 +399,8 @@
                                               (make-string 800 :initial-element #\s)))))
       (test-call-with-function-replacements
        (list (list 'system-prompt
-                   (lambda (configuration)
-                     (declare (ignore configuration))
+                   (lambda (configuration &key web-run-p hosted-web-search-p)
+                     (declare (ignore configuration web-run-p hosted-web-search-p))
                      prompt))
              (list 'request-context-session-state
                    (lambda (configuration &key hurry-up-p)
@@ -450,8 +450,8 @@
       (test-call-with-function-replacements
        (list
         (list 'system-prompt
-              (lambda (configuration)
-                (declare (ignore configuration))
+               (lambda (configuration &key web-run-p hosted-web-search-p)
+                 (declare (ignore configuration web-run-p hosted-web-search-p))
                 (incf prompt-calls)
                 (make-string 64 :initial-element #\p)))
         (list 'request-context-session-state
@@ -541,8 +541,8 @@
                                         :provider      (make-instance 'codex-scripted-provider))))
       (test-call-with-function-replacements
        (list (list 'system-prompt
-                   (lambda (configuration)
-                     (declare (ignore configuration))
+                   (lambda (configuration &key web-run-p hosted-web-search-p)
+                     (declare (ignore configuration web-run-p hosted-web-search-p))
                      ""))
              (list 'request-context-session-state
                    (lambda (configuration &key hurry-up-p)
