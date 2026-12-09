@@ -12,30 +12,26 @@
              (let ((*standard-output* *error-output*)
                    (*trace-output* *error-output*))
                (require :asdf)
-               (let* ((launcher-path (truename *load-truename*))
-                      (bin-directory (uiop:pathname-directory-pathname launcher-path))
-                      (source-root (uiop:pathname-parent-directory-pathname bin-directory))
+               (let* ((launcher-path  (truename *load-truename*))
+                      (bin-directory  (uiop:pathname-directory-pathname launcher-path))
+                      (source-root    (uiop:pathname-parent-directory-pathname bin-directory))
                       (project-setup
                        (or (let ((override (uiop:getenv "AUTOLITH_PROJECT_SETUP")))
                              (and override (plusp (length override)) (pathname override)))
                            (merge-pathnames ".qlot/setup.lisp" source-root)))
-                      (user-setup (merge-pathnames "quicklisp/setup.lisp"
-                                                   (user-homedir-pathname)))
-                      (quicklisp-setup (if (probe-file project-setup)
-                                           project-setup
-                                           user-setup)))
+                      (locked-setup-p (probe-file project-setup))
+                      (quicklisp-setup
+                       (if locked-setup-p
+                           project-setup
+                           (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname)))))
                  (unless (probe-file quicklisp-setup)
                    (error "Autolith needs Quicklisp at ~A" quicklisp-setup))
+                 (load (merge-pathnames "script/roots.lisp" source-root))
                  (load quicklisp-setup)
-                 (uiop:symbol-call '#:ql '#:quickload :cffi :silent t)
-                 (let ((profile-library-directory
-                        (merge-pathnames ".guix-profile/lib/" (user-homedir-pathname)))
-                       (library-directories
-                        (find-symbol "*FOREIGN-LIBRARY-DIRECTORIES*" "CFFI")))
-                   (when (probe-file profile-library-directory)
-                     (pushnew profile-library-directory
-                              (symbol-value library-directories)
-                              :test #'equal)))
+                 (uiop:symbol-call '#:cl-user
+                                   (if locked-setup-p
+                                       '#:autolith-script-configure-locked-cffi
+                                       '#:autolith-script-configure-cffi))
                  (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
                  (asdf:load-system :autolith)
                  (setf main (list (symbol-function (find-symbol "MAIN" "AUTOLITH"))

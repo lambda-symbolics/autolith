@@ -4185,34 +4185,39 @@ esac
 
 (-> release-script-tests--active-image-openssl (pathname pathname) null)
 (defun release-script-tests--active-image-openssl (source-root root)
-  "Test that the active image builder configures the OpenSSL DLLs before loading Autolith."
-  (let* ((fixture          (merge-pathnames "active-image-openssl/" root))
-         (script-directory (merge-pathnames "script/" fixture))
-         (script           (merge-pathnames "build-active.lisp" script-directory))
-         (crypto           (namestring (merge-pathnames "native libs/libcrypto-4-x64.dll" fixture)))
-         (ssl              (namestring (merge-pathnames "native libs/libssl-4-x64.dll" fixture))))
-    (ensure-directories-exist script)
-    (dolist (name '("build-active.lisp" "roots.lisp" "runtime-requirement.lisp"))
-      (uiop:copy-file (merge-pathnames (format nil "script/~A" name) source-root)
-                      (merge-pathnames name script-directory)))
+  "Test which OpenSSL DLL paths the builder and source launcher configure before loading Autolith."
+  (let* ((fixture      (merge-pathnames "active-image-openssl/" root))
+         (builder      (merge-pathnames "script/build-active.lisp" fixture))
+         (launcher     (merge-pathnames "bin/autolith-active" fixture))
+         (locked-setup (merge-pathnames ".qlot/setup.lisp" fixture))
+         (home         (merge-pathnames "home/" fixture))
+         (global-setup (merge-pathnames "quicklisp/setup.lisp" home))
+         (crypto       (namestring (merge-pathnames "native libs/libcrypto-4-x64.dll" fixture)))
+         (ssl          (namestring (merge-pathnames "native libs/libssl-4-x64.dll" fixture))))
+    (dolist (name '("script/build-active.lisp" "script/roots.lisp"
+                    "script/runtime-requirement.lisp" "bin/autolith-active"))
+      (let ((target (merge-pathnames name fixture)))
+        (ensure-directories-exist target)
+        (uiop:copy-file (merge-pathnames name source-root) target)))
     (uiop:copy-file (merge-pathnames "sbcl-minimum.version" source-root)
                     (merge-pathnames "sbcl-minimum.version" fixture))
-    (test-write-text (merge-pathnames "build-sandbox.lisp" script-directory) "nil")
+    (test-write-text (merge-pathnames "script/build-sandbox.lisp" fixture) "nil")
     (test-write-text
-     (merge-pathnames ".qlot/setup.lisp" fixture)
+     locked-setup
      "(asdf:disable-output-translations)
 (defpackage #:cffi (:use #:cl))
-(in-package #:cffi)
-(defvar *foreign-library-directories* nil)
 (defpackage #:ql (:use #:cl) (:export #:quickload))
 (in-package #:ql)
 (defparameter *config* (merge-pathnames \"config.lisp\" *load-truename*))
 (defun quickload (system &key silent)
   (declare (ignore silent))
   (ecase system
-    (:cffi nil)
+    (:cffi
+     (setf (symbol-value (intern \"*FOREIGN-LIBRARY-DIRECTORIES*\" \"CFFI\")) nil))
     (:cl+ssl/config (load *config*))))
 ")
+    (ensure-directories-exist global-setup)
+    (uiop:copy-file locked-setup global-setup)
     (test-write-text
      (merge-pathnames ".qlot/config.lisp" fixture)
      "(defpackage #:cl+ssl/config
@@ -4232,8 +4237,10 @@ esac
                      "(asdf:defsystem #:autolith :components ((:file \"application\")))")
     (test-write-text
      (merge-pathnames "application.lisp" fixture)
-     "(defpackage #:autolith (:use #:cl) (:export #:active-image-save))
+     "(defpackage #:autolith (:use #:cl) (:export #:active-image-save #:main))
 (in-package #:autolith)
+(let ((directories (find-symbol \"*FOREIGN-LIBRARY-DIRECTORIES*\" \"CFFI\")))
+  (assert (and directories (boundp directories))))
 (defparameter *openssl-paths*
   (when (find-package \"CL+SSL/CONFIG\")
     (mapcar (lambda (name) (symbol-value (find-symbol name \"CL+SSL/CONFIG\")))
@@ -4242,37 +4249,47 @@ esac
   (declare (ignore source-root core))
   (let ((*print-pretty* nil))
     (format t \"~&openssl-paths: ~S~%\" *openssl-paths*)))
+(defun main (arguments)
+  (assert (equal arguments '(\"fixture-source\")))
+  (active-image-save nil nil))
 ")
-    (dolist (case (list (list t crypto ssl (list crypto ssl))
-                        (list t "" "" nil)
-                        (list nil crypto ssl nil)
-                        (list t crypto "" :incomplete)))
-      (destructuring-bind (windows-p selected-crypto selected-ssl expected) case
-        (multiple-value-bind (output error-output status)
-            (release-script-tests--run
-             (list (sbcl-command)
-                   "--noinform" "--no-sysinit" "--no-userinit" "--disable-debugger"
-                   "--eval" "(require :asdf)"
-                   "--eval" (format nil "(setf (symbol-function 'uiop:os-windows-p) (constantly ~S))"
-                                    windows-p)
-                   "--script" (namestring script) "--child"
-                   (namestring (merge-pathnames "fixture.core" fixture)))
-             :environment         (list "AUTOLITH_RELEASE_DEPENDENCY_SETUP="
-                                        (format nil "XDG_DATA_HOME=~A" (namestring fixture))
-                                        (format nil "AUTOLITH_OPENSSL_CRYPTO_LIBRARY=~A" selected-crypto)
-                                        (format nil "AUTOLITH_OPENSSL_SSL_LIBRARY=~A" selected-ssl))
-             :ignore-error-status t)
-          (test-assert
-           (if (eq expected ':incomplete)
-               (and (not (zerop status))
-                    (search (concatenate 'string "Set both AUTOLITH_OPENSSL_CRYPTO_LIBRARY "
-                                         "and AUTOLITH_OPENSSL_SSL_LIBRARY")
-                            error-output))
-               (and (zerop status)
-                    (let ((*print-pretty* nil))
-                      (search (format nil "openssl-paths: ~S" expected) output))))
-           (format nil "Unexpected result from OpenSSL setup in the active image builder for ~S:~%~A~%~A"
-                   case output error-output))))))
+    (let ((builder-command  (list (namestring builder) "--child"
+                                  (namestring (merge-pathnames "fixture.core" fixture))))
+          (launcher-command (list (namestring launcher) "fixture-source")))
+      (dolist (case (list (list builder-command t crypto ssl "" (list crypto ssl))
+                          (list builder-command t "" "" "" nil)
+                          (list builder-command nil crypto ssl "" nil)
+                          (list builder-command t crypto "" "" :incomplete)
+                          (list launcher-command t crypto ssl "" (list crypto ssl))
+                          (list launcher-command t crypto ssl
+                                (namestring (merge-pathnames "missing-setup.lisp" fixture)) nil)))
+        (destructuring-bind (command windows-p selected-crypto selected-ssl project-setup expected) case
+          (multiple-value-bind (output error-output status)
+              (release-script-tests--run
+               (append (list (sbcl-command)
+                             "--noinform" "--no-sysinit" "--no-userinit" "--disable-debugger"
+                             "--eval" "(require :asdf)"
+                             "--eval" (format nil "(setf (symbol-function 'uiop:os-windows-p) (constantly ~S))"
+                                              windows-p)
+                             "--script")
+                       command)
+               :environment         (list "AUTOLITH_RELEASE_DEPENDENCY_SETUP="
+                                          (format nil "AUTOLITH_PROJECT_SETUP=~A" project-setup)
+                                          (format nil "HOME=~A" (namestring home))
+                                          (format nil "XDG_DATA_HOME=~A" (namestring fixture))
+                                          (format nil "AUTOLITH_OPENSSL_CRYPTO_LIBRARY=~A" selected-crypto)
+                                          (format nil "AUTOLITH_OPENSSL_SSL_LIBRARY=~A" selected-ssl))
+               :ignore-error-status t)
+            (test-assert
+             (if (eq expected ':incomplete)
+                 (and (not (zerop status))
+                      (search (concatenate 'string "Set both AUTOLITH_OPENSSL_CRYPTO_LIBRARY "
+                                           "and AUTOLITH_OPENSSL_SSL_LIBRARY")
+                              error-output))
+                 (and (zerop status)
+                      (let ((*print-pretty* nil))
+                        (search (format nil "openssl-paths: ~S" expected) output))))
+             (format nil "Unexpected result from OpenSSL setup for ~S:~%~A~%~A" case output error-output)))))))
   nil)
 
 (-> release-script-tests--dependency-snapshot (pathname pathname) null)
