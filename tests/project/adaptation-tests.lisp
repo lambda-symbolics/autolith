@@ -358,15 +358,6 @@
              (delete-file
               (configuration-project-adaptation-offers-path configuration))
              (project-adaptation-notes-create project-root)
-             (with-open-file (stream notes
-                                     :direction       ':output
-                                     :if-exists       ':supersede
-                                     :external-format ':utf-8)
-               (write-string "adaptation-marker" stream))
-             (project-adaptation-notes-create project-root)
-             (test-assert
-              (string= (uiop:read-file-string notes) "adaptation-marker")
-              "creating notes never replaces an existing project file")
              (let* ((conversation
                       (conversation-create configuration
                                            :identifier "context"))
@@ -385,14 +376,14 @@
                       (project-adaptation--context-contributor request))
                     (registration
                       (context--registration-find "project-adaptations")))
-               (test-assert
-                (and contribution
-                     (search (namestring notes)
-                             (context-contribution-evidence contribution))
-                     (search "adaptation-marker"
-                             (context-contribution-evidence contribution))
-                     (eq (context-contribution-class contribution) ':mandatory))
-                "an existing ledger activates scoped request-local advice")
+                (test-assert
+                 (and contribution
+                      (search (format nil "workspace:~A"
+                                      (workspace-file--encode-identifier (uiop:native-namestring notes)))
+                              (context-contribution-instruction contribution))
+                      (search "* Project profile" (context-contribution-evidence contribution))
+                      (eq (context-contribution-class contribution) ':mandatory))
+                 "project advice includes the outline and a readable ledger reference")
                (test-assert
                 (and registration
                      (eq (getf registration :source) ':built-in))
@@ -407,14 +398,23 @@
                       (compaction
                         (provider-request-object provider conversation #()
                                                  :compaction-p t)))
-                 (test-assert
-                  (search "adaptation-marker" (json-encode normal-request))
-                  "normal provider requests receive project adaptation notes")
-                 (test-assert
-                  (not (search "adaptation-marker" (json-encode compaction)))
-                  "compaction provider requests never receive project notes"))
+                  (test-assert
+                   (search "* Project profile" (json-encode normal-request))
+                   "normal provider requests receive the project adaptation outline")
+                  (test-assert
+                   (not (search "* Project profile" (json-encode compaction)))
+                   "compaction provider requests omit the project adaptation outline"))
                (test-assert (not (conversation-persisted-p conversation))
-                            "project advice never creates conversation history"))))
+                            "project advice does not create conversation history"))
+             (with-open-file (stream notes
+                                     :direction       ':output
+                                     :if-exists       ':supersede
+                                     :external-format ':utf-8)
+               (write-string "adaptation-marker" stream))
+             (project-adaptation-notes-create project-root)
+             (test-assert
+              (string= (uiop:read-file-string notes) "adaptation-marker")
+              "creating notes does not replace an existing project file")))
       (platform-delete-directory-tree *platform* temporary-root
                                       :validate          t
                                       :if-does-not-exist ':ignore)))
