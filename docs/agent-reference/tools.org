@@ -274,7 +274,7 @@ your channel. Inspect the child's history with =channel:ID=.
 | Tool          | Use                                                                                                                                               |
 |---------------+---------------------------------------------------------------------------------------------------------------------------------------------------|
 | =child.spawn=   | Independent or specialized work that significantly improves correctness or speed. Do not spawn a single child for work you can complete directly. |
-| =job.get=       | Inspect a tool job when its completion preview is not enough. |
+| =job.get=       | Inspect a tool job; a second read of a running job waits for its result. |
 | =job.list=      | Rediscover visible IDs.                                                                                                                           |
 | =job.cancel=    | Stop work that is no longer needed.                                                                                                               |
 | =channel.send=  | Send work to =@child-name= or report back to your parent's =@name=.                                                                                |

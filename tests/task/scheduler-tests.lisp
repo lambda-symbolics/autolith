@@ -555,6 +555,50 @@
                          (= 9 (getf capture :byte-count))
                          (getf capture :complete-p))
                     "An asynchronous shell job bounds its preview and retains complete raw output")))))
+           (let* ((blocking-started-path
+                    (merge-pathnames "shell-execution-blocking-started.txt" root))
+                  (blocking-waited-path
+                    (merge-pathnames "shell-execution-blocking-waited.txt" root))
+                  (result
+                    (run-shell
+                     context
+                     "command"
+                     (format nil
+                             (test-fixture-shell-command
+                              *platform*
+                              "printf started > ~A; sleep 2; printf waited > ~A"
+                              "[IO.File]::WriteAllText(~A,'started'); Start-Sleep 2; [IO.File]::WriteAllText(~A,'waited')")
+                             (test-fixture-shell-quote
+                              *platform* (namestring blocking-started-path))
+                             (test-fixture-shell-quote
+                              *platform* (namestring blocking-waited-path)))
+                     "async" t))
+                  (job        (handoff-job result))
+                  (identifier (and job (session-job-identifier job)))
+                  (get-tool   (tool-registry-find registry "job" "get"))
+                  (arguments  (json-object "id" identifier)))
+             (test-assert
+              (and job
+                   (task-tests--wait-until
+                    (lambda () (probe-file blocking-started-path)) 3))
+              "the second-read shell job starts")
+             (when job
+               (let* ((first-result
+                        (tool-execute get-tool context arguments))
+                      (first-record
+                        (getf (rest (tool-result-details first-result)) :job)))
+                 (test-assert
+                  (eq (getf first-record :state) ':running)
+                  "the first job.get returns a running snapshot")
+                 (let* ((second-result
+                          (tool-execute get-tool context arguments))
+                        (second-record
+                          (getf (rest (tool-result-details second-result)) :job)))
+                   (test-assert
+                    (and (eq (getf second-record :state) ':completed)
+                         (search "waited"
+                                 (uiop:read-file-string blocking-waited-path)))
+                    "the second job.get waits for the job and returns its result")))))
         (ignore-errors (tool-registry-close-runtime-state registry))
         (platform-delete-directory-tree *platform* root :validate t
                                              :if-does-not-exist   ':ignore))))

@@ -154,7 +154,12 @@
     :initform      nil
     :reader        session-job-completion-mission-id
     :type          (option non-empty-string)
-    :documentation "The admitted mission identity, preventing a completion from reviving another goal."))
+    :documentation "The admitted mission identity, preventing a completion from reviving another goal.")
+   (inspection-count
+    :initform      0
+    :accessor      session-job-inspection-count
+    :type          (integer 0)
+    :documentation "Live job.get observations, under the job lock."))
   (:documentation
    "Common session ownership, identity, ordering, and waiting state for a job."))
 

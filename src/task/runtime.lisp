@@ -473,3 +473,10 @@ child.spawn reports both identifiers, and models pass either one."
       (job-await job :timeout-seconds timeout-seconds)
     (declare (ignore pool-snapshot))
     (values (session-job-snapshot job) terminal-p)))
+
+(-> session-job-note-inspection (session-job) (integer 0))
+(defun session-job-note-inspection (job)
+  "Record one live inspection of JOB and return the count before it, under the job lock."
+  (with-lock-held ((cl-jobpond::job--lock job))
+    (prog1 (session-job-inspection-count job)
+      (incf (session-job-inspection-count job)))))

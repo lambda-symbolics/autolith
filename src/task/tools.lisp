@@ -838,6 +838,18 @@ poll a job whose completion will wake it."
                      :message (format nil "No visible job named ~A exists. Jobs from before a restart, and jobs that ended without a result, are listed by job.continuity."
                                       identifier)
                      :tool-name tool-name :task-id identifier))
+            (when (and job
+                       (member (getf snapshot :state) '(:queued :running) :test #'eq)
+                       (plusp (session-job-note-inspection job))
+                       (eq (getf snapshot :state) ':running))
+              (loop
+                (multiple-value-bind (next terminal-p)
+                    (session-job-await job 1)
+                  (setf snapshot next)
+                  (when terminal-p
+                    (return)))
+                (when *tool-execution-current-job*
+                  (job-check-cancellation *tool-execution-current-job*))))
             (multiple-value-bind (form content)
                 (task--job-native-form
                  job snapshot viewer
@@ -912,7 +924,7 @@ poll a job whose completion will wake it."
     (tool-registry-register registry
                             (make-instance 'task-job-tool :orchestrator orchestrator
                                            :namespace "job" :name "get" :description
-                                           "Inspect one live session job or a completed task result persisted for the current primary conversation."
+                                             "Inspect one job. The first read of a running job returns its snapshot; a second read waits for it to finish and returns the result."
                                            :parameters                  identifier-schema))
     (tool-registry-register registry
                             (make-instance 'task-job-tool :orchestrator orchestrator
