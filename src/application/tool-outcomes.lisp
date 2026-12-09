@@ -34,7 +34,7 @@
          (state      (cond
                        (handoff
                         ':pending)
-                       ((eq (getf properties :status) ':error)
+                       ((member (getf properties :status) '(:error :mechanics))
                         ':failure)
                        (t
                         ':success))))
