@@ -1700,6 +1700,7 @@
 
 (define-test-suite application-tool-outcomes
   test-application-tool-outcomes-interleaved
+  test-application-tool-outcomes-mechanics-failure
   test-application-resource-edit-failure-placement
   test-application-resource-edit-resolved-preview
   test-application-tool-outcomes-scoped-identities

@@ -422,3 +422,20 @@
                             (not (null (search (format nil "~%~%") text))))
                        "single-row inline transient successes compact; failures use blocks")))))
   nil)
+
+(-> test-application-tool-outcomes-mechanics-failure () null)
+(defun test-application-tool-outcomes-mechanics-failure ()
+  "Mark a non-executed mechanics result as a failed call, not a success."
+  (with-test-configuration (configuration)
+    (let ((application (application-tool-outcome-tests--application configuration)))
+      (application-tool-outcome-tests--present
+       application
+       (application-tool-outcome-tests--call 1 "mechanics")
+       (application-tool-outcome-tests--result
+        2 "mechanics" :status ':mechanics
+        :output "Tool resource.read was not executed because it received unknown arguments."))
+      (let ((text (application-tool-outcome-tests--text application)))
+        (test-assert (search "! (resource.read :uri" text)
+                     "a mechanics result marks its call failed")
+        (test-assert (not (search "✓ (resource.read :uri" text))
+                     "a mechanics result does not mark its call successful")))))
