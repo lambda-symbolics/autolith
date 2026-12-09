@@ -544,7 +544,7 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
     (load setup)
     (when build-sandbox
       (load (merge-pathnames "script/build-sandbox.lisp" source-root)))
-    (autolith-script-configure-cffi)
+    (autolith-script-configure-locked-cffi)
     (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
     (check--load-test-system source-root)
     (when source-checks-p

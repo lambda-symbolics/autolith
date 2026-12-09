@@ -52,3 +52,13 @@ function Find-AutolithOpenSsl {
   }
   return $null
 }
+
+function Set-AutolithOpenSslEnvironment {
+  [CmdletBinding()]
+  param([Parameter(Mandatory=$true)][psobject]$Libraries)
+
+  # Pass the selected pair to CL+SSL and add the DLL directory to PATH.
+  $env:AUTOLITH_OPENSSL_CRYPTO_LIBRARY = [IO.Path]::GetFullPath($Libraries.Crypto)
+  $env:AUTOLITH_OPENSSL_SSL_LIBRARY = [IO.Path]::GetFullPath($Libraries.Ssl)
+  $env:PATH = "$($Libraries.Directory);$env:PATH"
+}

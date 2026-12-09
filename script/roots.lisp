@@ -19,6 +19,25 @@
     (when (probe-file directory)
       (pushnew directory (symbol-value directories) :test #'equal))))
 
+(defun autolith-script-configure-locked-cffi ()
+  "Configure CFFI and apply the selected OpenSSL DLL paths on Windows."
+  (autolith-script-configure-cffi)
+  (when (uiop:os-windows-p)
+    (let* ((crypto-variable "AUTOLITH_OPENSSL_CRYPTO_LIBRARY")
+           (ssl-variable    "AUTOLITH_OPENSSL_SSL_LIBRARY")
+           (crypto          (uiop:getenvp crypto-variable))
+           (ssl             (uiop:getenvp ssl-variable)))
+      (when (or crypto ssl)
+        (unless (and crypto ssl)
+          (error "Set both ~A and ~A to select the OpenSSL DLLs." crypto-variable ssl-variable))
+        (unless (and (uiop:absolute-pathname-p (uiop:parse-native-namestring crypto))
+                     (uiop:absolute-pathname-p (uiop:parse-native-namestring ssl)))
+          (error "Set ~A and ~A to absolute paths to the OpenSSL DLLs." crypto-variable ssl-variable))
+        (uiop:symbol-call '#:ql '#:quickload :cl+ssl/config :silent t)
+        ;; CL+SSL/CONFIG requires literal path strings and is loaded above.
+        (eval `(,(find-symbol "DEFINE-LIBCRYPTO-PATH" "CL+SSL/CONFIG") ,crypto))
+        (eval `(,(find-symbol "DEFINE-LIBSSL-PATH" "CL+SSL/CONFIG") ,ssl))))))
+
 (defun autolith-script-setenv (name value)
   "Set environment variable NAME to VALUE for this process and its children.
 

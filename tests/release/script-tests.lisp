@@ -4183,6 +4183,98 @@ esac
                   "publish the final core path and preserve all other manifest fields")))))
   nil)
 
+(-> release-script-tests--active-image-openssl (pathname pathname) null)
+(defun release-script-tests--active-image-openssl (source-root root)
+  "Test that the active image builder configures the OpenSSL DLLs before loading Autolith."
+  (let* ((fixture          (merge-pathnames "active-image-openssl/" root))
+         (script-directory (merge-pathnames "script/" fixture))
+         (script           (merge-pathnames "build-active.lisp" script-directory))
+         (crypto           (namestring (merge-pathnames "native libs/libcrypto-4-x64.dll" fixture)))
+         (ssl              (namestring (merge-pathnames "native libs/libssl-4-x64.dll" fixture))))
+    (ensure-directories-exist script)
+    (dolist (name '("build-active.lisp" "roots.lisp" "runtime-requirement.lisp"))
+      (uiop:copy-file (merge-pathnames (format nil "script/~A" name) source-root)
+                      (merge-pathnames name script-directory)))
+    (uiop:copy-file (merge-pathnames "sbcl-minimum.version" source-root)
+                    (merge-pathnames "sbcl-minimum.version" fixture))
+    (test-write-text (merge-pathnames "build-sandbox.lisp" script-directory) "nil")
+    (test-write-text
+     (merge-pathnames ".qlot/setup.lisp" fixture)
+     "(asdf:disable-output-translations)
+(defpackage #:cffi (:use #:cl))
+(in-package #:cffi)
+(defvar *foreign-library-directories* nil)
+(defpackage #:ql (:use #:cl) (:export #:quickload))
+(in-package #:ql)
+(defparameter *config* (merge-pathnames \"config.lisp\" *load-truename*))
+(defun quickload (system &key silent)
+  (declare (ignore silent))
+  (ecase system
+    (:cffi nil)
+    (:cl+ssl/config (load *config*))))
+")
+    (test-write-text
+     (merge-pathnames ".qlot/config.lisp" fixture)
+     "(defpackage #:cl+ssl/config
+  (:use #:cl)
+  (:export #:define-libcrypto-path #:define-libssl-path))
+(in-package #:cl+ssl/config)
+(defvar *crypto* nil)
+(defvar *ssl* nil)
+(defmacro define-libcrypto-path (path)
+  (check-type path string)
+  `(setq *crypto* ,path))
+(defmacro define-libssl-path (path)
+  (check-type path string)
+  `(setq *ssl* ,path))
+")
+    (test-write-text (merge-pathnames "autolith.asd" fixture)
+                     "(asdf:defsystem #:autolith :components ((:file \"application\")))")
+    (test-write-text
+     (merge-pathnames "application.lisp" fixture)
+     "(defpackage #:autolith (:use #:cl) (:export #:active-image-save))
+(in-package #:autolith)
+(defparameter *openssl-paths*
+  (when (find-package \"CL+SSL/CONFIG\")
+    (mapcar (lambda (name) (symbol-value (find-symbol name \"CL+SSL/CONFIG\")))
+            '(\"*CRYPTO*\" \"*SSL*\"))))
+(defun active-image-save (source-root core)
+  (declare (ignore source-root core))
+  (let ((*print-pretty* nil))
+    (format t \"~&openssl-paths: ~S~%\" *openssl-paths*)))
+")
+    (dolist (case (list (list t crypto ssl (list crypto ssl))
+                        (list t "" "" nil)
+                        (list nil crypto ssl nil)
+                        (list t crypto "" :incomplete)))
+      (destructuring-bind (windows-p selected-crypto selected-ssl expected) case
+        (multiple-value-bind (output error-output status)
+            (release-script-tests--run
+             (list (sbcl-command)
+                   "--noinform" "--no-sysinit" "--no-userinit" "--disable-debugger"
+                   "--eval" "(require :asdf)"
+                   "--eval" (format nil "(setf (symbol-function 'uiop:os-windows-p) (constantly ~S))"
+                                    windows-p)
+                   "--script" (namestring script) "--child"
+                   (namestring (merge-pathnames "fixture.core" fixture)))
+             :environment         (list "AUTOLITH_RELEASE_DEPENDENCY_SETUP="
+                                        (format nil "XDG_DATA_HOME=~A" (namestring fixture))
+                                        (format nil "AUTOLITH_OPENSSL_CRYPTO_LIBRARY=~A" selected-crypto)
+                                        (format nil "AUTOLITH_OPENSSL_SSL_LIBRARY=~A" selected-ssl))
+             :ignore-error-status t)
+          (test-assert
+           (if (eq expected ':incomplete)
+               (and (not (zerop status))
+                    (search (concatenate 'string "Set both AUTOLITH_OPENSSL_CRYPTO_LIBRARY "
+                                         "and AUTOLITH_OPENSSL_SSL_LIBRARY")
+                            error-output))
+               (and (zerop status)
+                    (let ((*print-pretty* nil))
+                      (search (format nil "openssl-paths: ~S" expected) output))))
+           (format nil "Unexpected result from OpenSSL setup in the active image builder for ~S:~%~A~%~A"
+                   case output error-output))))))
+  nil)
+
 (-> release-script-tests--dependency-snapshot (pathname pathname) null)
 (defun release-script-tests--dependency-snapshot (source-root root)
   "Check snapshot reuse, invalidation, and fallback through the packaged script."
@@ -4264,6 +4356,7 @@ esac
               (release-script-tests--musl-update-handoff source-root root)
               (release-script-tests--uninstall source-root root)
               (release-script-tests--image-marker-platform source-root root)
+              (release-script-tests--active-image-openssl source-root root)
               (release-script-tests--dependency-snapshot source-root root)
               (release-script-tests--installer source-root root)
               (release-script-tests--installer-platform-identity source-root root)

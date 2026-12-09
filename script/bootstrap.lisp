@@ -117,7 +117,7 @@
       (bootstrap-run-script (funcall script-command "qlot-install.lisp") :attempts 3)
       (bootstrap-section 3)
       (load (merge-pathnames ".qlot/setup.lisp" source-root))
-      (autolith-script-configure-cffi)
+      (autolith-script-configure-locked-cffi)
       (bootstrap-section 4)
       (load (merge-pathnames "script/build-sandbox.lisp" source-root))
       (bootstrap-section 5)

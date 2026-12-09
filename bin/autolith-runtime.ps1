@@ -117,7 +117,7 @@ function Install-Runtime {
 function Add-OpenSslDirectory {
   . (Join-Path $PSScriptRoot 'autolith-openssl.ps1')
   $openssl = Find-AutolithOpenSsl -SourceRoot $sourceRoot
-  if ($openssl) { $env:PATH = "$($openssl.Directory);" + $env:PATH }
+  if ($openssl) { Set-AutolithOpenSslEnvironment -Libraries $openssl }
 }
 
 $installRequested = $false

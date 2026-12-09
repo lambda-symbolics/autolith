@@ -22,7 +22,12 @@ $env:AUTOLITH_FFF_LIBRARY = $fff.FullName
 $env:COLORLISP_NATIVE_LIBRARY = $color.FullName
 . (Join-Path $sourceRoot 'bin\autolith-sandbox.ps1')
 Set-AutolithSandboxDefault (Join-Path $native 'sandbox')
-$env:PATH = "$native;$env:PATH"
+. (Join-Path $sourceRoot 'bin\autolith-openssl.ps1')
+$openssl = Find-AutolithOpenSsl -SourceRoot $sourceRoot -OpenSslDirectory $native
+if (-not $openssl -or $openssl.Directory -ne [IO.Path]::GetFullPath($native)) {
+  throw 'Autolith release failed: a complete bundled OpenSSL DLL pair is missing.'
+}
+Set-AutolithOpenSslEnvironment -Libraries $openssl
 $env:GIT_OPTIONAL_LOCKS = '0'
 if ($args.Count -gt 0 -and $args[0] -eq '--autolith-release-probe') {
   "version=$($fields.version)"; "tag=$($fields.tag)"; "commit=$($fields.commit)"; "platform=$($fields.platform)"; "source=$sourceRoot"; "runtime=$runtime"; exit 0

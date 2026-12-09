@@ -18,6 +18,9 @@ function New-OpenSslPair([string]$Directory, [int]$Major) {
 $checks = 0
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ( 'autolith-openssl-' + [guid]::NewGuid().ToString('N'))
 $oldOpenSslDirectory = $env:AUTOLITH_OPENSSL_DIRECTORY
+$oldCryptoLibrary = $env:AUTOLITH_OPENSSL_CRYPTO_LIBRARY
+$oldSslLibrary = $env:AUTOLITH_OPENSSL_SSL_LIBRARY
+$oldPath = $env:PATH
 try {
   $source = Join-Path $temporary 'source'
   $local = Join-Path $source 'native/openssl'
@@ -35,6 +38,10 @@ try {
     Assert-OpenSsl ($pair.Major -eq $major) "OpenSSL $major was not selected."
     Assert-OpenSsl ((Split-Path -Leaf $pair.Crypto) -eq "libcrypto-$major-x64.dll") 'Wrong crypto ABI.'
     Assert-OpenSsl ((Split-Path -Leaf $pair.Ssl) -eq "libssl-$major-x64.dll") 'Wrong SSL ABI.'
+    Set-AutolithOpenSslEnvironment -Libraries $pair
+    Assert-OpenSsl ($env:AUTOLITH_OPENSSL_CRYPTO_LIBRARY -eq [IO.Path]::GetFullPath($pair.Crypto)) 'Export the selected crypto DLL path.'
+    Assert-OpenSsl ($env:AUTOLITH_OPENSSL_SSL_LIBRARY -eq [IO.Path]::GetFullPath($pair.Ssl)) 'Export the selected SSL DLL path.'
+    Assert-OpenSsl (($env:PATH -split ';', 2)[0] -eq $pair.Directory) 'Prepend the selected DLL directory to PATH.'
     $bundle = Join-Path $temporary "bundle-$major"
     New-Item -ItemType Directory -Path $bundle | Out-Null
     foreach ($dll in $pair.Crypto, $pair.Ssl) { Copy-Item -LiteralPath $dll -Destination $bundle }
@@ -93,5 +100,8 @@ try {
   Write-Host "OpenSSL discovery: $checks checks passed in PowerShell $($PSVersionTable.PSVersion)."
 } finally {
   $env:AUTOLITH_OPENSSL_DIRECTORY = $oldOpenSslDirectory
+  $env:AUTOLITH_OPENSSL_CRYPTO_LIBRARY = $oldCryptoLibrary
+  $env:AUTOLITH_OPENSSL_SSL_LIBRARY = $oldSslLibrary
+  $env:PATH = $oldPath
   if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
 }
