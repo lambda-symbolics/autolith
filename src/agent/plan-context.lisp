@@ -2,13 +2,26 @@
 
 ;;;; -- Authoritative Current Plan --
 
-;;; The durable plan is rebuilt from its workspace snapshot on every request.  It
-;;; is authoritative for current constraints; history summaries and plan-change
-;;; advice are not substitutes for this projection.
+;;; Load the current workspace plan for each request. The projection preserves
+;;; the revision, step metadata and dependencies. It excerpts the explanation
+;;; and completed step text. Use plan.list for the full text.
+
+(-> plan-context--state-form (workspace-plan) list)
+(defun plan-context--state-form (plan)
+  "Return the portable form of PLAN with excerpts for the explanation and completed step text."
+  (let* ((form       (plan->form plan))
+         (properties (rest form)))
+    (when-let ((explanation (getf properties :explanation)))
+      (setf (getf properties :explanation) (text--bounded-ellipsis explanation 100)))
+    (dolist (step (getf properties :steps))
+      (let ((fields (rest step)))
+        (when (eq (getf fields :status) ':done)
+          (setf (getf fields :text) (text--bounded-ellipsis (getf fields :text) 100)))))
+    form))
 
 (-> plan-state-context (request-context) (option context-contribution))
 (defun plan-state-context (request)
-  "Project the exact current workspace plan with its durable resource identity."
+  "Project the current workspace plan with its durable resource identity."
   (let* ((configuration (request-context-configuration request))
          (plan          (plan-load configuration)))
     (when plan
@@ -16,10 +29,10 @@
        :identifier        "active-plan"
        :instruction
        (format nil
-               "<active_plan_state resource=~S revision=~D>~%~S~%</active_plan_state>"
+               "<active_plan_state resource=~S revision=~D>~%~S~%</active_plan_state>~%Use plan.list for full text."
                (namestring (plan--pathname configuration))
                (workspace-plan-updated-at plan)
-               (plan->form plan))
+               (plan-context--state-form plan))
        :priority          1000
        :lifetime          ':while-relevant
        :class             ':mandatory
