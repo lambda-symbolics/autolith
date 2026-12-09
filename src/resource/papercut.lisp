@@ -139,7 +139,7 @@
 (defmethod resource-resolver-edit-documentation ((resolver papercut-resolver))
   "Document papercut: edits."
   (declare (ignore resolver))
-  "Canonical exact papercut:id/<percent-encoded-stable-id> resources accept papercut-assess or papercut-close. Use papercut.report to report harness defects.")
+  "For papercut:id/<encoded-id>, send papercut-assess(verdict, note) or papercut-close(resolution). Use papercut.report for new reports.")
 
 (defmethod resource-resolver-resolve
     ((resolver papercut-resolver) identifier (context tool-context))

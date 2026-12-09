@@ -99,7 +99,7 @@
 (defmethod resource-resolver-edit-documentation ((resolver agenda-resolver))
   "Document agenda: edits."
   (declare (ignore resolver))
-  "agenda:current accepts one agenda operation.")
+  "For agenda:current, send one operation: agenda-add(text), agenda-update(id plus text, status, or fact-ids), or agenda-remove(id).")
 
 (defmethod resource-resolver-resolve
     ((resolver agenda-resolver) identifier (context tool-context))

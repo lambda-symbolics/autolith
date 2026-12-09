@@ -37,6 +37,134 @@ Unless the user enables full access for the session, approved commands
 run with an isolated network, a read-only host, and writes limited to
 the workspace and temporary directories.
 
+** Resource edit signatures
+
+Send a resource =uri= and a nonempty =operations= array. Each operation is
+an object with an =op= string. The tables list the other fields. Use only
+fields listed for that operation. For revision-gated edits, use the URI and
+=base-revision= from =resource.read=.
+
+*** Files and scratchpad
+
+| op | Required | Optional |
+|----+----------+----------|
+| =replace-lines= | =start-line=, =end-line=, =content= | =start-anchor=, =end-anchor= |
+| =delete-lines= | =start-line=, =end-line= | =start-anchor=, =end-anchor= |
+| =insert-before= | =line=, =content= | =anchor= |
+| =insert-after= | =line=, =content= | =anchor= |
+| =replace-empty= | =content= | |
+| =scratchpad-delete= | | |
+
+- Use original line numbers starting at 1. Only target lines listed as
+  visible for the revision. Ranges include both ends. Operations must not
+  overlap or share an original line.
+- Copy the four hexadecimal digits printed next to a line for the anchor.
+  A unique nearby match can correct a small line number offset.
+- Use string =content=. It can be empty for =replace-lines=. For insertions
+  and =replace-empty=, supply nonempty text. Use =replace-empty= after a read
+  of a missing or empty file.
+- Send =scratchpad-delete= alone to delete an observed scratchpad file or
+  directory. Workspace directories are read-only.
+- After source edits, check the result for a possible delimiter warning.
+
+*** Agenda and papercuts
+
+Send one operation per call. Use =agenda:current= for agenda operations and
+=papercut:id/<percent-encoded-stable-id>= for papercut operations.
+
+| op | Required | Optional |
+|----+----------+----------|
+| =agenda-add= | =text= | =status=, =fact-ids= |
+| =agenda-update= | =id= and at least one of =text=, =status=, =fact-ids= | The other fields from that set |
+| =agenda-remove= | =id= | |
+| =papercut-assess= | =verdict=, =note= | =diagnostic= |
+| =papercut-close= | =resolution= | =diagnostic= |
+
+- Use the stable item ID for =id=. Supply nonempty =text= for the complete
+  agenda item. Text longer than 500 characters is cut at a word boundary.
+- The values of =status= are =todo= (the add default), =doing=, =blocked=,
+  =done=, and =note=.
+- Pass up to 16 stable fact IDs in =fact-ids=. Pass an empty array to clear them.
+- The values of =verdict= are =improved=, =worse=, =unchanged=, and =too-early=.
+- Use private local text for =note= and =resolution=. Each has a 1,000-character
+  limit. A =diagnostic= is intended for optional redacted export. Follow the
+  Papercuts section of =docs/agent-reference/image-and-incidents.org= under the
+  source root.
+- Use =papercut.report= for harness defects. Record development issues in the
+  plan or agenda, even if the project under development is Autolith.
+
+*** Facts and definitions
+
+Omit =base-revision= for writable fact collections. Send one or more operations
+in dependency order. A failure does not roll back successful writes. For an
+exact =fact:id/<percent-encoded-stable-id>=, send one revision-gated operation.
+See =docs/agent-reference/knowledge.org= under the source root for scope and
+workflow details.
+
+| op | Destination | Required | Optional |
+|----+-------------+----------+----------|
+| =fact-assert= | =fact:relevant=, =fact:workspace=, =fact:global= or your =fact:personal= | =content= or =predicate= and =arguments= or both | Other fact fields below |
+| =fact-replace= | Exact fact | | Fact fields below |
+| =fact-retract= | Exact fact | | =reason=, =support= |
+| =predicate-define= | =fact:relevant= | =predicate=, =arguments= | =key=, =template=, =description=, =scope= |
+| =predicate-retire= | =fact:relevant= | =predicate= | =scope= |
+| =rule-define= | =fact:relevant= | =id=, =premises=, =conclusion= | =guards=, =bindings=, =predicates=, =description= |
+| =contract-define= | =fact:relevant= | =id=, =tool= | =when=, =requires=, =effects=, =observes=, =accepts=, =description=, =scope= |
+| =contract-retire= | =fact:relevant= | =id= | =scope= |
+| =diagnosis-retire= | =fact:relevant= | =id= | =scope= |
+
+The formal definition and retirement operations require active knowledge.
+Typed fact fields and partial retraction by =support= also require active
+knowledge.
+
+- Supply nonempty prose in =content= (up to 5,000 characters) and an optional
+  =title= (up to 200). Pass up to 16 nonempty =tags= of at most 80 characters.
+  An empty tag list clears tags.
+- Use =personal=, =global= or =workspace= for fact scope, subject to the
+  destination. Without a scope, use the scope of the collection or exact fact.
+  The default for =fact:relevant= is =workspace=.
+- Provide up to 8 objects in =sources=. In each, use one of =file= (a path),
+  =url= (HTTP or HTTPS), or =user= (exact words in this conversation). For a
+  file or page you can also supply an exact =quote=. Unverified sources yield
+  a model proposal. Omit =sources= to preserve evidence on replacement or
+  pass an empty array to clear it.
+- Pass up to 8 stable fact IDs or exact =fact:id/= URIs as =premises=. On
+  replacement, omission preserves the prior premise revisions. Verify that
+  the conclusion still follows before supplying premises again.
+- A typed proposition needs a defined =predicate= and =arguments= in schema
+  order. Values can include ={"magnitude": 5, "unit": "km"}= for quantities.
+  Only use boolean =negated= with a proposition. Use ISO-8601 instants with
+  zones for =valid-from= and =valid-until=. These fields require a proposition
+  or new sources for an existing typed fact.
+- Checked sources determine =basis=. The basis values are =observation=,
+  =user-assertion=, =assumption=, and =model-proposal=. Use the latter two to
+  claim less than the evidence supports.
+- For a retraction, put the explanation in =reason=. Supply =support= to
+  retract one support, or omit it to retract the entire fact.
+- For =predicate-define=, use a lowercase dotted =predicate= and an array of
+  argument objects with =name=, =type= and optional =unit=. The type values
+  are =entity=, =string=, =number=, =boolean=, =instant=, =date=, =duration=,
+  and =quantity=. For quantities provide a unit that defines the dimension.
+  Pass argument names in =key= to identify the subject. Use ={argument}=
+  placeholders in the =template= sentence. Only retire unused predicates.
+- Use a workspace rule name in =id=. Supply =premises= as fact patterns such
+  as =["event.start", "?event", "?time"]= and one pattern in =conclusion=.
+  Optional =guards= are prefix comparisons with bound variables. Optional
+  =bindings= are pairs of a new variable and a prefix expression. Supply
+  any missing schemas in =predicates= in =predicate-define= format without
+  =op= or =scope=. Rules are validated before publication.
+- For contracts, use a lowercase =id= and a canonical tool name in =tool=.
+  In the =when= object, map tool argument names to required values or to
+  variables bound by those arguments. Use fact patterns in =requires= and
+  =effects=. The former must hold and the latter are recorded as predictions.
+  Supply objects with =predicate= and =arguments= in =observes=. Use literal
+  values, =?var=, =$arg.NAME= or =$result.PATH= in those arguments. Supply
+  admissible bases for =requires= in =accepts=. The default is =observation=
+  and =user-assertion=. Add =model-proposal= to use predicted effects in later
+  calls. Admission and retirement of an admitted contract require approval.
+- Definition scopes, except for workspace-only rules, are =global= and
+  =workspace=. The default is =workspace=.
+
 ** Jobs
 
 =shell.run=, =lisp.eval=, =lisp.load-system=, =lisp.run-tests=,

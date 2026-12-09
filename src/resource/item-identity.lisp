@@ -101,21 +101,14 @@
     (string json-object &key (:allowed list) (:required list))
     null)
 (defun resource-item-validate-operation-fields (noun operation &key allowed required)
-  "Require OPERATION to contain only ALLOWED fields and every REQUIRED field."
-  (loop for name being the hash-keys of operation
-        unless (member name allowed :test #'string=)
-          do
-             (error 'tool-error
-                    :message   (format nil
-                                       "~A resource operation does not accept field ~A."
-                                       noun name)
-                    :tool-name "resource.edit"))
-  (dolist (name required)
-    (unless (nth-value 1 (gethash name operation))
+  "Require OPERATION to contain the REQUIRED fields and no fields outside ALLOWED."
+  (let ((extra   (loop for name being the hash-keys of operation
+                       unless (member name allowed :test #'string=) collect name))
+        (missing (remove-if (lambda (name) (nth-value 1 (gethash name operation))) required)))
+    (when (or extra missing)
       (error 'tool-error
-             :message   (format nil
-                                "~A resource operation requires ~A."
-                                noun name)
+             :message   (format nil "Invalid ~A operation ~A.~@[ Unsupported: ~{~A~^, ~}.~]~@[ Missing: ~{~A~^, ~}.~] Use fields from ~{~A~^, ~}. The required fields are ~{~A~^, ~}."
+                                noun (gethash "op" operation) extra missing allowed required)
              :tool-name "resource.edit")))
   nil)
 

@@ -130,7 +130,7 @@
 (defmethod resource-resolver-edit-documentation ((resolver scratchpad-resolver))
   "Document scratchpad: edits."
   (declare (ignore resolver))
-  "scratchpad: files accept the same original-line operations as workspace: files, and scratchpad: resources also accept scratchpad-delete.")
+  "For scratchpad files, use the workspace operations. For deletion, send scratchpad-delete alone.")
 
 (defmethod resource-resolver-resolve
     ((resolver scratchpad-resolver) identifier (context tool-context))
@@ -218,7 +218,7 @@
     (when (loop for key being the hash-keys of operation
                 thereis (not (equal key "op")))
       (error 'tool-error
-             :message   "Operation scratchpad-delete contains unsupported fields."
+             :message   "Use only the op field for scratchpad-delete."
              :tool-name "resource.edit")))
   (let ((conversation (tool-context-conversation context)))
     (with-recursive-lock-held (*workspace-file-mutation-lock*)

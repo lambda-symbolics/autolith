@@ -351,8 +351,11 @@ An edit may produce an overlong line; its successful publication is still report
     (maphash
      (lambda (key value)
        (let ((field (assoc key fields :test #'equal)))
-         (unless field
-           (error 'tool-error :message (format nil "Unsupported resource edit field ~S." key) :tool-name "resource.edit"))
+           (unless field
+             (error 'tool-error
+                    :message   (format nil "Unsupported field ~S in ~S. Read docs/agent-reference/tools.org under the source root for operation signatures."
+                                       key (gethash "op" operation))
+                    :tool-name "resource.edit"))
          (when (eq (rest field) ':op)
            ;; Another resource's operation stays as written, for the refusal to quote.
            (setf value
@@ -372,6 +375,11 @@ An edit may produce an overlong line; its successful publication is still report
                             :visible-lines         visible-ranges
                             :split-lines           #'text--split-lines
                             :anchor-maximum-offset *workspace-file-resource-anchor-maximum-offset*)
+    (cl-hashline:invalid-operation (condition)
+      (error 'tool-error
+             :message   (format nil "~A Read docs/agent-reference/tools.org under the source root for operation signatures."
+                                condition)
+             :tool-name "resource.edit"))
     (cl-hashline:hashline-error (condition)
       (error 'tool-error :message (princ-to-string condition) :tool-name "resource.edit"))))
 

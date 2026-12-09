@@ -122,7 +122,7 @@
 (defmethod resource-resolver-edit-documentation ((resolver workspace-file-resolver))
   "Document workspace: edits."
   (declare (ignore resolver))
-  "workspace: files accept structured original-line operations with optional anchors from resource.read; anchors validate exact lines or correct only a small line-number transcription offset. Workspace directories are read-only. Successful source-file edits may append a non-fatal delimiter warning.")
+  "For workspace: files, use original lines: replace-lines(start-line, end-line, content), delete-lines(start-line, end-line), insert-before/after(line, content), replace-empty(content).")
 
 (defmethod resource-resolver-resolve
     ((resolver workspace-file-resolver) identifier context)

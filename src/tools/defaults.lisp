@@ -80,141 +80,89 @@
 (-> default-tools--resource-operation-schema (&key (:knowledge-p boolean)) json-object)
 (defun default-tools--resource-operation-schema (&key (knowledge-p t))
   "Return the closed resource.edit operation schema for KNOWLEDGE-P."
-  (labels ((line-property (description)
+  (labels ((line-property ()
              "Return the schema of a positive original line number."
-             (json-object "type" "integer" "minimum" 1 "description" description))
+             (json-object "type" "integer" "minimum" 1))
 
-           (anchor-property (description)
+           (anchor-property ()
              "Return the schema of a four-digit hexadecimal anchor."
-             (json-object "type" "string" "pattern" "^[0-9A-Fa-f]{4}$" "description" description))
+             (json-object "type" "string" "pattern" "^[0-9A-Fa-f]{4}$"))
 
-           (bounded-array-property (items description maximum)
-             "Return the schema of an array of at most MAXIMUM items."
-             (let ((schema (cl-llm-provider-api:provider-array-schema items description)))
-               (setf (gethash "maxItems" schema) maximum)
+           (string-property ()
+             "Return the schema of a string."
+             (json-object "type" "string"))
+
+           (enum-property (values)
+             "Return the schema of a string in VALUES."
+             (json-object "type" "string" "enum" (coerce values 'vector)))
+
+           (array-property (items &optional maximum)
+             "Return the array schema for ITEMS and optional MAXIMUM."
+             (let ((schema (json-object "type" "array" "items" items)))
+               (when maximum
+                 (setf (gethash "maxItems" schema) maximum))
                schema)))
-    (let ((properties
+    (let ((bases      '("observation" "user-assertion" "assumption" "model-proposal"))
+          (properties
             (json-object
-             "op" (cl-llm-provider-api:provider-enum-schema
+             "op" (enum-property
                    (append '("replace-lines" "delete-lines" "insert-before" "insert-after" "replace-empty"
                              "scratchpad-delete" "agenda-add" "agenda-update" "agenda-remove"
                              "fact-assert" "fact-replace" "fact-retract" "papercut-assess" "papercut-close")
                            (when knowledge-p
                              '("predicate-define" "predicate-retire" "rule-define" "contract-define"
-                               "contract-retire" "diagnosis-retire")))
-                   "The operation to apply at the resource URI.")
-             "start-line" (line-property "The first original line to replace or delete.")
-             "end-line" (line-property "The last original line to replace or delete.")
-             "line" (line-property "The original line before or after which to insert.")
-             "start-anchor" (anchor-property "The anchor printed beside start-line.")
-             "end-anchor" (anchor-property "The anchor printed beside end-line.")
-             "anchor" (anchor-property "The anchor printed beside line.")
-             "content" (tool-string-property
-                        "Text for a file edit or up to 5,000 characters of fact prose.")
-             "id" (tool-string-property "The ID of the agenda item or definition.")
-             "text" (tool-string-property
-                     (format nil "The complete agenda item text, up to ~D characters." *agenda-item-text-limit*))
-             "status" (cl-llm-provider-api:provider-enum-schema
-                       '("todo" "doing" "blocked" "done" "note") "The status of the agenda item.")
-             "fact-ids" (bounded-array-property
-                         (tool-string-property "A stable fact ID.")
-                         "The fact IDs attached to the agenda item. An empty array clears them."
-                         *agenda-item-fact-limit*)
-             "title" (tool-string-property "The fact title, up to 200 characters.")
-             "tags" (bounded-array-property
+                               "contract-retire" "diagnosis-retire"))))
+             "start-line" (line-property)
+             "end-line" (line-property)
+             "line" (line-property)
+             "start-anchor" (anchor-property)
+             "end-anchor" (anchor-property)
+             "anchor" (anchor-property)
+             "content" (string-property)
+             "id" (string-property)
+             "text" (string-property)
+             "status" (enum-property '("todo" "doing" "blocked" "done" "note"))
+             "fact-ids" (array-property (string-property) *agenda-item-fact-limit*)
+             "title" (string-property)
+             "tags" (array-property
                      (json-object "type" "string" "minLength" 1 "maxLength" *fact-tag-limit*)
-                     "The tags of the fact. An empty array clears them."
                      *fact-tag-count-limit*)
-             "scope" (cl-llm-provider-api:provider-enum-schema
-                      '("personal" "global" "workspace")
-                      (if knowledge-p
-                          "The scope of the fact or definition. Personal scope applies to facts. Omit scope to use the default for the operation."
-                          "The scope of the fact. The default comes from the collection or the existing fact."))
-             "sources" (bounded-array-property
+             "scope" (enum-property '("personal" "global" "workspace"))
+             "sources" (array-property
                         (tool-object-schema
-                         (json-object
-                          "file" (tool-string-property "A cited file path.")
-                          "url" (tool-string-property "A cited HTTP or HTTPS address.")
-                          "user" (tool-string-property "The exact words of the user in this conversation.")
-                          "quote" (tool-string-property "An exact passage from the cited file or page."))
+                         (json-object "file" (string-property) "url" (string-property)
+                                      "user" (string-property) "quote" (string-property))
                          nil)
-                        "The evidence for the fact. Use one of file, url, or user per source. Omit sources to keep the evidence or pass an empty array to clear it. Unverified citations result in a model proposal."
                         *fact-source-count-limit*)
              "premises" (if knowledge-p
-                            (cl-llm-provider-api:provider-array-schema
-                             (json-object "description" "A fact ID, fact:id/ URI, or rule pattern.")
-                             (format nil "For fact edits, use up to ~D fact IDs or URIs. Omit premises to keep the existing premise revisions. For rule-define, use patterns such as [predicate, ?variable]."
-                                     *fact-premise-count-limit*))
-                            (bounded-array-property
-                             (tool-string-property "A fact ID or exact fact:id/ URI.")
-                             "The facts on which this fact relies. Omit premises to keep the existing premise revisions." *fact-premise-count-limit*))
-             "reason" (tool-string-property "The reason for retracting a fact.")
-             "verdict" (cl-llm-provider-api:provider-enum-schema
-                        '("improved" "worse" "unchanged" "too-early") "The verdict of the papercut assessment.")
-             "note" (tool-string-property
-                     (format nil "The private papercut assessment, up to ~:D characters."
-                             *papercut-assessment-note-limit*))
+                            (array-property (json-object))
+                            (array-property (string-property) *fact-premise-count-limit*))
+             "reason" (string-property)
+             "verdict" (enum-property '("improved" "worse" "unchanged" "too-early"))
+             "note" (string-property)
              "diagnostic" (default-tools--diagnostic-property)
-             "resolution" (tool-string-property "The private resolution of the papercut."))))
+             "resolution" (string-property))))
       (when knowledge-p
-        (setf (gethash "predicate" properties)
-              (tool-string-property "A lowercase dotted predicate name. Supply arguments for definitions and typed facts.")
-              (gethash "arguments" properties)
-              (json-object "type" "array" "items" (json-object)
-                           "description"
-                           (format nil "For predicate-define use {name, type, unit?} declarations. Types: ~{~A~^, ~}. For facts use values in predicate order, such as strings, numbers, or {magnitude, unit}."
-                                   *fact-knowledge-type-names*))
-              (gethash "key" properties)
-              (cl-llm-provider-api:provider-array-schema
-               (tool-string-property "An argument name.") "The arguments that identify the subject.")
-              (gethash "template" properties)
-              (tool-string-property "A sentence with {argument} placeholders.")
-              (gethash "description" properties)
-              (tool-string-property "The meaning of the definition.")
-              (gethash "guards" properties)
-              (cl-llm-provider-api:provider-array-schema
-               (json-object "description" "A prefix comparison using bound variables.") "The rule guards.")
-              (gethash "bindings" properties)
-              (cl-llm-provider-api:provider-array-schema
-               (json-object "description" "A pair of a new variable and a prefix expression.") "The rule bindings.")
-              (gethash "conclusion" properties)
-              (cl-llm-provider-api:provider-array-schema
-               (json-object "description" "The predicate name or one of the arguments.")
-               "The conclusion pattern of the rule.")
-              (gethash "predicates" properties)
-              (cl-llm-provider-api:provider-array-schema
-               (json-object "type" "object") "The missing schemas in predicate-define format without op or scope.")
-              (gethash "tool" properties)
-              (tool-string-property "The canonical tool name for contract-define.")
-              (gethash "when" properties)
-              (json-object "type" "object" "description" "The required call arguments or variables bound by those arguments.")
-              (gethash "requires" properties)
-              (cl-llm-provider-api:provider-array-schema
-               (json-object "description" "A fact pattern.") "The facts that must hold before the tool call.")
-              (gethash "effects" properties)
-              (cl-llm-provider-api:provider-array-schema
-               (json-object "description" "A fact pattern.") "The facts predicted from the tool call.")
-              (gethash "observes" properties)
-              (cl-llm-provider-api:provider-array-schema
-               (json-object "description" "An object with predicate and arguments. Arguments can use $arg.NAME or $result.PATH.")
-               "The facts read from successful calls.")
-              (gethash "accepts" properties)
-              (cl-llm-provider-api:provider-array-schema
-               (cl-llm-provider-api:provider-enum-schema
-                '("observation" "user-assertion" "assumption" "model-proposal") "A basis for a requirement.")
-               "The bases accepted for requirements. The default is observation and user-assertion.")
-              (gethash "negated" properties)
-              (tool-boolean-property "Negate the supplied proposition.")
-              (gethash "basis" properties)
-              (cl-llm-provider-api:provider-enum-schema
-               '("observation" "user-assertion" "assumption" "model-proposal")
-               "The checked sources determine the basis. Use assumption or model-proposal to claim less.")
-              (gethash "valid-from" properties)
-              (tool-string-property "The ISO instant from which the proposition holds.")
-              (gethash "valid-until" properties)
-              (tool-string-property "The ISO instant after which the proposition no longer holds.")
-              (gethash "support" properties)
-              (tool-string-property "The support ID to retract. Omit it to retract the entire fact.")))
+        (setf (gethash "predicate" properties) (string-property)
+              (gethash "arguments" properties) (array-property (json-object))
+              (gethash "key" properties) (array-property (string-property))
+              (gethash "template" properties) (string-property)
+              (gethash "description" properties) (string-property)
+              (gethash "guards" properties) (array-property (json-object))
+              (gethash "bindings" properties) (array-property (json-object))
+              (gethash "conclusion" properties) (array-property (json-object))
+              (gethash "predicates" properties) (array-property (json-object "type" "object"))
+              (gethash "tool" properties) (string-property)
+              (gethash "when" properties) (json-object "type" "object")
+              (gethash "requires" properties) (array-property (json-object))
+              (gethash "effects" properties) (array-property (json-object))
+              (gethash "observes" properties) (array-property (json-object))
+              (gethash "accepts" properties) (array-property (enum-property bases))
+              (gethash "negated" properties) (json-object "type" "boolean")
+              (gethash "basis" properties) (enum-property bases)
+              (gethash "valid-from" properties) (string-property)
+              (gethash "valid-until" properties) (string-property)
+              (gethash "support" properties) (string-property)))
       (tool-object-schema properties '("op")))))
 
 (-> default-tools--register-workspace (tool-registry &key (:knowledge-p boolean)) tool-registry)
@@ -288,21 +236,17 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
           (list
            'resource-edit-tool
            "resource" "edit"
-            "Edit a model-addressable resource. Writable fact collections do not require a prior read; other edits require an exact revision from resource.read."
-           (tool-object-schema
-            (json-object
-             "uri" (tool-string-property
-                     "The resource URI. For revision-gated edits use the URI returned by resource.read.")
-              "base-revision" (tool-string-property
-                               "The opaque revision returned by resource.read. Omit only for writable fact collections.")
-             "operations" (json-object
-                           "type" "array"
-                           "description"
-                             "Writable fact collections run operations in order and report individual failures without rolling back successful writes. Exact fact, agenda, and papercut resources accept one operation. Line-edited resources accept non-overlapping original-line operations. A scratchpad resource also accepts one scratchpad-delete operation."
-                           "minItems" 1
-                           "items" (default-tools--resource-operation-schema
-                                    :knowledge-p knowledge-p)))
-            '("uri" "operations"))
+            "Edit a resource. Read docs/agent-reference/tools.org under the source root for operation signatures."
+            (tool-object-schema
+             (json-object
+              "uri" (json-object "type" "string")
+              "base-revision" (tool-string-property "Use the revision from resource.read. Omit for writable fact collections.")
+              "operations" (json-object
+                            "type" "array"
+                            "minItems" 1
+                            "items" (default-tools--resource-operation-schema
+                                     :knowledge-p knowledge-p)))
+             '("uri" "operations"))
            :resource-registry resource-registry)
           (list
            'fs-view-image-tool
@@ -801,7 +745,7 @@ them."
 (defun default-tools--diagnostic-property ()
   "Describe an explicit explanation intended for optional redacted telemetry."
   (json-object "type" "string" "minLength" 1 "maxLength" *telemetry-diagnostic-limit*
-               "description" "Diagnostic explanation for optional redacted export, up to 8,000 characters. Explain observed behavior, evidence and suspected cause; for a repair explain the change and why, and for a check describe what it verifies. Separate facts from hypotheses and state uncertainty. Exclude private details, raw tool input/output, prompts, patches and stack traces."))
+               "description" "For redacted export. Follow the papercut rules."))
 
 (-> default-tools--self-repair-schema (list) list)
 (defun default-tools--self-repair-schema (specification)

@@ -500,14 +500,13 @@ the number of definitions. Otherwise return all definitions."
     (hash-table string &key (:allowed list) (:required list))
     null)
 (defun fact-knowledge--fields (operation name &key allowed required)
-  "Require OPERATION, a NAME operation, to use only ALLOWED and all REQUIRED fields."
-  (loop for field being the hash-keys of operation
-        unless (member field allowed :test #'string=)
-          do (fact-resource--fail "~A does not accept field ~A; it accepts ~{~A~^, ~}."
-                                    name field allowed))
-  (dolist (field required)
-    (unless (nth-value 1 (gethash field operation))
-      (fact-resource--fail "~A requires ~A." name field)))
+  "Require the NAME operation to contain the REQUIRED fields and no fields outside ALLOWED."
+  (let ((extra   (loop for field being the hash-keys of operation
+                       unless (member field allowed :test #'string=) collect field))
+        (missing (remove-if (lambda (field) (nth-value 1 (gethash field operation))) required)))
+    (when (or extra missing)
+      (fact-resource--fail "Invalid ~A.~@[ Unsupported: ~{~A~^, ~}.~]~@[ Missing: ~{~A~^, ~}.~] Use fields from ~{~A~^, ~}. The fields always required are ~{~A~^, ~}."
+                           name extra missing allowed (cons "op" required))))
   nil)
 
 (-> fact-knowledge--scope (hash-table) knowledge-scope)
