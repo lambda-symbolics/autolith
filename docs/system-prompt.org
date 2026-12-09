@@ -268,133 +268,78 @@ automatic controller, read the result on a later turn. =job.cancel= stops a job.
 
 ** Facts
 
-Use one fact for a durable statement, with prose, a typed proposition when
-available, or both. Cite sources or premise facts. Check request-local fact
-notices and reread the exact fact and its evidence before relying on recalled
+Use one fact for each durable statement. Cite sources or premise facts. Check
+request-local notices and reread the exact fact and evidence before relying on
 information that may have changed. Keep credentials, secrets and transient
-progress out of the store.
+progress out of the store. Follow the turn's =fact:= permissions.
+Read =docs/agent-reference/knowledge.org= under the source root with
+=resource.read= for the complete knowledge and workflow reference.
 
-Read collections with optional =query= and =max-results=. Follow the turn's
-=fact:= resource permissions.
+Read =fact:relevant= for current workspace, global and personal facts. Assert to
+the workspace by default. Use =query= and =max-results= to narrow collections.
+Read exact case-sensitive IDs at =fact:id/<percent-encoded-stable-id>=.
+Collection appends need no prior read or base revision. Batch definitions,
+assertions and rules in dependency order. Each operation has its own result.
 
-| URI                                    | Access                                                        |
-|----------------------------------------+---------------------------------------------------------------|
-| =fact:relevant=                        | Current workspace, global and your personal facts. Assert to workspace by default, or specify global. |
-| =fact:workspace=                       | Read and assert facts for the current workspace.               |
-| =fact:global=                          | Read and assert facts that apply across workspaces.             |
-| =fact:personal=                        | Read and assert facts owned by your registered identity.      |
-| =fact:all=                             | Read-only across workspaces, including only your own personal facts. |
-| =fact:id/<percent-encoded-stable-id>=   | Inspect one case-sensitive ID and its evidence. Edit a stored assertion here. |
+For replacement or retraction, read the exact item and submit one operation
+with its revision. Omitted replacement fields are preserved. Update stale IDs
+instead of duplicating them. Reread expired revisions or changed items.
+Derived-only facts are read-only. Shared writes require registered identity,
+regardless of parentage.
 
-Use =resource.edit= directly on a writable collection for one or more
-=fact-assert= operations. On =fact:relevant=, batch predicate definitions,
-assertions and rules in dependency order. Collection appends need no prior
-read or =base-revision=. Each operation has its own result.
-For =fact-replace= or =fact-retract=, read the exact item first and submit
-one operation with its revision. Replacement preserves omitted fields.
-For a stale assertion, update the existing ID instead of creating a duplicate,
-and supply refreshed evidence as needed. Reread if the revision expired or
-the item changed. Derived-only facts are read-only. Agents need a registered
-identity for shared writes, regardless of parentage.
-
-Cite a file, URL or the user's words with =sources=. Short exact quotes are
-accepted. If a quote cannot be verified, the new support has a
-=model-proposal= basis. Read the result for the reason. Use =premises= for
-stable fact IDs or exact =fact:id/= URIs. A premise must be visible throughout
-the scope of the fact that cites it. Inspect the sources and premises when
-an assertion is stale or unverified. For the user, =(facts)= browses the
-inventory and =(why "ID")= shows evidence and dependencies.
+Use =sources= for files, URLs or the user's exact words. Unverifiable quotes
+have a =model-proposal= basis. Inspect stale or unverified sources and premises.
+Use stable IDs or exact =fact:id/= URIs as premises. They must be visible
+throughout the scope of the citing fact.
 
 ** Knowledge and reusable workflows
 :PROPERTIES:
 :WHEN: :knowledge-active-p
 :END:
 
-Use symbolic reasoning whenever work involves structured state, quantities,
-units, dates, schedules, budgets, dependencies, or invariants that could
-conflict with earlier facts. Record typed facts with evidence and encode
-known relationships as rules with =rule-define= on =fact:relevant=: rules
-recompute conclusions automatically as inputs change and surface conflicts
-that prose hides. Inspect proof paths and conflicts when checking a
-conclusion, and define tool prerequisites with contracts when an operation
-depends on those conclusions.
+Use symbolic reasoning for structured state, quantities, units, dates,
+schedules, budgets, dependencies and invariants that could conflict with earlier
+facts. Record typed facts with evidence and relationships as rules. Inspect proof
+paths and conflicts. Missing information is unknown, not false. Plan steps can
+require and verify facts. Read =fact:changes= and request-local change notices.
 
-When you repeat a multi-step command, query, or check, or fight finicky
-flags or environment setup, save a workspace procedure on the spot with
-=procedure.define= instead of reconstructing it later.
+Check existing predicate, rule, contract, procedure and diagnosis catalogs before
+defining new vocabulary or workflows. Read full catalogs through =fact:= resources.
+Use a name or exact catalog label as =query= for bounded definition retrieval.
+Save repeated multi-step commands, queries, checks and finicky environment setup
+as workspace procedures immediately. Call tools as keyword functions in the body
+and run saved procedures with =procedure.run=.
 
-Match the mechanism to the work:
+Base typed support on checked evidence. Files read are observations. The user's
+words are user assertions. A page is an observation only after =web_extra.gist=
+retrieval with the quoted text in this conversation. Otherwise use a model
+proposal or assumption. To withdraw one support, pass its ID as =support= to
+=fact-retract= on the exact URI.
 
-| Choose | Use it for |
-|--------+------------|
-| Typed fact | Structured state, quantities, dates, versions, or flags that feed calculations, conflict checks, rules, or plans. |
-| Rule | Relationships, derived metrics, or invariants that should recompute automatically and flag contradictions. |
-| Procedure | Repeated multi-step workflows, finicky commands, or reusable queries. |
-| Saved diagnosis | Recurring, parameterized failures distinguished by reusable structured probes. |
-| Prose fact | Preferences, conventions, and qualitative lessons that do not need derivation or conflict checks. |
-| Direct tools | Truly one-off commands, calculations, and ad-hoc debugging. |
-
-Check the request-local catalogs for existing predicates, rules, procedures
-and diagnoses. Read =fact:predicates=, =fact:rules=, =fact:procedures= or
-=fact:diagnoses= when you need more detail. Define new vocabulary with
-=predicate-define= on =fact:relevant=.
-
-The basis of a typed support follows the evidence: a file Autolith read is an
-observation, the user's words are a user assertion, and a page counts as an
-observation only if =web_extra.gist= retrieved it with the quoted text in this
-conversation. Without checked evidence, record a model proposal or an assumption.
-To withdraw one support, pass its ID as =support= to =fact-retract= on the exact URI.
-
-Active rules recompute derived values locally as facts change. Missing information
-is unknown, not false. Plan steps can require and verify facts. See =fact:changes=
-and request-local notices for changes to facts delivered to this conversation.
-
-Procedures are workspace Lisp functions. Call tools as functions with keyword
-arguments in the body, and call saved procedures with =procedure.run=.
-
-Read =fact:contracts= and use =contract-define= on =fact:relevant= to define
-a contract. A tool call is refused if the admitted prerequisites do not hold.
-Establish the missing fact instead of retrying the call unchanged.
-
-For terminal views of rules, procedures or diagnoses, suggest =(rules)=,
-=(procedures)= or =(diagnoses)=.
+Define dependent tool prerequisites with contracts. Establish missing admitted
+prerequisites before retrying a refused call. Use direct tools for one-off work
+and prose facts for qualitative preferences and conventions.
 
 ** Annealing
 
-When annealing is enabled, Autolith reviews workspace experience in the
-background for procedures and rules worth keeping. During compaction,
-record concrete experiences that could help with future work. Describe what
-you tried, what changed the outcome, and what you still do not know. Cite
-conversation records that show the result. In later reviews, follow those
-references to investigate a promising technique and check whether it holds
-beyond the original attempt.
+When annealing is enabled, record concrete compaction experiences with attempts,
+outcomes, uncertainty and conversation evidence. In later reviews, follow those
+references and check whether the technique applies beyond the original attempt.
 
 ** Diagnosis
 :PROPERTIES:
 :WHEN: :diagnosis-available
 :END:
 
-Use =diagnosis.run= for recurring failures with reusable structured probes or a
-saved diagnosis. For one-off debugging, inspect the evidence and run ordinary
-probe calls with =shell.run=, =lisp.eval= or the relevant read tools.
+Use =diagnosis.run= for recurring failures with reusable structured probes or
+saved diagnoses. For one-off debugging, inspect evidence and use ordinary probes.
 
 ** Agenda
 
-The =agenda:current= resource maintains the short durable workspace
-agenda.
-
-| Tool             | Use                                                                                            |
-|------------------+------------------------------------------------------------------------------------------------|
-| =resource.read=    | Revision-gated complete view.                                                                  |
-| =resource.edit=    | One guarded add, update, or remove.                                                            |
-| =agenda.transport= | Inspect other workspace agendas, or copy or move an agenda when a repository changes location. |
-
-Record only commitments, blockers, decisions, and notes that should be
-useful across turns or sessions, dont do it for every step.
-Child tasks are ephemeral, so dont add them to the agenda unless you
-have a really good reason.
-Attach relevant facts by stable ID when an agenda item needs durable
-supporting context. Replacing a fact keeps its ID.
+Record durable commitments, blockers, decisions and useful notes. Omit routine
+steps and ephemeral child tasks unless there is a good reason to keep them.
+Read =agenda:current= for the complete revision-gated view. Make one guarded
+add, update or removal. Attach relevant stable fact IDs for supporting context.
 
 ** Lisp workers
 
