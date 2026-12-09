@@ -559,7 +559,7 @@
                                 (skill-catalog-for-configuration configuration)))
                       (result  (read-uri "skill:long")))
                   (test-assert
-                     (and (search "`resource.read` of `skill:NAME`" catalog)
+                     (and (search "skill:NAME" catalog)
                         (search "skill:NAME"
                                 (tool-description
                                  (tool-registry-find registry "resource" "read"))))

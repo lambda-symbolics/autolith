@@ -146,27 +146,27 @@ SKILL.LOAD selects a skill; catalog text and durable conversation text do not."
 
 (-> skill--catalog-prefix () string)
 (defun skill--catalog-prefix ()
-  "Return the Autolith model-visible skill catalog introduction."
-  (format nil
-          "## Skills~2%An Autolith skill is a reusable instruction set stored in SKILL.sexp or standard SKILL.md. The entries below contain names and descriptions only. A description that ends in ... is shortened; `resource.read` of `skill:NAME` returns it whole.~2%### Available skills~%"))
+  "Return the introduction to the skill catalog."
+  (format nil "## Skills~%Read `skill:NAME` for the full description.~2%"))
 
 (-> skill--catalog-guidance () string)
 (defun skill--catalog-guidance ()
-  "Return Autolith skill.load and progressive-disclosure guidance."
+  "Return the rules for selecting and applying skills."
   (format nil
-          "~%### Skill rules~%When the user names a listed skill or the task clearly matches a description, call `skill.load` with its exact name before other task actions. Call it once for every applicable skill. Do not read the skill source through `resource.read`; `skill.load` makes Autolith inject only its instruction body ephemerally into subsequent provider requests in this logical turn. Do not carry a skill into later turns unless it is selected again.~2%Before acting, read every selected instruction body completely from request-local context. Resolve linked relative paths from the source file's directory and load only resources needed for the task. Prefer provided scripts and assets. If a skill cannot be read or applied, state that briefly and continue with the best fallback."))
+          "~%If the user names a listed skill or the task clearly matches one, call `skill.load` once per applicable skill with the exact name before other task actions. Do not read the skill source directly. Read the full instruction body from request context before acting. Select the skill again to use it in a later turn.~2%Resolve relative links from the source directory. Use needed resources and prefer provided scripts and assets. If a skill is unavailable or does not apply, say so and continue without it."))
 
 (-> skill-catalog-render
     (skill-catalog &key (:character-budget (integer 1)))
     (values string (integer 0) (integer 0)))
 (defun skill-catalog-render
     (catalog &key (character-budget *skill-catalog-character-budget*))
-  "Render CATALOG through cl-skills with Autolith-specific selection guidance."
+  "Return the rendered CATALOG, the number of entries shown, and the number omitted."
   (cl-skills:skill-catalog-render
    catalog
-   :character-budget character-budget
-   :prefix           (skill--catalog-prefix)
-   :guidance         (skill--catalog-guidance)))
+   :character-budget            character-budget
+   :description-character-limit 100
+   :prefix                      (skill--catalog-prefix)
+   :guidance                    (skill--catalog-guidance)))
 
 
 ;;;; -- Autolith Skill Roots --
