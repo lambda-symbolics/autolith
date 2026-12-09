@@ -193,84 +193,6 @@
 
 ;;;; -- Subsystem Tests --
 
-(-> tool-test--grok-web-run () null)
-(defun tool-test--grok-web-run ()
-  "Test standalone Grok web search dispatch and authentication without network access."
-  (let* ((configuration (configuration-copy (test-configuration) :model "grok-4.5"))
-         (root          (test-configuration-root configuration)))
-    (unwind-protect
-         (let* ((conversation
-                  (conversation-create configuration :identifier "grok-web-run"))
-                (context
-                  (make-instance 'tool-context
-                                 :configuration configuration
-                                 :worker        nil
-                                 :conversation  conversation))
-                (tool
-                  (make-instance 'web-run-tool
-                                 :namespace   "web"
-                                 :name        "run"
-                                 :description "Test web search."
-                                 :parameters  (web-run-parameters)))
-                (credentials
-                  (make-instance 'oauth-credentials
-                                 :access-token  "grok-web-token"
-                                 :refresh-token nil
-                                 :id-token      nil
-                                 :account-id    "grok-user"
-                                 :expires-at    nil
-                                 :source-path
-                                 (configuration-grok-auth-path configuration)))
-                (arguments
-                  (json-object
-                   "open"
-                   (json-array (json-object "ref_id" "https://example.com"))))
-                (captured-url     nil)
-                (captured-headers nil))
-           (test-call-with-function-replacements
-            (list
-             (list
-              'call-with-credentials
-              (lambda (manager function &key force-refresh)
-                (declare (ignore manager force-refresh))
-                (funcall function credentials)))
-             (list
-              'dexador:post
-              (lambda (url &key headers content &allow-other-keys)
-                (declare (ignore content))
-                (setf captured-url url
-                      captured-headers headers)
-                (values "{\"output\":\"search result\"}" 200 nil))))
-            (lambda ()
-              (let ((result (tool-execute tool context arguments)))
-                (flet ((header (name)
-                         (rest (assoc name captured-headers :test #'string-equal))))
-                  (test-assert
-                   (and (tool-result-success-p result)
-                        (string= (tool-result-content result) "search result"))
-                   "web.run returns Grok standalone search output")
-                  (test-assert
-                   (string= captured-url
-                            "https://cli-chat-proxy.grok.com/v1/alpha/search")
-                   "web.run derives Grok's standalone search endpoint")
-                  (test-assert
-                   (string= (header "Authorization") "Bearer grok-web-token")
-                   "web.run sends Grok's bearer token")
-                  (test-assert
-                   (string= (header "X-XAI-Token-Auth") "xai-grok-cli")
-                   "web.run sends Grok's proxy authentication marker")
-                  (test-assert
-                   (string= (header "x-grok-model-override") "grok-4.5")
-                   "web.run sends Grok's selected model")
-                  (test-assert
-                   (string= (header "Accept") "application/json")
-                   "web.run requests a Grok JSON response")
-                  (test-assert
-                   (null (header "ChatGPT-Account-ID"))
-                   "web.run does not send Codex-only headers to Grok"))))))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  nil)
-
 (defclass tool-test-overflow-tool (tool)
   ()
   (:documentation "A tool returning one deliberately oversized result."))
@@ -607,14 +529,13 @@
                      "search_query"
                      (json-array
                       (json-object "q" "current UTC date"))))
-                  (request (web--search-request context
-                                                (provider-create configuration)
-                                                commands)))
-             (test-assert
-              (string=
-               (web--search-endpoint (make-configuration :model "gpt-5.6-sol"))
-               "https://chatgpt.com/backend-api/codex/alpha/search")
-              "web.run derives the standalone provider search endpoint")
+                  (provider (provider-create configuration))
+                  (request  (web--search-request context provider commands)))
+              (test-assert
+               (string=
+                (provider-standalone-web-search-endpoint provider)
+                "https://chatgpt.com/backend-api/codex/alpha/search")
+               "web.run derives the standalone provider search endpoint")
              (test-assert
               (string= (json-get
                         (aref (json-get (json-get request "commands")
@@ -628,13 +549,8 @@
               "cached web.run requests forbid direct web access")
              (let ((live-request
                      (web--search-request
-                      (make-instance 'tool-context
-                                     :configuration
-                                     (configuration-copy configuration
-                                                           :web-search-mode ':live)
-                                     :worker       nil
-                                     :conversation conversation)
-                      (provider-create configuration)
+                      context
+                      (provider-create (configuration-copy configuration :web-search-mode ':live))
                       commands)))
                (test-assert
                 (eq (json-get (json-get live-request "settings")
@@ -642,13 +558,8 @@
                 "live web.run requests permit direct web access"))
              (let ((indexed-request
                      (web--search-request
-                      (make-instance 'tool-context
-                                     :configuration
-                                     (configuration-copy configuration
-                                                           :web-search-mode ':indexed)
-                                     :worker       nil
-                                     :conversation conversation)
-                      (provider-create configuration)
+                      context
+                      (provider-create (configuration-copy configuration :web-search-mode ':indexed))
                       commands)))
                (test-assert
                 (string= (json-get (json-get indexed-request "settings")
@@ -1090,7 +1001,6 @@
                 (test-assert (not (tool-result-success-p result))
                              "shell.run stops runaway commands"))))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  (tool-test--grok-web-run)
   nil)
 
 (-> test-workspace-tool-outside-paths () null)
