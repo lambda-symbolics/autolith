@@ -124,75 +124,163 @@
                  (mapcar (lambda (id) (resource-item-uri "fact" id)) (getf tree :conflicts)))))))
   nil)
 
-(-> fact-knowledge--render-contracts (knowledge-base (option string)) string)
-(defun fact-knowledge--render-contracts (base workspace)
-  "Return the action contracts visible from WORKSPACE."
+(-> fact-knowledge--catalog-selector (list) string)
+(defun fact-knowledge--catalog-selector (entry)
+  "Return the name, scope and optional version used to find ENTRY."
+  (destructuring-bind (name scope version state body) entry
+    (declare (ignore state body))
+    (format nil "~A ~(~A~)~@[ v~D~]" name scope version)))
+
+(-> fact-knowledge--render-catalog
+    (string list function &key (:query (option string)) (:maximum-results (option integer))
+                               (:empty-message string))
+    string)
+(defun fact-knowledge--render-catalog (kind entries writer &key query maximum-results empty-message)
+  "Return complete definitions from ENTRIES that match QUERY.
+
+ENTRIES are (NAME SCOPE VERSION STATE BODY). WRITER receives one entry and
+an output stream. QUERY is a name fragment or an exact selector of the form
+NAME SCOPE [VERSION] [STATE]. If QUERY or MAXIMUM-RESULTS is supplied, bound
+the number of definitions. Otherwise return all definitions."
+  (let* ((qualified-p (and query (find #\Space query)))
+         (matches     (sort (loop for entry in entries
+                                  for name = (first entry)
+                                  for selector = (fact-knowledge--catalog-selector entry)
+                                  for state = (fourth entry)
+                                  for label = (format nil "~A~@[ ~(~A~)~]" selector state)
+                                  for rank = (cond
+                                               ((or (null query) (string-equal query name)
+                                                    (string-equal query selector) (string-equal query label))
+                                                0)
+                                               ((and (not qualified-p) (search query name :test #'char-equal))
+                                                1))
+                                  when rank
+                                    collect (cons (format nil "~D ~A ~D ~A" rank name
+                                                          (if (member state '(:proposed :inactive :retired :shadowed))
+                                                              1 0)
+                                                          label)
+                                                  entry))
+                            #'string< :key #'first))
+         (matched     (length matches))
+         (shown       (if (or query maximum-results)
+                          (min matched *fact-resource-maximum-results*
+                               (or maximum-results *fact-resource-default-results*))
+                          matched)))
+    (with-output-to-string (stream)
+      (format stream "collection: ~A~@[ matching ~S~]~%count: ~D~%" kind query matched)
+      (when (or query maximum-results)
+        (format stream "showing: ~D~%" shown))
+      (loop for pair in matches repeat shown do (funcall writer (rest pair) stream))
+      (cond
+        ((and query (zerop matched))
+         (format stream "~%No definitions match the query."))
+        ((zerop matched)
+         (format stream "~%~A" empty-message))))))
+
+(-> fact-knowledge--catalog-value (t) string)
+(defun fact-knowledge--catalog-value (value)
+  "Return the Lisp representation of the stored VALUE without eliding parts."
+  (with-standard-io-syntax
+    (let ((*print-circle* t))
+      (prin1-to-string value))))
+
+(-> fact-knowledge--write-contract (list stream) null)
+(defun fact-knowledge--write-contract (entry stream)
+  "Write the complete contract in ENTRY to STREAM."
+  (destructuring-bind (name scope version state contract) entry
+    (format stream "~%~A ~(~A~) v~D [~(~A~)]: ~A~@[ when ~{~A~^, ~}~]~@[~%  requires ~{~A~^ and ~}~]~@[ on ~{~(~A~)~^, ~}~]~@[~%  predicts ~{~A~^ and ~}~]~@[~%  observes ~{~A~^ and ~}~]~@[~%  ~A~]~%"
+            name scope version state (getf contract :tool)
+            (mapcar (lambda (condition)
+                      (format nil "~A = ~A" (first condition)
+                              (fact-knowledge--catalog-value (rest condition))))
+                    (getf contract :when))
+            (mapcar #'pattern-display (getf contract :requires))
+            (getf contract :accepts)
+            (mapcar #'pattern-display (getf contract :effects))
+            (mapcar (lambda (observation)
+                      (format nil "~A(~{~A~^, ~})" (getf observation :predicate)
+                              (mapcar #'fact-knowledge--catalog-value (getf observation :arguments))))
+                    (getf contract :observes))
+            (getf contract :description)))
+  nil)
+
+(-> fact-knowledge--render-contracts
+    (knowledge-base (option string) &key (:query (option string)) (:maximum-results (option integer)))
+    string)
+(defun fact-knowledge--render-contracts (base workspace &key query maximum-results)
+  "Return visible proposed contracts and the effective admitted definitions."
   (let ((entries
-          (sort (loop for entry being the hash-values of (knowledge-base-contracts-table base)
-                      when (knowledge-visible-p (getf entry :scope) (getf entry :workspace) workspace)
-                        append (let ((admission (getf entry :admission)))
-                                 (cons entry
-                                       (when (and admission (not (knowledge-contract-admitted-p entry)))
-                                         (list (list :contract         (getf admission :contract)
-                                                     :contract-version (getf admission :contract-version)
-                                                     :admission admission :scope (getf entry :scope)))))))
-                #'string< :key (lambda (entry) (getf (rest (getf entry :contract)) :id)))))
-    (with-output-to-string (stream)
-      (format stream "collection: contracts~%count: ~D~%" (length entries))
-      (dolist (entry entries)
-        (let ((contract (rest (getf entry :contract))))
-          (format stream "~%~A ~(~A~) v~D [~A]: ~A~@[ when ~{~A~^, ~}~]~@[~%  requires ~{~A~^ and ~}~]~@[ on ~{~(~A~)~^, ~}~]~@[~%  predicts ~{~A~^ and ~}~]~@[~%  observes ~{~A~^ and ~}~]~@[~%  ~A~]~%"
-                  (getf contract :id) (getf entry :scope) (getf entry :contract-version)
-                  (if (knowledge-contract-admitted-p entry) "admitted" "proposed")
-                  (getf contract :tool)
-                  (mapcar (lambda (condition) (format nil "~A = ~A" (first condition) (rest condition)))
-                          (getf contract :when))
-                  (mapcar #'pattern-display (getf contract :requires))
-                  (getf contract :accepts)
-                  (mapcar #'pattern-display (getf contract :effects))
-                  (mapcar (lambda (observation)
-                            (format nil "~A(~{~A~^, ~})" (getf observation :predicate)
-                                    (getf observation :arguments)))
-                          (getf contract :observes))
-                  (getf contract :description))))
-      (unless entries
-        (format stream "~%No contracts are defined.")))))
+          (loop for entry being the hash-values of (knowledge-base-contracts-table base)
+                for scope = (getf entry :scope)
+                when (knowledge-visible-p scope (getf entry :workspace) workspace)
+                  append (let* ((current   (rest (getf entry :contract)))
+                                (name      (getf current :id))
+                                (admission (getf entry :admission)))
+                           (if (knowledge-contract-admitted-p entry)
+                               (list (list name scope (getf entry :contract-version) ':admitted current))
+                               (cons (list name scope (getf entry :contract-version) ':proposed current)
+                                     (when admission
+                                       (list (list name scope (getf admission :contract-version) ':admitted
+                                                   (rest (getf admission :contract)))))))))))
+    (fact-knowledge--render-catalog "contracts" entries #'fact-knowledge--write-contract
+                                    :query query :maximum-results maximum-results
+                                    :empty-message "No contracts are defined.")))
 
-(-> fact-knowledge--render-procedures (knowledge-base string) string)
-(defun fact-knowledge--render-procedures (base workspace)
-  "Return the status and source of the procedures of WORKSPACE as text."
-  (let ((entries (knowledge-base-procedures base workspace)))
-    (with-output-to-string (stream)
-      (format stream "collection: procedures~%count: ~D~%" (length entries))
-      (dolist (entry entries)
-        (format stream "~%~A~:[~; (retired)~]~%~A~%"
-                (getf entry :id) (getf entry :retired-p) (getf entry :source)))
-      (unless entries
-        (format stream "~%No procedures are defined yet. Define one with procedure.define.")))))
+(-> fact-knowledge--write-procedure (list stream) null)
+(defun fact-knowledge--write-procedure (entry stream)
+  "Write the full procedure source in ENTRY to STREAM."
+  (destructuring-bind (name scope version state source) entry
+    (declare (ignore scope version))
+    (format stream "~%~A~:[~; (retired)~]~%~A~%" name (eq state ':retired) source))
+  nil)
 
-(-> fact-knowledge--render-diagnoses (knowledge-base (option string)) string)
-(defun fact-knowledge--render-diagnoses (base workspace)
-  "Return the saved diagnosis definitions available by name from WORKSPACE."
-  (let ((entries (remove-if-not (lambda (diagnosis)
-                                 (eq diagnosis (knowledge-base-diagnosis
-                                                base (getf (rest diagnosis) :id) :workspace workspace)))
-                               (knowledge-base-diagnoses base :workspace workspace))))
-    (with-output-to-string (stream)
-      (format stream "collection: diagnoses~%count: ~D~%" (length entries))
-      (dolist (entry entries)
-        (let ((properties (rest entry)))
-          (format stream "~%~A(~{~A~^, ~})~@[: ~A~]~%"
-                  (getf properties :id) (getf properties :parameters) (getf properties :description))
-          (dolist (hypothesis (getf properties :hypotheses))
-            (format stream "  hypothesis ~A~@[: ~A~]~%    predicts ~{~A~^ and ~}~%~@[    repair: ~A~%~]"
-                    (getf hypothesis :id) (getf hypothesis :description)
-                    (mapcar #'pattern-display (getf hypothesis :predicts))
-                    (getf hypothesis :repair)))
-          (dolist (probe (getf properties :probes))
-            (format stream "  probe ~A(~{~{~A=~S~}~^, ~}) (cost ~A)~%"
-                    (getf probe :tool) (getf probe :arguments) (getf probe :cost)))))
-      (unless entries
-        (format stream "~%No diagnoses are saved.")))))
+(-> fact-knowledge--render-procedures
+    (knowledge-base string &key (:query (option string)) (:maximum-results (option integer)))
+    string)
+(defun fact-knowledge--render-procedures (base workspace &key query maximum-results)
+  "Return the status and full source of the procedures of WORKSPACE."
+  (let ((entries (loop for entry in (knowledge-base-procedures base workspace)
+                       collect (list (getf entry :id) ':workspace nil
+                                     (if (getf entry :retired-p) ':retired ':active)
+                                     (getf entry :source)))))
+    (fact-knowledge--render-catalog "procedures" entries #'fact-knowledge--write-procedure
+                                    :query query :maximum-results maximum-results
+                                    :empty-message "No procedures are defined yet. Define one with procedure.define.")))
+
+(-> fact-knowledge--write-diagnosis (list stream) null)
+(defun fact-knowledge--write-diagnosis (entry stream)
+  "Write the complete diagnosis in ENTRY to STREAM."
+  (destructuring-bind (name scope version state diagnosis) entry
+    (declare (ignore version state))
+    (format stream "~%~A(~{~A~^, ~}) (~(~A~))~@[: ~A~]~%"
+            name (getf diagnosis :parameters) scope (getf diagnosis :description))
+    (dolist (hypothesis (getf diagnosis :hypotheses))
+      (format stream "  hypothesis ~A~@[: ~A~]~%    predicts ~{~A~^ and ~}~%~@[    repair: ~A~%~]"
+              (getf hypothesis :id) (getf hypothesis :description)
+              (mapcar #'pattern-display (getf hypothesis :predicts)) (getf hypothesis :repair)))
+    (dolist (probe (getf diagnosis :probes))
+      (format stream "  probe ~A(~{~{~A=~A~}~^, ~}) (cost ~A)~%"
+              (getf probe :tool)
+              (loop for (parameter value) in (getf probe :arguments)
+                     collect (list parameter (fact-knowledge--catalog-value value)))
+              (getf probe :cost))))
+  nil)
+
+(-> fact-knowledge--render-diagnoses
+    (knowledge-base (option string) &key (:query (option string)) (:maximum-results (option integer)))
+    string)
+(defun fact-knowledge--render-diagnoses (base workspace &key query maximum-results)
+  "Return the full saved diagnoses available by name from WORKSPACE."
+  (let ((entries (loop for entry being the hash-values of (knowledge-base-diagnoses-table base)
+                       for diagnosis = (getf entry :diagnosis)
+                       for name = (getf (rest diagnosis) :id)
+                       for scope = (getf entry :scope)
+                       when (and (knowledge-visible-p scope (getf entry :workspace) workspace)
+                                 (eq diagnosis (knowledge-base-diagnosis base name :workspace workspace)))
+                         collect (list name scope nil nil (rest diagnosis)))))
+    (fact-knowledge--render-catalog "diagnoses" entries #'fact-knowledge--write-diagnosis
+                                    :query query :maximum-results maximum-results
+                                    :empty-message "No diagnoses are saved.")))
 
 (-> fact-knowledge--render-changes (configuration string knowledge-view) string)
 (defun fact-knowledge--render-changes (configuration viewer view)
@@ -209,55 +297,69 @@
       (t
        (format nil "Nothing changed since ~A." (format-utc-timestamp previous))))))
 
-(-> fact-knowledge--render-predicates (knowledge-base (option string)) string)
-(defun fact-knowledge--render-predicates (base workspace)
-  "Return the predicates visible from WORKSPACE with their arguments and templates."
-  (let ((entries (sort (loop for key being the hash-keys of (knowledge-base-schemas base)
-                               using (hash-value value)
-                             when (knowledge-visible-p (first key) (second key) workspace)
-                               collect (list key value))
-                       #'string< :key (lambda (entry) (third (first entry))))))
-    (with-output-to-string (stream)
-      (format stream "collection: predicates~%count: ~D~%" (length entries))
-      (dolist (entry entries)
-        (destructuring-bind ((scope owner predicate) (schema version)) entry
-          (declare (ignore owner))
-          (format stream "~%~A(~{~A~^, ~}) v~D ~(~A~)~@[ key ~{~A~^, ~}~]~@[ template ~S~]~@[: ~A~]"
-                  predicate
-                  (mapcar (lambda (argument)
-                            (format nil "~A ~(~A~)~@[ in ~A~]"
-                                    (getf argument :name) (getf argument :type)
-                                    (getf argument :unit)))
-                          (schema-arguments schema))
-                  version scope
-                  (mapcar (lambda (position)
-                            (getf (nth position (schema-arguments schema)) :name))
-                          (schema-key schema))
-                  (getf (rest schema) :template)
-                  (getf (rest schema) :description))))
-      (unless entries
-        (format stream "~%No predicates are defined. Define one with predicate-define on fact:relevant.")))))
+(-> fact-knowledge--write-predicate (list stream) null)
+(defun fact-knowledge--write-predicate (entry stream)
+  "Write the complete predicate definition in ENTRY to STREAM."
+  (destructuring-bind (name scope version state schema) entry
+    (format stream "~%~A(~{~A~^, ~}) v~D ~(~A~)~@[ key ~{~A~^, ~}~]~@[ template ~S~]~@[ [~(~A~)]~]~@[: ~A~]"
+            name
+            (mapcar (lambda (argument)
+                      (format nil "~A ~(~A~)~@[ in ~A~]"
+                              (getf argument :name) (getf argument :type) (getf argument :unit)))
+                    (schema-arguments schema))
+            version scope
+            (mapcar (lambda (position) (getf (nth position (schema-arguments schema)) :name))
+                    (schema-key schema))
+            (getf (rest schema) :template)
+            (and (eq state ':shadowed) state)
+            (getf (rest schema) :description)))
+  nil)
 
-(-> fact-knowledge--render-rules (knowledge-base (option string)) string)
-(defun fact-knowledge--render-rules (base workspace)
-  "Return the rules visible from WORKSPACE with each version's state."
-  (let ((entries (sort (knowledge-base-rule-entries base :workspace workspace)
-                       #'string< :key (lambda (entry) (getf entry :id)))))
-    (with-output-to-string (stream)
-      (format stream "collection: rules~%count: ~D~%" (length entries))
-      (dolist (entry entries)
-        (let* ((latest (first (last (getf entry :versions))))
-               (rule   (getf latest :rule)))
-          (format stream "~%~A v~D ~(~A~): ~:[inactive~;~:*active version ~D~]~%  ~{~A~^ and ~}~@[ where ~{~A~^, ~}~]~@[ with ~{~A~^, ~}~] => ~A~@[~%  ~A~]~%"
-                  (getf entry :id) (getf latest :version) (getf entry :scope)
-                  (getf entry :active)
-                  (mapcar #'pattern-display (getf (rest rule) :premises))
-                  (fact-knowledge--guard-texts rule)
-                  (fact-knowledge--binding-texts rule)
-                  (pattern-display (getf (rest rule) :conclusion))
-                  (getf (rest rule) :description))))
-      (unless entries
-        (format stream "~%No rules are defined.")))))
+(-> fact-knowledge--render-predicates
+    (knowledge-base (option string) &key (:query (option string)) (:maximum-results (option integer)))
+    string)
+(defun fact-knowledge--render-predicates (base workspace &key query maximum-results)
+  "Return the full stored predicate definitions visible from WORKSPACE."
+  (let ((entries (loop for (scope owner name) being the hash-keys of (knowledge-base-schemas base)
+                         using (hash-value value)
+                       when (knowledge-visible-p scope owner workspace)
+                         collect (list name scope (second value)
+                                       (if (eq (first value) (knowledge-base-schema base name :workspace workspace))
+                                           ':effective ':shadowed)
+                                       (first value)))))
+    (fact-knowledge--render-catalog "predicates" entries #'fact-knowledge--write-predicate
+                                    :query query :maximum-results maximum-results
+                                    :empty-message "No predicates are defined. Define one with predicate-define on fact:relevant.")))
+
+(-> fact-knowledge--write-rule (list stream) null)
+(defun fact-knowledge--write-rule (entry stream)
+  "Write the complete rule version in ENTRY to STREAM."
+  (destructuring-bind (name scope version state rule) entry
+    (format stream "~%~A v~D ~(~A~): ~:[inactive~;~:*active version ~D~]~%  ~A~@[~%  ~A~]~%"
+            name version scope (and (eq state ':active) version)
+            (fact-knowledge--rule-text rule) (getf (rest rule) :description)))
+  nil)
+
+(-> fact-knowledge--render-rules
+    (knowledge-base (option string) &key (:query (option string)) (:maximum-results (option integer)))
+    string)
+(defun fact-knowledge--render-rules (base workspace &key query maximum-results)
+  "Return the full active and latest versions of the rules visible from WORKSPACE."
+  (let ((entries
+          (loop for entry in (knowledge-base-rule-entries base :workspace workspace)
+                for name = (getf entry :id)
+                for scope = (getf entry :scope)
+                for latest = (first (last (getf entry :versions)))
+                for version = (getf latest :version)
+                for active = (getf entry :active)
+                append (cons (list name scope version (if (eql active version) ':active ':inactive)
+                                   (getf latest :rule))
+                             (when (and active (not (eql active version)))
+                               (list (list name scope active ':active
+                                           (getf (knowledge-rule-entry-version entry active) :rule))))))))
+    (fact-knowledge--render-catalog "rules" entries #'fact-knowledge--write-rule
+                                    :query query :maximum-results maximum-results
+                                    :empty-message "No rules are defined.")))
 
 
 ;;;; -- Observation --
@@ -327,15 +429,15 @@
               (:item
                (fact-resource--observe-item resource configuration assessor :base base :view view))
               (:predicates
-               (fact-knowledge--render-predicates base workspace))
+               (fact-knowledge--render-predicates base workspace :query query :maximum-results maximum-results))
               (:rules
-               (fact-knowledge--render-rules base workspace))
+               (fact-knowledge--render-rules base workspace :query query :maximum-results maximum-results))
               (:contracts
-               (fact-knowledge--render-contracts base workspace))
+               (fact-knowledge--render-contracts base workspace :query query :maximum-results maximum-results))
               (:procedures
-               (fact-knowledge--render-procedures base workspace))
+               (fact-knowledge--render-procedures base workspace :query query :maximum-results maximum-results))
               (:diagnoses
-               (fact-knowledge--render-diagnoses base workspace))
+               (fact-knowledge--render-diagnoses base workspace :query query :maximum-results maximum-results))
               (:changes
                (fact-knowledge--render-changes configuration
                                                (format nil "conversation:~A"
@@ -358,14 +460,17 @@
 
 (defmethod resource-tool-read
     ((resource fact-resource) (tool resource-read-tool) (context tool-context) (arguments hash-table))
-  "Read a complete fact or a bounded fact collection."
+  "Read a complete fact, a fact collection, or a knowledge view."
   (declare (ignore tool))
   (flet ((fail (message)
            (error 'tool-error :message message :tool-name "resource.read")))
     (let ((query   (tool-argument arguments "query"))
           (maximum (tool-argument arguments "max-results")))
-      (when (and (or query maximum) (not (fact-resource--collection-p resource)))
-        (resource-tool-note "Only fact collections search. Showing ~A in full." (resource-uri resource))
+      (when (and (or query maximum)
+                 (not (or (fact-resource--collection-p resource)
+                          (member (fact-resource-kind resource) '(:predicates :rules :contracts :procedures :diagnoses)))))
+        (resource-tool-note "Use query and max-results on collections or definition catalogs. Showing ~A in full."
+                            (resource-uri resource))
         (setf query nil maximum nil))
       (when (and query (not (non-empty-string-p query)))
         (fail "query must be non-empty text."))

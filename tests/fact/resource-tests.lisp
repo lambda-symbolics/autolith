@@ -1212,9 +1212,8 @@
                             (null (knowledge-base-schema base "event.old" :workspace (knowledge--workspace configuration)))
                             (knowledge-base-claim-history base (fact-resource-tests--uri-identifier uri)))
                        "historical references do not pin a predicate or disappear on retirement"))
-        (test-assert (search "Only fact collections search"
-                             (content (read-resource "fact:predicates" "query" "release")))
-                     "a query on a view that cannot search is ignored with a note")
+        (test-assert (search "count: 0" (content (read-resource "fact:predicates" "query" "release")))
+                     "the predicate catalog counts the definitions that match the query")
         (test-assert (search "count: 4 (showing 1;"
                              (content (read-resource "fact:relevant" "query" "review" "max-results" 1)))
                      "a query and max-results narrow the listing")

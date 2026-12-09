@@ -144,7 +144,7 @@ registration regardless of parentage."
 
 (defmethod resource-resolver-read-documentation ((resolver fact-resolver))
   "Document the fact resource scheme."
-  (format nil "Read facts with fact:relevant, fact:workspace, fact:global, fact:personal, or fact:all. Use query and max-results to narrow a collection. Read one fact and its evidence at fact:id/<percent-encoded-stable-id>.~:[~; Read fact:predicates, fact:rules, fact:contracts, fact:procedures, fact:diagnoses, or fact:changes for the corresponding knowledge view.~]"
+  (format nil "Read facts with fact:relevant, fact:workspace, fact:global, fact:personal, or fact:all. Use query and max-results to narrow a collection. Read one fact and the evidence at fact:id/<percent-encoded-stable-id>.~:[~; Read full definitions at fact:predicates, fact:rules, fact:contracts, fact:procedures, or fact:diagnoses. Use query for a name fragment or an exact selector such as NAME workspace v1 admitted. Include the version for predicates, rules and contracts. The state is optional. If you supply a query, up to 16 definitions are shown by default. Use max-results to choose a limit of up to 50. Read changes at fact:changes.~]"
           (fact-resolver-knowledge-p resolver)))
 
 (defmethod resource-resolver-edit-documentation ((resolver fact-resolver))

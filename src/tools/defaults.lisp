@@ -280,9 +280,9 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
              "record-count" (tool-integer-property
                               "How many records a channel history window returns; default 20, maximum 200.")
              "query" (tool-string-property
-                         "Optional lexical fact or channel history query, or literal shell-log: text search.")
+                          "A fact or channel history query, a definition name or selector, or literal shell-log: text.")
               "max-results" (tool-integer-property
-                             "Optional fact, channel history, or shell-log: search result limit, capped at 50."))
+                              "The result limit for facts, definitions, channel history, or shell-log: search (maximum 50)."))
             '("uri"))
            :resource-registry resource-registry)
           (list
