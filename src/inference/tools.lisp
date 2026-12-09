@@ -96,9 +96,9 @@ The root context never enters a prompt, but its environment holds it in memory."
      "label" (tool-string-property "Optional short view name.")
      "text" (tool-string-property "Literal view content.")
      "uri" (tool-string-property
-             "Resource to read as the view, for example workspace:src/main.lisp. Paths outside the workspace require full access.")
+              "The resource URI for this view.")
      "object" (tool-string-property
-               "Stored context object reference: context:<sha256> or the bare digest.")))))
+                "Use context:<sha256> or the bare digest.")))))
 
 (-> rlm--allowance-parameters () list)
 (defun rlm--allowance-parameters ()
@@ -106,13 +106,13 @@ The root context never enters a prompt, but its environment holds it in memory."
   (list
    "calls"
    (tool-integer-property
-    "Provider call allowance for the frame subtree; omit to accept the default. Ignored inside a frame, where the enclosing budget is shared.")
+     "The provider call allowance. Nested frames share the enclosing budget.")
    "tokens"
    (tool-integer-property
-    "Total token allowance for the frame subtree, counting every frame's full input, views included, plus its output. One file-sized frame typically costs 5000 to 20000 tokens; omit to accept the default. Ignored inside a frame.")
+     "The input and output token allowance. Nested frames share the enclosing budget.")
    "depth"
    (tool-integer-property
-    "Recursion depth allowed below the frame. Ignored inside a frame.")))
+     "The recursion depth allowance. Nested frames share the enclosing budget.")))
 
 (-> rlm--routing-parameters () list)
 (defun rlm--routing-parameters ()
@@ -120,10 +120,10 @@ The root context never enters a prompt, but its environment holds it in memory."
   (list
    "model"
    (tool-string-property
-     "Optional exact supported model name for this subtree. Invalid names, including aliases and shorthand, are rejected with a list of supported names. Nested calls inherit the enclosing run's route.")
+      "Use an exact model name. Nested calls inherit the route.")
    "effort"
    (tool-string-property
-    "Optional reasoning effort supported by the selected model. Nested calls inherit their enclosing run's route.")))
+      "Use an effort supported by the model.")))
 
 (-> rlm--async-parameters () list)
 (defun rlm--async-parameters ()
@@ -131,7 +131,7 @@ The root context never enters a prompt, but its environment holds it in memory."
   (list
    "async"
    (tool-boolean-property
-    "Run as a background job and return at once. When completion wakes your session, do not poll it. Defaults to false.")))
+     "Run as a background job. Defaults to false.")))
 
 (-> rlm--shared-frame-parameters (&optional boolean) list)
 (defun rlm--shared-frame-parameters (&optional nested-p)
@@ -142,13 +142,13 @@ The root context never enters a prompt, but its environment holds it in memory."
     (json-object
      "type" "object"
      "description"
-     "Optional JSON Schema the answer value must satisfy. Omit it for a plain text answer.")
+      "The JSON Schema for the answer. Omit for text.")
     "capabilities"
     (json-object
      "type" "string"
      "enum" (json-array "none" "read")
      "description"
-     "Frame capabilities: none for a pure call over the views (the default), read to also allow a few targeted workspace resource reads, content searches, and nested rlm calls inside the shared budget and a handful of tool rounds. A read frame answers one bounded question; open-ended investigation belongs to a child.spawn child."))
+      "Use read for targeted searches, reads and nested frames. Defaults to none."))
    (unless nested-p (rlm--routing-parameters))
    (rlm--allowance-parameters)
    (rlm--async-parameters)))
@@ -165,16 +165,16 @@ The root context never enters a prompt, but its environment holds it in memory."
    :provider  provider
    :budget    budget
    :description
-   "Analyze supplied read-only views in a separate, bounded model call. The frame does not inherit this conversation, so include all needed context. With read capabilities, it can inspect a few files within a small tool-round limit. Use child.spawn for repository audits or whole change-set reviews. Returns the answer, trace identifier, token spend, and remaining budget."
+    "Run one bounded model frame. Supply all needed views. The result includes a trace ID and budget. See docs/agent-reference/rlm.org under the source root."
    :parameters
    (tool-object-schema
     (apply #'json-object
            "task"
            (tool-string-property
-            "The single question or instruction the frame must answer.")
+             "The question or instruction for the frame.")
            "views"
            (rlm--views-parameter
-            "Read-only context views. Each view carries text, a resource URI, or a stored context object reference, plus an optional label.")
+             "Supply text, uri or object for each view.")
            (rlm--shared-frame-parameters (not (null budget))))
     '("task"))))
 
@@ -190,7 +190,7 @@ The root context never enters a prompt, but its environment holds it in memory."
    :provider  provider
    :budget    budget
    :description
-   "Run bounded inference frames concurrently under one shared budget. Supply each task's views explicitly. Each frame has rlm.infer's limits; use a child agent for broad investigation. Results follow task order and include each frame's answer, trace, and token spend, plus the remaining budget. A failed frame is returned as an error without discarding other results."
+    "Run independent frames concurrently under one budget. Results include failures in task order. See docs/agent-reference/rlm.org under the source root."
    :parameters
    (tool-object-schema
     (apply #'json-object
@@ -199,7 +199,7 @@ The root context never enters a prompt, but its environment holds it in memory."
             "type" "array"
             "description"
             (format nil
-                    "The frames to run, at most ~D. Each carries its task and optional views."
+                     "Supply up to ~D tasks."
                     *rlm-tool-maximum-map-tasks*)
             "items"
             (json-object
@@ -229,7 +229,7 @@ The root context never enters a prompt, but its environment holds it in memory."
    :provider  provider
    :budget    budget
    :description
-   "Analyze a large input through a dedicated Lisp environment and sub-inferences. Use when the input cannot fit in this conversation or needs to be read nearly in full. The root model receives metadata; it can select slices and delegate their analysis. The run can read only the supplied context, not the workspace. Increase call and token allowances for very large inputs. Returns the final value, root trace identifier, and remaining budget."
+    "Analyze one large input in a Lisp environment and delegate bounded slices. Use the supplied context as evidence. See docs/agent-reference/rlm.org under the source root."
    :parameters
    (tool-object-schema
     (apply #'json-object
@@ -240,7 +240,7 @@ The root context never enters a prompt, but its environment holds it in memory."
            (json-object
             "type" "object"
             "description"
-            "The external context: text, a resource URI, or a stored context object reference, plus an optional label."
+             "Supply text, uri or object."
             "properties"
             (json-object
              "label" (tool-string-property "Optional short context name.")
@@ -248,7 +248,7 @@ The root context never enters a prompt, but its environment holds it in memory."
              "uri" (tool-string-property
                     "Resource whose observation becomes the context.")
              "object" (tool-string-property
-                       "Stored context object reference: context:<sha256> or the bare digest.")))
+                       "Use context:<sha256> or the bare digest.")))
            ;; Root completions choose their own decomposition and result shape.
            (append (rlm--routing-parameters)
                    (rlm--allowance-parameters)

@@ -114,6 +114,23 @@ Use =diagnosis.run= for recurring failures with reusable structured probes or a
 saved diagnosis. For one-off debugging, inspect the evidence and run ordinary
 probe calls with =shell.run=, =lisp.eval= or the relevant read tools.
 
+Run a saved diagnosis by name using =diagnosis= and supply =bindings= for
+its parameters. For an inline diagnosis, supply =hypotheses= and =probes=.
+Use =parameters= and =save_as= to save the definition for another run.
+
+Each hypothesis has a lowercase =id= and a =predicts= array of patterns.
+Use =[PREDICATE, ARGUMENT, ...]= or =["not", PATTERN]=. Use =?name= to
+refer to a parameter. A hypothesis can include =description= and =repair=.
+Each probe specifies a =tool= and can include =arguments= and =cost=.
+Define a contract using =contract-define= on =fact:relevant= to observe facts
+from probe results. Costs default to 1.
+
+Check known facts before running probes. Probes are ranked by how many
+remaining hypotheses they distinguish per unit of cost and run without
+intervening model requests. Only a contradictory fact rules out a
+hypothesis. Report the deciding facts and the repair for a surviving
+hypothesis. If more than one possibility survives, report the uncertainty.
+
 ** Agenda
 
 The =agenda:current= resource maintains the short durable workspace

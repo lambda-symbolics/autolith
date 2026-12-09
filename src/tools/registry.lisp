@@ -234,13 +234,13 @@
 (defun tool-restart-property ()
   "Return the shared schema of the optional restart selection argument."
   (tool-string-property
-   "A restart name to invoke when the operation signals a correctable condition, for example CONTINUE."))
+   "The restart to invoke, such as CONTINUE."))
 
 (-> tool-restart-value-property () json-object)
 (defun tool-restart-value-property ()
   "Return the shared schema of the optional restart value argument."
   (tool-string-property
-   "A value form passed to a restart that consumes a value, such as use-value or store-value."))
+   "The Lisp value form for a restart such as USE-VALUE."))
 
 (-> tool-registry-describe-namespace (tool-registry string string) string)
 (defun tool-registry-describe-namespace (registry namespace description)

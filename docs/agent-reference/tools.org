@@ -185,6 +185,16 @@ Start pristine and modified REPLs side by side when comparison helps,
 and save a useful modified heap with a precise note.
 A nonexistent REPL starts pristine.
 
+In =lisp.eval=, submit one readable Common Lisp form per string. Each form is
+read after the preceding forms have run. The result contains the values of
+the last form. Use =compile: true= to compile before evaluation. The default
+REPL is named =default=. If callbacks are needed, pass the exact names of
+allowed tools in =host-tools=. The original authority applies.
+
+Use =(autolith:redact text :language "en")= in worker forms or scratchpads
+for local censorship-model redaction. It returns a string and =:ok= on
+success, or =nil= and a failure status.
+
 | Tool        | Use                                                                        |
 |-------------+----------------------------------------------------------------------------|
 | =lisp.source= | Read source matching pinned SBCL before instrumenting implementation Lisp. |

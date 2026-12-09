@@ -12,7 +12,7 @@
       specification
     (when correction-metadata-p
       (setf (gethash "corrects_previous" (json-get parameters "properties"))
-            (tool-boolean-property "Optional: true only when this call explicitly corrects the immediately preceding tool call.")))
+            (tool-boolean-property "Set true if correcting the preceding tool call.")))
     (tool-registry-register
      registry
      (apply #'make-instance
@@ -31,7 +31,7 @@
    "type" "array"
    "items" (json-object "type" "string" "minLength" 1)
    "maxItems" 64
-   "description" "Optional exact host tool names available to this request. Omit for plain worker execution; ordinary originating authority still applies."))
+   "description" "Supply exact host tool names to allow callbacks. The original authority applies."))
 
 (-> default-tools--required-form-schema (string) json-object)
 (defun default-tools--required-form-schema (description)
@@ -45,7 +45,7 @@
                    "The persistent REPL name; defaults to default.")
             "host-tools" (default-tools--worker-host-tools-property)
            "async" (tool-boolean-property
-                    "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))))
+                    "Run as a background job. Defaults to false."))))
     (tool-object-schema properties '("forms"))))
 
 (-> default-tools--lisp-system-schema () json-object)
@@ -55,11 +55,11 @@
    (json-object
     "system" (tool-string-property "The ASDF system name.")
     "asd" (tool-string-property
-           "An optional path to the exact ASD file defining the system.")
+            "The path to the exact ASD file.")
     "repl" (tool-string-property
             "The persistent REPL name; defaults to default.")
     "async" (tool-boolean-property
-             "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))
+              "Run as a background job. Defaults to false."))
    '("system")))
 
 (-> default-tools--lisp-repl-control-schema
@@ -492,7 +492,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
   "Register the tool testing hypotheses with probes in REGISTRY."
   (tool-registry-describe-namespace
    registry "diagnosis"
-   "Hypothesis tests that run the probe calls telling causes apart.")
+   "Use facts and probe calls to distinguish causes.")
   (let ((pattern-array
           (json-object "type" "array"
                        "items" (json-object "type" "array"
@@ -503,12 +503,12 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
      registry
      (list 'diagnosis-run-tool
            "diagnosis" "run"
-            "Diagnose a failure from up to 4 hypotheses before repairing it. Each hypothesis predicts facts; each probe is a tool call with a contract that observes result facts (define contracts with contract-define on fact:relevant). Known facts are checked first. At most 3 probes are then run, ranked by remaining hypotheses distinguished per unit of cost, without intervening model requests. A hypothesis is ruled out only by a contradictory fact. Report the surviving hypothesis and repair, or unresolved possibilities, with the deciding facts."
+            "Test up to 4 hypotheses against known facts and up to 3 tool probes. Use contracts to observe probe results. Report deciding facts and surviving possibilities. See docs/agent-reference/knowledge.org under the source root."
            (tool-object-schema
             (json-object
              "diagnosis" (tool-string-property "The name of a saved diagnosis to run.")
              "bindings" (json-object "type" "object"
-                                     "description" "Values for the diagnosis's parameters, such as {\"service\": \"billing\"}.")
+                                       "description" "The values of the diagnosis parameters.")
              "hypotheses" (json-object
                            "type" "array"
                            "items" (tool-object-schema
@@ -518,22 +518,22 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
                                      "repair" (tool-string-property "What to do if it is the cause.")
                                      "description" (tool-string-property "What the hypothesis says."))
                                     '("id" "predicts"))
-                           "description" "The hypotheses, when no saved diagnosis is named.")
+                             "description" "The hypotheses for an inline diagnosis.")
              "probes" (json-object
                        "type" "array"
                        "items" (tool-object-schema
                                 (json-object
-                                 "tool" (tool-string-property "The probe's tool, such as service.ping.")
-                                 "arguments" (json-object "type" "object"
-                                                          "description" "Its arguments; ?name takes a parameter.")
-                                 "cost" (json-object "type" "number"
-                                                     "description" "Its relative cost; default 1."))
+                                  "tool" (tool-string-property "The canonical tool name.")
+                                  "arguments" (json-object "type" "object"
+                                                           "description" "Use ?name for a parameter.")
+                                  "cost" (json-object "type" "number"
+                                                      "description" "The relative cost. Defaults to 1."))
                                 '("tool"))
                        "description" "The tool calls that can observe predicted facts.")
              "parameters" (json-object "type" "array"
                                        "items" (tool-string-property "A parameter name.")
-                                       "description" "Parameters the hypotheses and probes use, for save_as.")
-             "save_as" (tool-string-property "Save the given hypotheses and probes under this name to run again."))
+                                        "description" "List parameters used by the saved diagnosis.")
+              "save_as" (tool-string-property "The name for saving this diagnosis."))
             nil))))
   registry)
 
@@ -601,7 +601,7 @@ them."
   "Register Lisp worker, scratchpad, and source-checking tools in REGISTRY."
   (tool-registry-describe-namespace
    registry "lisp"
-   "Named Common Lisp workers, scratchpads, and Lisp-family source checks. Use (autolith:redact text :language \"en\") in worker forms or scratchpads for local censorship-model redaction; returns a string and :ok, or nil and a failure status.")
+   "Use named Common Lisp workers. See docs/agent-reference/tools.org under the source root.")
   (let ((empty-schema (tool-object-schema (json-object) nil)))
     (dolist
         (specification
@@ -609,13 +609,13 @@ them."
           (list
            'lisp-eval-tool
            "lisp" "eval"
-           "Evaluate, or compile and execute, Common Lisp forms in order in a named persistent REPL, optionally as an inspectable job. Each form is read only after the one before it ran, so a later form may use a package an earlier form loaded. The result shows the last form's values; a failure stops the sequence and names the failing form."
+            "Evaluate or compile forms in a named REPL. Later forms can use packages loaded by earlier forms. A failure identifies the failing form."
            (default-tools--required-form-schema
-            "The forms to run in order, each string holding exactly one form."))
+             "The forms in execution order."))
           (list
            'lisp-scratchpad-run-tool
            "lisp" "scratchpad-run"
-           "Load one current-conversation scratchpad file into a named persistent REPL, optionally as an inspectable job."
+            "Load a file from the current scratchpad in a named REPL."
            (tool-object-schema
             (json-object
              "path" (tool-string-property
@@ -624,7 +624,7 @@ them."
                      "The persistent REPL name; defaults to default.")
              "host-tools" (default-tools--worker-host-tools-property)
              "async" (tool-boolean-property
-                      "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))
+                        "Run as a background job. Defaults to false."))
             '("path")))
           (list
            'lisp-paren-check-tool
@@ -638,7 +638,7 @@ them."
           (list
            'lisp-system-tool
            "lisp" "load-system"
-           "Load one ASDF or Quicklisp system in a named persistent REPL, optionally as an inspectable job."
+            "Load an ASDF or Quicklisp system in a named REPL."
            (default-tools--lisp-system-schema))
           (list
            'lisp-describe-tool
@@ -647,13 +647,13 @@ them."
            (tool-object-schema
             (json-object
              "designator" (tool-string-property
-                           "A readable Lisp form naming the object or active symbol; a bare or quoted symbol name works.")
+                            "Use a readable form or a bare or quoted symbol name.")
              "target" (json-object
                        "type" "string"
                        "enum" #("worker" "self")
-                       "description" "Inspect a worker by default, or the active image with self.")
+                        "description" "Use self for the active image. Defaults to worker.")
              "package" (tool-string-property
-                        "The active-image reader package for an unqualified name; defaults to AUTOLITH.")
+                         "The active reader package. Defaults to AUTOLITH.")
              "repl" (tool-string-property
                      "The persistent REPL name; defaults to default."))
             '("designator")))
@@ -668,37 +668,37 @@ them."
              "target" (json-object
                        "type" "string"
                        "enum" #("worker" "self")
-                       "description" "Inspect a worker by default, or the active image with self.")
+                        "description" "Use self for the active image. Defaults to worker.")
              "kind" (tool-string-property
-                     "An optional SBCL definition kind, such as function, optimizer, transform, or vop.")
+                       "The SBCL definition kind, such as function, optimizer, transform or vop.")
              "package" (tool-string-property
-                        "The active-image reader package for an unqualified name; defaults to AUTOLITH.")
+                         "The active reader package. Defaults to AUTOLITH.")
              "system" (tool-string-property
-                       "An optional direct Autolith ASDF dependency containing the active symbol.")
+                        "The direct ASDF dependency that defines the active symbol.")
              "repl" (tool-string-property
                      "The persistent REPL name; defaults to default."))
             '("name")))
           (list
            'lisp-apropos-tool
            "lisp" "apropos"
-           "Find defined names in the active image before asking lisp.describe or lisp.source for an exact one. Lists every function, macro, generic function, class, condition, variable, or type whose name contains all the query terms, with its kinds, lambda list, first documentation line, and tracked source file. Never guess a definition name: search for it here or with search.content first."
+            "Find definitions in the active image before using lisp.describe or lisp.source. Includes lambda lists, documentation and source paths."
            (tool-object-schema
             (json-object
              "query" (tool-string-property
-                      "One or more whitespace-separated name fragments that must all occur in the symbol name, matched without regard to case, for example \"retry provider\".")
+                       "Supply whitespace-separated name fragments. Case is ignored.")
              "package" (tool-string-property
-                        "The package to search; defaults to AUTOLITH. Dependency packages such as CL-LLM-PROVIDER-API are searched by name.")
+                         "The package to search. Defaults to AUTOLITH.")
              "kind" (json-object
                      "type" "string"
                      "enum" #("function" "macro" "generic-function" "class" "condition" "variable" "type")
-                     "description" "Optional definition kind that every listed name must carry.")
+                      "description" "Filter by definition kind.")
              "limit" (tool-integer-property
-                      "How many matches to list; default 40, maximum 200."))
+                       "The result limit. Defaults to 40, up to 200."))
             '("query")))
           (list
            'lisp-system-tool
            "lisp" "run-tests"
-           "Run ASDF tests for one system in a named persistent REPL, optionally as an inspectable job."
+            "Run ASDF tests for one system in a named REPL."
            (default-tools--lisp-system-schema))
           (list
            'lisp-reset-tool
@@ -723,12 +723,12 @@ them."
           (list
            'lisp-images-tool
            "lisp" "images"
-           "List pristine and saved worker images with compatibility, parentage, and durable notes."
+            "List compatibility, parentage and notes for worker images."
            empty-schema)
           (list
            'lisp-save-image-tool
            "lisp" "save-image"
-           "Fork and save one named REPL as an immutable SBCL worker image, then boot-probe it and record why it exists."
+            "Save a named REPL as a new immutable SBCL image and test that it boots."
            (tool-object-schema
             (json-object
              "repl" (tool-string-property
@@ -757,15 +757,15 @@ them."
     (when (member class '(self-eval-tool self-define-tool self-set-tool
                           self-exercise-tool))
       (setf (gethash "incident" properties)
-            (tool-string-property "The exact active papercut identifier for this repair; omit for a standalone mutation.")
+            (tool-string-property "The papercut ID for this repair.")
             (gethash "repair-kind" properties)
             (json-object "type" "string"
                          "enum" #("redefine_function" "change_setting" "change_tool_strategy" "other")
-                         "description" "The public repair category; checks inherit their mutation's category.")))
+                          "description" "The public repair category. Checks inherit the category of the mutation.")))
     (when (eq class 'self-exercise-tool)
       (setf (gethash "verification-scope" properties)
             (json-object "type" "string" "enum" #("focused" "full")
-                         "description" "The explicit scope of this check; defaults to focused.")))
+                          "description" "The scope of the check. Defaults to focused.")))
     specification))
 
 (-> default-tools--register-self (tool-registry) tool-registry)
@@ -773,7 +773,7 @@ them."
   "Register active-image inspection and mutation tools in REGISTRY."
   (tool-registry-describe-namespace
    registry "self"
-   "Operations on the active Autolith Common Lisp image.")
+   "Inspect and change the active image. See docs/agent-reference/image-and-incidents.org under the source root.")
   (let ((empty-schema (tool-object-schema (json-object) nil)))
     (dolist
         (specification
@@ -781,31 +781,27 @@ them."
           (list
            'self-eval-tool
            "self" "eval"
-           "Evaluate exploratory Common Lisp forms in order in the AUTOLITH package of the active image. AUTOLITH: references accept internal symbols. Forms are only read after the evaluation of the preceding forms. Later forms may use packages created by earlier forms. The result shows the values of the last form. The sequence stops if a form fails. The failing form is identified in the error. Restarts rerun the whole sequence. In the active image, forms call tools as functions with keyword arguments, such as (resource.read :uri \"workspace:README.org\"). The client target runs the forms in the image of the attached client. The attached client is the process that:
-- Owns the terminal.
-- Composes the screen.
-- Draws the sidebar.
-Evaluation fails if no attached clients evaluate Lisp."
+            "Evaluate forms in order in the active image or attached client. Restarts rerun the sequence. Read the image reference for evaluation and tool calls."
            (tool-object-schema
             (json-object
              "forms" (tool-forms-property
-                      "The forms to run in order, each string holding exactly one form.")
+                       "The forms in execution order.")
              "target" (json-object
                        "type" "string" "enum" #("server" "client") "default" "server"
-                       "description" "The image the forms run in: server, the active image, or client, the attached terminal or Lisp client.")
+                        "description" "Use client for the attached terminal or Lisp client. Defaults to server.")
              "restart" (tool-restart-property)
              "restart-value" (tool-restart-value-property))
             '("forms")))
           (list
            'self-define-tool
            "self" "define"
-           "Compile and install a complete new or replacement top-level definition in the active image, including Lisp-level SBCL implementation packages."
+            "Compile and install a complete top-level definition in the active image."
            (tool-object-schema
             (json-object
              "definition" (tool-string-property
                            "A complete defining Common Lisp form.")
              "package" (tool-string-property
-                        "The active package in which to read and install the definition; defaults to AUTOLITH.")
+                         "The reader package. Defaults to AUTOLITH.")
              "restart" (tool-restart-property)
              "restart-value" (tool-restart-value-property))
             '("definition")))
@@ -823,37 +819,37 @@ Evaluation fails if no attached clients evaluate Lisp."
           (list
            'self-status-tool
            "self" "status"
-           "Summarize running and selected private image state, effective pending mutations, and retained generations."
+            "Summarize live and selected image state, pending mutations and retained generations."
            empty-schema)
           (list
            'self-discard-tool
            "self" "discard"
-           "Restore and discard the newest effective exploratory mutation, or the effective mutation with a specified identifier."
+            "Restore the prior definition or value and discard the effective mutation."
            (tool-object-schema
             (json-object
              "mutation" (tool-string-property
-                         "An effective mutation identifier from self.diff; defaults to the newest effective mutation."))
+                          "The ID from self.diff. Defaults to the newest effective mutation."))
             nil))
           (list
            'self-exercise-tool
            "self" "exercise"
-           "Evaluate and journal one focused assertion-style Common Lisp form against the active image. It defaults to the newest effective pending mutation, or verifies the current active state when none is pending. A signaled condition fails the exercise; this does not replace self.commit's full checks."
+            "Journal a focused check of a pending mutation or the active state. Use self.commit for full checks."
            (tool-object-schema
             (json-object
              "form" (tool-string-property
-                     "One Common Lisp exercise form; use ASSERT or ERROR to signal failure.")
+                      "Use ASSERT or ERROR to signal a failed check.")
              "mutation" (tool-string-property
-                         "An optional effective mutation identifier from self.diff; defaults to the newest effective mutation, or omit it to verify current state after discard."))
+                          "The ID from self.diff. Defaults to the newest effective mutation or the current state."))
             '("form")))
           (list
            'self-diff-tool
            "self" "diff"
-           "Show the effective self.define and self.set changes not yet persisted by self.commit, collapsing repeated edits to each target."
+            "Show effective pending definitions and settings."
            empty-schema)
           (list
            'self-commit-tool
            "self" "commit"
-           "Check and persist all pending self.define and self.set mutations as an immutable private image commit and complete Lisp replay script, then retain the snapshot in Autolith's private mutation-history Git repository. This never changes a workspace repository."
+            "Check and persist pending definitions and settings as a private image commit and replay script."
            (tool-object-schema
             (json-object
              "title" (tool-string-property

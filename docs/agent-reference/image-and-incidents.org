@@ -88,6 +88,21 @@ registers every model-visible tool and names the file implementing it;
 from. Never guess a definition name: find it with =lisp.apropos= or
 =search.content=, then read it with =lisp.source=.
 
+In =self.eval=, use one readable form per string. On the server, forms are
+read in =AUTOLITH= and =AUTOLITH:= can refer to internal symbols. Each form
+is read after the preceding forms have run. The result contains the values
+of the last form. The sequence stops at the first failure and identifies
+that form. A restart reruns the whole sequence. Inside the server image,
+call tools as functions with keyword arguments, for example
+=(resource.read :uri "workspace:README.org")=.
+
+Use =target: client= to evaluate inside the attached Lisp client. The
+terminal client owns the terminal, composes the screen and draws the
+sidebar. Client evaluation requires an attached client that supports it.
+Use =self.commit= to check and persist pending mutations in the private image
+history. The resulting commit and replay script are stored outside the
+workspace repository.
+
 | Tool                                         | Use                                                                                                              |
 |----------------------------------------------+------------------------------------------------------------------------------------------------------------------|
 | =self.status=                                  | Start here when the state is unclear.                                                                            |
