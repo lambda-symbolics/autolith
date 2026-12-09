@@ -395,7 +395,7 @@ be overridden. Model discovery uses only HEADERS."
   "Project product history and context into a Chat Completions request."
   (let* ((configuration   (provider-configuration provider))
          (request-namespaces
-          (provider-request-tool-namespaces configuration tool-namespaces))
+          (provider-request-tool-namespaces provider tool-namespaces))
          (effective-tools (openai-compatible--wire-tools request-namespaces))
          (delivery
           (unless compaction-p
@@ -420,7 +420,7 @@ be overridden. Model discovery uses only HEADERS."
                'cl-llm-provider-api:wire-request
                :model  (config :model configuration)
                :items  items
-               :prefix (list (system-prompt configuration))
+               :prefix (list (provider-system-prompt provider configuration))
                :suffix (if compaction-p
                            (list *compaction-instructions*)
                            (list goal-context context))

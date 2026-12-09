@@ -527,6 +527,30 @@ grew to 11392 of 11491 without it."
    (cons "thread-id" (conversation-identifier conversation))
    (cons "x-client-request-id" (conversation-identifier conversation))))
 
+(defgeneric provider-standalone-web-search-path (provider)
+  (:documentation "Return the standalone web search path relative to the Responses base of PROVIDER, or NIL."))
+
+(defmethod provider-standalone-web-search-path ((provider model-provider))
+  "Return NIL for providers without standalone web search."
+  (declare (ignore provider))
+  nil)
+
+(defmethod provider-standalone-web-search-path ((provider codex-subscription-provider))
+  "Return the standalone path for the ChatGPT subscription route."
+  (declare (ignore provider))
+  "/alpha/search")
+
+(defgeneric provider-web-search-request-headers (provider credentials conversation)
+  (:documentation "Return authenticated standalone web search headers for PROVIDER."))
+
+(defmethod provider-web-search-request-headers
+    ((provider codex-subscription-provider)
+     (credentials oauth-credentials)
+     (conversation conversation))
+  "Return ChatGPT standalone web search headers."
+  (provider--codex-request-headers
+   provider credentials conversation :accept "application/json"))
+
 (defmethod provider-open-response-stream
     ((provider codex-subscription-provider)
      (request hash-table)

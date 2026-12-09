@@ -12,8 +12,8 @@ This is the Autolith system prompt.
 | Key                         | Kind        | Current Lisp source                                          |
 |-----------------------------+-------------+--------------------------------------------------------------|
 | =:include-commentary=         | boolean     | review only; omit when rendering for a model                 |
-| =:hosted-web-search-p=        | boolean     | =*system-prompt-hosted-web-search-p*=                          |
-| =:web-run-p=                  | boolean     | web search enabled and not hosted                            |
+| =:hosted-web-search-p=        | boolean     | current request declares hosted =web_search= or =x_search=   |
+| =:web-run-p=                  | boolean     | standalone search supported, enabled and not hosted          |
 | =:rlm-available=              | boolean     | lho/rlm; rlm tools registered for this request                 |
 | =:knowledge-active-p=         | boolean     | =knowledge-active-p=: typed fact operations and views offered   |
 | =:diagnosis-available=        | boolean     | active knowledge and the =:diagnosis-p= setting                  |
@@ -32,8 +32,10 @@ This is the Autolith system prompt.
 | =:session-date=               | date        | local ISO-8601 day this process started serving requests     |
 | =:workspace-instructions=     | text or nil | bounded AGENTS.md concatenation                              |
 
-Hosted web search takes precedence over web.run, matching the =cond=
-in =system-prompt--hosted-web-search-guidance=.
+Pass explicit search flags to =system-prompt=.
+Set =:web-run-p= only if the selected provider supports standalone search.
+Set =:hosted-web-search-p= only if the request declares hosted search.
+Hosted search has precedence over standalone =web.run=.
 
 =:rlm-available= is true when the request registers the rlm tools.
 There is no corresponding binding in master prompt.lisp. This

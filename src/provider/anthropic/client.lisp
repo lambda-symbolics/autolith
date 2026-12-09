@@ -110,7 +110,7 @@ Return the encoded request and the context delivery for ordinary requests.
 Compaction requests use the durable history followed by compaction instructions."
   (let* ((configuration   (provider-configuration provider))
          (request-namespaces
-           (provider-request-tool-namespaces configuration tool-namespaces))
+           (provider-request-tool-namespaces provider tool-namespaces))
          (effective-tools (provider-wire-tools provider request-namespaces))
          (delivery
            (unless compaction-p
@@ -132,8 +132,7 @@ Compaction requests use the durable history followed by compaction instructions.
               'cl-llm-provider-api:wire-request
               :model   (config :model configuration)
               :items   items
-              :prefix  (list (let ((*system-prompt-hosted-web-search-p* nil))
-                               (system-prompt configuration)))
+              :prefix  (list (provider-system-prompt provider configuration))
               :suffix  (remove-if-not
                         #'non-empty-string-p
                         (if compaction-p

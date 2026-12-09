@@ -73,21 +73,6 @@ backend search is enabled."
     (list (json-object "type" "web_search")
           (json-object "type" "x_search"))))
 
-(defmethod provider-responses-request-namespaces
-    ((provider grok-subscription-provider) (tool-namespaces vector))
-  "Exclude the local web.run tool, which Grok serves through backend search.
-
-The standalone search endpoint behind web.run no longer exists on the Grok
-proxy, so the local tool could only fail. Independent web namespace tools
-such as web_extra.gist page retrieval stay advertised."
-  (declare (ignore provider))
-  (coerce
-   (loop for entry across tool-namespaces
-         for filtered = (provider-request--without-web-run entry)
-         when filtered
-           collect filtered)
-   'vector))
-
 (defmethod provider-responses-reasoning-summary
     ((provider grok-subscription-provider) (configuration configuration))
   "Request concise reasoning summaries, matching Grok Build's dialect."

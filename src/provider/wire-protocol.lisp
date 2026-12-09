@@ -341,24 +341,73 @@ provider search and stay advertised."
               "tools" (coerce tools 'vector))))
       entry))
 
+(defgeneric provider-request-hosted-tools (provider)
+  (:documentation "Return the hosted tools for the current request to PROVIDER."))
+
+(defmethod provider-request-hosted-tools ((provider model-provider))
+  "Return NIL for providers without hosted tools."
+  (declare (ignore provider))
+  nil)
+
+(defmethod provider-request-hosted-tools ((provider responses-api-provider))
+  "Return the Responses hosted tools subject to the current tool choice."
+  (unless (and (consp *provider-tool-choice*) (not *provider-hosted-tools-enabled-p*))
+    (provider-responses-hosted-tools provider (provider-configuration provider))))
+
+(-> provider-request-hosted-web-search-p (model-provider) boolean)
+(defun provider-request-hosted-web-search-p (provider)
+  "Return true if the current request to PROVIDER declares hosted search."
+  (provider-hosted-web-search-tools-p (provider-request-hosted-tools provider)))
+
+(-> provider--standalone-web-search-base (configuration) (option string))
+(defun provider--standalone-web-search-base (configuration)
+  "Return the base of the configured Responses endpoint, or NIL if search is disabled or the endpoint is not a Responses URL."
+  (unless (eq (config :web-search-mode configuration) ':disabled)
+    (let ((endpoint (config :provider-endpoint configuration)))
+      (when (non-empty-string-p endpoint)
+        (let ((trimmed (string-right-trim '(#\/) endpoint)))
+          (when (uiop:string-suffix-p trimmed "/responses")
+            (subseq trimmed 0 (- (length trimmed) (length "/responses")))))))))
+
+(-> provider-standalone-web-search-endpoint
+    (model-provider &key (:hosted-web-search-p boolean))
+    (option string))
+(defun provider-standalone-web-search-endpoint
+    (provider &key (hosted-web-search-p (provider-request-hosted-web-search-p provider)))
+  "Return the usable standalone search URL for PROVIDER, or NIL."
+  (unless hosted-web-search-p
+    (when-let ((path (provider-standalone-web-search-path provider)))
+      (when-let ((base (provider--standalone-web-search-base (provider-configuration provider))))
+        (concatenate 'string base path)))))
+
+(-> provider-request--without-web-run-namespaces (vector) vector)
+(defun provider-request--without-web-run-namespaces (tool-namespaces)
+  "Return TOOL-NAMESPACES without web.run or a namespace emptied by removing that tool."
+  (coerce (loop for entry across tool-namespaces
+                for filtered = (provider-request--without-web-run entry)
+                when filtered collect filtered)
+          'vector))
+
 (-> provider-request-tool-namespaces
-    (configuration vector &key (:hosted-web-search-p boolean))
+    (model-provider vector &key (:hosted-web-search-p boolean))
     vector)
 (defun provider-request-tool-namespaces
-    (configuration tool-namespaces &key hosted-web-search-p)
-  "Omit local web.run when search is disabled or a hosted search tool is served.
+    (provider tool-namespaces &key (hosted-web-search-p (provider-request-hosted-web-search-p provider)))
+  "Return TOOL-NAMESPACES without web.run if standalone search is unavailable on PROVIDER."
+  (if (provider-standalone-web-search-endpoint provider :hosted-web-search-p hosted-web-search-p)
+      tool-namespaces
+      (provider-request--without-web-run-namespaces tool-namespaces)))
 
-Independent web namespace tools, such as web_extra.gist page retrieval,
-stay available because they do not depend on provider web search."
-  (if (or hosted-web-search-p
-          (eq (config :web-search-mode configuration) ':disabled))
-      (coerce
-       (loop for entry across tool-namespaces
-             for filtered = (provider-request--without-web-run entry)
-             when filtered
-               collect filtered)
-       'vector)
-      tool-namespaces))
+(-> provider-system-prompt ((option model-provider) configuration) string)
+(defun provider-system-prompt (provider configuration)
+  "Render the system prompt for CONFIGURATION and the selected PROVIDER."
+  (let ((hosted-web-search-p (and provider (provider-request-hosted-web-search-p provider))))
+    (system-prompt configuration
+                   :web-run-p           (and provider
+                                             (provider-standalone-web-search-endpoint
+                                              provider :hosted-web-search-p hosted-web-search-p)
+                                             t)
+                   :hosted-web-search-p hosted-web-search-p)))
 
 
 ;;;; -- Responses Protocol --
@@ -433,21 +482,13 @@ entry with supports_search_tool."
 
 (defmethod provider-tool-search-namespaces
     ((provider model-provider) (tool-namespaces vector))
-  "Expose every offered namespace for providers without request filtering."
-  (declare (ignore provider))
-  tool-namespaces)
+  "Apply the local tool filter to TOOL-NAMESPACES for PROVIDER."
+  (provider-request-tool-namespaces provider tool-namespaces))
 
 (defmethod provider-tool-search-namespaces
     ((provider responses-api-provider) (tool-namespaces vector))
-  "Apply the same local tool filtering a Responses request applies."
-  (let ((configuration (provider-configuration provider)))
-    (provider-responses-request-namespaces
-     provider
-     (provider-request-tool-namespaces
-      configuration tool-namespaces
-      :hosted-web-search-p
-      (provider-hosted-web-search-tools-p
-       (provider-responses-hosted-tools provider configuration))))))
+  "Apply the Responses tool filters to TOOL-NAMESPACES for PROVIDER."
+  (provider-responses-request-namespaces provider (call-next-method)))
 
 (-> provider-answer-tool-search (model-provider json-object vector) json-object)
 (defun provider-answer-tool-search (provider call tool-namespaces)
@@ -529,6 +570,23 @@ NIL leaves the service default in place."))
   (declare (ignore compaction-p))
   (provider--codex-responses-request-fields provider conversation))
 
+(-> provider-history--without-discovered-web-run (list) list)
+(defun provider-history--without-discovered-web-run (history)
+  "Omit old web.run declarations from tool search outputs in HISTORY."
+  (loop for item in history
+        for tools = (and (json-object-p item)
+                         (json-string= (json-get item "type") "tool_search_output")
+                         (json-get item "tools"))
+        collect (if (and (provider-cache-wire--array-p tools)
+                         (some (lambda (entry)
+                                 (and (json-object-p entry)
+                                      (json-string= (json-get entry "name") "web")))
+                               tools))
+                    (let ((copy (json-object-copy item)))
+                      (setf (gethash "tools" copy) (provider-request--without-web-run-namespaces tools))
+                      copy)
+                    item)))
+
 (defmethod provider-request-object
     ((provider responses-api-provider) (conversation conversation)
      (tool-namespaces vector)
@@ -539,13 +597,13 @@ Ordinary requests put the goal and context after the history and return the
 context delivery as a second value. Compaction requests put the compaction
 instructions after the durable history."
   (let* ((configuration       (provider-configuration provider))
-         (hosted-tools
-           (unless (and (consp *provider-tool-choice*) (not *provider-hosted-tools-enabled-p*))
-             (provider-responses-hosted-tools provider configuration)))
+         (hosted-tools        (provider-request-hosted-tools provider))
          (hosted-web-search-p (provider-hosted-web-search-tools-p hosted-tools))
-         (request-namespaces
-           (provider-request-tool-namespaces configuration tool-namespaces
-                                             :hosted-web-search-p hosted-web-search-p))
+         (web-run-p           (and (provider-standalone-web-search-endpoint
+                                    provider :hosted-web-search-p hosted-web-search-p)
+                                   t))
+         (request-namespaces  (if web-run-p tool-namespaces
+                                  (provider-request--without-web-run-namespaces tool-namespaces)))
          (effective-namespaces
            (concatenate 'vector
                         (provider-responses-request-namespaces provider request-namespaces)
@@ -562,17 +620,15 @@ instructions after the durable history."
                          (list *compaction-instructions*)
                          (append (list goal-context) turn-context (list request-context))))
              (projection
-              (make-instance
-               'cl-llm-provider-api:wire-request
-               :model  (config :model configuration)
-               :items  history
-               :prefix (list
-                        (let ((*system-prompt-hosted-web-search-p*
-                                hosted-web-search-p))
-                          (system-prompt configuration)))
-               :suffix suffix
-               :options
-               (list :tool-choice              *provider-tool-choice*
+               (make-instance
+                'cl-llm-provider-api:wire-request
+                :model  (config :model configuration)
+                :items  (if web-run-p history (provider-history--without-discovered-web-run history))
+                :prefix (list (system-prompt configuration :web-run-p           web-run-p
+                                                           :hosted-web-search-p hosted-web-search-p))
+                :suffix suffix
+                :options
+                (list :tool-choice             *provider-tool-choice*
                       :deferred-tool-loading-p
                       (and (typep provider 'codex-subscription-provider)
                            (provider-deferred-tool-loading-p provider))
@@ -581,19 +637,19 @@ instructions after the durable history."
                       (and (typep provider 'codex-subscription-provider)
                            (list (first *continuation-submit-tool*)))
                       :tool-search-description *codex-tool-search-description*
-                     :reasoning-effort
-                     (provider-responses-wire-effort provider configuration)
-                     :reasoning-summary
-                     (and (not compaction-p)
-                          (provider-responses-reasoning-summary provider configuration))
-                     :reasoning-context
-                     (provider-responses-reasoning-context provider configuration)
-                     :maximum-output-tokens
-                     (and (provider-output-ceiling-p provider)
-                          *provider-maximum-output-tokens*)
-                     :fields
-                     (provider-responses-request-fields provider conversation
-                                                        :compaction-p compaction-p)))))
+                      :reasoning-effort
+                      (provider-responses-wire-effort provider configuration)
+                      :reasoning-summary
+                      (and (not compaction-p)
+                           (provider-responses-reasoning-summary provider configuration))
+                      :reasoning-context
+                      (provider-responses-reasoning-context provider configuration)
+                      :maximum-output-tokens
+                      (and (provider-output-ceiling-p provider)
+                           *provider-maximum-output-tokens*)
+                      :fields
+                      (provider-responses-request-fields provider conversation
+                                                         :compaction-p compaction-p)))))
         (values
          (provider-request-object provider projection effective-namespaces
                                   :compaction-p compaction-p)

@@ -53,21 +53,21 @@ may use provider token counts when available; the default is not a tokenizer."))
 
 (-> provider-context--soft-header (model-provider vector) (option list))
 (defun provider-context--soft-header (provider tools)
-  "Fingerprint prompt policy and tools when the provider owns a configuration."
+  "Return the fingerprint of the prompt and TOOLS if PROVIDER has a configuration."
   (when-let ((configuration (and (compute-applicable-methods #'provider-configuration (list provider))
                                  (provider-configuration provider))))
     (provider-cache-prefix--entry
      (vector (symbol-name (class-name (class-of provider)))
              (config :model configuration) (config :model-provider configuration)
-              (config :reasoning-effort configuration) (config :provider-endpoint configuration)
-             (system-prompt configuration) tools))))
+             (config :reasoning-effort configuration) (config :provider-endpoint configuration)
+             (provider-system-prompt provider configuration) tools))))
 
 (-> provider-context--header-components (model-provider vector) list)
 (defun provider-context--header-components (provider tools)
-  "Separate stable accounting policy from replaceable prompt and tool text."
+  "Return separate accounting entries for the policy, prompt and TOOLS."
   (when-let ((configuration (and (compute-applicable-methods #'provider-configuration (list provider))
                                  (provider-configuration provider))))
-    (let ((prompt (system-prompt configuration)))
+    (let ((prompt (provider-system-prompt provider configuration)))
       (list :policy      (provider-cache-prefix--entry
                           (vector (symbol-name (class-name (class-of provider)))
                                   (config :model configuration) (config :model-provider configuration)

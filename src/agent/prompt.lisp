@@ -5,9 +5,6 @@
 (defvar *request-context-hurry-up-p* nil
   "Whether the current provider request uses hurry-up guidance.")
 
-(defvar *system-prompt-hosted-web-search-p* nil
-  "Whether the current provider request offers web search.")
-
 (defvar *system-prompt-session-date* nil
   "The process identifier and local date the system prompt reports, as (PROCESS-ID . DATE).
 
@@ -138,13 +135,6 @@ prompt instead of the full Autolith persona.")
   "Return environment variable NAME as bounded untrusted prompt data."
   (system-prompt--context-value (uiop:getenv name)))
 
-(-> system-prompt--web-run-p (configuration) boolean)
-(defun system-prompt--web-run-p (configuration)
-  "Return true when this request should advertise web.run."
-  (and (not *system-prompt-hosted-web-search-p*)
-       (not (eq (config :web-search-mode configuration) ':disabled))
-       t))
-
 (-> system-prompt--template-path () pathname)
 (defun system-prompt--template-path ()
   "Return the Org system-prompt template shipped with Autolith."
@@ -177,11 +167,12 @@ prompt instead of the full Autolith persona.")
       (setf *request-context-template-cache*
             (uiop:read-file-string (request-context--template-path)))))
 
-(-> system-prompt--config (configuration) hash-table)
-(defun system-prompt--config (configuration)
-  "Return the stable org-templater bindings for CONFIGURATION."
-  (dict 'eq :hosted-web-search-p *system-prompt-hosted-web-search-p* :web-run-p
-        (system-prompt--web-run-p configuration) :rlm-available t :knowledge-active-p
+(-> system-prompt--config
+    (configuration &key (:web-run-p boolean) (:hosted-web-search-p boolean)) hash-table)
+(defun system-prompt--config (configuration &key web-run-p hosted-web-search-p)
+  "Return the stable org-templater bindings for CONFIGURATION and the search tools."
+  (dict 'eq :hosted-web-search-p hosted-web-search-p :web-run-p
+        (and web-run-p (not hosted-web-search-p)) :rlm-available t :knowledge-active-p
         (knowledge-active-p configuration) :diagnosis-available
         (and (knowledge-active-p configuration) (config :diagnosis-p configuration) t)
         :user (system-prompt--environment-value "USER") :os
@@ -251,13 +242,13 @@ prompt instead of the full Autolith persona.")
    :config         (request-context--config configuration :hurry-up-p hurry-up-p)
    :output-profile ':prompt))
 
-(-> system-prompt (configuration) string)
-(defun system-prompt (configuration)
-  "Return the system prompt specialized for CONFIGURATION and this process's session date.
-
-Rebuild the prompt for each provider request, including after compaction."
+(-> system-prompt
+    (configuration &key (:web-run-p boolean) (:hosted-web-search-p boolean)) string)
+(defun system-prompt (configuration &key web-run-p hosted-web-search-p)
+  "Render the system prompt for CONFIGURATION, the session date, and the search tools."
   (or *system-prompt-override*
       (org-templater:render
        :template       (system-prompt--template)
-       :config         (system-prompt--config configuration)
+       :config         (system-prompt--config configuration :web-run-p         web-run-p
+                                                          :hosted-web-search-p hosted-web-search-p)
        :output-profile ':prompt)))

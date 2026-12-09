@@ -272,17 +272,6 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
     "response_length" (web--enum-schema '("short" "medium" "long")
                                          "Set the length of the response to be returned."))))
 
-(-> web--search-endpoint (configuration) string)
-(defun web--search-endpoint (configuration)
-  "Return the standalone provider search endpoint for CONFIGURATION."
-  (let ((endpoint (string-right-trim '(#\/) (config :provider-endpoint configuration))))
-    (unless (uiop:string-suffix-p endpoint "/responses")
-      (error 'tool-error
-             :message   "The configured provider has no standalone search endpoint."
-             :tool-name "web.run"))
-    (format nil "~A/alpha/search"
-            (subseq endpoint 0 (- (length endpoint) (length "/responses"))))))
-
 (-> web--search-content-item (json-object (member :user :assistant)) (option json-object))
 (defun web--search-content-item (item role)
   "Return ITEM as a standalone-search text content item for ROLE, or NIL."
@@ -351,35 +340,14 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
     (t
      (json-false))))
 
-(defgeneric provider-web-search-request-headers (provider credentials conversation)
-  (:documentation
-   "Return authenticated standalone web search headers for PROVIDER."))
-
-(defmethod provider-web-search-request-headers
-    ((provider codex-subscription-provider)
-     (credentials oauth-credentials)
-     (conversation conversation))
-  "Return ChatGPT standalone web search headers."
-  (provider--codex-request-headers
-   provider credentials conversation :accept "application/json"))
-
-(defmethod provider-web-search-request-headers
-    ((provider grok-subscription-provider)
-     (credentials oauth-credentials)
-     (conversation conversation))
-  "Return Grok standalone web search headers."
-  (grok--request-headers
-   provider credentials conversation :accept "application/json"))
-
 (-> web--search-request (tool-context model-provider json-object) json-object)
 (defun web--search-request (context provider commands)
-  "Return the Codex standalone search request represented by COMMANDS."
-  (let ((configuration (tool-context-configuration context)))
+  "Return the standalone search request represented by COMMANDS."
+  (let ((configuration (provider-configuration provider)))
     (json-object
      "id" (provider-session-id provider)
      "model" (config :model configuration)
-     "input" (web--search-history (tool-context-conversation context)
-                                  configuration)
+     "input" (web--search-history (tool-context-conversation context) configuration)
      "commands" commands
      "settings"
      (json-object
@@ -388,22 +356,28 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
      "max_output_tokens" 4000)))
 
 (defmethod tool-execute ((tool web-run-tool) (context tool-context) (arguments hash-table))
-  "Run one Codex-compatible standalone web command batch."
+  "Run one standalone web command batch on the selected provider."
   (declare (ignore tool))
   (let* ((configuration (tool-context-configuration context))
-         (provider      (provider-create configuration))
+         (agent         (tool-context-agent context))
+         (provider      (if agent
+                            (agent-provider agent)
+                            (handler-case
+                                (and (configuration-model-selected-p configuration)
+                                     (provider--standalone-web-search-base configuration)
+                                     (provider-create configuration))
+                              (configuration-error () nil))))
+         (endpoint      (and provider (provider-standalone-web-search-endpoint provider)))
          (conversation  (tool-context-conversation context)))
-    (when (eq (config :web-search-mode configuration) ':disabled)
+    (unless endpoint
       (error 'tool-error
-             :message   "Provider web search is disabled by configuration."
+             :message   "Standalone web search is unavailable for the selected provider and search mode."
              :tool-name "web.run"))
     (with-credentials (credentials (provider-credential-manager provider))
       (multiple-value-bind (body status headers)
-          (dexador:post (web--search-endpoint configuration)
-                        :headers (provider-web-search-request-headers
-                                  provider credentials conversation)
-                        :content (json-encode
-                                  (web--search-request context provider arguments)))
+          (dexador:post endpoint
+                        :headers (provider-web-search-request-headers provider credentials conversation)
+                        :content (json-encode (web--search-request context provider arguments)))
         (declare (ignore headers))
         (unless (= status 200)
           (error 'tool-error

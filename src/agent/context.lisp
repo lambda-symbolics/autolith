@@ -585,7 +585,7 @@ new retained history here; admission replaces temporary context when encoding."
                       nil))))))
     (values
      (provider-context--input-tokens
-      provider nil (vector (system-prompt configuration)
+      provider nil (vector (provider-system-prompt provider configuration)
                            (request-context-session-state configuration :hurry-up-p hurry-up-p)
                            (coerce items 'vector) tools))
      nil)))

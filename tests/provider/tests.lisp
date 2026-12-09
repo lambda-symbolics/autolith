@@ -510,7 +510,7 @@ a Responses function-call output has."
          (progn
            (let ((filtered
                    (provider-request-tool-namespaces
-                    base-configuration schemas :hosted-web-search-p t)))
+                    (provider-create base-configuration) schemas :hosted-web-search-p t)))
              (test-assert
               (= (length filtered) 2)
               "hosted search suppresses only the provider-backed web.run tool")
@@ -603,7 +603,7 @@ a Responses function-call output has."
               "Anthropic keeps web_extra.gist but omits web.run when search is disabled"))
            (dolist (configuration (list base-configuration disabled-configuration))
              (let* ((filtered
-                      (provider-responses-request-namespaces
+                      (provider-tool-search-namespaces
                        (grok-provider-create configuration) schemas))
                     (web (find "web" filtered
                                :key  (lambda (entry) (json-get entry "name"))
@@ -620,8 +620,8 @@ a Responses function-call output has."
                                  "tools" (json-array (json-object "name" "run"))))))
              (test-assert
               (and (zerop (length (provider-request-tool-namespaces
-                                   disabled-configuration search-only)))
-                   (zerop (length (provider-responses-request-namespaces
+                                   (provider-create disabled-configuration) search-only)))
+                   (zerop (length (provider-tool-search-namespaces
                                    (grok-provider-create base-configuration)
                                    search-only))))
               "filtering the sole search tool omits the empty namespace")))
@@ -2957,7 +2957,8 @@ a Responses function-call output has."
           (when row
             (list (knowledge-catalog--contribution
                    :identifier "procedure-catalog" :introduction "Procedures"
-                   :rows (list row) :resource "fact:procedures")))
+                   :rows (list (knowledge-catalog--row row nil)) :resource "fact:procedures"
+                   :description-limit 0)))
           (when legacy-p
             (list (change-class
                    (make-context-contribution :identifier "legacy" :instruction "LEGACY-BLOCK")

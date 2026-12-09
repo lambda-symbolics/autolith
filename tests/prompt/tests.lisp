@@ -42,7 +42,7 @@
                       (format nil "first row~%second row is too long") 25)
                      (format nil "first row~%... [truncated]"))
             "mutable context bounds only at complete row boundaries")
-           (let ((prompt  (system-prompt configuration))
+           (let ((prompt  (provider-system-prompt (provider-create configuration) configuration))
                  (context (request-context-session-state configuration)))
              (prompt-tests--contains prompt "You are Autolith"
                                      "the rendered prompt keeps the Autolith identity")
@@ -76,8 +76,7 @@
                                    "hosted search is omitted unless the request hosts it")
              (prompt-tests--absent prompt "This session was started with --immutable"
                                    "immutable guidance is omitted for a live image"))
-           (let ((prompt (let ((*system-prompt-hosted-web-search-p* t))
-                           (system-prompt configuration))))
+           (let ((prompt (system-prompt configuration :hosted-web-search-p t)))
              (prompt-tests--contains prompt "hosted web_search"
                                      "hosted search guidance follows the request binding")
              (prompt-tests--absent prompt "Use web.run"
@@ -87,7 +86,7 @@
              (prompt-tests--contains context "HURRY-UP MODE IS ACTIVE"
                                      "hurry-up guidance rides in mutable context"))
            (setf (config :web-search-mode configuration) ':disabled)
-           (let ((prompt (system-prompt configuration)))
+           (let ((prompt (provider-system-prompt (provider-create configuration) configuration)))
              (prompt-tests--absent prompt "WEB SEARCH IS AVAILABLE"
                                    "disabled web search omits both search vehicles"))
            (setf (config :immutable-p configuration) t)

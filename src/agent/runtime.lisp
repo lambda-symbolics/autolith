@@ -1322,13 +1322,17 @@ worker results become explicit unknown outcomes so provider history stays valid.
         (worker-host-tool-policy    (copy-tree *worker-host-tool-policy*))
         (telemetry-run              *telemetry-run*)
         (shell-log-publications     *shell-log-publications*)
-        (mission-admitted-operation *mission-admitted-operation*))
+        (mission-admitted-operation *mission-admitted-operation*)
+        (provider-hosted-tools-p    *provider-hosted-tools-enabled-p*)
+        (provider-tool-choice       *provider-tool-choice*))
     (lambda ()
-      (let ((*skill-logical-turn-state*   skill-logical-turn-state)
-            (*worker-host-tool-policy*    worker-host-tool-policy)
-            (*telemetry-run*              telemetry-run)
-            (*shell-log-publications*     shell-log-publications)
-            (*mission-admitted-operation* mission-admitted-operation))
+      (let ((*skill-logical-turn-state*        skill-logical-turn-state)
+            (*worker-host-tool-policy*         worker-host-tool-policy)
+            (*telemetry-run*                   telemetry-run)
+            (*shell-log-publications*          shell-log-publications)
+            (*mission-admitted-operation*      mission-admitted-operation)
+            (*provider-hosted-tools-enabled-p* provider-hosted-tools-p)
+            (*provider-tool-choice*            provider-tool-choice))
         (funcall function)))))
 
 (defvar *agent-tool-wave-pools* (make-hash-table :test #'eq)
@@ -2360,7 +2364,9 @@ compaction before the user message."
               (annealing-prepare (agent-configuration agent) conversation :observer observer))
             (provider-context-note-response context-request result)
             (unless submission-p
-              (agent--answer-tool-searches agent result tool-namespaces :request-number request-number))
+              (let ((*provider-hosted-tools-enabled-p* (not tool-restriction-p))
+                    (*provider-tool-choice*            (or final-tool tool-choice)))
+                (agent--answer-tool-searches agent result tool-namespaces :request-number request-number)))
             (agent--note-persisted-assistant-response
              observer result request-number)
             (agent-observer-status observer :provider-request-completed
@@ -2393,11 +2399,13 @@ compaction before the user message."
               (t
                (incf tool-rounds)
                (incf tool-calls (length calls))
-               (agent--execute-tool-calls agent call-plans result
-                                          :observer           observer
-                                          :tool-round         tool-rounds
-                                          :tool-allowlist     tool-allowlist
-                                          :tool-restriction-p tool-restriction-p)
+               (let ((*provider-hosted-tools-enabled-p* (not tool-restriction-p))
+                     (*provider-tool-choice*            (or final-tool tool-choice)))
+                 (agent--execute-tool-calls agent call-plans result
+                                            :observer           observer
+                                            :tool-round         tool-rounds
+                                            :tool-allowlist     tool-allowlist
+                                            :tool-restriction-p tool-restriction-p))
                (if (or (agent-turn-complete-p agent result)
                        (mission-agent-terminal-p agent))
                    (progn
