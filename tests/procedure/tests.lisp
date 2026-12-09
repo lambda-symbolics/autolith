@@ -82,12 +82,10 @@
       (procedure-define configuration "amount" source)
       (let* ((snapshot (knowledge-base-read configuration))
              (entry    (knowledge-base-procedure snapshot workspace "amount"))
-             (catalog  (procedure-catalog-context request)))
-        (test-assert (and (search "amount" (procedure-signature entry))
-                          (search "amount" (context-contribution-instruction catalog))
-                          (search (procedure-documentation entry)
-                                  (context-contribution-instruction catalog)))
-                     "the procedure catalog contains the signature and documentation")
+             (catalog  (context-contribution-instruction (procedure-catalog-context request))))
+        (test-assert (and (search "amount" catalog)
+                          (search (procedure-documentation entry) catalog))
+                     "the catalog contains the procedure name and documentation")
         (setf source "(lambda (&key (amount 7)) \"Return the updated AMOUNT.\" amount)")
         (procedure-define configuration "amount" source)
         (test-assert (equal source
@@ -164,7 +162,7 @@
   "Test that anchored procedure truncation follows name order, independent of request text."
   (with-test-configuration (base root)
     (let ((configuration                   (configuration-copy base :working-directory root))
-          (*knowledge-catalog-entry-limit* 1))
+          (*procedure-catalog-entry-limit* 1))
       (procedure-define configuration "z-deploy" "(lambda nil \"Deploy the release.\" nil)")
       (procedure-define configuration "a-recover" "(lambda nil \"Recover the backup.\" nil)")
       (dolist (case '(("Deploy the release" nil nil)
@@ -178,20 +176,19 @@
                                                            :conversation   conversation
                                                            :goal-context  goal :tool-namespaces #()))
                    (text    (context-contribution-instruction (procedure-catalog-context request))))
-              (test-assert (and (search (format nil "~%- a-recover ") text)
+              (test-assert (and (search (format nil "~%- a-recover workspace:") text)
                                 (not (search "z-deploy" text)))
                            "the alphabetically first procedure is shown regardless of input, goal or plan")))))))
   nil)
 
 (-> test-symbolic-knowledge-catalog-context () null)
 (defun test-symbolic-knowledge-catalog-context ()
-  "Test that ordinary requests include the first visible symbolic definitions in name order."
+  "Test that ordinary requests include all visible symbolic definitions."
   (with-test-configuration (base root)
-    (let* ((other-root                      (ensure-directories-exist (merge-pathnames "other/" root)))
-           (configuration                   (configuration-copy base :working-directory root))
-           (other                           (configuration-copy base :working-directory other-root))
-           (conversation                    (conversation-create configuration))
-           (*knowledge-catalog-entry-limit* 1))
+    (let* ((other-root    (ensure-directories-exist (merge-pathnames "other/" root)))
+           (configuration (configuration-copy base :working-directory root))
+           (other         (configuration-copy base :working-directory other-root))
+           (conversation  (conversation-create configuration)))
       (conversation-append-user-message conversation "Is the report sendable?")
       (flet ((catalogs (&key compaction-p)
                "Return the symbolic catalogs selected for this request."
@@ -226,17 +223,22 @@
                                    :requires '(("report.sendable" "monthly")))
         (knowledge-define-contract configuration :id "a-observe" :tool "shell.run")
         (let ((selected (catalogs)))
-          (dolist (case '(("rule-catalog" "a-pending " "fact:rules")
-                          ("predicate-catalog" "report.draft(" "fact:predicates")
-                          ("diagnosis-catalog" "a-pending(" "fact:diagnoses")
-                          ("contract-catalog" "a-pending " "fact:contracts" "report.pending")))
-            (destructuring-bind (identifier expected resource &optional requirement) case
+          (dolist (case '(("rule-catalog" "fact:rules" ("a-pending workspace v1" "z-sendable workspace v1"))
+                          ("predicate-catalog" "fact:predicates"
+                           ("report.draft global v1" "report.pending global v1" "report.sendable global v1"))
+                          ("diagnosis-catalog" "fact:diagnoses" ("a-pending workspace" "z-sendable workspace"))
+                          ("contract-catalog" "fact:contracts"
+                           ("a-observe workspace v1 admitted" "a-pending workspace v1 admitted"
+                            "z-sendable workspace v1 admitted")
+                           "report.pending")))
+            (destructuring-bind (identifier resource expected &optional requirement) case
               (let* ((catalog (find identifier selected :test #'string= :key #'context-contribution-identifier))
                      (text    (and catalog (context-contribution-instruction catalog))))
-                (test-assert (and text (search (format nil "~%- ~A" expected) text) (search resource text)
+                (test-assert (and text (search resource text)
+                                  (every (lambda (label) (search (format nil "~%- ~A" label) text)) expected)
                                   (or (null requirement) (search requirement text))
                                   (not (search "a-foreign-sendable" text)))
-                             (format nil "the alphabetically first usable entry is selected in ~A" identifier))))))
+                             (format nil "the visible effective definitions are listed in ~A" identifier))))))
         (knowledge-retire-rule configuration "a-pending")
         (knowledge-retire-rule configuration "z-sendable")
         (test-assert (not (find "rule-catalog" (catalogs) :test #'string= :key #'context-contribution-identifier))
