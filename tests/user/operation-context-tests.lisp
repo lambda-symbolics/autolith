@@ -116,13 +116,17 @@
                             :status ':ok
                             :result (make-string 4000 :initial-element #\r)))))
                (let ((*user-operation-context-evidence-limit* 5000))
+                 (let ((row (json-decode (user-operation-context--evidence records))))
+                   (test-assert
+                    (and (string= (json-get row "source")
+                                  (concatenate 'string (make-string 97 :initial-element #\s) "..."))
+                         (string= (json-get row "result")
+                                  (concatenate 'string (make-string 97 :initial-element #\r) "...")))
+                    "operation source and result are each delivered as 100-character excerpts")))
+               (let ((expected                                (user-operation-context--evidence records))
+                     (*user-operation-context-evidence-limit* -1))
                  (test-assert
-                  (= (length (user-operation-context--evidence records))
-                     *context-contribution-evidence-limit*)
-                  "operation evidence cannot exceed the context protocol bound"))
-               (let ((*user-operation-context-evidence-limit* -1))
-                 (test-assert
-                  (= (length (user-operation-context--evidence records)) 1900)
+                  (string= (user-operation-context--evidence records) expected)
                   "an invalid live evidence limit falls back without suppressing context")))
              (test-assert
               (null

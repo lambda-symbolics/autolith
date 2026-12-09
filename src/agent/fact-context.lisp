@@ -110,7 +110,7 @@
 (defparameter *fact-context-evidence-limit* 1900
   "The maximum characters of ranked fact evidence in one request.")
 
-(defparameter *fact-context-excerpt-limit* 180
+(defparameter *fact-context-excerpt-limit* 100
   "The maximum fact-body characters shown in recall evidence.")
 
 (defparameter *fact-context-stop-terms*
@@ -132,21 +132,18 @@
 
 (-> fact-context--match-line (fact-match fact-assessment) string)
 (defun fact-context--match-line (match assessment)
-  "Return MATCH as one compact JSON metadata line.
-
-A current fact's line is unchanged by evidence; a stale or unverified one
-adds its status and the reason."
+  "Return MATCH as one compact JSON metadata line. Include assessment details if ASSESSMENT is not current."
   (let* ((fact (fact-match-fact match))
-         (line
-           (json-object
-            "id" (node-identifier fact)
-            "score" (fact-match-score match)
-             "scope" (string-downcase (symbol-name (fact-scope fact)))
-            "updated_at" (format-utc-timestamp (fact-updated-at fact))
-            "title" (fact-title fact)
-            "tags" (coerce (fact-tags fact) 'vector)
-             "excerpt" (single-line-excerpt (fact-text fact)
-                                       *fact-context-excerpt-limit*))))
+         (line (json-object
+                "id" (node-identifier fact)
+                "score" (fact-match-score match)
+                "scope" (string-downcase (symbol-name (fact-scope fact)))
+                "updated_at" (format-utc-timestamp (fact-updated-at fact))
+                "title" (fact-title fact)
+                "excerpt" (single-line-excerpt (fact-text fact)
+                                               *fact-context-excerpt-limit*))))
+    (when (fact-tags fact)
+      (setf (gethash "tags" line) (coerce (fact-tags fact) 'vector)))
     (unless (eq (fact-assessment-status assessment) ':current)
       (setf (gethash "status" line)
             (string-downcase (symbol-name (fact-assessment-status assessment)))

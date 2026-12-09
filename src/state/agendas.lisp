@@ -339,11 +339,11 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
 
 (-> agenda--prompt-item-line (agenda-item) string)
 (defun agenda--prompt-item-line (item)
-  "Return one untrusted agenda item line for the system prompt."
+  "Return one untrusted agenda item excerpt for request context."
   (format nil "- [~(~A~)] ~A  ~A~@[  fact_ids: ~A~]"
           (agenda-item-status item)
           (agenda-item-identifier item)
-          (json-encode (agenda-item-text item))
+          (json-encode (single-line-excerpt (agenda-item-text item) 100))
           (and (agenda-item-fact-identifiers item)
                (json-encode
                 (coerce (agenda-item-fact-identifiers item) 'vector)))))

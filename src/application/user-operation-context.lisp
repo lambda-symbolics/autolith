@@ -258,7 +258,7 @@ Oversized text ends with an explicit truncation marker whenever LIMIT permits it
 
 (-> user-operation-context--record-line (list) string)
 (defun user-operation-context--record-line (record)
-  "Return user-operation RECORD as one compact JSON evidence line."
+  "Return user-operation RECORD as one JSON evidence line with bounded text."
   (let ((properties (rest record)))
     (json-encode
      (json-object
@@ -266,8 +266,8 @@ Oversized text ends with an explicit truncation marker whenever LIMIT permits it
       "time" (getf properties :time)
       "kind" (string-downcase (symbol-name (getf properties :kind)))
       "status" (string-downcase (symbol-name (getf properties :status)))
-      "source" (getf properties :source)
-      "result" (getf properties :result)))))
+      "source" (text--bounded-ellipsis (getf properties :source) 100)
+      "result" (text--bounded-ellipsis (getf properties :result) 100)))))
 
 (-> user-operation-context--effective-evidence-limit () (integer 0))
 (defun user-operation-context--effective-evidence-limit ()

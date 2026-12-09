@@ -160,24 +160,26 @@ only while that core still matches the source."
 
 (-> lisp-image-prompt-entries (configuration) string)
 (defun lisp-image-prompt-entries (configuration)
-  "Return IMAGE=/INVALID= rows without the lead-in."
+  "Return prompt rows with notes for compatible images only."
   (multiple-value-bind (images failures)
       (lisp-image-scan configuration)
     (format nil "~{~A~^~%~}"
             (append
              (mapcar
               (lambda (image)
-                (format nil "IMAGE=~A; PARENT=~A; COMPATIBLE=~A; NOTE=~A"
-                         (json-encode (sbcl-worker-image-identifier image))
-                         (json-encode (sbcl-worker-image-parent-identifier image))
-                        (if (lisp-image-compatible-p image) "true" "false")
-                        (json-encode (sbcl-worker-image-note image))))
+                (let ((identifier (json-encode (sbcl-worker-image-identifier image))))
+                  (if (lisp-image-compatible-p image)
+                      (format nil "IMAGE=~A; PARENT=~A; COMPATIBLE=true; NOTE=~A"
+                              identifier
+                              (json-encode (sbcl-worker-image-parent-identifier image))
+                              (json-encode (single-line-excerpt (sbcl-worker-image-note image) 100)))
+                      (format nil "IMAGE=~A; COMPATIBLE=false" identifier))))
               images)
              (mapcar
               (lambda (failure)
                 (format nil "INVALID=~A; ERROR=~A"
                         (json-encode (namestring (first failure)))
-                        (json-encode (rest failure))))
+                        (json-encode (single-line-excerpt (rest failure) 100))))
               failures)))))
 
 (-> lisp-image-prompt-notes (configuration) string)
