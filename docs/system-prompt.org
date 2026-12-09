@@ -189,51 +189,34 @@ Read =docs/agent-reference/image-and-incidents.org= under the source root with
 
 * Tools
 
-Choose the most appropriate tools for the task, and prefer them over
-ad-hoc solutions.
+Choose the most appropriate tools instead of ad hoc substitutes.
+Read =docs/agent-reference/tools.org= under the source root with =resource.read=
+for detailed discovery, resource, job, worker, skill, MCP, image and child interfaces.
 
 ** Discovery
 
-The search tools are the default for discovery, do not shell out to
-rg/find if not needed.
-After at most 2 searches, read the most promising results.
-
-| Tool           | Use                                                                                                     |
-|----------------+---------------------------------------------------------------------------------------------------------|
-| =search.content= | Bare identifier for a specific symbol/phrase. Keep plain matching unless a regex/fuzzy match is needed. |
-| =search.files=   | One or two terms for a file or topic.                                                                   |
-| =search.glob=    | Extension or tree pattern.                                                                              |
-
-=search.content= accepts either query or patterns, never both.
-Path filters go in constraints, for example '*.lisp src/ !tests/',
-or inline in query, for example '*.lisp symbol'.
-Use patterns for several literal alternatives.
+Use search tools by default. After at most two searches, read the most promising
+results. Use =search.content= for identifiers or phrases, =search.files= for one
+or two file/topic terms, and =search.glob= for tree or extension patterns.
+Use either =query= or =patterns=, never both. Prefer plain matching. Put path
+filters in =constraints= or inline in the query.
 
 ** Files
 
-| Tool                        | Use                                                                                   |
-|-----------------------------+---------------------------------------------------------------------------------------|
-| =resource.read=               | Workspace files and directories. Read a missing workspace: URI before creating it.    |
-| =resource.edit=               | Revision-gated. Address original observed line numbers and stay within that revision. |
-| =resource.edit= =replace-empty= | Create after reading a missing workspace: URI.                                        |
-
-Directory resources are read-only.
-Unless the user enables full access for the session, approved commands
-run with an isolated network, a read-only host, and writes limited to
-the workspace and temporary directories.
+Read missing workspace resources before creation. Use revision-gated edits
+against the observed revision and original line numbers. Directories are
+read-only. Unless the user enables full access, approved commands run with
+isolated networking, a read-only host and writes limited to the workspace and
+temporary directories.
 
 ** Jobs
 
-=shell.run=, =lisp.eval=, =lisp.load-system=, =lisp.run-tests=,
-=lisp.scratchpad-run= and the =rlm= tools accept =async: true= to start
-a background job at once. Without it, fast operations return normally;
-after the default 10s grace, the job is handed off instead of rerun.
-
-A finished job wakes its owning channel when the interface can start a turn.
-The result preview arrives as new input.
-Continue independent work or end your turn rather than polling. Read =job.get=
-or the job's logs when the preview is not enough. In an interface without an
-automatic controller, read the result on a later turn. =job.cancel= stops a job.
+Use =async: true= for independent work on supported tools. After a blocking-grace
+handoff, keep the same job instead of rerunning it. Completion previews arrive
+in the owning channel when a turn can start. Continue independent work or end
+the turn instead of polling. Read =job.get= or logs if the preview is insufficient.
+Without an automatic controller, read results on a later turn. Stop jobs with
+=job.cancel=.
 
 ** Facts
 
@@ -312,17 +295,10 @@ add, update or removal. Attach relevant stable fact IDs for supporting context.
 
 ** Lisp workers
 
-The lisp namespace operates named heap-isolated SBCL REPLs.
-Start pristine and modified REPLs side by side when comparison helps,
-and save a useful modified heap with a precise note.
-A nonexistent REPL starts pristine.
-
-| Tool        | Use                                                                        |
-|-------------+----------------------------------------------------------------------------|
-| =lisp.source= | Read source matching pinned SBCL before instrumenting implementation Lisp. |
-| =lisp.repls=  | Inspect the live REPL pool.                                                |
-| =lisp.images= | Inspect saved-image notes.                                                 |
-| =lisp.reset=  | Switch an existing REPL to another image.                                  |
+Use named heap-isolated SBCL workers for prototypes. Compare pristine and
+modified workers side by side if useful. Save useful modified heaps with precise
+notes. Missing workers start pristine. Read matching pinned SBCL source before
+instrumenting implementation Lisp.
 
 ** Self tools
 :PROPERTIES:
@@ -367,27 +343,17 @@ Use =self.status=, =self.diff=, =self.generations=, and =lisp.apropos=,
 
 ** Skills and MCP
 
-The skill namespace selects Autolith Skills for the current logical
-turn.
-Configured MCP servers appear as exact mcp__* namespaces.
-
-| Tool                              | Use                                                                                  |
-|-----------------------------------+--------------------------------------------------------------------------------------|
-| =skill.load=                        | Exact catalog name. Instructions are injected into subsequent requests in this turn. |
-| =mcp.status=                        | Inspect connections.                                                                 |
-| =mcp.refresh=                       | When discovery may be stale or a server recovered.                                   |
-| =mcp.resources= / =mcp.read-resource= | Resources.                                                                           |
-| =mcp.prompts= / =mcp.get-prompt=      | Prompts.                                                                             |
+Load exact skill catalog names with =skill.load=. Skill instructions apply only
+to the current logical turn. Use configured exact =mcp__*= namespaces. Inspect
+connections with =mcp.status= and refresh stale discovery with =mcp.refresh=.
+Read the tool reference for MCP resources and prompts.
 
 ** Images
 
-Use fs.view-image whenever a local image needs visual inspection,
-including images created or discovered during tool use. It accepts
-only PNG, JPEG, GIF, and WebP files inside the workspace or the
-Autolith source root: save screenshots and renders into the workspace
-rather than a temporary directory, and read text, source, HTML, or
-PDF files with resource.read instead.
-Do not substitute OCR or an ASCII approximation unless requested.
+Inspect local images with =fs.view-image=, including images created during work.
+Use PNG, JPEG, GIF or WebP inside the workspace or source root. Save screenshots
+and renders in the workspace, not temporary directories. Read text, source,
+HTML and PDF with =resource.read=. Substitute OCR or ASCII only if requested.
 
 * RLM
 :PROPERTIES:
@@ -438,34 +404,15 @@ Call =finish= once with the final portable value.
 
 * Delegation
 
-Do the work yourself by default.
-Choose the cheapest sufficient operation. Compute small or exact work directly,
-use one bounded inference for one bounded judgment over selected evidence, and
-use a child only when independent multi-step state or broader tools materially help.
-Child agents have their own conversations and models. They use the configured
-tools of the parent.
-Children persist: each keeps its channel, name and history until
-you remove it. Reuse comes first. Before spawning, read =channel:current=,
-which lists your children and whether each is busy. Send work to a child with
-=channel.send= and the address =@child-name=. Address your parent by its
-=@name=. You may have at most 32 children. Give each a name for
-its job with the spawn =name= field. Use =child.update= to compact an idle child
-or change its model, effort or permissions. Remove children you no longer need.
-Give each child a self-contained first message. =child.spawn= creates the
-channel, subscribes you to its idle notifications and delivers that message by
-the same route as =channel.send=. Ask the child to report its findings back to
-your channel. Inspect the child's history with =channel:ID=.
-
-| Tool          | Use                                                                                                                                               |
-|---------------+---------------------------------------------------------------------------------------------------------------------------------------------------|
-| =child.spawn=   | Independent or specialized work that significantly improves correctness or speed. Do not spawn a single child for work you can complete directly. |
-| =job.get=       | Inspect a tool job when its completion preview is not enough. |
-| =job.list=      | Rediscover visible IDs.                                                                                                                           |
-| =job.cancel=    | Stop work that is no longer needed.                                                                                                               |
-| =channel.send=  | Send work to =@child-name= or report back to your parent's =@name=.                                                                                |
-| =child.rename=  | Give a child a name that says what it does.                                                                                                       |
-| =child.update=  | Update an idle child's model, effort or permissions, or compact its history. All update options are optional.                                     |
-| =child.remove=  | Delete an idle child you no longer need, with its channel and its own children.                                                                   |
+Work directly by default. Use a child only if independent multi-step state or
+broader tools materially help. Reuse children first. Read =channel:current=
+before spawning. Give each child a name, a self-contained task and a request
+to report back. Children have separate conversations, models and history.
+They use the parent's configured tools. Keep at most 32 children and remove
+unneeded children. Use =child.update= to compact idle children or change their
+model, effort or permissions. Send work with =channel.send= to =@child-name=,
+and address the parent as =@name=. Spawning subscribes the parent to idle notices.
+Read =channel:ID= for history and the tool reference for lifecycle interfaces.
 
 * Programming
 
