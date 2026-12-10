@@ -55,15 +55,6 @@ jobs:
       - name: Check flake
         run: nix flake check --no-update-lock-file --print-build-logs
 
-      - name: Rebuild deterministic image validation
-        shell: bash
-        run: |
-          set -euo pipefail
-          validation_drv=$(nix eval --raw \
-            '.#autolith.imageValidation.drvPath')
-          nix build "$validation_drv^*" --rebuild --no-link \
-            --no-update-lock-file --print-build-logs
-
       - name: Build package
         run: nix build .#autolith --no-update-lock-file --print-build-logs
 
@@ -128,49 +119,15 @@ jobs:
             fail_smoke "Autolith first run exited with status $status" "$diagnostic"
           fi
 
-          image_identity=$(nix eval --raw '.#autolith.imageIdentity.outPath')
-          image_directory="$XDG_DATA_HOME/autolith/nix/images/$(basename "$image_identity")"
-          if [ "$(cat "$image_directory/identity")" != "$image_identity" ]; then
-            fail_smoke "Autolith first run selected the wrong Nix image identity" \
-              "$image_directory"
-          fi
-          for artifact in \
-            active/autolith-active.core active/manifest.sexp \
-            recovery/autolith-recovery.core recovery/manifest.sexp; do
-            if [ ! -f "$image_directory/$artifact" ] || \
-               [ -L "$image_directory/$artifact" ]; then
-              fail_smoke "Autolith first run omitted a local Nix image artifact" \
-                "$image_directory/$artifact"
-            fi
-          done
-          if [ ! -w "$image_directory/active/autolith-active.core" ]; then
-            fail_smoke "Autolith Nix active image is not writable" \
-              "$image_directory/active/autolith-active.core"
+          if [ -e "$XDG_DATA_HOME/autolith/nix" ]; then
+            fail_smoke "Autolith built a local Nix image" \
+              "$XDG_DATA_HOME/autolith/nix"
           fi
           if [ "$(cat "$XDG_STATE_HOME/autolith/private-state")" != preserved ]; then
-            fail_smoke "Autolith Nix image setup changed private state" \
+            fail_smoke "Autolith Nix startup changed private state" \
               "$XDG_STATE_HOME/autolith/private-state"
           fi
 
-          active_hash=$(nix hash file \
-            "$image_directory/active/autolith-active.core")
-          recovery_hash=$(nix hash file \
-            "$image_directory/recovery/autolith-recovery.core")
-          ./result/bin/autolith --version > "$temporary_home/second-output"
-          if [ "$active_hash" != "$(nix hash file \
-               "$image_directory/active/autolith-active.core")" ] || \
-             [ "$recovery_hash" != "$(nix hash file \
-               "$image_directory/recovery/autolith-recovery.core")" ]; then
-            fail_smoke "Autolith rebuilt a valid Nix image cache" \
-              "$image_directory"
-          fi
-          if grep -F 'Installed preloaded active image' \
-               "$temporary_home/second-output" >/dev/null || \
-             grep -F 'Installed pristine recovery image' \
-               "$temporary_home/second-output" >/dev/null; then
-            fail_smoke "Autolith rebuilt Nix images on its second launch" \
-              "$(cat "$temporary_home/second-output")"
-          fi
           if ! grep -F 'conversation' "$temporary_home/stdout" >/dev/null; then
             fail_smoke "Autolith first run omitted its status response" \
               "The scripted (status) submission returned no conversation state."

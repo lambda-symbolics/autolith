@@ -14,8 +14,8 @@ nix run github:lambda-symbolics/autolith
 You can pass Autolith arguments after =--=. To get a command on your =PATH=,
 use =nix profile install github:lambda-symbolics/autolith=.
 
-Nix supports x86-64 and ARM64 Linux and Apple silicon macOS. On first launch,
-the images are built under =${XDG_DATA_HOME:-~/.local/share}/autolith/nix/images/=.
+Nix supports x86-64 and ARM64 Linux and Apple silicon macOS. The package
+contains the active image and the pristine recovery image.
 
 ** Homebrew
 

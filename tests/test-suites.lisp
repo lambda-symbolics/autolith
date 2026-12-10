@@ -1350,6 +1350,7 @@
 
 (define-test-suite active-image
   test-active-image-build-record
+  test-active-image-saved-temporary-directory
   test-active-image-process-command
   test-image-commit-surface-battery
   test-image-commit-replay-probe)
@@ -1601,7 +1602,6 @@
   (define-test-suite release-script
     test-build-sandbox-packaged-helpers
     test-release-runtime-openbsd-linker
-    test-image-manifest-relocation
     test-installer-checksum-verification
     test-release-scripts
     test-release-server-system-registration))

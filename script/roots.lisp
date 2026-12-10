@@ -2,6 +2,20 @@
 
 ;;; Per-user directory roots shared by the standalone build scripts.
 
+(defun autolith-script-exclude-nested-contribs ()
+  "Exclude nested SBCL contrib directories that repeat a top-level system file.
+
+Some installations, such as the one from nixpkgs, keep each contrib both as
+contrib/NAME.asd and as contrib/NAME/NAME.asd. ASDF scans the implementation
+directory as a tree and warns about each such pair. Excluding the nested
+directories leaves one definition of each contrib for the first search."
+  (let ((contrib (merge-pathnames "contrib/" (uiop:lisp-implementation-directory))))
+    (dolist (directory (uiop:subdirectories contrib))
+      (let ((name (first (last (pathname-directory directory)))))
+        (when (probe-file (make-pathname :name name :type "asd" :defaults contrib))
+          (pushnew name asdf::*default-source-registry-exclusions* :test #'string=))))))
+
+(autolith-script-exclude-nested-contribs)
 (require :sb-posix)
 
 (defun autolith-script-project-setup (source-root)

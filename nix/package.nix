@@ -15,6 +15,24 @@ let
   colorlispSharedLibraryFlag = if pkgs.stdenv.isDarwin
     then "-dynamiclib"
     else "-shared";
+  # Build SBCL with the default generational collector, as the release runtime
+  # does. nixpkgs selects the mark-region collector, whose saved cores are
+  # mostly zero-filled pages: an empty core is 109 MiB rather than 33 MiB.
+  # The nixpkgs install step also copies two outputs of the SBCL test suite,
+  # an ELF core object and an executable embedding it, into lib/sbcl/src.
+  # They are about 110 MiB each and nothing reads them. Remove the preInstall
+  # deletion once the pinned nixpkgs no longer installs them.
+  sbcl = pkgs.wrapLisp {
+    pkg = pkgs.sbcl.overrideAttrs (old: {
+      markRegionGC = false;
+      preInstall = (old.preInstall or "") + ''
+        rm -f src/runtime/embedcore-sbcl src/runtime/wrappedcore.o
+      '';
+    });
+    faslExt = "fasl";
+    # These flags repeat the ones nixpkgs gives its own SBCL wrapper.
+    flags = [ "--dynamic-space-size" "3000" ];
+  };
   minimumSbclVersion = lib.removeSuffix "\n" (builtins.readFile "${src}/sbcl-minimum.version");
   fffSourceCommit = lib.removeSuffix "\n" (builtins.readFile "${src}/native/fff/commit");
 
@@ -23,10 +41,11 @@ let
   # source as
   #   ("name" . (:class qlot/source/git:source-git
   #              :initargs (:remote-url "URL" :ref "SHA") :version "git-SHA"))
-  # and builtins.fetchGit pins the checkout by that full commit, which pure
-  # evaluation accepts without a separate hash. The fetched tree is a
-  # content-addressed store path, so every derivation built from it stays
-  # binary-cacheable; only the first evaluation on a machine clones.
+  # and the full commit pins the source, which pure evaluation accepts without
+  # a separate hash. A GitHub source is fetched as the archive of that one
+  # commit, so evaluation never clones a repository or its history. The tree
+  # is the same content-addressed store path that a Git checkout produces, so
+  # every derivation built from it stays binary-cacheable.
   qlotLock = builtins.readFile "${src}/qlfile.lock";
   qlotGitSources =
     let
@@ -44,11 +63,22 @@ let
     qlotGitSources.${name}
       or (throw "qlfile.lock has no git source named ${name}; add it to the qlfile and run ./script/bootstrap.");
   qlotSource = name:
-    let entry = qlotEntry name;
-    in builtins.fetchGit {
-      inherit (entry) url rev;
-      allRefs = true;
-    };
+    let
+      entry = qlotEntry name;
+      github = builtins.match "https://github.com/([^/]+)/([^/]+)\\.git" entry.url;
+    in
+    if github != null then
+      builtins.fetchTree {
+        type = "github";
+        owner = builtins.elemAt github 0;
+        repo = builtins.elemAt github 1;
+        inherit (entry) rev;
+      }
+    else
+      builtins.fetchGit {
+        inherit (entry) url rev;
+        allRefs = true;
+      };
   qlotVersion = name: "git-${builtins.substring 0 12 (qlotEntry name).rev}";
 
   # Every git source in the lock must have build metadata below. A dependency
@@ -67,7 +97,7 @@ let
     lib.subtractLists qlotLibrariesWithBuildMetadata (builtins.attrNames qlotGitSources);
 
   # Use the locked sources throughout the Lisp package scope.
-  lispPackages = pkgs.sbclPackages.overrideScope (final: previous: {
+  lispPackages = sbcl.pkgs.overrideScope (final: previous: {
     cl_plus_ssl = previous.cl_plus_ssl.overrideAttrs {
       version = qlotVersion "cl+ssl";
       src = qlotSource "cl+ssl";
@@ -86,11 +116,11 @@ let
   });
 
   defingerprinterSource = qlotSource "defingerprinter";
-  defingerprinter = pkgs.sbcl.buildASDFSystem {
+  defingerprinter = sbcl.buildASDFSystem {
     pname = "defingerprinter";
     version = qlotVersion "defingerprinter";
     src = defingerprinterSource;
-    lispLibs = with pkgs.sbclPackages; [ cffi babel bordeaux-threads ];
+    lispLibs = with lispPackages; [ cffi babel bordeaux-threads ];
   };
 
   # Import upstream packaging from the same locked checkout as the Lisp binding.
@@ -100,12 +130,21 @@ let
   defingerprinterPackages = (import "${defingerprinterSource}/nix/default.nix" {
     inherit crane;
   }) { inherit pkgs; };
+  # The upstream postInstall moves the library to $lib before crane strips the
+  # vendored crate paths from $out. Those paths in the library would keep every
+  # crate source in the closure. Remove this override once upstream strips the
+  # references from every output.
   defingerprinterNative = if defingerprinterSupported then
-    defingerprinterPackages.packages.default
+    defingerprinterPackages.packages.default.overrideAttrs (old: {
+      postInstall = (old.postInstall or "") + ''
+        removeReferencesToVendoredSources "$lib" "$cargoVendorDir"
+        removeReferencesToVendoredSources "$bin" "$cargoVendorDir"
+      '';
+    })
     else null;
 
   defingerprinterChecks = pkgs.runCommand "autolith-defingerprinter-checks" {
-    nativeBuildInputs = [ (pkgs.sbcl.withPackages (_: [ defingerprinter ])) ];
+    nativeBuildInputs = [ (sbcl.withPackages (_: [ defingerprinter ])) ];
   } ''
     export HOME="$TMPDIR/home"
     mkdir -p "$HOME"
@@ -121,7 +160,7 @@ let
     touch "$out"
   '';
 
-  agentcomms = pkgs.sbcl.buildASDFSystem {
+  agentcomms = sbcl.buildASDFSystem {
     pname = "agentcomms";
     version = qlotVersion "agentcomms";
     src = qlotSource "agentcomms";
@@ -135,7 +174,7 @@ let
     ]);
   };
 
-  llh2 = pkgs.sbcl.buildASDFSystem {
+  llh2 = sbcl.buildASDFSystem {
     pname = "llh2";
     version = qlotVersion "llh2";
     src = qlotSource "llh2";
@@ -147,13 +186,13 @@ let
     ];
   };
 
-  clColorist = pkgs.sbcl.buildASDFSystem {
+  clColorist = sbcl.buildASDFSystem {
     pname = "cl-colorist";
     version = qlotVersion "cl-colorist";
     src = qlotSource "cl-colorist";
   };
 
-  clLlmProviderApi = pkgs.sbcl.buildASDFSystem {
+  clLlmProviderApi = sbcl.buildASDFSystem {
     pname = "cl-llm-provider-api";
     version = qlotVersion "cl-llm-provider-api";
     systems = [
@@ -179,7 +218,7 @@ let
     ];
   };
 
-  clLsp = pkgs.sbcl.buildASDFSystem {
+  clLsp = sbcl.buildASDFSystem {
     pname = "cl-lsp";
     version = qlotVersion "cl-lsp";
     src = qlotSource "cl-lsp";
@@ -190,7 +229,7 @@ let
     ]);
   };
 
-  clRfc8252 = pkgs.sbcl.buildASDFSystem {
+  clRfc8252 = sbcl.buildASDFSystem {
     pname = "cl-rfc8252";
     version = qlotVersion "cl-rfc8252";
     src = qlotSource "cl-rfc8252";
@@ -202,7 +241,7 @@ let
       usocket
     ]);
   };
-  clRfc8628 = pkgs.sbcl.buildASDFSystem {
+  clRfc8628 = sbcl.buildASDFSystem {
     pname = "cl-rfc8628";
     version = qlotVersion "cl-rfc8628";
     src = qlotSource "cl-rfc8628";
@@ -215,7 +254,7 @@ let
     ];
   };
 
-  clinkerTranscript = pkgs.sbcl.buildASDFSystem {
+  clinkerTranscript = sbcl.buildASDFSystem {
     pname = "clinker-transcript";
     version = qlotVersion "clinker-transcript";
     src = qlotSource "clinker-transcript";
@@ -225,14 +264,14 @@ let
     ];
   };
 
-  lambdaDebugger = pkgs.sbcl.buildASDFSystem {
+  lambdaDebugger = sbcl.buildASDFSystem {
     pname = "lambda-debugger";
     version = qlotVersion "lambda-debugger";
     src = qlotSource "lambda-debugger";
     lispLibs = [ lispPackages.trivial-gray-streams ];
   };
 
-  imageDaemon = pkgs.sbcl.buildASDFSystem {
+  imageDaemon = sbcl.buildASDFSystem {
     pname = "image-daemon";
     version = qlotVersion "image-daemon";
     src = qlotSource "image-daemon";
@@ -251,7 +290,7 @@ let
     ];
   };
 
-  argo = pkgs.sbcl.buildASDFSystem {
+  argo = sbcl.buildASDFSystem {
     pname = "argo";
     version = qlotVersion "argo";
     src = qlotSource "argo";
@@ -262,7 +301,7 @@ let
     ];
   };
 
-  setinka = pkgs.sbcl.buildASDFSystem {
+  setinka = sbcl.buildASDFSystem {
     pname = "setinka";
     version = qlotVersion "setinka";
     src = qlotSource "setinka";
@@ -272,7 +311,7 @@ let
     ];
   };
 
-  lsCompat = pkgs.sbcl.buildASDFSystem {
+  lsCompat = sbcl.buildASDFSystem {
     pname = "ls-compat";
     version = qlotVersion "ls-compat";
     src = qlotSource "ls-compat";
@@ -284,7 +323,7 @@ let
     ];
   };
 
-  lsFlock = pkgs.sbcl.buildASDFSystem {
+  lsFlock = sbcl.buildASDFSystem {
     pname = "ls-flock";
     version = qlotVersion "ls-flock";
     src = qlotSource "ls-flock";
@@ -293,7 +332,7 @@ let
     ];
   };
 
-  clSkills = pkgs.sbcl.buildASDFSystem {
+  clSkills = sbcl.buildASDFSystem {
     pname = "cl-skills";
     version = qlotVersion "cl-skills";
     src = qlotSource "cl-skills";
@@ -308,7 +347,7 @@ let
     ];
   };
 
-  clinedi = pkgs.sbcl.buildASDFSystem {
+  clinedi = sbcl.buildASDFSystem {
     pname = "clinedi";
     version = qlotVersion "clinedi";
     src = qlotSource "clinedi";
@@ -316,7 +355,7 @@ let
     lispLibs = [ clColorist parenchek ] ++ (with lispPackages; [ bordeaux-threads trivial-gray-streams ]);
   };
 
-  mcparen = pkgs.sbcl.buildASDFSystem {
+  mcparen = sbcl.buildASDFSystem {
     pname = "mcparen";
     version = qlotVersion "mcparen";
     src = qlotSource "mcparen";
@@ -336,6 +375,7 @@ let
     pname = "colorlisp-tree-sitter";
     version = qlotVersion "colorlisp";
     src = colorlispSource;
+    # Any SBCL can run the build script, so the cached nixpkgs one is used.
     nativeBuildInputs = [ pkgs.sbcl ];
     dontConfigure = true;
     buildPhase = ''
@@ -353,18 +393,33 @@ let
     '';
   };
 
-  colorlisp = pkgs.sbcl.buildASDFSystem {
+  # The Lisp system needs only its code, highlight queries and licenses. Its
+  # FASLs record their source paths, so the C sources of the vendored grammars
+  # stay out of this tree instead of being kept alive at runtime.
+  colorlispLispSource = pkgs.runCommand "colorlisp-lisp-source" {} ''
+    cp -R ${colorlispSource} "$out"
+    chmod -R u+w "$out"
+    rm -r "$out/vendor/grammars" "$out/vendor/tree-sitter" "$out/vendor/common"
+  '';
+
+  colorlisp = sbcl.buildASDFSystem {
     pname = "colorlisp";
     version = qlotVersion "colorlisp";
-    src = colorlispSource;
+    src = colorlispLispSource;
     lispLibs = with lispPackages; [
       babel
       cffi
       cl-ppcre
     ];
+    # ColorLisp loads its bundled library when COLORLISP_NATIVE_LIBRARY is
+    # unset. It cannot build one, because the grammar sources are absent.
+    postInstall = ''
+      ln -s "${colorlispNativeLibrary}/lib/libcolorlisp-tree-sitter${sharedLibrary}" \
+        "$out/native/libcolorlisp-tree-sitter.so"
+    '';
   };
 
-  colordiff = pkgs.sbcl.buildASDFSystem {
+  colordiff = sbcl.buildASDFSystem {
     pname = "colordiff";
     version = qlotVersion "colordiff";
     src = qlotSource "colordiff";
@@ -374,14 +429,14 @@ let
     ];
   };
 
-  clermaid = pkgs.sbcl.buildASDFSystem {
+  clermaid = sbcl.buildASDFSystem {
     pname = "clermaid";
     version = qlotVersion "clermaid";
     src = qlotSource "clermaid";
     lispLibs = [ clinedi ];
   };
 
-  lispEm = pkgs.sbcl.buildASDFSystem {
+  lispEm = sbcl.buildASDFSystem {
     pname = "lisp-em";
     version = qlotVersion "lisp-em";
     src = qlotSource "lisp-em";
@@ -389,7 +444,7 @@ let
     lispLibs = [ argo lispPackages.cl-base64 ];
   };
 
-  lispLayout = pkgs.sbcl.buildASDFSystem {
+  lispLayout = sbcl.buildASDFSystem {
     pname = "lisp-layout";
     version = qlotVersion "lisp-layout";
     src = qlotSource "lisp-layout";
@@ -397,7 +452,7 @@ let
     lispLibs = [ lispPackages.serapeum ];
   };
 
-  clTermdown = pkgs.sbcl.buildASDFSystem {
+  clTermdown = sbcl.buildASDFSystem {
     pname = "cl-termdown";
     version = qlotVersion "cl-termdown";
     src = qlotSource "cl-termdown";
@@ -410,7 +465,7 @@ let
     ];
   };
 
-  parenchek = pkgs.sbcl.buildASDFSystem {
+  parenchek = sbcl.buildASDFSystem {
     pname = "parenchek";
     version = qlotVersion "parenchek";
     src = qlotSource "parenchek";
@@ -419,19 +474,19 @@ let
     ]);
   };
 
-  orgTemplater = pkgs.sbcl.buildASDFSystem {
+  orgTemplater = sbcl.buildASDFSystem {
     pname = "org-templater";
     version = qlotVersion "org-templater";
     src = qlotSource "org-templater";
   };
 
-  structlisp = pkgs.sbcl.buildASDFSystem {
+  structlisp = sbcl.buildASDFSystem {
     pname = "structlisp";
     version = qlotVersion "structlisp";
     src = qlotSource "structlisp";
   };
 
-  clHashline = pkgs.sbcl.buildASDFSystem {
+  clHashline = sbcl.buildASDFSystem {
     pname = "cl-hashline";
     version = qlotVersion "cl-hashline";
     src = qlotSource "cl-hashline";
@@ -439,7 +494,7 @@ let
     lispLibs = [ structlisp ] ++ (with lispPackages; [ babel ironclad ]);
   };
 
-  clifff = pkgs.sbcl.buildASDFSystem {
+  clifff = sbcl.buildASDFSystem {
     pname = "clifff";
     version = qlotVersion "clifff";
     src = qlotSource "clifff";
@@ -449,21 +504,21 @@ let
     ];
   };
 
-  sexpStore = pkgs.sbcl.buildASDFSystem {
+  sexpStore = sbcl.buildASDFSystem {
     pname = "sexp-store";
     version = qlotVersion "sexp-store";
     src = qlotSource "sexp-store";
     lispLibs = [ lsCompat lsFlock sexpConfig ];
   };
 
-  datalisp = pkgs.sbcl.buildASDFSystem {
+  datalisp = sbcl.buildASDFSystem {
     pname = "datalisp";
     version = qlotVersion "datalisp";
     src = qlotSource "datalisp";
     lispLibs = [ sexpConfig sexpStore ] ++ (with lispPackages; [ alexandria serapeum ]);
   };
 
-  sbclWorkers = pkgs.sbcl.buildASDFSystem {
+  sbclWorkers = sbcl.buildASDFSystem {
     pname = "sbcl-workers";
     version = qlotVersion "sbcl-workers";
     src = qlotSource "sbcl-workers";
@@ -474,7 +529,7 @@ let
     ]);
   };
 
-  yolokuva = pkgs.sbcl.buildASDFSystem {
+  yolokuva = sbcl.buildASDFSystem {
     pname = "yolokuva";
     version = qlotVersion "yolokuva";
     src = qlotSource "yolokuva";
@@ -482,7 +537,7 @@ let
     lispLibs = with lispPackages; [ opticl ];
   };
 
-  surgeon = pkgs.sbcl.buildASDFSystem {
+  surgeon = sbcl.buildASDFSystem {
     pname = "surgeon";
     version = qlotVersion "surgeon";
     src = qlotSource "surgeon";
@@ -492,46 +547,46 @@ let
     ]);
   };
 
-  idsmall = pkgs.sbcl.buildASDFSystem {
+  idsmall = sbcl.buildASDFSystem {
     pname = "idsmall";
     version = qlotVersion "idsmall";
     src = qlotSource "idsmall";
     lispLibs = with lispPackages; [ bordeaux-threads ];
   };
 
-  prezdivka = pkgs.sbcl.buildASDFSystem {
+  prezdivka = sbcl.buildASDFSystem {
     pname = "prezdivka";
     version = qlotVersion "prezdivka";
     src = qlotSource "prezdivka";
   };
 
-  sito = pkgs.sbcl.buildASDFSystem {
+  sito = sbcl.buildASDFSystem {
     pname = "sito";
     version = qlotVersion "sito";
     src = qlotSource "sito";
   };
 
-  sexpConfig = pkgs.sbcl.buildASDFSystem {
+  sexpConfig = sbcl.buildASDFSystem {
     pname = "sexp-config";
     version = qlotVersion "sexp-config";
     src = qlotSource "sexp-config";
   };
 
-  sophisticatedClipboard = pkgs.sbcl.buildASDFSystem {
+  sophisticatedClipboard = sbcl.buildASDFSystem {
     pname = "sophisticated-clipboard";
     version = qlotVersion "sophisticated-clipboard";
     src = qlotSource "sophisticated-clipboard";
     lispLibs = with lispPackages; [ cl-base64 flexi-streams ];
   };
 
-  sbclGenerations = pkgs.sbcl.buildASDFSystem {
+  sbclGenerations = sbcl.buildASDFSystem {
     pname = "sbcl-generations";
     version = qlotVersion "sbcl-generations";
     src = qlotSource "sbcl-generations";
     lispLibs = with lispPackages; [ bordeaux-threads ironclad ];
   };
 
-  clJobpond = pkgs.sbcl.buildASDFSystem {
+  clJobpond = sbcl.buildASDFSystem {
     pname = "cl-jobpond";
     version = qlotVersion "cl-jobpond";
     src = qlotSource "cl-jobpond";
@@ -545,20 +600,20 @@ let
     lispLibs = with lispPackages; [ bordeaux-threads ];
   };
 
-  clResources = pkgs.sbcl.buildASDFSystem {
+  clResources = sbcl.buildASDFSystem {
     pname = "cl-resources";
     version = qlotVersion "cl-resources";
     src = qlotSource "cl-resources";
     lispLibs = with lispPackages; [ babel bordeaux-threads ];
   };
 
-  clWorktree = pkgs.sbcl.buildASDFSystem {
+  clWorktree = sbcl.buildASDFSystem {
     pname = "cl-worktree";
     version = qlotVersion "cl-worktree";
     src = qlotSource "cl-worktree";
   };
 
-  clasted = pkgs.sbcl.buildASDFSystem {
+  clasted = sbcl.buildASDFSystem {
     pname = "clasted";
     version = qlotVersion "clasted";
     src = qlotSource "clasted";
@@ -566,7 +621,7 @@ let
     lispLibs = [ argo ] ++ (with lispPackages; [ babel ironclad ]);
   };
 
-  daphne = pkgs.sbcl.buildASDFSystem {
+  daphne = sbcl.buildASDFSystem {
     pname = "daphne";
     version = qlotVersion "daphne";
     src = qlotSource "daphne";
@@ -575,7 +630,7 @@ let
 
   clExecSandboxSource = qlotSource "cl-exec-sandbox";
 
-  clExecSandbox = pkgs.sbcl.buildASDFSystem {
+  clExecSandbox = sbcl.buildASDFSystem {
     pname = "cl-exec-sandbox";
     version = qlotVersion "cl-exec-sandbox";
     src = clExecSandboxSource;
@@ -630,7 +685,7 @@ let
     '';
   };
 
-  fetchGist = pkgs.sbcl.buildASDFSystem {
+  fetchGist = sbcl.buildASDFSystem {
     pname = "fetch-gist";
     version = qlotVersion "fetch-gist";
     src = qlotSource "fetch-gist";
@@ -640,7 +695,7 @@ let
     ];
   };
 
-  autolithSystem = pkgs.sbcl.buildASDFSystem {
+  autolithSystem = sbcl.buildASDFSystem {
     pname = "autolith";
     version = lib.removeSuffix "\n" (builtins.readFile "${src}/VERSION");
     inherit src;
@@ -756,7 +811,8 @@ let
 
       # Autolith records source provenance with Git. Flake source archives do
       # not contain .git, so create a deterministic, read-only repository.
-      git init --quiet --initial-branch=master "$out"
+      # The empty template omits the sample hooks, which would keep Perl alive.
+      git init --quiet --template= --initial-branch=master "$out"
       git -C "$out" config user.name "Autolith Nix build"
       git -C "$out" config user.email "nix-build@localhost"
       git -C "$out" config gc.auto 0
@@ -777,10 +833,6 @@ let
     '';
   };
 
-  imageIdentity = pkgs.writeText "autolith-image-identity" ''
-    ${autolithSystem}
-  '';
-
   # The test system and FiveAM are development dependencies. Only the flake's
   # checks load them, from this variant, so the package never contains them.
   autolithTests = autolithSystem.overrideLispAttrs (old: {
@@ -789,11 +841,11 @@ let
     lispLibs = old.lispLibs ++ (with lispPackages; [ fiveam ]);
   });
 
-  testRuntime = pkgs.sbcl.withPackages (_: [ autolithTests ]);
+  testRuntime = sbcl.withPackages (_: [ autolithTests ]);
 
   # Include the trusted native path in SBCL launches as well as the CLI, so
   # workers and checks inherit it without enabling diagnostics consent.
-  runtime = (pkgs.sbcl.withPackages (_: [ autolithSystem ])).overrideAttrs (old: {
+  runtime = (sbcl.withPackages (_: [ autolithSystem ])).overrideAttrs (old: {
     # Preserve empty ASDF output-mapping fields in the existing binary wrapper.
     nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.makeBinaryWrapper ];
     postFixup = (old.postFixup or "") + lib.optionalString defingerprinterSupported ''
@@ -815,14 +867,17 @@ let
     '';
   });
 
-  # nixpkgs verifies the source archive for the selected compiler version.
-  sbclSource = pkgs.runCommand "autolith-sbcl-${pkgs.sbcl.version}-source" {
-    nativeBuildInputs = [ pkgs.bzip2 pkgs.coreutils pkgs.gnutar pkgs.gnugrep ];
-  } ''
+  # nixpkgs installs the patched source that it compiled SBCL from below
+  # lib/sbcl. Autolith expects a source root with version.lisp-expr, which the
+  # installation omits, so this root links the installed source directories
+  # instead of unpacking a second, unpatched copy of the archive.
+  sbclSource = pkgs.runCommand "autolith-sbcl-${sbcl.version}-source" {} ''
     mkdir -p "$out"
-    tar -xjf ${pkgs.sbcl.src} --strip-components=1 -C "$out"
-    grep -Fxq '"${pkgs.sbcl.version}"' "$out/version.lisp-expr"
+    printf '"%s"\n' ${lib.escapeShellArg sbcl.version} > "$out/version.lisp-expr"
+    ln -s ${sbcl}/lib/sbcl/src "$out/src"
+    ln -s ${sbcl}/lib/sbcl/contrib "$out/contrib"
     test -f "$out/src/code/list.lisp"
+    test -f "$out/contrib/sb-sprof/sb-sprof.asd"
   '';
 
   # Resolve helpers from the Nix store, not the Lisp system's build directory.
@@ -833,11 +888,39 @@ let
     export CL_EXEC_SANDBOX_HELPER="${sandboxHelper}/libexec/cl-exec-sandbox-helper"
   '';
 
-  # SBCL saved cores are intentionally transient here. Their bytes are not
-  # reproducible, so the derivation publishes only a deterministic proof that
-  # the complete Nix closure can build and probe both required images.
-  imageValidation = pkgs.runCommand "autolith-image-validation-${pkgs.sbcl.version}" {
-    nativeBuildInputs = [ pkgs.git ];
+  # The pristine recovery image depends only on this package, and Autolith
+  # never writes to it, so Nix builds it once as a read-only output beside the
+  # source. A saved SBCL core is not bit-for-bit reproducible, and its manifest
+  # records the build time, so this output must not be rebuilt for comparison.
+  recoveryImage = pkgs.runCommand "autolith-recovery-image-${autolithSystem.version}" {
+    nativeBuildInputs = [ pkgs.gitMinimal ];
+  } ''
+    export HOME="$TMPDIR/home"
+    export XDG_CONFIG_HOME="$TMPDIR/config"
+    export XDG_DATA_HOME="$TMPDIR/data"
+    export XDG_STATE_HOME="$TMPDIR/state"
+    export AUTOLITH_SBCL="${runtime}/bin/sbcl"
+    export AUTOLITH_SBCL_SOURCE_ROOT="${sbclSource}"
+    export AUTOLITH_ASDF_CACHE="$TMPDIR/asdf-cache"
+    export AUTOLITH_NIX_SOURCE_ROOT="${autolithSystem}/"
+    export AUTOLITH_INSTALLATION_KIND=nix
+    export GIT_CONFIG_COUNT=1
+    export GIT_CONFIG_KEY_0=safe.directory
+    export GIT_CONFIG_VALUE_0="${autolithSystem}"
+    export GIT_OPTIONAL_LOCKS=0
+
+    mkdir -p "$HOME" "$AUTOLITH_ASDF_CACHE" "$out"
+    "$AUTOLITH_SBCL" --script "${autolithSystem}/script/build-recovery.lisp" \
+      "$out/autolith-recovery.core"
+    test -f "$out/autolith-recovery.core"
+    test -f "$out/manifest.sexp"
+  '';
+
+  # The active image is built from the packaged source like the recovery image.
+  # Durable self-modifications are replay scripts in private Git history that
+  # load after it, so the running agent never writes this core.
+  activeImage = pkgs.runCommand "autolith-active-image-${autolithSystem.version}" {
+    nativeBuildInputs = [ pkgs.gitMinimal ];
   } ''
     export HOME="$TMPDIR/home"
     export XDG_CONFIG_HOME="$TMPDIR/config"
@@ -856,144 +939,11 @@ let
     export GIT_CONFIG_VALUE_0="${autolithSystem}"
     export GIT_OPTIONAL_LOCKS=0
 
-    image_root="$TMPDIR/images"
-    mkdir -p "$HOME" "$AUTOLITH_ASDF_CACHE" \
-      "$image_root/active" "$image_root/recovery"
-    "$AUTOLITH_SBCL" --script "${autolithSystem}/script/build-recovery.lisp" \
-      "$image_root/recovery/autolith-recovery.core"
+    mkdir -p "$HOME" "$AUTOLITH_ASDF_CACHE" "$out"
     "$AUTOLITH_SBCL" --script "${autolithSystem}/script/build-active.lisp" \
-      "$image_root/active/autolith-active.core"
-    test -f "$image_root/recovery/autolith-recovery.core"
-    test -f "$image_root/recovery/manifest.sexp"
-    test -f "$image_root/active/autolith-active.core"
-    test -f "$image_root/active/manifest.sexp"
-
-    mkdir -p "$out"
-    printf '%s\n' validated > "$out/image-validation"
-  '';
-
-  imageLockRunner = pkgs.writeText "autolith-image-lock.pl" ''
-    use strict;
-    use warnings;
-    use Fcntl qw(LOCK_EX);
-
-    my $lock_path = shift @ARGV;
-    open my $lock, '>>', $lock_path or die "$lock_path: $!\n";
-    flock($lock, LOCK_EX) or die "$lock_path: $!\n";
-    my $status = system @ARGV;
-    die "Could not start image materializer: $!\n" if $status == -1;
-    exit(128 + ($status & 127)) if $status & 127;
-    exit($status >> 8);
-  '';
-
-  imageMaterializer = pkgs.writeShellScript "autolith-materialize-nix-images" ''
-    set -eu
-
-    image_root=$1
-    final=$2
-    expected_identity='${imageIdentity}'
-    stage=
-    work=
-    previous=
-
-    image_set_valid()
-    {
-      directory=$1
-      [ -d "$directory" ] &&
-        [ ! -L "$directory" ] &&
-        [ -f "$directory/identity" ] &&
-        [ ! -L "$directory/identity" ] &&
-        [ "$(cat "$directory/identity")" = "$expected_identity" ] &&
-        [ -d "$directory/active" ] &&
-        [ ! -L "$directory/active" ] &&
-        [ -d "$directory/recovery" ] &&
-        [ ! -L "$directory/recovery" ] &&
-        [ -f "$directory/active/autolith-active.core" ] &&
-        [ ! -L "$directory/active/autolith-active.core" ] &&
-        [ -f "$directory/active/manifest.sexp" ] &&
-        [ ! -L "$directory/active/manifest.sexp" ] &&
-        [ -f "$directory/recovery/autolith-recovery.core" ] &&
-        [ ! -L "$directory/recovery/autolith-recovery.core" ] &&
-        [ -f "$directory/recovery/manifest.sexp" ] &&
-        [ ! -L "$directory/recovery/manifest.sexp" ] &&
-        [ -r "$directory/identity" ] &&
-        [ -r "$directory/active/autolith-active.core" ] &&
-        [ -r "$directory/active/manifest.sexp" ] &&
-        [ -r "$directory/recovery/autolith-recovery.core" ] &&
-        [ -r "$directory/recovery/manifest.sexp" ]
-    }
-
-    image_set_usable()
-    {
-      directory=$1
-      image_set_valid "$directory" &&
-        ${pkgs.gnugrep}/bin/grep -Eq \
-          '^\(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2([[:space:]]|$)' \
-          "$directory/active/manifest.sexp" &&
-        ${pkgs.gnugrep}/bin/grep -Eq \
-          '^\(:RECOVERY-IMAGE :VERSION 2([[:space:]]|$)' \
-          "$directory/recovery/manifest.sexp" &&
-        "$AUTOLITH_SBCL" --noinform \
-          --core "$directory/recovery/autolith-recovery.core" \
-          --end-runtime-options "${autolithSystem}/" --probe \
-          >/dev/null 2>&1 &&
-        "$AUTOLITH_SBCL" --noinform \
-          --core "$directory/active/autolith-active.core" \
-          --end-runtime-options "${autolithSystem}/" \
-          --autolith-internal-active-image-probe >/dev/null 2>&1
-    }
-
-    cleanup()
-    {
-      if [ -n "$stage" ] && [ -d "$stage" ]; then
-        rm -rf "$stage"
-      fi
-      if [ -n "$work" ] && [ -d "$work" ]; then
-        rm -rf "$work"
-      fi
-      if [ -n "$previous" ] && \
-         { [ -e "$previous" ] || [ -L "$previous" ]; }; then
-        rm -rf "$previous"
-      fi
-    }
-    trap cleanup EXIT
-    trap 'exit 1' HUP INT TERM
-
-    if image_set_usable "$final"; then
-      exit 0
-    fi
-
-    stage=$(mktemp -d "$image_root/.stage.XXXXXXXX")
-    work=$(mktemp -d "$image_root/.work.XXXXXXXX")
-    mkdir -p "$stage/active" "$stage/recovery" \
-      "$work/home" "$work/config" "$work/data" "$work/state"
-    export HOME="$work/home"
-    export XDG_CONFIG_HOME="$work/config"
-    export XDG_DATA_HOME="$work/data"
-    export XDG_STATE_HOME="$work/state"
-
-    "$AUTOLITH_SBCL" --script "${autolithSystem}/script/build-recovery.lisp" \
-      "$stage/recovery/autolith-recovery.core"
-    "$AUTOLITH_SBCL" --script "${autolithSystem}/script/build-active.lisp" \
-      "$stage/active/autolith-active.core"
-    "$AUTOLITH_SBCL" --script "${autolithSystem}/script/relocate-image-manifests.lisp" \
-      "$stage" "$final"
-    printf '%s\n' "$expected_identity" > "$stage/identity"
-    image_set_valid "$stage"
-    chmod u+w "$stage/active/autolith-active.core" \
-      "$stage/active/manifest.sexp"
-
-    if [ -e "$final" ] || [ -L "$final" ]; then
-      previous=$(mktemp -d "$image_root/.invalid.XXXXXXXX")
-      rmdir "$previous"
-      mv "$final" "$previous"
-    fi
-    mv "$stage" "$final"
-    stage=
-    if [ -n "$previous" ]; then
-      rm -rf "$previous"
-      previous=
-    fi
+      "$out/autolith-active.core"
+    test -f "$out/autolith-active.core"
+    test -f "$out/manifest.sexp"
   '';
 
   # Packaged defaults apply if the corresponding variables are unset or empty.
@@ -1019,7 +969,7 @@ assert lib.assertMsg (lib.subtractLists (builtins.attrNames qlotGitSources) qlot
   "nix/package.nix lists build metadata for libraries no longer in qlfile.lock: ${toString (lib.subtractLists (builtins.attrNames qlotGitSources) qlotLibrariesWithBuildMetadata)}";
 assert with pkgs.stdenv.hostPlatform;
   (isLinux && (isx86_64 || isAarch64)) || (isDarwin && isAarch64);
-assert lib.versionAtLeast pkgs.sbcl.version minimumSbclVersion;
+assert lib.versionAtLeast sbcl.version minimumSbclVersion;
 assert lib.assertMsg (directoryName == null || portableName directoryName)
   "directoryName ${toString directoryName} must match the ASCII pattern ^[A-Za-z0-9][A-Za-z0-9._-]*$.";
 assert lib.assertMsg (commandName == null || portableName commandName)
@@ -1029,9 +979,9 @@ pkgs.writeShellApplication {
   runtimeInputs = [
     pkgs.bash
     pkgs.coreutils
-    pkgs.git
+    # The full Git package would add Python, Perl and the manual.
+    pkgs.gitMinimal
     pkgs.gnugrep
-    pkgs.perl
     runtime
   ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.bubblewrap pkgs.procps ];
     text = ''
@@ -1069,35 +1019,18 @@ pkgs.writeShellApplication {
     export GIT_CONFIG_VALUE_1="${autolithSystem}/.git"
     export GIT_OPTIONAL_LOCKS=0
 
-    # Keep durable Nix images under data and regenerable ASDF output under cache.
-    nix_root="$data_home/$directory_name/nix"
-    identity_name="${builtins.baseNameOf (toString imageIdentity)}"
-    image_root="$nix_root/images"
-    image_directory="$image_root/$identity_name"
-    asdf_cache="$cache_home/$directory_name/nix/asdf-cache/$identity_name"
+    # Keep regenerable ASDF output under cache, separately for each package.
+    # Every store file has the same timestamp, so ASDF cannot tell the FASLs
+    # of one package version from those of another.
+    asdf_cache="$cache_home/$directory_name/nix/asdf-cache/${builtins.baseNameOf (toString autolithSystem)}"
     (umask 077; mkdir -p "$data_home/$directory_name" "$cache_home/$directory_name" \
-      "$image_root" "$asdf_cache")
+      "$asdf_cache")
     export AUTOLITH_ASDF_CACHE="$asdf_cache"
     export AUTOLITH_NIX_SOURCE_ROOT="${autolithSystem}/"
     export AUTOLITH_INSTALLATION_KIND=nix
 
-    # Nix validates image construction at package-build time, but SBCL cores
-    # are machine-local mutable state rather than reproducible store outputs.
-    # Serialize first-use construction and publish each package identity as one
-    # complete directory so upgrades never expose or reuse a partial image pair.
-    test -f "${imageValidation}/image-validation"
-    image_output_fd=1
-    # Assigned by autolith_launcher_parse in the sourced launcher.
-    # shellcheck disable=SC2154
-    if [ "$acp_requested" = true ]; then
-      image_output_fd=2
-    fi
-    ${pkgs.perl}/bin/perl "${imageLockRunner}" \
-      "$image_root/.materialize.lock" \
-      "${imageMaterializer}" "$image_root" "$image_directory" >&"$image_output_fd"
-
-    export AUTOLITH_ACTIVE_CORE="$image_directory/active/autolith-active.core"
-    export AUTOLITH_RECOVERY_CORE="$image_directory/recovery/autolith-recovery.core"
+    export AUTOLITH_ACTIVE_CORE="${activeImage}/autolith-active.core"
+    export AUTOLITH_RECOVERY_CORE="${recoveryImage}/autolith-recovery.core"
 
     exec ${pkgs.bash}/bin/bash "${autolithSystem}/bin/autolith" "$@"
   '';
@@ -1115,8 +1048,8 @@ pkgs.writeShellApplication {
     inherit defingerprinter defingerprinterNative defingerprinterSupported defingerprinterChecks;
     tests.defingerprinter = defingerprinterChecks;
     inherit autolithSystem clColorist clExecSandbox clifff clinedi clJobpond
-      colorlisp colorlispNativeLibrary datalisp fffLibrary idsmall imageIdentity
-      imageValidation runtime sandboxHelper sbclGenerations sbclSource mcparen testRuntime
+      colorlisp colorlispNativeLibrary datalisp fffLibrary idsmall
+      activeImage recoveryImage runtime sandboxHelper sbcl sbclGenerations sbclSource mcparen testRuntime
       sbclWorkers sexpConfig sexpStore;
   };
 }

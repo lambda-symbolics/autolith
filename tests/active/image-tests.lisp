@@ -2,6 +2,25 @@
 
 ;;;; -- Preloaded Active Image Tests --
 
+(-> active-image-tests--git-checkout (pathname pathname) null)
+(defun active-image-tests--git-checkout (source-root checkout)
+  "Copy the active-image inputs of SOURCE-ROOT into a new Git repository at CHECKOUT."
+  (dolist (input (active-image-source-paths source-root))
+    (let ((destination (merge-pathnames input checkout)))
+      (ensure-directories-exist destination)
+      (uiop:copy-file (merge-pathnames input source-root) destination)))
+  (with-test-environment (("GIT_CONFIG_NOSYSTEM" "1")
+                          ("GIT_CONFIG_GLOBAL" nil)
+                          ("GIT_CONFIG_COUNT" "0")
+                          ("GIT_CONFIG_PARAMETERS" ""))
+    (uiop:run-program (list "git" "-C" (namestring checkout) "init" "--quiet"))
+    (uiop:run-program
+     (list "git" "-C" (namestring checkout)
+           "-c" "user.name=Autolith Test" "-c" "user.email=test@invalid"
+           "-c" "core.hooksPath=" "commit" "--quiet" "--no-gpg-sign"
+           "--allow-empty" "-m" "Create source identity fixture")))
+  nil)
+
 (-> test-active-image-build-record () null)
 (defun test-active-image-build-record ()
   "Test that the active image covers every compiled input of this source tree."
@@ -24,20 +43,7 @@
     (with-test-configuration (configuration root)
       (declare (ignore configuration))
       (let ((checkout (merge-pathnames "source/" root)))
-        (dolist (input (active-image-source-paths source-root))
-          (let ((destination (merge-pathnames input checkout)))
-            (ensure-directories-exist destination)
-            (uiop:copy-file (merge-pathnames input source-root) destination)))
-        (with-test-environment (("GIT_CONFIG_NOSYSTEM" "1")
-                                ("GIT_CONFIG_GLOBAL" nil)
-                                ("GIT_CONFIG_COUNT" "0")
-                                ("GIT_CONFIG_PARAMETERS" ""))
-          (uiop:run-program (list "git" "-C" (namestring checkout) "init" "--quiet"))
-          (uiop:run-program
-           (list "git" "-C" (namestring checkout)
-                 "-c" "user.name=Autolith Test" "-c" "user.email=test@invalid"
-                 "-c" "core.hooksPath=" "commit" "--quiet" "--no-gpg-sign"
-                 "--allow-empty" "-m" "Create source identity fixture")))
+        (active-image-tests--git-checkout source-root checkout)
         (let ((record (active-image-build-record-create checkout)))
           (test-assert (active-image-build-record-compatible-p record checkout)
                        "the copied source matches its initial image identity")
@@ -50,6 +56,28 @@
            (active-image-build-record-compatible-p
             (active-image-build-record-create checkout) checkout)
            "a fresh image identity accepts the changed release version")))))
+  nil)
+
+(-> test-active-image-saved-temporary-directory () null)
+(defun test-active-image-saved-temporary-directory ()
+  "Test that a prepared active image ignores the temporary directory of its build."
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let ((source-root (merge-pathnames "source/" root))
+          (blocker     (merge-pathnames "blocker" root)))
+      (active-image-tests--git-checkout (asdf:system-source-directory :autolith) source-root)
+      ;; A directory beneath a regular file can never be created.
+      (test-write-text blocker "")
+      (let ((record                         (active-image-build-record-create source-root))
+            (uiop:*temporary-directory*     (merge-pathnames "blocker/build/" root))
+            (*active-application*           *active-application*)
+            (*credentials-in-request-scope* *credentials-in-request-scope*)
+            (*active-secret-use-count*      *active-secret-use-count*)
+            (*secret-use-depth*             *secret-use-depth*)
+            (*secret-use-quiescence-owner*  *secret-use-quiescence-owner*))
+        (active-image--prepare-saver)
+        (test-assert (active-image-build-record-compatible-p record source-root)
+                     "the source check uses the temporary directory of the running process"))))
   nil)
 
 (-> test-active-image-process-command () null)
