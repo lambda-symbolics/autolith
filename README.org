@@ -52,7 +52,7 @@ Support us using Ko-Fi at [[https://ko-fi.com/lambdasymbolics]].
 
 * Sections
 
-- [[file:docs/guide.org][Guide]]
+- [[file:docs/clanker-guide.org][Clanker guide]]
 - [[file:docs/architecture.org][Architecture]]
 - [[file:docs/skills.org][Skills]]
 - [[file:docs/mcp.org][MCP]]
@@ -87,8 +87,8 @@ Best systems:
 nix run github:lambda-symbolics/autolith
 #+END_SRC
 
-To build from a source checkout instead, follow the
-[[file:docs/guide.org][guide]]'s Source checkout section.
+To build from a source checkout, follow the
+[[file:docs/clanker-guide.org::*Source checkout][Source checkout]] instructions.
 
 Authenticate providers:
 
@@ -106,7 +106,7 @@ autolith auth vertex-anthropic
 #+END_SRC
 
 For Vertex AI, first run =gcloud auth application-default login= and set
-=GOOGLE_CLOUD_PROJECT= to your project ID. See the [[file:docs/guide.org][guide]] for setup details.
+=GOOGLE_CLOUD_PROJECT= to your project ID. See the [[file:docs/clanker-guide.org][guide]] for setup details.
 
 Then start Autolith:
 

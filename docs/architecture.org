@@ -672,5 +672,5 @@ Here's a rough, probably outdated map of the repository
 | Channel clients               | =src/world/transport/clients.lisp=, =src/application/{clients,approvals}.lisp=, =src/acp/=      |
 | Client screen and sidebar     | =src/world/transport/screen.lisp=, =src/world/sidebar.lisp=, =src/world/sidebar-panel.lisp=, clinedi |
 
-Read [[file:guide.org][the guide]] for operating Autolith, and =AGENTS.md= for
-repository rules and development policy, especially using clankers.
+Read [[file:clanker-guide.org][the guide]] for setup and operation. Read =AGENTS.md= for
+repository rules and development policy.

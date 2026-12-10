@@ -1,4 +1,4 @@
-#+TITLE: New User Guide
+#+TITLE: Clanker guide
 #+STARTUP: content
 
 * Install, update, and uninstall
@@ -92,7 +92,8 @@ again.
    Use =AUTOLITH_SBCL= to select a specific runtime.
 2. Install [[https://www.quicklisp.org/beta/][Quicklisp]] under =~/quicklisp=,
    along with Rust, CMake, pkg-config, and OpenSSL.
-   On Linux, install Bubblewrap as well.
+   On Linux, install Bubblewrap as well. On macOS arm64, install the Xcode
+   command-line tools and Cargo.
 3. From the checkout, run =./script/bootstrap=.
    Use =./script/check= to check the build.
 4. Start Autolith with =./bin/autolith=. To run it from other directories,
@@ -135,16 +136,19 @@ During bootstrap, follow the progress bar for the current build step. Output
 from successful steps is hidden. If a step fails, read its captured output and
 exit status below the progress bar.
 
-Use =--list= to see test names, =--suite NAME= to select a suite, or
-=--test NAME= to select one test. You can repeat the selectors. For example:
+The minimum supported SBCL version is recorded in =sbcl-minimum.version=.
+The bundled release compiler version is recorded in =sbcl.version=.
+If you do not set =AUTOLITH_SBCL=, an installed bundled runtime takes
+precedence over a compatible recorded runtime or a runtime on =PATH=.
+Custom version suffixes such as =2.6.8.termux= are accepted.
 
-#+BEGIN_SRC sh
-./script/check --suite workspace-resource --suite fixtures
-./script/check --test test-workspace-file-resources --jobs 1
-#+END_SRC
+The complete runtime identity is recorded during bootstrap. Matching SBCL
+source is installed if the version is listed in
+=sbcl-source-releases.sha256=. The source archive is verified against the
+listed hash. For unlisted versions, bootstrap continues without managed
+implementation source. Your Homebrew SBCL installation is not replaced.
 
-Use =--jobs= to set the number of workers and =--timeout= to set the time
-limit per worker in seconds. Selected runs skip the recovery checks.
+See [[#source-development][Source development]] for checks and development commands.
 
 ** Windows source checkout
 
@@ -159,6 +163,9 @@ limit per worker in seconds. Selected runs skip the recovery checks.
    as =./script/check=.
 4. In Windows Terminal, start =.\bin\autolith.cmd= or =.\bin\autolith.ps1=.
 
+Windows supports supervised detached sessions and exact-heap restart
+checkpoints. Fork-based image saves and filesystem sockets are unavailable.
+
 ** Uninstall
 
 1. Stop running sessions.
@@ -171,6 +178,127 @@ limit per worker in seconds. Selected runs skip the recovery checks.
 The installation, managed runtimes, built images, and caches are removed.
 Your conversations, facts, image commits, configuration, and credentials
 are kept.
+
+* Source development
+:PROPERTIES:
+:CUSTOM_ID: source-development
+:END:
+
+Run development commands from the repository root. See [[file:../AGENTS.md][AGENTS.md]] for
+engineering policy and [[file:architecture.org][the architecture reference]] for source boundaries.
+
+** Focused checks
+
+Select existing suites or cases for the behavior you change:
+
+#+BEGIN_SRC sh
+./script/check --list
+./script/check --suite workspace-resource --suite fixtures
+./script/check --test test-workspace-file-resources --jobs 1
+#+END_SRC
+
+Selectors are exact, case-insensitive names. Repeat selectors to run their
+union. Unknown names fail. Selected runs and =--list= skip source checks and
+recovery probes.
+
+Use =--jobs= to set concurrency. The default is the detected logical CPU
+count, or one worker if detection fails. At most one worker is started per
+selected case. Use =--timeout= to set the budget for a whole worker in
+seconds. The default is 600 seconds. Case timings and the slowest cases are
+printed after the run. Worker failures, invalid results, and timeouts fail
+the command. Worker process groups are terminated and reaped on exit.
+
+** Full and source checks
+
+Run the complete check after an integration batch is finished:
+
+#+BEGIN_SRC sh
+./script/check
+#+END_SRC
+
+The complete check includes source rules, compiler warnings, behavioral
+cases, and recovery probes. Cases run through FiveAM in independent SBCL
+processes. A source-matched active image is saved for nested Autolith
+processes. A separate image contains the test system. Workers boot that test
+image. Test configurations use =AUTOLITH_TEST_ACTIVE_CORE= for nested
+processes.
+
+While the cases run, every system supported on the host is compiled from
+scratch in a separate process with a private FASL directory. Unsuppressed
+warnings, including style warnings, fail the check.
+
+For source checks or mechanical repairs, use:
+
+#+BEGIN_SRC sh
+./script/check --source
+./script/check --fix
+#+END_SRC
+
+Use =--source= to run only source rules and the clean warning compile.
+Use =--fix= to apply mechanical repairs before reading the findings.
+Layout repairs are limited to whitespace outside string literals. Review
+repairs as source changes.
+
+[[https://github.com/lambda-symbolics/cheque][cheque]] is configured in =cheque.sexp=. The checks cover layout,
+alignment, section headers, docstrings, type declarations, keyword
+parameters, list accessors, =format= directives, constants, package policy,
+unresolved work markers, and em dashes. Keep every Lisp file at a fixed point
+of the paren mode in parinfer-rust. The private Parinfer library is built on
+first use from the revision pinned in =native/parinfer/commit= in cheque.
+Release builds and bootstrap do not require it.
+
+The applicable Mallet rules and the reasons for omitted rules are listed in
+the =lambda-symbolics= preset in cheque. Suppress deliberate exceptions at the
+source location and include the reason, for example:
+
+#+BEGIN_EXAMPLE
+; mallet:suppress no-ignore-errors -- best-effort cleanup
+#+END_EXAMPLE
+
+** Debug checks interactively
+
+To diagnose a stalled worker, set =AUTOLITH_TEST_STACK_AFTER= to a positive
+integer number of seconds. Read the captured =RUN= entries and Lisp thread
+backtraces. Unset the variable afterward. Run checks that use direct fork
+fixtures without this watchdog thread.
+
+After loading =autolith/tests=, run selected checks serially:
+
+#+BEGIN_SRC lisp
+(autolith:run-tests :suites '("workspace-resource"))
+(autolith:run-tests :tests '("test-workspace-file-resources"))
+#+END_SRC
+
+For a delimiter check before loading edited Lisp, use:
+
+#+BEGIN_SRC lisp
+(lisp.paren-check :path "src")
+(lisp.paren-check :path "recovery")
+(lisp.paren-check :path "tests")
+#+END_SRC
+
+** Windows fixtures
+
+Run the OpenSSL discovery fixtures before bootstrapping Lisp:
+
+#+BEGIN_SRC powershell
+powershell -NoProfile -File script/check-windows-openssl.ps1
+pwsh -NoProfile -File script/check-windows-openssl.ps1
+#+END_SRC
+
+Run the Qlot temporary-checkout cleanup fixtures in either PowerShell:
+
+#+BEGIN_SRC powershell
+powershell -NoProfile -File script/check-windows-qlot-cleanup.ps1
+pwsh -NoProfile -File script/check-windows-qlot-cleanup.ps1
+#+END_SRC
+
+After bootstrap, run the ColorLisp packaging fixtures:
+
+#+BEGIN_SRC powershell
+powershell -NoProfile -File script/check-windows-colorlisp.ps1
+pwsh -NoProfile -File script/check-windows-colorlisp.ps1
+#+END_SRC
 
 * First session
 
@@ -2692,6 +2820,12 @@ Startup progress, including the selected model, is printed to stderr. For
 scripts, use the exit status and the result file.
 
 * Generations and recovery
+
+To rebuild the installed pristine recovery image, run:
+
+#+BEGIN_SRC sh
+./script/build-recovery
+#+END_SRC
 
 Use =(checkpoint)= to save the live image as a retained generation. The
 source checkout must be clean and pass =./script/check= on POSIX or

@@ -2,11 +2,14 @@
 
 ## Purpose and Sources of Truth
 
-Autolith is a small, live, self-modifying Common Lisp agent. This file contains
-its enduring architectural and repository policy. `docs/guide.org` documents
-user-visible behavior, `docs/architecture.org` maps runtime and source
-boundaries, and tracked source plus behavioral tests are executable truth. Do
-not create another omnibus product specification.
+Autolith is a live, self-modifying Common Lisp agent. This file contains the
+repository engineering policy.
+
+- Read `docs/clanker-guide.org` for setup, operation, and development commands.
+- Read `docs/architecture.org` for runtime and source boundaries.
+- Check tracked source and behavioral tests for implemented behavior.
+
+Keep these responsibilities separate.
 
 Core principles:
 
@@ -29,38 +32,37 @@ Do not leave TODOs, FIXMEs, stubs, placeholders, or knowingly partial
 implementations. If a requirement is genuinely too broad or conflicts with
 another requirement, stop and ask.
 
-Supported source-development targets are Linux x86-64, macOS arm64, and
-Windows x86-64 on SBCL with a terminal interface, one primary agent, and no
-claim of hostile-code sandboxing. Nix builds support Linux x86-64 and macOS
-musl, macOS x86-64 and arm64, FreeBSD x86-64, NetBSD x86-64, OpenBSD x86-64,
-    and Windows x86-64.
+Develop for Linux x86-64, macOS arm64, and Windows x86-64 on SBCL. The
+interface is a terminal with one primary agent. See the guide for installation
+and platform support.
 
-Host differences live behind the platform protocol in `src/core/platform.lisp`
-with one adapter per host family; `#+win32` appears only in those adapters, in
-`autolith.asd` feature expressions, and in the standalone scripts that run
-before the system loads. Windows supports supervised detached sessions and
-exact-heap restart checkpoints, while withholding fork-based image saves and
-filesystem sockets. Windows commands use the native AppContainer
-helper with explicit workspace, private temporary, and read-only tool scopes. Checks
-that depend on POSIX facilities go through the test fixture protocol in
-`tests/test-support.lisp` and are recorded as skipped where the host lacks
-them. Sources and tests alike change the environment through
-`platform-setenv` and `platform-unsetenv`, resolve links through
-`platform-truename`, and remove trees through `platform-delete-directory-tree`,
-never through `sb-posix`, `truename`, or `uiop:delete-directory-tree`
-directly: Windows keeps two environments, leaves links unresolved in
-`truename`, and refuses to delete read-only files. Names carrying pathname
-metacharacters or backslashes belong only behind the `:wildcard-file-names`
-fixture.
+Put host differences behind the platform protocol in `src/core/platform.lisp`.
+Use one adapter per host family. Use `#+win32` only in those adapters, in
+`autolith.asd` feature expressions, and in standalone scripts that run before
+the system loads.
+
+Use the fixture protocol in `tests/test-support.lisp` for checks that require
+POSIX facilities. Record a skipped check if the host lacks the facility.
+In source and tests, use:
+
+- `platform-setenv` and `platform-unsetenv` to change the environment.
+- `platform-truename` to resolve links.
+- `platform-delete-directory-tree` to remove trees.
+- The `:wildcard-file-names` fixture for names with pathname metacharacters or
+  backslashes.
+
+Avoid direct calls to `sb-posix`, `truename`, and
+`uiop:delete-directory-tree`. On Windows, the Lisp and native environments
+are separate. The standard `truename` does not resolve links, and read-only
+files require special handling during deletion.
 
 ## Upstream References
 
-When a change depends on established behavior in another agent, inspect a
-current upstream checkout outside this Git worktree. Keep reference checkouts
-read-only, record the repository URL and exact inspected commit in the review
-notes, and refresh the checkout before making claims about current behavior.
-References are research inputs, not Autolith dependencies; do not edit them or
-copy their architecture wholesale.
+If a change depends on established behavior in another agent, inspect a
+current upstream checkout outside this Git worktree. Keep it read-only.
+Record the repository URL and exact commit in the review notes. Refresh the
+checkout before making claims about current behavior. Use upstream code as
+research material, not as an Autolith dependency. Adapt only what is needed.
 
 ## Architectural Guardrails
 
@@ -78,44 +80,39 @@ copy their architecture wholesale.
   never as a security sandbox.
 - Reject native tool paths covered by `*tool-path-blacklist*` before permission
   authorization, including in full-access sessions. Configure this process-wide
-  policy in trusted `init.lisp`; it governs path arguments, not arbitrary code.
-  Other paths outside the workspace and source roots are a permission question.
-  Resolve tool paths through `workspace-tool-path`, which asks command
-  authorization for `TOOL -- PATH` outside those roots. Only the command sandbox,
-  which cannot run elsewhere, and callers that already authorized a path use
-  `workspace-tool-confined-path`.
+  policy in trusted `init.lisp`. It applies to path arguments, not arbitrary
+  code. Authorize paths outside the workspace and source roots through
+  `workspace-tool-path` and the `TOOL -- PATH` command request. Use
+  `workspace-tool-confined-path` only for paths already authorized or for the
+  command sandbox, which cannot run elsewhere.
 - Keep provider authentication and transport behind a replaceable interface.
   Do not launch or bundle the Codex CLI to implement subscription access.
 - Keep credentials out of saved cores, conversation files, and Git.
 - Gray streams subclass and specialize the portable `trivial-gray-streams`
-  classes and generic functions, never an implementation's own Gray package
+  classes and generic functions, never implementation-specific Gray packages
   such as `sb-gray`, so stream code moves into portable libraries unchanged.
-- The qlfile is the only place a runtime git dependency is pinned.
-  `./script/bootstrap` writes `qlfile.lock`, and `nix/package.nix` reads that
-  lock for every git source, so never copy a ref or hash into Nix. A new git
-  dependency needs only its build metadata (systems and `lispLibs`) in
-  `nix/package.nix`, and Nix evaluation fails until that entry exists.
-- Development-only tools are dev-dependencies, like Cargo's: `checks/qlfile`
-  lists them, `checks/autolith-check-tools.asd` names them for qlot, and
-  `./script/check` installs them on first use into Autolith's cache, outside
-  the source tree, and makes them visible only to its own processes. Never add
-  them to the root qlfile, the Nix package, bootstrap, or release archives.
-  cheque, the shared Lambda Symbolics source checker, is deliberately
-  unpinned: `./script/check` refreshes it to its newest commit at most hourly,
-  while the lock keeps pinning every other tool.
+- Pin runtime Git dependencies only in `qlfile`. Generate `qlfile.lock` with
+  `./script/bootstrap`. Read Git source pins from that lock in
+  `nix/package.nix`. For a new dependency, add its systems and `lispLibs`
+  metadata to `nix/package.nix`.
+- List development-only tools in `checks/qlfile` and
+  `checks/autolith-check-tools.asd`. Install them through `./script/check`
+  into the external Autolith cache. Make them available only to processes
+  started by that script. Keep them out of the root qlfile, Nix package,
+  bootstrap, and release archives.
+- Leave cheque unpinned in the development-tool lock. Refresh it through
+  `./script/check` at most hourly. Pin every other development tool.
 - `VERSION` is the single release-version source. ASDF, runtime reporting, and
   Nix derive their versions from it. For a release, update that file and add
   the release notes.
-- Source is authoritative for clean rebuilds. Saved cores preserve exact
-  working live states, but never replace tracked source.
-- Dumped images are the normal way to start Autolith. Fresh Autolith
-  processes, including pristine workers and test children, boot a saved core
-  whose recorded provenance matches the source; loading FASLs is only the
-  fallback when no matching core exists. Do not add launch paths or test
-  fixtures that load the whole system in every child.
+- Keep tracked source sufficient for clean rebuilds. Use saved cores to
+  preserve exact working live states.
+- Start fresh Autolith processes from a saved core with matching source
+  provenance. This includes pristine workers and test children. Load FASLs
+  only if no matching core exists. Do not load the whole system separately in
+  every child.
 - Operate on Lisp forms for durable source edits. Do not use blind regular
   expression replacement of source code.
-- Keep platform-specific behavior behind narrow adapters.
 
 For a durable live mutation, preserve the specified order:
 
@@ -123,28 +120,27 @@ For a durable live mutation, preserve the specified order:
 2. Compile and install it in the active image.
 3. Run relevant checks.
 4. Publish the complete reconstructible state as an immutable private image
-   commit, clean-process probe its replay script, and retain it in private Git
-   history.
+   commit. Probe the replay script in a clean process. Retain the commit in
+   private Git history.
 5. Atomically select the private commit and mark the journal entry durable.
 
-Autolith's durable live mutations never patch its own tracked repository;
-selected private replay scripts load after the tracked system. The ordinary
-workspace tools may develop the tracked repository, including the launcher
-and recovery sources, exactly like any other project.
+Persist durable live mutations in private replay scripts, separately from the
+tracked repository. Do not patch tracked source through durable live
+mutations. Load selected private replay scripts after the tracked system.
+Use ordinary workspace tools for repository development, including changes
+to the launcher and recovery sources.
 
-Conversation files and mutation journals are append-only sequences of
-top-level readable forms. Bind `*read-eval*` to `nil` when reading persisted
-conversation data, keep that data portable, and tolerate an incomplete final
-form after a crash. Publish checkpoints and manifests atomically. Recovery
-must remain possible without loading a damaged active core.
+Store conversations and mutation journals as append-only sequences of
+readable top-level forms. Bind `*read-eval*` to `nil` when reading persisted
+conversation data. Keep that data portable. Tolerate an incomplete final form
+after a crash. Publish checkpoints and manifests atomically. Keep recovery
+possible without loading a damaged active core.
 
 ## Package Policy
 
-Use one project package, `#:autolith`. Do not create scoped, subsystem, feature,
-file-local, or test packages unless the user explicitly changes this policy.
-Split the implementation into focused files while keeping those files in the
-single project package. Runtime component boundaries are not package
-boundaries.
+Use one project package, `#:autolith`. Keep all project source and tests in
+that package unless the user changes this policy. Split components into
+focused files.
 
 - Define the package once and use `(in-package #:autolith)` in project source.
 - `:use` only `#:cl`.
@@ -163,13 +159,17 @@ boundaries.
 - Preserve public entry points when splitting code, and move one coherent
   concern at a time.
 - Group definitions by functionality, not alphabetically.
-- Within a file, prefer this order where applicable: types and classes,
-  generic functions, methods, public functions, private functions, and
-  conditions.
+- Within a file, prefer this definition order:
+  1. Types and classes.
+  2. Generic functions.
+  3. Methods.
+  4. Public functions.
+  5. Private functions.
+  6. Conditions.
 
 Prefer simple, established, readable solutions. Keep business logic above
-low-level mechanics. Prefer small, documented functions even when a helper is
-used only once. Use CLOS when it provides a useful semantic protocol instead
+low-level mechanics. Prefer small, documented functions even if a helper is
+used only once. Use CLOS if it provides a useful semantic protocol instead
 of repeating type or state dispatch in `cond` trees.
 
 ## Common Lisp Style
@@ -192,24 +192,26 @@ of repeating type or state dispatch in `cond` trees.
 - Functions and methods with four or more parameters use keyword arguments.
   Do not introduce new positional lambda lists with four or more parameters.
 - Prefer `first` and `rest` over `car` and `cdr` in application code.
-- Quote keywords used as data. Whenever a keyword value directly follows a
-  keyword-argument name, in a call, an evaluated plist, or a `defclass`
-  `:initform`, quote the value, for example `:status ':durable`. Never quote
-  keywords in unevaluated syntax positions: `defclass` `:initarg` names,
-  `case` clause keys, `member` type specifiers, quoted configuration data,
-  and macro metadata the macro quotes itself.
+- Quote keywords used as data. If a keyword value directly follows a
+  keyword-argument name, quote the value, for example `:status ':durable`.
+  This applies to calls, evaluated plists, and `defclass` `:initform` values.
+  Leave keywords unquoted in unevaluated syntax:
+  - `defclass` `:initarg` names.
+  - `case` clause keys and `member` type specifiers.
+  - Quoted configuration data.
+  - Macro metadata that is quoted by the macro.
 
 ### Types and Documentation
 
-- Declare function types with Serapeum's imported `->` notation:
+- Declare function types with the `->` notation imported from Serapeum:
 
   ```lisp
   (-> generation-find (string) (option generation))
   ```
 
-  Declare each function once, directly before its definition. Generic
-  functions take no `->` declaration; their documentation and their methods'
-  specializers describe them.
+  Declare each function once, directly before the definition. Do not put
+  `->` declarations on generic functions. Document their behavior in the
+  generic function and specialize their methods.
 
 - Keep reusable custom types in one coherent location.
 - Do not define weak aliases that merely expand to `list` or another generic
@@ -229,9 +231,8 @@ of repeating type or state dispatch in `cond` trees.
 
 ### Formatting
 
-Use two-space indentation and vertical alignment where related forms expose a
-repeated structure. In particular, align class slot options, `let` bindings,
-and keyword arguments in multi-line calls.
+Use two-space indentation. Align class slot options, `let` bindings, and
+keyword arguments in multi-line calls.
 
 ```lisp
 (let* ((manifest-path (generation-manifest-path generation))
@@ -245,7 +246,7 @@ and keyword arguments in multi-line calls.
 - Put one blank line between definitions and two blank lines between major
   sections.
 - Leave no trailing whitespace.
-- Put a conditional clause body on the line after its test, even for `nil`.
+- Put a conditional clause body on the line after the test, even for `nil`.
 - In `labels`, leave a blank line between local function definitions.
 - A literal percent sign in a `format` control string is `%`, not `%%`.
   Common Lisp `format` directives begin with `~`.
@@ -273,188 +274,56 @@ Document Autolith commands in canonical Common Lisp form, such as `(status)` or
 
 ### Macros and Dependencies
 
-- Prefer functions to macros when functions suffice.
+- Prefer functions to macros if functions suffice.
 - Name context and resource macros with a `with-` prefix.
 - Prevent variable capture with gensyms or deliberate block names, and
   document expansion and evaluation behavior.
-- Anaphoric forms may be used when they materially improve readability. Do
-  not add an anaphora dependency without asking if the project does not
-  already use one.
+- Use anaphoric forms if they materially improve readability. Ask before
+  adding an anaphora dependency.
 
 ## Quality and Testing
 
 - Implement complete behavior, including the difficult failure paths. Do not
   substitute a cheap approximation for a specified invariant.
-- Add tests for behavior, state transitions, persistence, recovery,
-  serialization, and external boundaries. Avoid tests whose main value is
-  pinning formatting, incidental source shape, or a private implementation
-  detail.
-- Prefer table-driven cases for families of literal inputs and expected
-  outputs.
-- Give each contract one primary test owner at the strongest executable boundary;
-  additional layers need a distinct transport, lifecycle, storage, or platform risk.
+- Add or extend tests for changed behavior that lacks useful coverage. Prefer
+  existing cases to additional regression tests. Cover state transitions,
+  persistence, recovery, serialization, and external boundaries where relevant.
+  Avoid tests of wording, incidental source shape, private implementation
+  details, or the absence of removed code.
+- Prefer table-driven cases for families of literal inputs and expected outputs.
+- Give each contract one primary test at the strongest executable boundary.
+  Add another layer only for a distinct transport, lifecycle, storage, or
+  platform risk.
 - Exercise operation lookup, completion, and invocation instead of copying
-  command/tool name inventories. Retain aggregate test runners only when scripts
-  or documented entry points still call them.
+  command/tool name inventories. Only retain aggregate test runners if scripts
+  or documented entry points call them.
 - Test expected failures as well as successful paths.
-- Run focused checks (selected suites or cases, a library's own tests) while
-  developing and before each commit. Run the complete repository check once
-  when a batch of related commits is finished, including after configuration
-  changes, and before pushing. A batch that changes only documentation files,
-  such as `docs/` and this file, needs no complete check.
-- Do not invent a test command. When the project gains test and lint entry
-  points, document the exact commands here and keep them current.
-- Never commit with known failing relevant checks. If an environmental failure
-  prevents a check, report the exact failure rather than claiming success.
-
-Run the complete repository check from the repository root with:
-
-```sh
-./script/check
-```
-
-The check runs FiveAM cases in independent SBCL processes, defaulting to the
-available logical CPU count (one worker if detection fails), and includes the
-recovery probes. It saves a source-matched active image for nested Autolith
-processes and a separate image containing the test system. Each worker boots the
-test image; test configurations use `AUTOLITH_TEST_ACTIVE_CORE` for nested
-processes. `--jobs` overrides concurrency; at most one worker per selected case
-is started. Select suites or individual cases for focused work:
-
-```sh
-./script/check --list
-./script/check --suite workspace-resource --suite fixtures
-./script/check --test test-workspace-file-resources --jobs 1
-./script/check --jobs 8 --timeout 900
-```
-
-Selectors are exact, case-insensitive names; repeated selectors form a union.
-Unknown names fail. Selected runs and `--list` skip the source checks and
-recovery probes. `--timeout`
-is a per-worker deadline in seconds (default 600). Every run reports case timings
-and the slowest cases. Worker failures, invalid results, and timeouts fail the
-command; worker process groups are terminated and reaped on exit.
-
-A complete run also checks the source and its compiler warnings. While the
-cases run, a separate process compiles every system supported on the host from
-scratch into a private FASL directory and records each warning SBCL would print.
-Every warning nobody silenced on purpose, style warnings included, fails the
-check; silence one only where its reason is visible in the source. The rules
-of [cheque](https://github.com/lambda-symbolics/cheque), configured by
-`cheque.sexp`, enforce the mechanical parts of this file: layout and
-alignment, section headers, documentation strings, `->` declarations, keyword
-parameters, list accessors, `format` percent signs, constants, the project
-package, TODO and FIXME comments, and em dashes. They also require every Lisp
-file to be a fixed point of parinfer-rust's paren mode, so editors running
-parinfer never reindent committed source. cheque builds its private parinfer
-library on first use from the commit its `native/parinfer/commit` pins;
-bootstrap and release builds never do. The checks also run the rules of the
-Mallet linter that agree with this file, listed with the reasons for those left
-out in cheque's `lambda-symbolics` preset. Fix rule behavior in cheque itself,
-not in this repository.
-Code that breaks a Mallet rule on purpose says why in place, as in
-`; mallet:suppress no-ignore-errors -- best-effort cleanup`. Every finding is
-reported at the end of the run.
-
-```sh
-./script/check --source
-./script/check --fix
-```
-
-`--source` runs only the source rules and the warning compile. `--fix` repairs
-what the rules can repair, then reports the rest. Layout repairs that would
-change anything but whitespace outside string literals are refused. Review a
-repair like any other change.
-
-Set `AUTOLITH_TEST_STACK_AFTER` to a positive integer number of seconds when
-diagnosing a stalled worker. Inspect its captured log for `RUN` entries and
-live Lisp thread backtraces.
-
-Register zero-argument test functions in `tests/test-suites.lisp` using
-`define-test-suite`. Use FiveAM assertions or `test-assert`, which records a
-FiveAM check in registered tests. `with-test-configuration` binds a fresh
-configuration and optional temporary root, cleaning it up on every exit.
-`with-test-environment` installs `(NAME VALUE)` bindings and restores previous
-values; `nil` means unset. Use `test-call-with-function-replacements` for scoped
-function replacement. Global function and environment mutation requires process
-isolation, not parallel test threads.
-
-Test runs own their configuration directories and remove them on exit. The CLI
-also removes each worker's directories after a crash or timeout, once its
-process group has stopped.
-
-For interactive serial execution after loading `autolith/tests`:
-
-```lisp
-(autolith:run-tests :suites '("workspace-resource"))
-(autolith:run-tests :tests '("test-workspace-file-resources"))
-```
-
-Materialize the locked project dependencies with:
-
-```sh
-./script/bootstrap
-```
-
-On macOS arm64, install a host SBCL, Quicklisp under `~/quicklisp`, Rust
-with Cargo, the Xcode command-line tools, CMake, `pkg-config`, and OpenSSL before
-running bootstrap. The SBCL must satisfy the tracked minimum version. Custom
-build suffixes such as `2.6.8.termux` are accepted by the shared Lisp runtime
-check. Bootstrap records the complete runtime identity and installs matching,
-hash-verified source when listed in `sbcl-source-releases.sha256`; otherwise it
-continues without managed implementation sources. It never replaces the
-Homebrew host SBCL.
-
-If Qlot fails with `ASN1_STRING_data` on Homebrew OpenSSL 4, see the
-[Quicklisp workaround in the guide](docs/guide.org#source-checkout) ([#294](https://github.com/lambda-symbolics/autolith/issues/294)).
-
-The minimum supported SBCL is 2.6.4, recorded in `sbcl-minimum.version`.
-The bundled release compiler is 2.6.10, recorded separately in `sbcl.version`.
-Set `AUTOLITH_SBCL` to use a specific runtime. Otherwise, an installed bundled
-runtime takes precedence over a compatible recorded runtime or one on `PATH`.
-
-On Windows x86-64, install Git for Windows, Rust with the MSVC toolchain and
-Cargo, `clang` on `PATH`, and Quicklisp under `%USERPROFILE%\quicklisp`, then
-run `script\bootstrap.ps1` from PowerShell. If no compatible runtime is available,
-the bootstrap installs the official Windows binary pinned in
-`sbcl-windows-releases.sha256` below the data root. `script\check.ps1`
-runs the checks and `bin\autolith.cmd` starts a session.
-
-Run the standalone Windows OpenSSL discovery fixtures without bootstrapping Lisp:
-
-```powershell
-powershell -NoProfile -File script/check-windows-openssl.ps1
-pwsh -NoProfile -File script/check-windows-openssl.ps1
-```
-
-Run the Qlot temporary-checkout cleanup fixtures in either PowerShell:
-
-```powershell
-powershell -NoProfile -File script/check-windows-qlot-cleanup.ps1
-pwsh -NoProfile -File script/check-windows-qlot-cleanup.ps1
-```
-
-After bootstrap, run the Windows ColorLisp packaging fixtures with:
-
-```powershell
-powershell -NoProfile -File script/check-windows-colorlisp.ps1
-pwsh -NoProfile -File script/check-windows-colorlisp.ps1
-```
-
-Rebuild only the installed pristine recovery image with:
-
-```sh
-./script/build-recovery
-```
-
-For a fast delimiter check before loading edited Lisp, use the built-in
-`lisp.paren-check` operation on each relevant source tree:
-
-```lisp
-(lisp.paren-check :path "src")
-(lisp.paren-check :path "recovery")
-(lisp.paren-check :path "tests")
-```
+- Run only the minimum targeted checks needed for changed behavior before
+  committing. During an integration batch, defer full and source-only
+  repository checks until the user says the batch is finished.
+  Documentation-only changes need no full check.
+- Use the documented check entry points. Keep the commands in the
+  [guide](docs/clanker-guide.org#source-development) current.
+- Do not commit with known failing relevant checks. Report the exact failure
+  if the environment prevents a check.
+- Register zero-argument test functions with `define-test-suite` in
+  `tests/test-suites.lisp`. Use FiveAM assertions or `test-assert`.
+- Use `with-test-configuration` for fresh test configuration and temporary
+  roots. Use `with-test-environment` for reversible environment bindings.
+  Use `test-call-with-function-replacements` for scoped function replacement.
+- Run tests that mutate global functions or the environment in separate
+  processes, not parallel threads.
+- Remove test configuration directories on exit. Remove directories left by
+  crashed workers only after their process groups have stopped.
+- Treat unsuppressed compiler warnings, including style warnings, as check
+  failures. Document deliberate suppressions and their reasons at the source
+  location.
+- Keep Lisp files at a fixed point of the paren mode in parinfer-rust. Apply
+  the Mallet rules in the `lambda-symbolics` preset in cheque.
+- Limit mechanical layout repairs to whitespace outside string literals.
+  Review repairs as source changes.
+- Fix checker behavior in cheque, not in this repository. Document deliberate
+  Mallet exceptions in place with a suppression and the reason.
 
 ## Commit Policy
 
@@ -462,51 +331,44 @@ For a fast delimiter check before loading edited Lisp, use the built-in
   without explicit authorization for that publication. A request to fix,
   review, merge, close or release does not authorize a comment. Keep findings
   in the conversation. Do not edit or delete existing comments unless asked.
-- Use primitive-style, imperative commit messages with a title line only,
-  shorter than 72 characters.
+- Use an imperative commit title shorter than 72 characters. Include no body
+  or attribution trailers.
 - Put ticket references in parentheses at the end of the title, for example
   `Fix channel startup (AUTO-cecb)`.
-- Do not add `Co-Authored-By` or other attribution trailers.
-- Keep commits tiny, granular, single-purpose, and independently reviewable.
-- Prefer one commit per regression fix, feature slice, or coherent structural
-  change. Never put more than one issue in a commit.
-- For broad work, make a sequence of small vertical commits instead of one
-  final catch-all commit.
-- Do not bundle unrelated cleanup, refactoring, or formatting with a behavior
-  change.
-- Rebase instead of merging and avoid merge commits.
-- Run focused checks for each change before committing it.
-- Commit each completed change on its own; push once the complete repository
-  check passes on the finished batch.
-- Do not rewrite, discard, or include unrelated user changes. Inspect the
-  worktree and index before committing, and stage only the intended change.
+- Keep each commit small and focused on one issue. For broad work, make a
+  sequence of independently reviewable changes.
+- Keep unrelated cleanup, refactoring, and formatting out of behavior changes.
+- Rebase instead of merging.
+- Commit each completed change and push it immediately to the configured
+  upstream. Verify the remote ref.
 
 ## Prose
 
 These rules apply to docstrings, comments, documentation, commit titles and
 user-facing text.
 
-- Write full sentences with a subject and a verb. Do not write in headline
-  style: keep the small words (that, which, of, by, because), and do not stack
-  nouns where a verb belongs.
-- Put one fact in a sentence. Start from what the reader already knows, and
-  end the sentence on the new part.
-- Start a description with what the thing is, and state each relation with a
-  real verb. Write "A list of all limit constraints associated with their
-  printable names", not "Each limit constraint with the words that describe
-  its bound".
-- Do not put 's on a thing, and do not hang an "-ing" clause after a comma.
-  Write "the configured value of the bound", not "the bound's configured
-  value".
-- A thing does not act like a person. A report contains a position. It does
-  not name, quote, hold or refuse anything. Use the passive when the actor is
-  a thing: "every condition signalled by argo".
-- Use the same plain word for the same thing every time. Leave out decorative
-  adjectives and adverbs.
-- When a text must be short, say fewer things. Do not make it short by
-  dropping small words, verbs or the name of the thing.
-- A docstring states what its own function does, what the function takes and
-  what it returns. When the function is called, in what order and why are
-  facts about the caller, and they belong at the call site.
-- Never use em dashes in source comments, documentation, commit messages, or
+- Write full sentences with a subject and a verb. Keep small words such as
+  "that", "which", "of", "by", and "because". Use verbs instead of noun stacks.
+- Put one fact in a sentence. Start with what the reader already knows and end
+  with the new information.
+- State relationships directly, for example "used to validate" or
+  "associated with". Use common names instead of descriptive substitutes.
+- Avoid possessives for things. Write "the configured value of the bound".
+- Replace trailing participial clauses with a new sentence or a clause with a
+  subject and a verb.
+- Describe objects and results directly. Do not give them human intentions or
+  abilities. A report contains a position. It does not know or refuse anything.
+- Use the same plain word for the same thing. Leave out decorative adjectives
+  and adverbs.
+- To shorten text, say fewer things. Keep the words needed for clear grammar.
+- Use plural nouns for general statements about kinds of things. Keep the
+  singular for the particular object under discussion.
+- Use "if" for conditions and "when" for time. Put "only" before the verb.
+- Keep the subject and verb clear if a word can be either a noun or a verb.
+- Describe the behavior, parameters, and return values in docstrings. Put
+  caller-specific timing, order, and rationale at the call site. Use "Test that"
+  in test docstrings.
+- Split independent statements into sentences instead of joining them with a
+  semicolon. Use lists for multiple items and numbered lists for ordered steps.
+- Do not use em dashes in comments, documentation, commit messages, or
   user-facing text.
