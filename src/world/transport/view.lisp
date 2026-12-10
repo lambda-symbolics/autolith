@@ -847,10 +847,10 @@ The transcript the channel replays meanwhile waits behind it."
 (-> channel-view-run
     (channel-view &key (:attached-function (option function)) (:notice (option string))
                   (:client-version (option string)) (:boot-p boolean) (:wait-function (option function))
-                    (:initial-input list) (:update-notice (option string)))
+                    (:initial-input list) (:update-notice (option string)) (:endpoint (option cons)))
     list)
 (defun channel-view-run
-    (view &key attached-function notice client-version boot-p wait-function initial-input update-notice)
+    (view &key attached-function notice client-version boot-p wait-function initial-input update-notice endpoint)
   "Attach VIEW to its channel and serve its terminal until it ends, returning why.
 
 The result is what the client's main loop reads: (:SWITCH :SESSION-ID ID) to
@@ -861,7 +861,8 @@ the channel accepted the view. WAIT-FUNCTION, when supplied, calls an attachment
 thunk while the caller serves its cancellable loading screen.
 NOTICE and a CLIENT-VERSION that differs from the server version are shown
 below the transcript after replay. UPDATE-NOTICE is shown on the boot screen
-if BOOT-P and the linger setting apply. Otherwise it is shown below the transcript."
+if BOOT-P and the linger setting apply. Otherwise it is shown below the transcript.
+ENDPOINT, if supplied, is tried before registry discovery."
   (let* ((ui            (channel-view-ui view))
          (terminal      (world-terminal-screen-terminal (channel-view-screen view)))
          (configuration (channel-subscription-configuration view))
@@ -878,7 +879,7 @@ if BOOT-P and the linger setting apply. Otherwise it is shown below the transcri
          (progn
            (flet ((attach ()
                     "Attach VIEW and prepare the transcript for the first paint."
-                    (channel-subscription-attach view)
+                    (channel-subscription-attach view :endpoint (shiftf endpoint nil))
                     (channel-view--fill-initial-history view)))
              (if wait-function
                  (funcall wait-function #'attach)

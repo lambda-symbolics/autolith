@@ -143,46 +143,57 @@
       (channel-subscription--drain-events subscription)))
   nil)
 
-(-> channel-subscription--connect (channel-subscription) world-terminal-client-connection)
-(defun channel-subscription--connect (subscription)
-  "Find SUBSCRIPTION's channel, respecting cancellation while waiting.
+(-> channel-subscription--connect (channel-subscription (option cons)) world-terminal-client-connection)
+(defun channel-subscription--connect (subscription endpoint)
+  "Connect to SUBSCRIPTION through ENDPOINT or normal discovery.
 
-An endpoint that was replaced while this client connected is discovered again
-and tried once. No channel command has been sent by then."
-  (let ((identifier (channel-subscription-identifier subscription)))
+If the first handshake fails, discover a different endpoint and try it once.
+After accepting the greeting, initialization can apply replay and is not retried."
+  (let ((identifier     (channel-subscription-identifier subscription))
+        (initializing-p nil))
     (flet ((discover ()
              "Find the channel's endpoint after checking cancellation."
              (world-terminal-client-check-cancellation)
              (world-terminal--find-record (channel-subscription-configuration subscription)
                                          identifier))
 
-           (connect (entry)
+           (connect (entry verify-endpoint-p)
              "Subscribe to the channel at ENTRY."
              (world-terminal-client-check-cancellation)
              (world-terminal-client-connect
               entry
-              :name           (channel-subscription-name subscription)
-              :approves-p     (channel-subscription-approves-p subscription)
-              :evaluates-p    (channel-subscription-evaluates-p subscription)
-              :arguments      (channel-subscription-arguments subscription)
-              :cancelled-p    *world-terminal-client-cancelled-p*
+              :name              (channel-subscription-name subscription)
+              :approves-p        (channel-subscription-approves-p subscription)
+              :evaluates-p       (channel-subscription-evaluates-p subscription)
+              :arguments         (channel-subscription-arguments subscription)
+              :cancelled-p       *world-terminal-client-cancelled-p*
+              :verify-endpoint-p verify-endpoint-p
               :initialize-function
-              (lambda (connection) (channel-subscription-initialize-connection subscription connection))
-              :event-function (lambda (event) (channel-subscription-receive-event subscription event)))))
-      (let ((entry (discover)))
-        (handler-case (connect entry)
+              (lambda (connection)
+                (setf initializing-p t)
+                (channel-subscription-initialize-connection subscription connection))
+              :event-function    (lambda (event) (channel-subscription-receive-event subscription event)))))
+      (let ((entry            (or endpoint (discover)))
+            (verify-endpoint-p (not (null endpoint))))
+        (handler-case (connect entry verify-endpoint-p)
           (error (condition)
+            (when initializing-p
+              (error condition))
             (world-terminal-client-check-cancellation)
             (let ((replacement (discover)))
-              (when (equal replacement entry)
+              (when (or (equal replacement entry)
+                        (and verify-endpoint-p
+                             (not (equal (world-terminal--record-session-id (rest replacement)) identifier))))
                 (error condition))
-              (connect replacement))))))))
+              (connect replacement verify-endpoint-p))))))))
 
-(-> channel-subscription-attach (channel-subscription &key (:replay-p boolean)) null)
-(defun channel-subscription-attach (subscription &key replay-p)
-  "Subscribe before preparing history, buffering callbacks until installation finishes."
+(-> channel-subscription-attach
+    (channel-subscription &key (:replay-p boolean) (:endpoint (option cons))) null)
+(defun channel-subscription-attach (subscription &key replay-p endpoint)
+  "Attach SUBSCRIPTION and buffer callbacks until initial history is ready.
+Try ENDPOINT, if supplied, before registry discovery."
   (channel-subscription-begin-attachment subscription)
-  (let ((connection (channel-subscription--connect subscription)))
+  (let ((connection (channel-subscription--connect subscription (shiftf endpoint nil))))
     (let ((installed-p nil))
       (with-lock-held ((channel-subscription-lock subscription))
         (unless (channel-subscription-closed-p subscription)

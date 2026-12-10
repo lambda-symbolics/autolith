@@ -998,16 +998,25 @@ If DEFER-STOP-P is true, return a successful stop action as a second value."
                  (let ((thread (world-startup-thread startup)))
                    (and thread (thread-alive-p thread)))))))
 
+(-> world-server--open-endpoint (world-host string) (option cons))
+(defun world-server--open-endpoint (host identifier)
+  "Return the authenticated endpoint record if HOST still serves IDENTIFIER."
+  (when-let ((session (application-channel-endpoint (world-host-application host))))
+    (with-lock-held ((image-daemon:daemon-runtime-lock session))
+      (when (and (image-daemon:daemon-runtime-listener session)
+                 (channel-endpoint-admits-attachment-p session)
+                 (equal (image-daemon:daemon-runtime-identifier session) identifier))
+        (world-terminal--registry-record session)))))
+
 (-> world-server-open (world-server list) list)
 (defun world-server-open (server arguments)
   "Open the channel ARGUMENTS select and answer with its session identifier.
 
-ARGUMENTS name a :CHANNEL or a :DIRECTORY, and carry the client's
-:PERMISSION-MODE, :PICK-CHANNEL-P,
-:ROWS, :COLUMNS and :STYLED-P. The answer arrives once the channel's endpoint
-is published, so the client can attach at once. A workspace channel whose
-conversation cannot be loaded is passed over, and the channel that opens
-instead says so."
+ARGUMENTS names a :CHANNEL or a :DIRECTORY and carries the client's
+:PERMISSION-MODE, :PICK-CHANNEL-P, :ROWS, :COLUMNS and :STYLED-P. The reply
+follows endpoint publication. If :ENDPOINT-HANDOFF-P is true, include the
+endpoint record for the first attachment. If a workspace channel fails to
+load, open another and report the failure there."
   (world-server--call-with-open-admission server
    (lambda ()
      (multiple-value-bind (host started-p skipped)
@@ -1023,8 +1032,11 @@ instead says so."
                                               "channel ~A could not open: ~A"
                                               (conversation-identifier-display identifier)
                                               message))))
-       (list :ok :session-id (world-host-channel host) :started-p
-             (not (null started-p)))))))
+       (let ((identifier (world-host-channel host)))
+         (list* :ok :session-id identifier :started-p (not (null started-p))
+                (when (eq (getf arguments :endpoint-handoff-p) t)
+                  (when-let ((record (world-server--open-endpoint host identifier)))
+                    (list :endpoint record)))))))))
 
 (-> world-server--cancel-startup (world-server string) (option string))
 (defun world-server--cancel-startup (server channel)

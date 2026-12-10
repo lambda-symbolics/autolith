@@ -78,14 +78,14 @@ fails, and its client then waits for the winner like any other."
                         (:pick-channel-p boolean)
                         (:launch list) (:new-p boolean)
                         (:mcp-servers list) (:switch-p boolean)
-                         (:inbox-p boolean) (:latest-p boolean)
-                         (:attach-expected-p boolean))
-    (values string boolean))
+                        (:inbox-p boolean) (:latest-p boolean)
+                        (:attach-expected-p boolean) (:endpoint-handoff-p boolean))
+    (values string boolean (option cons)))
 (defun world-client-open
     (configuration &key directory channel (permission-mode ':ask) immutable-p
                         pick-channel-p launch new-p mcp-servers
                         inbox-p latest-p
-                        switch-p (attach-expected-p t))
+                        switch-p (attach-expected-p t) endpoint-handoff-p)
   "Open CHANNEL, or a channel for DIRECTORY, in CONFIGURATION's world server.
 
 INBOX-P opens the person's inbox. LATEST-P selects the latest durable
@@ -99,9 +99,9 @@ The first client starts the server; later ones find it running. Without
 ATTACH-EXPECTED-P, the client does not open a terminal afterward. LAUNCH is
 the plist of launch options this start stated explicitly; a new channel
 takes them, and a channel already served refuses the ones it cannot change.
-Return the opened channel's session identifier, whose endpoint answers by
-then, and whether the server started the channel for this open rather than
-sharing one it already served."
+Return the session identifier and whether the server started the channel for
+this open. If ENDPOINT-HANDOFF-P is true, the third value is an endpoint entry
+for the first attachment, or NIL if the server did not supply a valid record."
   (channel-loading-report 1 "Connecting to world")
   (let ((image-daemon:*daemon-connect-timeout-seconds* nil))
     (multiple-value-bind (rows columns)
@@ -135,6 +135,8 @@ sharing one it already served."
                                   (list :mcp-servers (json-encode (coerce mcp-servers 'vector))))
                                 (when switch-p
                                   (list :switch-p t))
+                                (when (and attach-expected-p endpoint-handoff-p)
+                                  (list :endpoint-handoff-p t))
                                 (list :progress-p      t
                                       :permission-mode permission-mode
                                       :pick-channel-p  (not (null pick-channel-p))
@@ -156,7 +158,10 @@ sharing one it already served."
                          :operation ':open))
                 (when attach-expected-p
                   (channel-loading-report 6 "Attaching terminal"))
-                (return (values identifier (not (null (getf (rest response) :started-p))))))
+                (return (values identifier (not (null (getf (rest response) :started-p)))
+                                (when (and attach-expected-p endpoint-handoff-p)
+                                  (world-terminal--handoff-entry configuration identifier
+                                                                 (getf (rest response) :endpoint))))))
               (sleep 0.5)))))))
 
 

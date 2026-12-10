@@ -2791,8 +2791,8 @@ the version the client says it is, when it says one."
                               (values "bfirst1" nil)))
                       (list 'channel-view-run
                             (lambda (view &key attached-function notice client-version boot-p wait-function
-                                               initial-input update-notice)
-                              (declare (ignore boot-p wait-function initial-input update-notice))
+                                               initial-input update-notice endpoint)
+                               (declare (ignore boot-p wait-function initial-input update-notice endpoint))
                               (let ((identifier (channel-subscription-identifier view)))
                                 (push identifier attaches)
                                 (push client-version client-versions)
@@ -3093,7 +3093,7 @@ the version the client says it is, when it says one."
 
 (-> test-world-client-open-wait () null)
 (defun test-world-client-open-wait ()
-  "Retry opens only after explicit rejection and honor cancellation."
+  "Retry opens only after explicit rejection, and attach through the handoff or discovery."
   (with-test-configuration (configuration)
     (dolist (mode '(:ordinary :retry :ambiguous :cancel))
       (let ((calls 0) (cancelled-p nil) (result nil))
@@ -3132,6 +3132,82 @@ the version the client says it is, when it says one."
                                           (otherwise
                                            "bsecnd2"))))
                      "explicit rejection permits retry; cancellation and ambiguous opens do not"))))
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (let* ((directory (world-tests--workspace root "handoff"))
+            (query     (symbol-function 'world-terminal-query-record))
+            (discover  (symbol-function 'world-terminal--find-record))
+            (connect   (symbol-function 'world-terminal-client-connect)))
+       (dolist (mode '(:current :legacy :malformed :wrong-channel :stale :incarnation-mismatch :replaced))
+         (let ((discoveries 0) (attempts 0))
+           (test-call-with-function-replacements
+            (list (list 'world-terminal-query-record
+                        (lambda (entry operation &optional arguments)
+                          (let ((response (funcall query entry operation arguments)))
+                            (when (eq operation ':open)
+                              (let ((record (getf (rest response) :endpoint)))
+                                (ecase mode
+                                  ((:current :replaced)
+                                   nil)
+                                  (:legacy
+                                   (remf (rest response) :endpoint))
+                                  (:malformed
+                                   (setf (getf (rest record) :port) "invalid"))
+                                  (:wrong-channel
+                                   (setf (getf (rest record) :session-id) "another-channel"))
+                                  (:stale
+                                   (setf (getf (rest record) :token) (make-identifier)))
+                                  (:incarnation-mismatch
+                                   (incf (getf (rest record) :created-at))))))
+                            response)))
+                  (list 'world-terminal--find-record
+                        (lambda (candidate identifier)
+                          (incf discoveries)
+                          (funcall discover candidate identifier)))
+                  (list 'world-terminal-client-connect
+                        (lambda (entry &rest arguments)
+                          (incf attempts)
+                          (apply connect entry arguments))))
+            (lambda ()
+              (multiple-value-bind (identifier started-p endpoint)
+                  (world-client-open configuration :directory directory :endpoint-handoff-p t)
+                (declare (ignore started-p))
+                (let* ((replacement
+                         (when (eq mode ':replaced)
+                           (let* ((host        (world-server--find-host server identifier))
+                                  (application (world-host-application host))
+                                  (world       (world-client-entry configuration)))
+                             (conversation-append-user-message
+                              (application-conversation application) "Persist before closing the endpoint.")
+                             (world-channel-register configuration identifier :workspace directory)
+                             (funcall query world ':close (list :channel identifier))
+                             (join-thread (world-host-thread host))
+                             (let* ((opened (funcall query world ':open
+                                                     (list :channel identifier :switch-p t :endpoint-handoff-p t)))
+                                    (record (getf (rest opened) :endpoint)))
+                               (test-assert (and endpoint record (getf (rest opened) :started-p)
+                                                 (eq (world-host-state host) ':retired)
+                                                 (not (equal (rest endpoint) record)))
+                                            "Reopening the channel after retirement publishes a different endpoint.")
+                               record))))
+                       (screen (world-terminal-screen-create
+                                :terminal (make-instance 'scripted-terminal :columns 80)))
+                       (view   (channel-view-create configuration identifier screen :read-only-p t)))
+                  (unwind-protect
+                       (progn
+                         (channel-subscription-attach view :endpoint endpoint)
+                         (let* ((state      (getf (channel-subscription-call view ':state) :state))
+                                (connection (channel-subscription-connection view)))
+                           (test-assert
+                            (and (equal (getf (rest state) :session-id) identifier)
+                                 (= discoveries (if (eq mode ':current) 0 1))
+                                 (= attempts (if (member mode '(:stale :incarnation-mismatch :replaced)) 2 1))
+                                 (or (not (eq mode ':replaced))
+                                     (and (equal (rest (world-terminal-client-connection-entry connection)) replacement)
+                                          (eql (getf (rest state) :created-at) (getf (rest replacement) :created-at)))))
+                            (format nil "The ~A reply attaches to the opened channel with the expected discovery and retry." mode))))
+                    (channel-subscription-close view)
+                    (world-terminal-screen-close screen)))))))))))
   nil)
 
 (-> test-world-client-switch-failures () null)
@@ -3144,19 +3220,21 @@ the version the client says it is, when it says one."
             (current  nil)
             (closed   nil)
             (left-p   nil)
+            (source   (list :source))
+            (target   (list :target))
             (release  (symbol-function 'world-terminal-client-screen-release)))
         (test-call-with-function-replacements
          (list
           (list 'main--open-world-channel
                 (lambda (&rest arguments)
                   (declare (ignore arguments))
-                  (values "bfirst1" nil)))
+                  (values "bfirst1" nil source)))
           (list 'world-client-open
                 (lambda (&rest arguments)
                   (declare (ignore arguments))
                   (when (eq failure ':cancel-open)
                     (error 'world-terminal-client-cancelled :operation ':switch :message "Cancelled."))
-                  (values "bsecnd2" (eq failure ':source-dies))))
+                  (values "bsecnd2" (eq failure ':source-dies) target)))
           (list 'world-client-entry
                 (lambda (&rest arguments)
                   (declare (ignore arguments))
@@ -3173,14 +3251,16 @@ the version the client says it is, when it says one."
                 (lambda (screen) (funcall release screen)))
           (list 'channel-view-run
                 (lambda (view &key attached-function notice client-version boot-p wait-function
-                                   initial-input update-notice)
+                                   initial-input update-notice endpoint)
                   (declare (ignore client-version boot-p wait-function initial-input update-notice))
                   (let ((identifier (channel-subscription-identifier view))
                         (panel      (world-terminal-screen-panel (channel-view-screen view))))
                     (push identifier attaches)
+                    (test-assert (eq endpoint (cond ((string= identifier "bsecnd2") target)
+                                                    ((not left-p) source)))
+                                 "The terminal uses the endpoint from the current open and rediscovers the source on return.")
                     (when (and (string= identifier "bsecnd2") (eq failure ':cancel-attach))
                       (error 'world-terminal-client-cancelled :operation ':switch :message "Cancelled."))
-                    ;; A view discovers its channel's endpoint before it connects.
                     (when (or (and left-p (string= identifier "bfirst1")
                                    (eq failure ':source-dies))
                               (and (string= identifier "bsecnd2")

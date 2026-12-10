@@ -866,7 +866,8 @@
         (list 'terminal-input-ready-p (lambda (candidate) (declare (ignore candidate)) t))
         (list 'platform-watch-terminal-resize (lambda (&rest arguments) (declare (ignore arguments)) nil))
         (list 'channel-subscription-attach
-              (lambda (candidate)
+               (lambda (candidate &key endpoint)
+                 (declare (ignore endpoint))
                 (when attach-fails-p
                   (error 'world-terminal-error :operation ':attach :message "Injected attach refusal."))
                 (when modal-at-attach-p

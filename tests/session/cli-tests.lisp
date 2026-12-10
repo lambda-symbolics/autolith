@@ -167,8 +167,8 @@
                 (values identifier started-p)))
         (list 'channel-view-run
                 (lambda (view &key attached-function notice client-version boot-p wait-function
-                                   initial-input update-notice)
-                  (declare (ignore notice client-version boot-p wait-function initial-input))
+                                   initial-input update-notice endpoint)
+                   (declare (ignore notice client-version boot-p wait-function initial-input endpoint))
                   (push update-notice attach-notices)
                  (let ((channel (channel-subscription-identifier view)))
                    (test-assert (member channel (list identifier "c6uouHJ") :test #'string=)

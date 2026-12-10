@@ -147,6 +147,17 @@ mismatches yield :UNKNOWN; neither read nor transport creates or modifies record
     (error ()
       ':unknown)))
 
+(-> world-terminal--handoff-entry (configuration string t) (option cons))
+(defun world-terminal--handoff-entry (configuration identifier record)
+  "Return a discovery entry for RECORD if it describes the opened channel."
+  (when (and (image-daemon:daemon-registry-record-p record)
+             (record-check (rest record) :properties-p t :keyword-keys-p t)
+             (string= (world-terminal--record-session-id record) identifier))
+    (handler-case
+        (cons (world-channel-endpoint-pathname configuration identifier) record)
+      (image-daemon:daemon-error ()
+        nil))))
+
 (-> world-terminal--find-record (configuration string) cons)
 (defun world-terminal--find-record (configuration session-id)
   "Return CONFIGURATION's endpoint for a channel ID, fragment or resident's name.

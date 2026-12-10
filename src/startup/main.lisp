@@ -758,32 +758,32 @@ server loads every layer itself when it creates an application."
                         (:inbox-p boolean) (:latest-p boolean) (:attach-expected-p boolean)
                         (:launch list)
                         (:new-p boolean))
-    (values string boolean))
+    (values string boolean (option cons)))
 (defun main--open-world-channel
     (configuration &key (permission-mode ':ask) immutable-p conversation-id
                         pick-channel-p launch new-p inbox-p latest-p
                         (attach-expected-p t))
   "Open this terminal's channel in the world server and return its session identifier.
 
-CONVERSATION-ID opens that channel; otherwise the launch directory selects
+CONVERSATION-ID opens that channel. Otherwise the launch directory selects
 or creates one, and NEW-P creates one. The second value says whether the
-server started the channel for
-this terminal. When ATTACH-EXPECTED-P is false, prepare the channel without
-a client view. A server that refuses the open, or cannot be started or reached,
-ends the start with the reason; no session runs in this terminal instead."
+server started the channel. The third is the endpoint entry for the first
+attachment, if supplied. If ATTACH-EXPECTED-P is false, prepare the channel
+without a client view or endpoint handoff."
   (handler-case
       (world-client-open configuration
-                         :directory         (config :working-directory configuration)
-                         :channel           conversation-id
-                         :permission-mode   permission-mode
-                         :immutable-p       immutable-p
-                         :pick-channel-p    pick-channel-p
-                         :inbox-p           inbox-p
-                         :latest-p          latest-p
-                         :attach-expected-p attach-expected-p
-                         :switch-p          (not attach-expected-p)
-                         :launch            launch
-                         :new-p             new-p)
+                         :directory          (config :working-directory configuration)
+                         :channel            conversation-id
+                         :permission-mode    permission-mode
+                         :immutable-p        immutable-p
+                         :pick-channel-p     pick-channel-p
+                         :inbox-p            inbox-p
+                         :latest-p           latest-p
+                         :attach-expected-p  attach-expected-p
+                         :endpoint-handoff-p attach-expected-p
+                         :switch-p           (not attach-expected-p)
+                         :launch             launch
+                         :new-p              new-p)
     (error (condition)
       (when (main--world-refusal-p condition)
         (error condition))
@@ -946,10 +946,11 @@ request it conflicts with from one that says nothing."
     (configuration string keyword
      &key (:screen world-terminal-screen) (:notice (option string)) (:client-version (option string))
            (:attached-function (option function)) (:wait-p boolean) (:initial-input list)
-           (:update-notice (option string)))
+           (:update-notice (option string)) (:endpoint (option cons)))
     list)
 (defun main--attach-world-channel
-    (configuration identifier mode &key screen notice client-version attached-function wait-p initial-input update-notice)
+    (configuration identifier mode &key screen notice client-version attached-function wait-p initial-input
+                                       update-notice endpoint)
   "Show channel IDENTIFIER on SCREEN until this terminal leaves it, and return why it left.
 
 The terminal follows the channel as a client that renders it: a view applies
@@ -959,6 +960,7 @@ and so is a note when CLIENT-VERSION differs from the server's. A screen that
 still shows the boot panel keeps it until the user starts the session."
   (channel-view-run (channel-view-create configuration identifier screen
                                          :read-only-p (eq mode ':read-only))
+                    :endpoint          (shiftf endpoint nil)
                     :notice             notice
                     :update-notice      update-notice
                     :client-version     client-version
@@ -1109,7 +1111,7 @@ Return success and bounded secondary cleanup metadata without replacing a primar
         (progn
          (unless welcome-p
            (world-sidebar-start panel))
-         (multiple-value-bind (session-id started-p)
+         (multiple-value-bind (session-id started-p endpoint)
                 (main--call-with-channel-loading
                  screen (if welcome-p "Loading home" "Opening channel")
                  (lambda ()
@@ -1154,6 +1156,7 @@ Return success and bounded secondary cleanup metadata without replacing a primar
                                  (prog1
                                      (main--attach-world-channel
                                       configuration session-id attachment-mode
+                                      :endpoint          (shiftf endpoint nil)
                                       :initial-input     pending-input
                                       :screen            screen
                                       :notice            (shiftf notice nil)
@@ -1202,6 +1205,7 @@ Return success and bounded secondary cleanup metadata without replacing a primar
                          (return))
                         ((and (consp exit) (eq (first exit) ':return))
                          (setf session-id origin
+                               endpoint nil
                                restoring-p (not (null origin))
                                origin nil
                                switching-p nil
@@ -1213,18 +1217,19 @@ Return success and bounded secondary cleanup metadata without replacing a primar
                            (handler-case
                             (progn
                              (setf pending-input (getf (rest exit) :initial-input))
-                             (multiple-value-setq (session-id started-p)
+                             (multiple-value-setq (session-id started-p endpoint)
                                 (main--call-with-channel-loading
                                  screen (if target "Loading channel" "Opening channel")
                                  (lambda ()
                                    (world-client-open configuration
-                                                      :channel         target
-                                                      :directory       (unless left launch-directory)
-                                                      :new-p           (getf (rest exit) :new-p)
-                                                      :launch          (unless left launch)
-                                                      :permission-mode permission-mode
-                                                      :immutable-p     immutable-p
-                                                      :switch-p        (not (null target))))
+                                                      :channel            target
+                                                      :directory          (unless left launch-directory)
+                                                      :new-p              (getf (rest exit) :new-p)
+                                                      :launch             (unless left launch)
+                                                      :permission-mode    permission-mode
+                                                      :immutable-p        immutable-p
+                                                      :endpoint-handoff-p t
+                                                      :switch-p           (not (null target))))
                                  :cancellable-p t
                                  :agent-name    (when target (world-sidebar-agent-name panel target))))
                              (setf origin left switching-p t))
@@ -1233,6 +1238,7 @@ Return success and bounded secondary cleanup metadata without replacing a primar
                                                     (main--switch-failure target condition)
                                                     (format nil "Could not open a channel: ~A" condition))
                                          session-id left
+                                         endpoint nil
                                          origin nil
                                          switching-p nil
                                          started-p nil

@@ -534,15 +534,33 @@ whatever would change the channel."
                               :operation    ':client)))
   (world-terminal--read-response stream ':client))
 
+(-> world-terminal-client--verify-greeting (list list) null)
+(defun world-terminal-client--verify-greeting (greeting record)
+  "Require the channel and incarnation of RECORD before using the connection."
+  (let* ((fields     (rest greeting))
+         (identifier (world-terminal--record-session-id record))
+         (state      (when (record-check fields :properties-p t :keyword-keys-p t)
+                       (getf fields :state))))
+    (unless (and (consp state) (eq (first state) ':world-terminal-status)
+                 (record-check (rest state) :properties-p t :keyword-keys-p t)
+                 (equal (getf fields :session-id) identifier)
+                 (equal (getf (rest state) :session-id) identifier)
+                 (eql (getf (rest state) :pid) (getf (rest record) :pid))
+                 (eql (getf (rest state) :created-at) (getf (rest record) :created-at)))
+      (error 'world-terminal-error :operation ':client
+             :session-id identifier
+             :message    "The channel attachment did not match the endpoint from the world server.")))
+  nil)
+
 (-> world-terminal-client-connect
     (cons &key (:name string) (:event-function function) (:approves-p boolean)
           (:evaluates-p boolean) (:after-sequence (option integer))
           (:cancelled-p (option function)) (:arguments list)
-          (:initialize-function (option function)) (:operation keyword))
+          (:initialize-function (option function)) (:operation keyword) (:verify-endpoint-p boolean))
     world-terminal-client-connection)
 (defun world-terminal-client-connect (entry &key (name "client") event-function (approves-p t)
                                            evaluates-p after-sequence cancelled-p arguments initialize-function
-                                           (operation ':client))
+                                           (operation ':client) verify-endpoint-p)
   "Connect to the channel of world-terminal endpoint ENTRY as a structured client NAME.
 
 EVENT-FUNCTION is called on the reader thread with each event, and with
@@ -554,7 +572,8 @@ itself; EVENT-FUNCTION never sees those requests. ARGUMENTS is a plist of
 what else the client states, such as :PRESENTS-P and its pane's size.
 INITIALIZE-FUNCTION, when supplied, receives the connection on the calling
 thread after its greeting and before the reader starts. Attachment and
-history replay have no time limit."
+history replay have no time limit. If VERIFY-ENDPOINT-P is true, require the
+channel and incarnation of ENTRY in the greeting before initializing the connection."
   (let ((record     (rest entry))
         (socket     nil)
         (stream     nil)
@@ -582,6 +601,8 @@ history replay have no time limit."
                      :operation  ':client
                      :retry-p    (getf (rest greeting) :retry-p)
                      :session-id (world-terminal--record-session-id record)))
+            (when verify-endpoint-p
+              (world-terminal-client--verify-greeting greeting record))
             (setf connection (make-instance 'world-terminal-client-connection
                                            :entry    entry
                                            :socket   socket
