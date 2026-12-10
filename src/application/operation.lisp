@@ -753,7 +753,7 @@ wait for the serialized application boundary."
              (if (and operation
                       (application-operation-immediate-arguments-p operation arguments))
                  (application-operation-active-turn-action operation arguments)
-                  ':defer)))
+                 ':defer)))
           (t
            ':defer)))
     (error ()

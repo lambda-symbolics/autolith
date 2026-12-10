@@ -624,7 +624,7 @@
                          "a persisted idle event renders as a dim notice with an agent mention")
             (let* ((screen (world-terminal-screen-create
                             :terminal (make-instance 'recording-terminal :columns 80 :rows 12)))
-                   (view (channel-view-create configuration "bfirst1" screen :read-only-p t)))
+                   (view   (channel-view-create configuration "bfirst1" screen :read-only-p t)))
               (with-terminal-ui (ui (channel-view-ui view))
                 (terminal-ui-append-finalized
                  ui ':idle (presentation-wire->entry (presentation-entry->wire entry)))
@@ -1283,16 +1283,16 @@
                             (string= (termdown:item-text (second pieces)) " then @nobody"))
                        "Known mentions use the agent style."))
         (dolist (participant (list human first-agent second-agent))
-          (let* ((name (participant-name participant))
-                 (terminal (make-instance 'recording-terminal :columns 40 :rows 12))
-                 (screen (world-terminal-screen-create :terminal terminal))
-                 (view (channel-view-create configuration "bfirst1" screen :read-only-p t))
-                 (publication (list :source (format nil "@~A" name)
-                                    :mentions (list (list name (world-mention--role world name)))
+          (let* ((name        (participant-name participant))
+                 (terminal    (make-instance 'recording-terminal :columns 40 :rows 12))
+                 (screen      (world-terminal-screen-create :terminal terminal))
+                 (view        (channel-view-create configuration "bfirst1" screen :read-only-p t))
+                 (publication (list :source     (format nil "@~A" name)
+                                    :mentions   (list (list name (world-mention--role world name)))
                                     :finished-p t))
-                 (entry (nth-value 0 (terminal-ui--markdown-render
-                                      (presentation--wire->markdown
-                                       (presentation--markdown->wire publication)) 40))))
+                 (entry       (nth-value 0 (terminal-ui--markdown-render
+                                            (presentation--wire->markdown
+                                             (presentation--markdown->wire publication)) 40))))
             (with-terminal-ui (ui (channel-view-ui view))
               (when (eq participant human)
                 (test-assert (eq (termdown:item-role (find-if #'termdown:widget-p entry)) ':user)
@@ -1322,7 +1322,7 @@
         (dolist (designator (list "@nobody" (participant-identifier first-agent)))
           (let* ((screen (world-terminal-screen-create
                           :terminal (make-instance 'recording-terminal :columns 40 :rows 12)))
-                 (view (channel-view-create configuration "bfirst1" screen :read-only-p t)))
+                 (view   (channel-view-create configuration "bfirst1" screen :read-only-p t)))
             (with-terminal-ui (ui (channel-view-ui view))
               (terminal-ui-append-finalized
                ui ':stale-mention
@@ -1434,7 +1434,7 @@
                                  :automatic-p       t
                                  :operation-request (world-delivery-request copy)
                                  :time              1001)))))
-                 (text (format nil "~{~A~}" (mapcar #'termdown:item-text entry))))
+                 (text  (format nil "~{~A~}" (mapcar #'termdown:item-text entry))))
             (test-assert (and (eq (world-delivery-kind copy) ':mention)
                               (search (format nil "@~A mentioned from #b-secnd2 by ~A"
                                               (participant-name first-agent)
@@ -1445,7 +1445,7 @@
                          "a copy from another channel shows as one line without its text, which the model still gets")
             (let* ((screen (world-terminal-screen-create
                             :terminal (make-instance 'recording-terminal :columns 80 :rows 12)))
-                   (view (channel-view-create configuration "bsecnd2" screen :read-only-p t)))
+                   (view   (channel-view-create configuration "bsecnd2" screen :read-only-p t)))
               (world-participant-rename configuration (participant-identifier first-agent) "renamed-first")
               (world-participant-rename configuration (participant-identifier second-agent)
                                         (participant-name first-agent))
@@ -1745,7 +1745,7 @@
         (resolve ":/inbox" (channel-identifier (world-inbox-channel (world-load configuration))))
         (dolist (address '((":/lead" . "broot11") (":/lead/helper" . "bkid11")
                            ("/lead/helper" . "bkid11") ("lead/helper" . "bkid11")))
-          (test-assert (string= (main-resolve-conversation configuration (car address)) (cdr address))
+          (test-assert (string= (main-resolve-conversation configuration (first address)) (rest address))
                        "CLI paths resolve durable channels without endpoint discovery"))
         (dolist (address '(":/helper" ":/lead/help" ":/lead/helper/" ":/LEAD/helper" ":/lead/../helper"))
           (reject address))

@@ -1167,7 +1167,7 @@ Return success and bounded secondary cleanup metadata without replacing a primar
                                                                  switching-p nil
                                                                  restoring-p nil
                                                                  started-p nil)))
-                                 (setf pending-input nil)))
+                                  (setf pending-input nil)))
                             (error (condition)
                                    (when started-p
                                      ; mallet:suppress no-ignore-errors -- preserve attachment failure while closing an unattached new channel

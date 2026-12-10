@@ -140,7 +140,7 @@
               (lambda (candidate)
                 (declare (ignore candidate))
                 (make-instance 'installation-provenance :method ':release
-                               :current-tag (format nil "v~A" *autolith-version*))))
+                               :current-tag                     (format nil "v~A" *autolith-version*))))
         (list 'main--interactive-input-p
               (lambda () t))
         (list 'main-resolve-conversation
@@ -211,9 +211,9 @@
                              (getf (second opened) :inbox-p)
                              (equal (getf (first opened) :channel) identifier))
                         "selecting home from the welcome screen attaches to the preloaded channel")
-            (test-assert (and welcome-notice (search "99.0.0" welcome-notice) (search "(update)" welcome-notice)
-                              (equal attach-notices '(nil)))
-                         "the welcome includes the cached release and the update command before handoff")
+           (test-assert (and welcome-notice (search "99.0.0" welcome-notice) (search "(update)" welcome-notice)
+                             (equal attach-notices '(nil)))
+                        "the welcome includes the cached release and the update command before handoff")
            (dolist (text '("First request" "(+ 1 2)" "? (+ 1 2)"))
              (let* ((submission (list :action ':submit :payload text))
                     (request    (list ':switch :new-p t :initial-input submission))
@@ -286,11 +286,11 @@
                              (search "The world server is not available: No world server could start"
                                      (autolith-error-message condition))))
                         "a failed open ends the start with its reason instead of starting directly")
-            (setf open-error     nil
-                  opened         nil
-                  attached       nil
-                  attach-notices nil
-                  switch-to      "c6uouHJ")
+           (setf open-error     nil
+                 opened         nil
+                 attached       nil
+                 attach-notices nil
+                 switch-to      "c6uouHJ")
            (main-dispatch (list "open" identifier))
            (test-assert (and (= (length opened) 2)
                              (string= (getf (second opened) :channel) identifier)
@@ -298,8 +298,8 @@
                              (= (length attached) 2)
                              (null switch-to))
                         "a switch request opens the named channel and attaches to it")
-            (test-assert (equal (reverse attach-notices) (list welcome-notice nil))
-                         "a direct start shows the cached notice once across both attachments")
+           (test-assert (equal (reverse attach-notices) (list welcome-notice nil))
+                        "a direct start shows the cached notice once across both attachments")
            (dolist (arguments (list (list "open" identifier "--read-only")
                                     '("open" "--read-only")))
              (setf opened nil attached nil)
@@ -356,10 +356,10 @@
          (destructuring-bind (width height) geometry
            (let* ((terminal (make-instance 'recording-terminal :columns width :rows height))
                   (screen   (world-terminal-screen-create :terminal terminal))
-                   (notice   (update-availability-notice
-                              (make-instance 'update-availability :tag "v99.0.0" :method ':nix)))
-                   (frame    (main--welcome-frame screen "/launch/" :total 4 :local 2
-                                                 :immutable-p t :update-notice notice))
+                  (notice   (update-availability-notice
+                             (make-instance 'update-availability :tag "v99.0.0" :method ':nix)))
+                  (frame    (main--welcome-frame screen "/launch/" :total 4 :local 2
+                                                :immutable-p t :update-notice notice))
                   (rows     (coerce (clinedi:frame-snapshot-rows frame) 'list))
                   (nonempty (remove-if (lambda (row) (zerop (length (string-trim " " row)))) rows)))
              (test-assert (and (= (clinedi:frame-snapshot-height frame) height)
@@ -372,10 +372,10 @@
                       (left        (loop for row in nonempty minimize (position-if-not (lambda (char) (char= char #\Space)) row))))
                  (test-assert (= left (floor (- width block-width) 2))
                               "center the actual content block within the pane")))
-              (when (>= width 44)
-                (let ((text (format nil "~{~A~%~}" rows)))
-                  (test-assert (and (search "99.0.0" text) (search "flake" text) (search "profile" text))
-                               "welcome shows the available version and Nix update instructions")))
+             (when (>= width 44)
+               (let ((text (format nil "~{~A~%~}" rows)))
+                 (test-assert (and (search "99.0.0" text) (search "flake" text) (search "profile" text))
+                              "welcome shows the available version and Nix update instructions")))
              (when (= height 32)
                (let ((text (format nil "~{~A~%~}" rows)))
                   (test-assert (and (search "/launch/" text) (search "4 (2 here)" text)

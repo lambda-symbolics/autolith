@@ -1067,53 +1067,53 @@
                        (tool-execute tool full-access (json-object "path" target)))
                       (format nil "lisp.paren-check checks approved ~A outside a bound workspace"
                               target))))
-                  (let* ((other        (test-write-text (merge-pathnames "other/unbalanced file.lisp" root)
-                                                        "(defun incomplete ()"))
-                         (other-native  (uiop:native-namestring (platform-truename *platform* other)))
-                         (scanner       (symbol-function 'lisp-paren-check-path))
-                         (observed      nil)
-                         (*workspace-tool-readable-roots* (list workspace)))
-                    (flet ((check (path)
-                             "Dispatch a path argument through the tool registry."
-                             (tool-registry-execute-call
-                              registry (json-object "namespace" "lisp" "name" "paren-check"
-                                                    "arguments" (json-encode (json-object "path" path)))
-                              full-access)))
-                      (setf requests nil)
-                      (test-call-with-function-replacements
-                       (list (list 'lisp-paren-check-path
-                                   (lambda (path &key readable-roots)
-                                     (push readable-roots observed)
-                                     (funcall scanner path :readable-roots readable-roots))))
-                       (lambda ()
-                         (dolist (invalid (list #() (vector sibling-native "") (vector sibling-native 4)))
-                           (test-assert (not (tool-result-success-p (check invalid)))
-                                        "Malformed batches fail."))
-                         (test-assert (and (null requests) (null observed))
-                                      "Validation precedes approval and scanning.")
-                         (let* ((result (check (vector other-native sibling-native)))
-                                (report (tool-result-content result))
-                                (broken (search "unbalanced file.lisp" report))
-                                (clean  (search "sibling.asd" report)))
-                           (test-assert
-                            (and (not (tool-result-success-p result)) broken clean (< broken clean)
-                                 (search "No unmatched or mismatched delimiters found" report :start2 clean))
-                            "The batch reports a delimiter error and still checks the next path."))))
-                      (test-assert
-                       (equal (reverse requests)
-                              (mapcar (lambda (path)
-                                        (format nil "lisp.paren-check -- ~A" (uiop:escape-shell-token path)))
-                                      (list other-native sibling-native)))
-                       "Each external path requires a separate approval.")
-                      (test-assert
-                       (equal (mapcar (lambda (roots) (mapcar #'uiop:native-namestring roots))
-                                      (reverse observed))
-                              (loop for path in (list other sibling-asd)
-                                    collect (list (uiop:native-namestring
-                                                   (uiop:pathname-directory-pathname (platform-truename *platform* path)))
-                                                  (uiop:native-namestring workspace))))
-                       "Each external path adds a readable root only to its own scan.")))
-                  (setf requests nil)
+                 (let* ((other                           (test-write-text (merge-pathnames "other/unbalanced file.lisp" root)
+                                                                          "(defun incomplete ()"))
+                        (other-native                    (uiop:native-namestring (platform-truename *platform* other)))
+                        (scanner                         (symbol-function 'lisp-paren-check-path))
+                        (observed                        nil)
+                        (*workspace-tool-readable-roots* (list workspace)))
+                   (flet ((check (path)
+                            "Dispatch a path argument through the tool registry."
+                            (tool-registry-execute-call
+                             registry (json-object "namespace" "lisp" "name" "paren-check"
+                                                   "arguments" (json-encode (json-object "path" path)))
+                             full-access)))
+                     (setf requests nil)
+                     (test-call-with-function-replacements
+                      (list (list 'lisp-paren-check-path
+                                  (lambda (path &key readable-roots)
+                                    (push readable-roots observed)
+                                    (funcall scanner path :readable-roots readable-roots))))
+                      (lambda ()
+                        (dolist (invalid (list #() (vector sibling-native "") (vector sibling-native 4)))
+                          (test-assert (not (tool-result-success-p (check invalid)))
+                                       "Malformed batches fail."))
+                        (test-assert (and (null requests) (null observed))
+                                     "Validation precedes approval and scanning.")
+                        (let* ((result (check (vector other-native sibling-native)))
+                               (report (tool-result-content result))
+                               (broken (search "unbalanced file.lisp" report))
+                               (clean  (search "sibling.asd" report)))
+                          (test-assert
+                           (and (not (tool-result-success-p result)) broken clean (< broken clean)
+                                (search "No unmatched or mismatched delimiters found" report :start2 clean))
+                           "The batch reports a delimiter error and still checks the next path."))))
+                     (test-assert
+                      (equal (reverse requests)
+                             (mapcar (lambda (path)
+                                       (format nil "lisp.paren-check -- ~A" (uiop:escape-shell-token path)))
+                                     (list other-native sibling-native)))
+                      "Each external path requires a separate approval.")
+                     (test-assert
+                      (equal (mapcar (lambda (roots) (mapcar #'uiop:native-namestring roots))
+                                     (reverse observed))
+                             (loop for path in (list other sibling-asd)
+                                   collect (list (uiop:native-namestring
+                                                  (uiop:pathname-directory-pathname (platform-truename *platform* path)))
+                                                 (uiop:native-namestring workspace))))
+                      "Each external path adds a readable root only to its own scan.")))
+                 (setf requests nil)
                  (workspace-tool-path full-access (uiop:native-namestring workspace))
                  (test-assert (null requests)
                               "paths inside the workspace need no approval")

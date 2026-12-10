@@ -4470,20 +4470,20 @@
              (eq (agent-configuration agent) (application-configuration application))
              (eq (agent-provider agent) (application-provider application))
              (eq (agent-tool-registry agent) (application-tool-registry application)))
-         "the boundary resolves relative paths in apply order and updates the running agent")
-        (let ((nested-turn-p nil))
-          (test-call-with-function-replacements
-           (list (list 'application--run-turn
-                       (lambda (&rest arguments)
-                         (declare (ignore arguments))
-                         (setf nested-turn-p t)
-                         (error "A boundary command must not start another turn."))))
-           (lambda ()
-             (application-input-controller--handle-submission controller "(goal \"Review the migration\")")
-             (application-input-controller--apply-pending-commands controller :agent agent)))
-          (test-assert (and (not nested-turn-p)
-                            (equal "Review the migration" (getf (application-goal application) :objective)))
-                       "a new goal applies without starting a nested turn")))))
+        "the boundary resolves relative paths in apply order and updates the running agent")
+       (let ((nested-turn-p nil))
+         (test-call-with-function-replacements
+          (list (list 'application--run-turn
+                      (lambda (&rest arguments)
+                        (declare (ignore arguments))
+                        (setf nested-turn-p t)
+                        (error "A boundary command must not start another turn."))))
+          (lambda ()
+            (application-input-controller--handle-submission controller "(goal \"Review the migration\")")
+            (application-input-controller--apply-pending-commands controller :agent agent)))
+         (test-assert (and (not nested-turn-p)
+                           (equal "Review the migration" (getf (application-goal application) :objective)))
+                      "a new goal applies without starting a nested turn")))))
   nil)
 
 (-> test-input-reader-quiescence () null)
@@ -5105,7 +5105,7 @@
              (test-assert
               (and
                 (equal (application-input-controller--state controller :work-items)
-                        '((:message "older follow-up")))
+                       '((:message "older follow-up")))
                 (equal (deque->list (application-input-controller-pending-apply-items controller))
                        '((:native-lisp "(goal :pause)")))
                (not

@@ -101,7 +101,7 @@ hide its side panel while such frames show, as during the boot screen."))
 ;;;; -- Stream Terminals --
 
 (defclass stream-terminal (terminal clinedi:host-terminal) ()
-  (:default-initargs :event-decoder           #'terminal--decode-editing-event
+  (:default-initargs                          :event-decoder           #'terminal--decode-editing-event
                      :event-prefix-p-function #'terminal--event-prefix-p
                      :styling-p-function      #'terminal-environment-styling-p)
   (:documentation "Native stream transport with Autolith's input and styling policy."))

@@ -606,14 +606,14 @@ NIL leaves the service default in place."))
   "Replace the local web.run entry with a full declaration or a tool_search declaration."
   (let* ((forced-namespace (and (consp *provider-tool-choice*) (first *provider-tool-choice*)))
          (lazy-web-p       (and deferred-p (not (equal forced-namespace "web"))))
-         (discover-web-p  nil)
+         (discover-web-p   nil)
          (projected
            (provider-request--map-web-run
             namespaces
             (lambda (tool)
               (cond
                  ((not (provider-request--lazy-web-run-p tool))
-                 tool)
+                  tool)
                 (lazy-web-p
                  (setf discover-web-p t)
                  nil)
@@ -679,13 +679,13 @@ instructions after the durable history."
                                                            :hosted-web-search-p hosted-web-search-p))
                 :suffix suffix
                 :options
-                (list :tool-choice             *provider-tool-choice*
+                (list :tool-choice               *provider-tool-choice*
                         :deferred-tool-loading-p deferred-p
                       ;; Share the eager compaction prefix with ordinary requests.
                       :always-eager-namespaces
                       (and (typep provider 'codex-subscription-provider)
                            (list (first *continuation-submit-tool*)))
-                      :tool-search-description *codex-tool-search-description*
+                      :tool-search-description   *codex-tool-search-description*
                       :reasoning-effort
                       (provider-responses-wire-effort provider configuration)
                       :reasoning-summary

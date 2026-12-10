@@ -735,7 +735,7 @@ The inbox is :/inbox. Its children start directly at :/."
                          (prog1
                              (setf (gethash identifier paths)
                                    (format nil "~A/~A" (if (and parent (not (channel-inbox-p parent)))
-                                                            (path parent) ":")
+                                                           (path parent) ":")
                                            (gethash identifier components)))
                            (remhash identifier visiting))))))))
       (dolist (channel channels) (path channel)))

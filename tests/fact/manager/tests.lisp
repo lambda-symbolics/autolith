@@ -225,13 +225,13 @@
        (test-assert (eq ':exclusive (application-command-terminal-behavior command)) "the browser operation owns terminal input")
       (test-assert (eq ':apply-interactive (application-operation-active-turn-action operation '("needle")))
                    "the manager opens at the safe boundary with terminal input")
-       (test-call-with-function-replacements
-        (list (list 'application-fact-manager
-                    (lambda (target &key query identifier)
-                      (declare (ignore identifier))
-                      (setf seen (list target query)))))
-        (lambda () (application-operation-invoke operation application '("needle"))))
-       (test-assert (equal seen (list application "needle")) "operation arguments reach the fullscreen manager"))))
+      (test-call-with-function-replacements
+       (list (list 'application-fact-manager
+                   (lambda (target &key query identifier)
+                     (declare (ignore identifier))
+                     (setf seen (list target query)))))
+       (lambda () (application-operation-invoke operation application '("needle"))))
+      (test-assert (equal seen (list application "needle")) "operation arguments reach the fullscreen manager"))))
   (with-test-configuration (configuration root)
     (declare (ignore root))
     (let* ((terminal    (make-instance 'recording-terminal :columns 80))

@@ -247,7 +247,7 @@ switches. The default methods leave the choice local to each screen."))
              ((:escape :interrupt :abort :detach :eof :stream-end)
               event)
              ((nil)
-             nil)
+              nil)
             (:deferred
              (setf (world-terminal-screen-wait-input-deferred-p screen) t)
              nil)

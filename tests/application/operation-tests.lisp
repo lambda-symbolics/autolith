@@ -562,7 +562,7 @@
                              (search "No unmatched or mismatched delimiters found"
                                      value))
                            (application-lisp-evaluation-values evaluation)))
-                 "canonical Lisp dispatch executes the built-in source checker"))
+                "canonical Lisp dispatch executes the built-in source checker"))
             (test-write-text (merge-pathnames "operation checks/first.scm" root) "(define first 1)")
             (test-write-text (merge-pathnames "operation checks/second.clj" root) "{:second [2]}")
             (let* ((evaluation

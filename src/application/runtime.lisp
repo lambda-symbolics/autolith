@@ -437,7 +437,7 @@ complete @ participant names from its world."
             (terminal-current-size)
           (terminal-ui-create
            :terminal                (stream-terminal-create
-                                      :configuration         configuration
+                                      :configuration        configuration
                                      :rows                  rows
                                      :columns               columns
                                      :input-file-descriptor (terminal-standard-input-file-descriptor))

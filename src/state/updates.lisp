@@ -325,7 +325,7 @@ that carries a platform accepts only that platform's qualified name."
         :version *update-state-version*
         :last-attempt-at (update-state-last-attempt-at state)
         :last-success-at (update-state-last-success-at state)
-        :latest-tag       (update-state-latest-tag state)))
+        :latest-tag      (update-state-latest-tag state)))
 
 (-> update-state-load (configuration) update-state)
 (defun update-state-load (configuration)
@@ -399,6 +399,7 @@ that carries a platform accepts only that platform's qualified name."
                     :last-success-at now
                     :latest-tag      latest-tag)))
   nil)
+
 
 ;;;; -- Availability Refresh --
 

@@ -790,7 +790,7 @@ the version the client says it is, when it says one."
                       (handler-case
                           (channel-view-run view
                                             :client-version    client-version
-                                            :update-notice      update-notice
+                                            :update-notice     update-notice
                                             :attached-function (lambda ()
                                                                  (sb-thread:signal-semaphore attached)))
                         (error (condition)
@@ -892,9 +892,9 @@ the version the client says it is, when it says one."
                                    "the same work completes after its client detached")
                       (test-assert (task-tests--wait-until
                                     (lambda () (not (application-input-controller-busy-p controller))) 5)
-                                    "the host runner returns to idle after completing its work"))
-                     :update-notice (update-availability-notice
-                                     (make-instance 'update-availability :tag "v99.0.0" :method ':release)))))
+                                   "the host runner returns to idle after completing its work"))
+                    :update-notice (update-availability-notice
+                                    (make-instance 'update-availability :tag "v99.0.0" :method ':release)))))
              (sb-thread:signal-semaphore gate)))))))
   nil)
 

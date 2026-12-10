@@ -167,11 +167,11 @@
                     (tool-registry-provider-schemas registry :canonical-names '("web.run")))
                   (eager
                     (provider-family-create
-                     ':codex (configuration-copy configuration :model                 "gpt-5.3-codex"
+                     ':codex (configuration-copy configuration :model   "gpt-5.3-codex"
                                                  :provider-validation-p nil)))
                   (deferred
                     (provider-family-create
-                     ':codex (configuration-copy configuration :model                 "gpt-6.1-sol"
+                     ':codex (configuration-copy configuration :model   "gpt-6.1-sol"
                                                  :provider-validation-p nil)))
                   (expected (web-run-provider-schema)))
              (setf (gethash "name" expected) (provider-wire-tool-name eager "web" "run"))
@@ -195,7 +195,7 @@
                (conversation-append-provider-item conversation output)
                (let* ((request   (provider-request-object deferred conversation schemas))
                       (replayed  (find "tool_search_output" (json-get request "input") :test #'equal
-                                       :key (lambda (item) (json-get item "type"))))
+                                       :key                                                  (lambda (item) (json-get item "type"))))
                       (namespace (and replayed (first (coerce (json-get replayed "tools") 'list))))
                       (web       (web-run-provider-schema)))
                  (setf (gethash "defer_loading" web) t)
@@ -2376,7 +2376,7 @@ a Responses function-call output has."
   (dolist (keepalive-p '(t nil))
     (with-test-configuration (configuration root)
       (declare (ignore root))
-      (let* ((conversation (conversation-create configuration))
+      (let* ((conversation                   (conversation-create configuration))
              (stream
                (make-instance
                 'test-delayed-sse-stream
@@ -2393,15 +2393,15 @@ a Responses function-call output has."
                 (list stream
                       (make-instance 'test-character-input-stream
                                      :source (provider-tests--completed-sse-source "inactivity-recovered")))))
-             (*sse-inactivity-seconds* 1)
+             (*sse-inactivity-seconds*       1)
              (*bounded-retry-sleep-function* (constantly nil))
-             (events nil))
+             (events                         nil))
         (credential-source-save
          (credential-manager-primary-source (provider-credential-manager provider))
          (provider-tests--credentials configuration))
         (let ((result (provider-stream-turn
                        provider conversation :tool-namespaces #()
-                       :event-callback (lambda (event) (push event events)))))
+                       :event-callback                        (lambda (event) (push event events)))))
           (test-assert
            (string= (provider-result-response-id result)
                     (if keepalive-p "inactivity-recovered" "periodic-data"))

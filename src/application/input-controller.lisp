@@ -1494,8 +1494,8 @@ resumes them. Unconsumed steering is promoted in FIFO order after the turn."
 Only terminal picker work runs interactively. AGENT, when supplied, is the loop
 still executing the current turn; it adopts the resulting runtime before the
 next provider request."
-  (let* ((items                                     (application-input-controller--take-pending-applies controller))
-         (application                               (application-input-controller-application controller))
+  (let* ((items                                      (application-input-controller--take-pending-applies controller))
+         (application                                (application-input-controller-application controller))
          (*application-boundary-command-application* (and agent application)))
     (when items
       (dolist (work items)
@@ -1642,12 +1642,12 @@ may execute immediately; other Lisp waits for the idle boundary."
               ((application-input-controller-active-p controller)
                (cond
                 ((eq busy-action ':defer)
-                  (deque-push-back
-                   (application-input-controller-work-items controller)
-                   work)
+                 (deque-push-back
+                  (application-input-controller-work-items controller)
+                  work)
                  (setf post-action ':defer))
-                 (t
-                  (setf post-action busy-action)))
+                (t
+                 (setf post-action busy-action)))
                (setf accepted-p t))
               (t
                (let ((work-items

@@ -106,7 +106,7 @@ Return the navigation request with its first input, or NIL when the user leaves.
                ;; until the composer has the sidebar's pane size.
                (setf (terminal-ui-live-output-suspended-p ui) t)
                (terminal-ui-start ui)
-               (when (eq (terminal-ui-boot-sequence ui :linger-p        t
+               (when (eq (terminal-ui-boot-sequence ui :linger-p      t
                                                      :resize-callback #'pending-size
                                                      :notice          update-notice)
                          ':interrupt)
@@ -131,7 +131,7 @@ Return the navigation request with its first input, or NIL when the user leaves.
                                     (welcome-input-port-finished-p port) t))
                              ((eq event ':resize)
                               (setf *terminal-resize-pending-p* t))
-                              ((null event)
+                             ((null event)
                               nil)
                              ((or (equal event '(:channel-command :new))
                                   (and (member event '(:submit :enter :return))
