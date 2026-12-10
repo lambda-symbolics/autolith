@@ -5,21 +5,21 @@
 (asdf:initialize-source-registry)
 (require :sb-posix)
 
-(let* ((arguments       (uiop:command-line-arguments))
+(let* ((arguments     (uiop:command-line-arguments))
        (source-root
          (uiop:ensure-directory-pathname
           (or (first arguments)
               (error "The recovery launcher needs the source root."))))
-       (project-setup   (merge-pathnames ".qlot/setup.lisp" source-root))
-       (user-setup      (merge-pathnames "quicklisp/setup.lisp"
-                                         (user-homedir-pathname)))
-       (quicklisp-setup (if (probe-file project-setup)
-                           project-setup
-                           user-setup)))
-  (unless (probe-file quicklisp-setup)
-    (error "Recovery bootstrap needs Quicklisp at ~A." quicklisp-setup))
-  (load quicklisp-setup)
-  (uiop:symbol-call '#:ql '#:quickload '(:serapeum :sbcl-generations) :silent t)
+       (project-setup (merge-pathnames ".qlot/setup.lisp" source-root))
+       (user-setup    (merge-pathnames "quicklisp/setup.lisp"
+                                       (user-homedir-pathname))))
+  (load (merge-pathnames "script/roots.lisp" source-root))
+  (unless (autolith-script-load-dependencies project-setup)
+    (unless (probe-file user-setup)
+      (error "Recovery bootstrap needs Quicklisp at ~A." user-setup))
+    (load user-setup))
+  (autolith-script-load-system :serapeum)
+  (autolith-script-load-system :sbcl-generations)
   (let ((package (or (find-package "AUTOLITH")
                      (make-package "AUTOLITH" :use '("CL")))))
     (export (mapcar (lambda (name) (intern name package))

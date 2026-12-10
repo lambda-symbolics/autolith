@@ -19,19 +19,19 @@
                        (or (let ((override (uiop:getenv "AUTOLITH_PROJECT_SETUP")))
                              (and override (plusp (length override)) (pathname override)))
                            (merge-pathnames ".qlot/setup.lisp" source-root)))
-                      (locked-setup-p (probe-file project-setup))
-                      (quicklisp-setup
-                       (if locked-setup-p
-                           project-setup
-                           (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname)))))
-                 (unless (probe-file quicklisp-setup)
-                   (error "Autolith needs Quicklisp at ~A" quicklisp-setup))
+                      (user-setup
+                       (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname))))
                  (load (merge-pathnames "script/roots.lisp" source-root))
-                 (load quicklisp-setup)
-                 (uiop:symbol-call '#:cl-user
-                                   (if locked-setup-p
-                                       '#:autolith-script-configure-locked-cffi
-                                       '#:autolith-script-configure-cffi))
+                 (let ((mode (uiop:symbol-call '#:cl-user '#:autolith-script-load-dependencies
+                                               project-setup)))
+                   (unless mode
+                     (unless (probe-file user-setup)
+                       (error "Autolith needs Quicklisp at ~A" user-setup))
+                     (load user-setup))
+                   (uiop:symbol-call '#:cl-user
+                                     (if mode
+                                         '#:autolith-script-configure-locked-cffi
+                                         '#:autolith-script-configure-cffi)))
                  (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
                  (asdf:load-system :autolith)
                  (setf main (list (symbol-function (find-symbol "MAIN" "AUTOLITH"))

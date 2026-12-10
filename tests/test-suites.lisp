@@ -1926,6 +1926,7 @@
   test-acp-session-mcp-daemon-roundtrip)
 
 (define-test-suite acp-launcher
+  test-dependency-loader-selection
   test-source-worker-bootstrap-output
   test-caller-asdf-environment
   test-caller-asdf-environment-legacy

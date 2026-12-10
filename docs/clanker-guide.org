@@ -123,9 +123,12 @@ git -C ~/quicklisp/local-projects/cl-plus-ssl checkout --detach d7a92f9ed0cbae10
 If you already have a local =cl+ssl= checkout, use a revision that supports
 OpenSSL 4 there instead.
 
-For source development on supported Nix hosts, run =nix develop= for the
-compiler and native build dependencies from the pinned flake. Install
-Quicklisp as described above before bootstrapping.
+For source development on supported Nix hosts, run =nix develop=. The shell
+provides SBCL, the native libraries and every locked Lisp dependency with its
+compiled files from the pinned flake. Autolith itself loads from the checkout,
+so running and testing it need no bootstrap. To change a dependency, install
+Quicklisp as described above, edit =qlfile=, run =./script/bootstrap= and
+=sbcl --script script/lock-nix-sources.lisp=, and enter the shell again.
 
 Run =just --list= to see the optional Unix shortcuts. Use =just setup= to
 bootstrap the checkout. If Nix is on =PATH=, all recipes run inside the

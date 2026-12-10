@@ -25,9 +25,74 @@ directories leaves one definition of each contrib for the first search."
         (uiop:parse-native-namestring snapshot)
         (merge-pathnames ".qlot/setup.lisp" source-root))))
 
+(defun autolith-script-inherited-dependencies-p ()
+  "Return true if the environment provides the locked dependencies through ASDF.
+
+AUTOLITH_DEPENDENCY_SOURCE with the value asdf selects this mode. The process
+then uses the source registry and output translations that ASDF inherits
+instead of a qlot setup."
+  (and (equal (uiop:getenv "AUTOLITH_DEPENDENCY_SOURCE") "asdf") t))
+
+(defun autolith-script-load-dependencies (setup)
+  "Make the locked dependencies loadable and return the mode that provides them.
+
+If the environment selects inherited dependencies, ignore SETUP, configure
+ASDF from the environment and return :INHERITED. Otherwise load the qlot setup
+file SETUP if it exists and return :LOCKED. Return NIL if neither provides the
+dependencies."
+  (cond
+    ((autolith-script-inherited-dependencies-p)
+     (autolith-script--configure-inherited-asdf)
+     ':inherited)
+    ((and setup (probe-file setup))
+     (load setup)
+     ':locked)
+    (t
+     nil)))
+
+(defun autolith-script-load-system (system)
+  "Load SYSTEM through Quicklisp if a setup provides it, and through ASDF otherwise.
+
+Quicklisp downloads a missing system from the global distribution. ASDF loads
+only systems that the configured source registry already contains."
+  (if (find-package '#:ql)
+      (uiop:symbol-call '#:ql '#:quickload system :silent t)
+      (asdf:load-system system))
+  nil)
+
+(defun autolith-script--configure-inherited-asdf ()
+  "Configure ASDF from the environment for inherited dependencies.
+
+If ASDF names a file, load that ASDF, which compiled the provided FASLs. If
+AUTOLITH_NIX_SOURCE_ROOT and AUTOLITH_ASDF_CACHE are both set, redirect the
+output of that read-only source root to the writable cache. The inherited
+output translations must then map the source root."
+  (let ((asdf-file (uiop:getenvp "ASDF")))
+    (when asdf-file
+      (load asdf-file)))
+  (let ((source-root (uiop:getenvp "AUTOLITH_NIX_SOURCE_ROOT"))
+        (cache-root  (uiop:getenvp "AUTOLITH_ASDF_CACHE")))
+    (when (and source-root cache-root)
+      (let* ((source        (uiop:ensure-directory-pathname source-root))
+             (configuration (asdf/output-translations:parse-output-translations-string
+                             (uiop:getenv "ASDF_OUTPUT_TRANSLATIONS")))
+             (entry
+               (find-if (lambda (candidate)
+                          (and (consp candidate)
+                               (stringp (first candidate))
+                               (uiop:pathname-equal
+                                source
+                                (uiop:ensure-directory-pathname (first candidate)))))
+                        (rest configuration))))
+        (unless entry
+          (error "The ASDF output translations do not map the source root ~A." source-root))
+        (setf (second entry) (format nil "~A//" cache-root))
+        (asdf:initialize-output-translations configuration))))
+  nil)
+
 (defun autolith-script-configure-cffi ()
   "Load CFFI and add the Guix profile library directory when it exists."
-  (uiop:symbol-call '#:ql '#:quickload :cffi :silent t)
+  (autolith-script-load-system :cffi)
   (let ((directory   (merge-pathnames ".guix-profile/lib/" (user-homedir-pathname)))
         (directories (find-symbol "*FOREIGN-LIBRARY-DIRECTORIES*" "CFFI")))
     (when (probe-file directory)
@@ -47,7 +112,7 @@ directories leaves one definition of each contrib for the first search."
         (unless (and (uiop:absolute-pathname-p (uiop:parse-native-namestring crypto))
                      (uiop:absolute-pathname-p (uiop:parse-native-namestring ssl)))
           (error "Set ~A and ~A to absolute paths to the OpenSSL DLLs." crypto-variable ssl-variable))
-        (uiop:symbol-call '#:ql '#:quickload :cl+ssl/config :silent t)
+        (autolith-script-load-system :cl+ssl/config)
         ;; CL+SSL/CONFIG requires literal path strings and is loaded above.
         (eval `(,(find-symbol "DEFINE-LIBCRYPTO-PATH" "CL+SSL/CONFIG") ,crypto))
         (eval `(,(find-symbol "DEFINE-LIBSSL-PATH" "CL+SSL/CONFIG") ,ssl))))))

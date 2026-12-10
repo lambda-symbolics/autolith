@@ -92,13 +92,13 @@ research material, not as an Autolith dependency. Adapt only what is needed.
   classes and generic functions, never implementation-specific Gray packages
   such as `sb-gray`, so stream code moves into portable libraries unchanged.
 - Pin runtime Git dependencies only in `qlfile`. Generate `qlfile.lock` with
-  `./script/bootstrap`. Read Git source pins from that lock in
-  `nix/package.nix`. Never edit a ref or hash in Nix by hand. Whenever the
-  lock changes, run `sbcl --script script/lock-nix-sources.lisp`, which writes
-  the hash of each locked commit to `nix/sources.nix`. For a new dependency,
-  add its systems and `lispLibs` metadata to `nix/package.nix`. Nix
-  evaluation fails while that metadata is missing or `nix/sources.nix` does
-  not match the lock.
+  `./script/bootstrap`. Whenever the lock changes, run
+  `sbcl --script script/lock-nix-sources.lisp`. It writes the Lisp dependency
+  graph of the Nix package to `nix/sources.nix` from the qlot dists that
+  bootstrap installs. Never edit a source, a hash or a dependency in Nix by
+  hand. Nix evaluation fails while `nix/sources.nix` does not match the lock.
+  Put only build settings that the graph cannot express, such as native
+  libraries, in `releaseOverrides` in `nix/package.nix`.
 - List development-only tools in `checks/qlfile` and
   `checks/autolith-check-tools.asd`. Install them through `./script/check`
   into the external Autolith cache. Make them available only to processes

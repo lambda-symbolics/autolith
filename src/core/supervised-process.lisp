@@ -21,8 +21,8 @@ DYLD_LIBRARY_PATH and DYLD_FALLBACK_LIBRARY_PATH."
               when value collect (concatenate 'string name "=" value))))
 
 (defparameter *supervised-process-loader-variables*
-  '("AUTOLITH_PROJECT_SETUP" "ASDF" "CL_SOURCE_REGISTRY" "ASDF_OUTPUT_TRANSLATIONS"
-    "AUTOLITH_NIX_SOURCE_ROOT" "AUTOLITH_ASDF_CACHE")
+  '("AUTOLITH_PROJECT_SETUP" "AUTOLITH_DEPENDENCY_SOURCE" "ASDF" "CL_SOURCE_REGISTRY"
+    "ASDF_OUTPUT_TRANSLATIONS" "AUTOLITH_NIX_SOURCE_ROOT" "AUTOLITH_ASDF_CACHE")
   "Variables that select the dependency systems and compilation cache for source workers.")
 
 (defvar *supervised-process-loader-environment* ':unrecorded
