@@ -264,6 +264,27 @@ modal reader so the view can act on it."
       (setf (channel-view-exit view) exit)))
   nil)
 
+(-> channel-view--transcript-action (channel-view list) null)
+(defun channel-view--transcript-action (view action)
+  "Open a clicked @name or recorded participant ID, or perform another local ACTION."
+  (let ((ui (channel-view-ui view)))
+    (if (and (eq (first action) ':open-mention) (stringp (second action)))
+        (handler-case
+            (let* ((designator (second action))
+                   (world      (world-load (channel-subscription-configuration view)))
+                   (channel    (if (uiop:string-prefix-p "@" designator)
+                                   (world-channel-designated world designator)
+                                   (world--require-channel
+                                    world
+                                    (participant-residence
+                                     (world--require-active-participant world designator ':resolve))
+                                    ':resolve))))
+              (channel-view-apply view ':switch :session-id (channel-identifier channel)))
+          (autolith-error (condition)
+            (terminal-ui--transcript-action-notice ui (autolith-error-message condition))))
+        (terminal-ui-transcript-action ui action)))
+  nil)
+
 (-> channel-view-create
     (configuration string world-terminal-screen &key (:read-only-p boolean)) channel-view)
 (defun channel-view-create (configuration identifier screen &key read-only-p)
@@ -289,8 +310,10 @@ With READ-ONLY-P it watches the channel and sends it no input."
                     :placeholder             *application-placeholder*
                     :completion-root         (config :working-directory configuration)
                     :mention-function        (application-world-mention-function configuration))))
-    (terminal-ui-connect-transcript-actions ui)
-    (setf (channel-view-ui view) ui)
+    (setf (channel-view-ui view) ui
+          (terminal-ui-action-function ui)
+          (lambda (action)
+            (channel-view--transcript-action view action)))
     view))
 
 (defmethod channel-subscription-initialize-connection ((view channel-view) connection)

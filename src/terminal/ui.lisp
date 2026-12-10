@@ -2264,7 +2264,7 @@ and the modeline last, so the response being received stays in view."
 
 (-> terminal-ui--mention-decorator (function) function)
 (defun terminal-ui--mention-decorator (resolve)
-  "Return an inline decorator using RESOLVE to style complete prose mentions."
+  "Return an inline decorator using RESOLVE to link complete prose mentions."
   (lambda (items)
     (let ((text   (apply #'concatenate 'string (mapcar #'termdown:item-text items)))
           (offset 0))
@@ -2292,7 +2292,9 @@ and the modeline last, so the response being received stays in view."
           when role
             do (when (< cursor at)
                  (push (terminal-span (first item) (subseq text cursor at)) pieces))
-               (push (terminal-span role (subseq text at stop)) pieces)
+               (push (termdown:make-widget role (subseq text at stop)
+                                           (list ':open-mention (subseq text at stop)))
+                     pieces)
                (setf cursor stop))
     (cond
       ((null pieces)

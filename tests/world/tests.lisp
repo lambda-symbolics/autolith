@@ -620,8 +620,18 @@
                  (entry    (application--channel-message-entry
                             (make-instance 'application :configuration configuration)
                             (world-delivery-request delivery) nil)))
-            (test-assert (equal (mapcar #'first entry) '(:dim :legend-accent :dim))
-                         "a persisted idle event renders as a dim notice with an agent mention")))
+            (test-assert (equal (mapcar #'termdown:item-role entry) '(:dim :legend-accent :dim))
+                         "a persisted idle event renders as a dim notice with an agent mention")
+            (let* ((screen (world-terminal-screen-create
+                            :terminal (make-instance 'recording-terminal :columns 80 :rows 12)))
+                   (view (channel-view-create configuration "bfirst1" screen :read-only-p t)))
+              (with-terminal-ui (ui (channel-view-ui view))
+                (terminal-ui-append-finalized
+                 ui ':idle (presentation-wire->entry (presentation-entry->wire entry)))
+                (terminal-ui-process-event ui '(:click 3 1))
+                (terminal-ui-process-event ui '(:release 3 1))
+                (test-assert (equal (channel-view-exit view) (list ':switch :session-id identifier))
+                             "An idle notice opens the sender's channel.")))))
         (world-participant-unsubscribe configuration owner identifier)
         (world-channel-register configuration identifier :workspace workspace :parent "bfirst1"
                                 :subscribe-parent-p t)
@@ -1222,12 +1232,14 @@
 
 (-> test-world-mention-highlighting () null)
 (defun test-world-mention-highlighting ()
-  "Test highlighting styles the mentions it resolves and keeps every character of the text."
+  "Test resolved mentions retain their text and open the participant's current channel."
   (with-test-configuration (configuration)
     (world-tests--persisted-conversation configuration "bfirst1" 1000)
     (world-tests--persisted-conversation configuration "bsecnd2" 2000)
     (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
-      (declare (ignore human))
+      ;; Explicit names take precedence over a different participant's ID.
+      (setf human (world-participant-rename configuration (participant-identifier human)
+                                            (participant-identifier first-agent)))
       (let* ((world (world-load configuration))
              (known (participant-name first-agent))
              (other (participant-name second-agent))
@@ -1242,20 +1254,70 @@
                           (format nil "tail @~A" known))))
         (dolist (text texts)
           (let ((pieces (world-mention--split-span world (cons ':plain text))))
-            (test-assert (string= text (format nil "~{~A~}" (mapcar #'rest pieces)))
-                         (format nil "highlighting keeps the text of ~S" text))
+            (test-assert (string= text (format nil "~{~A~}" (mapcar #'termdown:item-text pieces)))
+                         (format nil "Mention styling preserves the text of ~S." text))
             (test-assert (every (lambda (piece)
-                                  (or (eq (first piece) ':plain)
-                                      (and (member (first piece) '(:legend-accent :user))
-                                           (char= (char (rest piece) 0) #\@))))
+                                  (or (eq (termdown:item-role piece) ':plain)
+                                      (and (member (termdown:item-role piece) '(:legend-accent :user))
+                                           (char= (char (termdown:item-text piece) 0) #\@))))
                                 pieces)
-                         "only resolved mentions change style")))
+                         "Resolved mentions use participant styles.")))
         (let ((pieces (world-mention--split-span
                        world (cons ':plain (format nil "@~A then @nobody" known)))))
-          (test-assert (and (eq (first (first pieces)) ':legend-accent)
-                            (string= (rest (first pieces)) (format nil "@~A" known))
-                            (string= (rest (second pieces)) " then @nobody"))
-                       "a known mention is styled and the unknown one stays in the plain text")))))
+          (test-assert (and (eq (termdown:item-role (first pieces)) ':legend-accent)
+                            (string= (termdown:item-text (first pieces)) (format nil "@~A" known))
+                            (string= (termdown:item-text (second pieces)) " then @nobody"))
+                       "Known mentions use the agent style."))
+        (dolist (participant (list human first-agent second-agent))
+          (let* ((name (participant-name participant))
+                 (terminal (make-instance 'recording-terminal :columns 40 :rows 12))
+                 (screen (world-terminal-screen-create :terminal terminal))
+                 (view (channel-view-create configuration "bfirst1" screen :read-only-p t))
+                 (publication (list :source (format nil "@~A" name)
+                                    :mentions (list (list name (world-mention--role world name)))
+                                    :finished-p t))
+                 (entry (nth-value 0 (terminal-ui--markdown-render
+                                      (presentation--wire->markdown
+                                       (presentation--markdown->wire publication)) 40))))
+            (with-terminal-ui (ui (channel-view-ui view))
+              (when (eq participant human)
+                (test-assert (eq (termdown:item-role (find-if #'termdown:widget-p entry)) ':user)
+                             "An explicit human handle takes precedence over an agent ID."))
+              (terminal-ui-append-finalized ui ':mention entry)
+              (let ((destination
+                      (if (eq participant second-agent)
+                          (participant-residence
+                           (world--update-participant
+                            configuration (participant-identifier participant)
+                            :operation ':test :now (get-universal-time)
+                            :change (lambda (world participant)
+                                      (declare (ignore world participant))
+                                      (list :residence "bfirst1"))))
+                          (participant-residence participant))))
+                (terminal-ui-process-event ui '(:click 3 1))
+                (terminal-ui-process-event ui '(:release 3 1))
+                (test-assert (equal (channel-view-exit view)
+                                    (list ':switch :session-id destination))
+                             "A mention click selects the current residence of a person or agent.")))))
+        (world--update-participant
+         configuration (participant-identifier first-agent)
+         :operation ':test :now (get-universal-time)
+         :change (lambda (world participant)
+                   (declare (ignore world participant))
+                   (list :residence nil)))
+        (dolist (designator (list "@nobody" (participant-identifier first-agent)))
+          (let* ((screen (world-terminal-screen-create
+                          :terminal (make-instance 'recording-terminal :columns 40 :rows 12)))
+                 (view (channel-view-create configuration "bfirst1" screen :read-only-p t)))
+            (with-terminal-ui (ui (channel-view-ui view))
+              (terminal-ui-append-finalized
+               ui ':stale-mention
+               (list (terminal-span ':plain "  ")
+                     (termdown:make-widget ':legend-accent "@gone" (list ':open-mention designator))))
+              (terminal-ui-process-event ui '(:click 3 1))
+              (terminal-ui-process-event ui '(:release 3 1))
+              (test-assert (and (null (channel-view-exit view)) (terminal-ui-notice ui))
+                           "A stale mention reports the failed lookup in the current view.")))))))
   nil)
 
 (-> test-world-mention-boundaries () null)
@@ -1284,8 +1346,8 @@
             (test-assert (equal (world-message-mentions world text) expected)
                          (format nil "~S mentions ~S" text expected))
             (let* ((pieces (world-mention--split-span world (cons ':plain text)))
-                   (styled (remove ':plain pieces :key #'first)))
-              (test-assert (and (string= text (format nil "~{~A~}" (mapcar #'rest pieces)))
+                   (styled (remove ':plain pieces :key #'termdown:item-role)))
+              (test-assert (and (string= text (format nil "~{~A~}" (mapcar #'termdown:item-text pieces)))
                                 (eq (not (null styled)) (not (null expected))))
                            (format nil "highlighting of ~S agrees with the scanner" text)))))
         (test-assert (equal (getf (world-message-send configuration
@@ -1348,18 +1410,17 @@
                                                 (participant-name first-agent))
                               :notify-p nil)
           (let* ((copy  (first (world-inbox-deliveries configuration "bfirst1")))
-                 (entry (conversation-record-entry
-                         application
-                         (list :message
-                               :role              :user
-                               :content           (world-delivery-label copy)
-                               :automatic-p       t
-                               :operation-request (world-delivery-request copy)
-                               :time              1001)))
-                 (text  (format nil "~{~A~}"
-                                (loop for span in entry
-                                      when (and (consp span) (stringp (rest span)))
-                                        collect (rest span)))))
+                 (entry (presentation-wire->entry
+                         (presentation-entry->wire
+                          (conversation-record-entry
+                           application
+                           (list :message
+                                 :role              :user
+                                 :content           (world-delivery-label copy)
+                                 :automatic-p       t
+                                 :operation-request (world-delivery-request copy)
+                                 :time              1001)))))
+                 (text (format nil "~{~A~}" (mapcar #'termdown:item-text entry))))
             (test-assert (and (eq (world-delivery-kind copy) ':mention)
                               (search (format nil "@~A mentioned from #b-secnd2 by ~A"
                                               (participant-name first-agent)
@@ -1367,7 +1428,19 @@
                                       text)
                               (not (search "secret plan" text))
                               (search "secret plan" (world-delivery-label copy)))
-                         "a copy from another channel shows as one line without its text, which the model still gets"))))))
+                         "a copy from another channel shows as one line without its text, which the model still gets")
+            (let* ((screen (world-terminal-screen-create
+                            :terminal (make-instance 'recording-terminal :columns 80 :rows 12)))
+                   (view (channel-view-create configuration "bsecnd2" screen :read-only-p t)))
+              (world-participant-rename configuration (participant-identifier first-agent) "renamed-first")
+              (world-participant-rename configuration (participant-identifier second-agent)
+                                        (participant-name first-agent))
+              (with-terminal-ui (ui (channel-view-ui view))
+                (terminal-ui-append-finalized ui ':mention entry)
+                (terminal-ui-process-event ui '(:click 3 1))
+                (terminal-ui-process-event ui '(:release 3 1))
+                (test-assert (equal (channel-view-exit view) '(:switch :session-id "bfirst1"))
+                             "A delivered mention follows the recorded participant after a rename."))))))))
   nil)
 
 (-> test-world-inbox () null)

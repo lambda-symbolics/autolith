@@ -296,7 +296,7 @@ the name is autolith."
 (-> world-mention--role (world string) (option keyword))
 (defun world-mention--role (world name)
   "Return the transcript style of participant NAME in WORLD, if present."
-  (when-let ((participant (world-message-participant world name)))
+  (when-let ((participant (world-message-participant world name :name-first-p t)))
     (if (eq (participant-kind participant) ':human) ':user ':legend-accent)))
 
 (-> world-mention--split-span (world cons) list)
@@ -596,17 +596,29 @@ cannot be read counts as present: the world never blocks a session."
     (cond
       ((eq (getf message :event) ':idle-subscription)
        (list (terminal-span ':dim "◇ ")
-             (terminal-span ':legend-accent (format nil "@~A" name))
+             (termdown:make-widget ':legend-accent (format nil "@~A" name)
+                                   (list ':open-mention (getf message :sender)))
              (terminal-span ':dim (format nil " finished working~%"))))
       ((member kind '(:mention :subscription))
-       (let ((mentioned (application--mentioned-names application (getf message :mentions))))
-         (list (terminal-span ':brand "● ")
-               (terminal-span ':dim
-                              (format nil "~A from #~A by ~A~@[ ~A~]~%"
-                                      (if (eq kind ':mention)
-                                          (format nil "~{@~A~^, ~} mentioned" mentioned)
-                                          "subscribed message")
-                                      channel name timestamp-text)))))
+       (let ((world (application--transcript-world application)))
+         (append
+          (list (terminal-span ':brand "● "))
+          (when (eq kind ':mention)
+            (loop for identifier in (getf message :mentions)
+                  for mentioned in (application--mentioned-names application (getf message :mentions))
+                  for first-p = t then nil
+                  for participant = (world-participant-find world identifier)
+                  unless first-p collect (terminal-span ':dim ", ")
+                  collect (termdown:make-widget
+                           (if (and participant (eq (participant-kind participant) ':human))
+                               ':user
+                               ':legend-accent)
+                           (format nil "@~A" mentioned)
+                           (list ':open-mention identifier))))
+          (list (terminal-span ':dim
+                               (format nil "~A from #~A by ~A~@[ ~A~]~%"
+                                       (if (eq kind ':mention) " mentioned" "subscribed message")
+                                       channel name timestamp-text))))))
       (t
        (application--render-message
         application (or (getf request :summary) "")
