@@ -580,7 +580,7 @@ to another checkpoint."
 (-> world-terminal-client-screen-create (&key (:panel t) (:configuration (option configuration))) world-terminal-screen)
 (defun world-terminal-client-screen-create (&key panel configuration)
   "Return a screen for this process's standard input and output, with PANEL beside the session.
-Use CONFIGURATION to locate the user's keybindings."
+Use the keybindings in CONFIGURATION."
   (multiple-value-bind (rows columns)
       (terminal-current-size)
     (let ((terminal (stream-terminal-create

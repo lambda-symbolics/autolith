@@ -64,13 +64,15 @@ and, when different from the event, its action.")
       (when (consp event)
       (list (format nil "Ctrl-~A" (char-upcase (second event)))))))
 
-(-> terminal-keybinds-create (&optional list) clinedi:keymap)
+(-> terminal-keybinds-create (&optional t) clinedi:keymap)
 (defun terminal-keybinds-create (&optional overrides)
   "Build a Clinedi keymap with OVERRIDES of the form (\"Key\" :ACTION).
 
 An override replaces the binding for every key that decodes to the same event.
 Use :IGNORE to disable that event. Signal CONFIGURATION-ERROR for an invalid
 or duplicate override."
+  (unless (proper-list-p overrides)
+    (error 'configuration-error :message "Keybindings must be a list of (\"Key\" :ACTION) entries."))
   (let ((keymap (clinedi:make-keymap
                  :bindings (loop for row in *terminal-keybind-defaults*
                                  collect (cons (first row) (terminal-keybinds--action row)))))
@@ -109,58 +111,30 @@ or duplicate override."
         when (eq action command)
           append (copy-list (terminal-keybinds--event-labels event))))
 
-(-> terminal-keybinds--read (pathname) clinedi:keymap)
-(defun terminal-keybinds--read (pathname)
-  "Read the one bounded data form at PATHNAME and build its keymap."
-  (let* ((grammar (make-source-grammar
-                   :label                  "Terminal keybindings"
-                   :keywords               (cons ':ignore (mapcar #'terminal-keybinds--action
-                                                                  *terminal-keybind-defaults*))
-                   :maximum-depth          3
-                   :maximum-nodes          512
-                   :allowed-atom-predicate (lambda (atom) (or (null atom) (stringp atom) (keywordp atom)))))
-         (form    (read-source-file pathname grammar :maximum-octets 16384)))
-    (unless (proper-list-p form)
-      (error 'configuration-error :message "Keybindings must be a list of (\"Key\" :ACTION) entries."))
-    (terminal-keybinds-create form)))
+(-> terminal-keybinds-for-overrides (list) clinedi:keymap)
+(defun terminal-keybinds-for-overrides (overrides)
+  "Return the keymap for OVERRIDES, or the shared default for NIL."
+  (if overrides
+      (terminal-keybinds-create overrides)
+      *terminal-keybinds-default*))
 
-(-> terminal-keybinds--file-version (pathname) list)
-(defun terminal-keybinds--file-version (pathname)
-  "Return the kind, identity, and times of the file at PATHNAME, or NIL if absent."
-  (when-let ((status (platform-path-status *platform* pathname :follow-links-p t)))
-    (list (platform-file-status-kind status)
-          (platform-file-status-identity status)
-          (platform-file-status-modification-time status)
-          (platform-file-status-change-time status)
-          (platform-file-status-size status))))
+(-> terminal-keybinds--configuration-problem (t configuration) (option string))
+(defun terminal-keybinds--configuration-problem (value configuration)
+  "Return a message if VALUE cannot be stored as terminal key overrides."
+  (declare (ignore configuration))
+  (handler-case (progn (when value (terminal-keybinds-create value)) nil)
+    (configuration-error (condition)
+      (autolith-error-message condition))))
 
-(-> terminal-keybinds-source ((option configuration)) function)
-(defun terminal-keybinds-source (configuration)
-  "Return a reader for CONFIGURATION's keymap and any configuration error.
-
-Cache the result until the configuration file changes. Use defaults if the
-file is missing or invalid, or if CONFIGURATION is NIL."
-  (let ((pathname       (when configuration (merge-pathnames "keybinds.sexp" (config :config-root configuration))))
-        (cached-version nil)
-        (keymap         *terminal-keybinds-default*)
-        (failure        nil)
-        (lock           (make-lock "Terminal keybindings")))
+(-> terminal-keybinds-source (function) function)
+(defun terminal-keybinds-source (overrides-function)
+  "Cache the keymap for the list returned by OVERRIDES-FUNCTION."
+  (let ((cache (cons nil *terminal-keybinds-default*)))
     (lambda ()
-      (with-lock-held (lock)
-        (handler-case
-            (let ((version (when pathname (terminal-keybinds--file-version pathname))))
-              (unless (and (equal version cached-version) (or version (null failure)))
-                (setf cached-version version
-                      failure        nil
-                      keymap         *terminal-keybinds-default*)
-                (when version
-                  (unless (eq (first version) ':file)
-                    (error 'configuration-error :message "Keybindings must be in a regular file."))
-                  (setf keymap (terminal-keybinds--read pathname)))))
-          ((or file-error configuration-error sexp-config-error) (condition)
-            (setf failure condition))
-          (platform-error (condition)
-            (setf cached-version nil
-                  keymap         *terminal-keybinds-default*
-                  failure        condition)))
-        (values keymap failure)))))
+      (let ((overrides (funcall overrides-function))
+            (previous  cache))
+        (if (eq overrides (first previous))
+            (rest previous)
+            (let ((keymap (terminal-keybinds-for-overrides overrides)))
+              (setf cache (cons overrides keymap))
+              keymap))))))

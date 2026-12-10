@@ -527,6 +527,14 @@ exist yet, and is only put in directory form."
   :options                      '(:autolith :almighty)
   :default                      ':autolith)
 
+(define-setting :keybinds (setting)
+  :label         "Terminal keybindings"
+  :group         :terminal
+  :documentation "Terminal key overrides as a list of (key action) pairs."
+  :scope         :session
+  :visible-p     nil
+  :validator     'terminal-keybinds--configuration-problem)
+
 (define-setting :boot-screen-linger-p (boolean-setting)
   :label                              "Boot screen waits for Space"
   :group                              :terminal

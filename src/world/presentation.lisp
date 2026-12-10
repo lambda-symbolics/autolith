@@ -476,6 +476,11 @@ channel, the client sends its events, and they are read here."))
     :accessor      channel-presentation-turn-state-function
     :type          (option function)
     :documentation "The function returning the :TURN fields: whether the channel works, cancels, or edits a follow-up.")
+   (keybinds-function
+    :initform      (constantly nil)
+    :accessor      channel-presentation-keybinds-function
+    :type          function
+    :documentation "The function returning the channel's configured key overrides.")
    (history-function
     :initform      nil
     :accessor      channel-presentation-history-function
@@ -793,7 +798,7 @@ state that did not change is not sent again."))
 (defparameter *channel-presentation-state-operations*
   '(:turn :title :idle-details :context :status :local-activity :compacting :annealing :judgments
     :agent-activities :command-activities :preview :pending-inputs :program-status
-    :lisp-input :tail :page :selector :draft :modal :history :completions)
+    :lisp-input :keybinds :tail :page :selector :draft :modal :history :completions)
   "The state operations a client that attaches is told, in this order.")
 
 (-> presentation--completion-entry (list) (option list))
@@ -896,6 +901,11 @@ change exactly once."
          (state    (and function (funcall function))))
     (values state state)))
 
+(defmethod channel-presentation-state ((ui channel-presentation) (operation (eql :keybinds)))
+  "Describe the key overrides the client should use in this channel."
+  (let ((overrides (funcall (channel-presentation-keybinds-function ui))))
+    (values (list :overrides overrides) overrides)))
+
 (-> channel-presentation-note-turn (channel-presentation) null)
 (defun channel-presentation-note-turn (ui)
   "Tell UI's clients whether the channel works now, when that changed."
@@ -991,6 +1001,7 @@ event, as a terminal tells it, so it lays itself out again."
     (channel-presentation--publish-state ui ':selector)
     (channel-presentation--publish-state ui ':draft)
     (channel-presentation--publish-state ui ':annealing)
+    (channel-presentation--publish-state ui ':keybinds)
     (terminal-ui--refresh-completions ui)
     (setf (terminal-ui-status-rendered-signature ui)
           (and now (terminal-ui--animation-signature-at ui now))))

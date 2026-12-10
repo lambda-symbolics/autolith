@@ -34,8 +34,9 @@
        (input-file-descriptor 0)
        (rows *terminal-default-rows*)
        (columns *terminal-default-columns*))
-  "Create a stream terminal. Use CONFIGURATION to locate the user's keybindings."
-  (let ((keybinds (terminal-keybinds-source configuration)))
+  "Create a stream terminal that uses the keybindings in CONFIGURATION."
+  (let ((keybinds (terminal-keybinds-source
+                   (lambda () (and configuration (config :keybinds configuration))))))
     (make-instance 'stream-terminal
                    :keybinds-source       keybinds
                    :event-decoder

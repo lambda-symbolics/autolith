@@ -24,7 +24,7 @@ Older inputs page in from the conversation as history traversal reaches them.")
 (defclass terminal (clinedi:terminal)
   ((keybinds-source
     :initarg       :keybinds-source
-    :initform      (terminal-keybinds-source nil)
+    :initform      (constantly *terminal-keybinds-default*)
     :reader        terminal-keybinds-reader
     :type          function
     :documentation "Returns the effective keymap for this terminal."))

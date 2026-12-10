@@ -421,6 +421,12 @@ goes to its terminal UI."))
             (channel-view-completion-receiving-p view) nil)))
   nil)
 
+(defmethod channel-view-apply
+    ((view channel-view) (operation (eql :keybinds)) &key overrides &allow-other-keys)
+  "Set the client terminal's key overrides from the attached channel."
+  (setf (config :keybinds (channel-subscription-configuration view)) overrides)
+  nil)
+
 (defmethod channel-view-apply ((view channel-view) operation &rest fields &key &allow-other-keys)
   "Apply an operation of the channel's presentation to the view's terminal UI."
   (apply #'presentation-apply (channel-view-ui view) operation fields)
@@ -850,6 +856,8 @@ below the transcript after replay. UPDATE-NOTICE is shown on the boot screen
 if BOOT-P and the linger setting apply. Otherwise it is shown below the transcript."
   (let* ((ui            (channel-view-ui view))
          (terminal      (world-terminal-screen-terminal (channel-view-screen view)))
+         (configuration (channel-subscription-configuration view))
+         (keybinds      (config :keybinds configuration))
          (resize-watch  nil)
          (draft-ready-p nil))
     (unless (terminal--terminal-mode-or-nil terminal)
@@ -909,6 +917,7 @@ if BOOT-P and the linger setting apply. Otherwise it is shown below the transcri
                 (rest exit))
                (otherwise
                 exit))))
+      (setf (config :keybinds configuration) keybinds)
       (when draft-ready-p
         (channel-view--save-draft view))
       (channel-view--finish view (list ':detached))

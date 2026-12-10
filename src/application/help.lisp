@@ -181,13 +181,9 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
 (-> application-help--keybinds-document (application) string)
 (defun application-help--keybinds-document (application)
   "Describe the user's effective bindings from the same configuration as terminal input."
-  (multiple-value-bind (keymap failure)
-      (funcall (terminal-keybinds-source (application-configuration application)))
+  (let ((keymap (terminal-keybinds-for-overrides (config :keybinds (application-configuration application)))))
     (with-output-to-string (stream)
       (format stream "## Terminal keybindings~%~%")
-      (when failure
-        (format stream "Could not load `keybinds.sexp`. The default bindings are listed below: ~A~%~%"
-                (application-help--inline-code (bounded-string (princ-to-string failure) :limit 300))))
       (dolist (row *terminal-keybind-defaults*)
         (let* ((action (terminal-keybinds--action row))
                (labels (terminal-keybinds-labels keymap action)))
@@ -198,11 +194,10 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
                   (third row)
                   (application-help--inline-code (format nil ":~(~A~)" action)))))
       (format stream "
-To customize, put a list of ` (\"Key\" :ACTION) ` entries in `keybinds.sexp` in
-your Autolith config directory. For example:
+To customize, set `(config :keybinds)` in your `init.lisp`. For example:
 
 ```lisp
-((\"Ctrl-G\" :escape) (\"Ctrl-S\" :ignore))
+(setf (config :keybinds) '((\"Ctrl-G\" :escape) (\"Ctrl-S\" :ignore)))
 ```
 
 Use a key shown above or an unused Ctrl-letter such as Ctrl-G. Keys that decode
