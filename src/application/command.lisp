@@ -2,6 +2,9 @@
 
 ;;;; -- Interactive Command Protocol --
 
+(defparameter *application-boundary-command-application* nil
+  "The application whose open model turn is applying a queued command.")
+
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter *application-help-sections*
     '((:topic :channels :title "Channels"
@@ -29,7 +32,7 @@
     "The command metadata keys every defining form must state explicitly.")
 
   (defparameter *application-command-busy-behaviors*
-    '(:hold :inspect :execute :apply :apply-interactive)
+    '(:inspect :execute :apply :apply-interactive)
     "The supported command policies while application work is active.")
 
   (defparameter *application-command-terminal-behaviors*
@@ -353,7 +356,7 @@ The maximum is NIL for &REST or &KEY."
    (busy-behavior
     :initarg       :busy-behavior
     :reader        application-command-busy-behavior
-     :type         (member :hold :inspect :execute :apply :apply-interactive)
+    :type          (member :inspect :execute :apply :apply-interactive)
     :documentation "The command policy while application work is active.")
    (terminal-behavior
     :initarg       :terminal-behavior
@@ -919,43 +922,32 @@ without changing the registry."
 
 (defgeneric application-command-busy-action (command invocation)
   (:documentation
-   "Return :HOLD, :EXECUTE, :APPLY, or :APPLY-INTERACTIVE.
+   "Return :EXECUTE, :APPLY, or :APPLY-INTERACTIVE.
 
 :EXECUTE runs immediately. :APPLY and :APPLY-INTERACTIVE run at the next safe
-provider boundary before steering, with the latter allowing a terminal picker.
-:HOLD waits for idle."))
+provider boundary before steering. :APPLY-INTERACTIVE allows terminal input."))
 
 (defmethod application-command-busy-action
     ((command application-command)
      (invocation application-command-invocation))
   "Resolve COMMAND's declared busy policy for INVOCATION.
 
-Argument-free :INSPECT queries execute immediately. Argument-free :APPLY
-queries do likewise unless they require exclusive terminal ownership.
-:APPLY-INTERACTIVE settings may use a picker at the boundary when called with
-no arguments; explicit values still use the noninteractive :APPLY lane."
-  (ecase (application-command-busy-behavior command)
-    (:hold
-     ':hold)
-    (:inspect
-     (if (application-command-invocation-argument-free-p command invocation)
-         ':execute
-         ':hold))
-    (:apply-interactive
-     (if (and (application-command-invocation-argument-free-p command invocation)
-              (application-command-terminal-owner-p command invocation))
-         ':apply-interactive
-         ':apply))
-    (:apply
-     (cond
-       ((not (application-command-invocation-argument-free-p command invocation))
-        ':apply)
-       ((application-command-terminal-owner-p command invocation)
-        ':hold)
-       (t
-        ':execute)))
-    (:execute
-     ':execute)))
+Nonmodal argument-free :INSPECT invocations execute immediately. Other
+:INSPECT invocations and all :APPLY invocations use the safe boundary.
+:APPLY-INTERACTIVE settings use a picker at the boundary when called with
+no arguments. Explicit values use the noninteractive :APPLY lane."
+  (let* ((terminal-owner-p (application-command-terminal-owner-p command invocation))
+         (argument-free-p  (application-command-invocation-argument-free-p command invocation))
+         (apply-action     (if terminal-owner-p ':apply-interactive ':apply)))
+    (ecase (application-command-busy-behavior command)
+      (:inspect
+       (if (and argument-free-p (not terminal-owner-p)) ':execute apply-action))
+      (:apply
+       apply-action)
+      (:apply-interactive
+       (if argument-free-p apply-action ':apply))
+      (:execute
+       ':execute))))
 
 (defgeneric application-command-terminal-owner-p (command invocation)
   (:documentation

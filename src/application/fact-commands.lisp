@@ -326,7 +326,7 @@
      :argument          "[QUERY]"
      :description       "browse and manage facts"
      :tip               "Browse facts and their evidence; use a query to narrow the list."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :exclusive)
     (application &optional query)
   (let ((ui (application-ui application)))
@@ -341,7 +341,7 @@
      :argument          "[ID]"
      :description       "inspect one fact and its evidence"
      :tip               "Inspect a fact's sources and premises, and what relies on it."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :exclusive)
     (application &optional identifier)
   (let ((ui (application-ui application)))
@@ -359,7 +359,7 @@
      :argument          "[ID]"
      :description       "retract one fact"
      :tip               "Retract a fact and see what relied on it."
-     :busy-behavior     :apply
+     :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application &optional identifier)
   (application-present

@@ -57,7 +57,7 @@
              ~3T:argument nil~%~
              ~3T:description ~S~%~
              ~3T:tip ~S~%~
-             ~3T:busy-behavior :hold~%~
+             ~3T:busy-behavior :apply~%~
              ~3T:terminal-behavior :shared)~%~
              ~2T(application)~%~
              ~2T~S~%~

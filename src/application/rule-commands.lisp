@@ -70,7 +70,7 @@
      :argument          "[ID]"
      :description       "stop a rule deriving facts"
      :tip               "retires a rule; facts derived through the rule stop holding unless something else supports them."
-     :busy-behavior     :apply
+     :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application &optional identifier)
   (application-present

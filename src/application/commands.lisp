@@ -1061,29 +1061,32 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
 
 (-> application--start-goal-work (application) null)
 (defun application--start-goal-work (application)
-  "Begin working toward APPLICATION's active session goal immediately.
-
-Goal turns run inside the (goal) command's work item, so they wire the
-input controller's steering hooks themselves: prose typed during goal
-work must steer the running turn, not queue as follow-up work."
-  (let ((goal (application-goal application)))
+  "Begin working toward APPLICATION's active session goal."
+  (let ((goal       (application-goal application))
+        (controller (application-input-controller application)))
     (when (and goal (eq (getf goal :status) ':active))
-      (setf (getf (application-goal application) :continuations) 0)
-      (flet ((work (steering-function steering-persisted-function)
-               (application--run-turn application
-                                      *application-goal-continuation-prompt*
-                                      :continuation-p    t
-                                      :steering-function steering-function
-                                      :steering-persisted-function
-                                      steering-persisted-function)
-               (application--run-goal-continuations
-                application
-                :steering-function           steering-function
-                :steering-persisted-function steering-persisted-function)))
-        (if-let ((controller (application-input-controller application)))
-            (application-input-controller-call-with-primary-steering
-             controller #'work)
-            (work nil nil)))))
+      (setf (getf goal :continuations) 0)
+      ;; The next provider request already includes the current goal. Do not start
+      ;; a second primary turn inside the boundary of the first one.
+      (unless (eq *application-boundary-command-application* application)
+        (flet ((work (steering-function steering-persisted-function)
+                 (let ((pending-operations
+                         (when controller
+                           (lambda (agent)
+                             (application-input-controller--apply-pending-commands controller :agent agent)))))
+                   (application--run-turn application *application-goal-continuation-prompt*
+                                          :continuation-p              t
+                                          :steering-function           steering-function
+                                          :steering-persisted-function steering-persisted-function
+                                          :pending-operations-function pending-operations)
+                   (application--run-goal-continuations
+                    application
+                    :steering-function           steering-function
+                    :steering-persisted-function steering-persisted-function
+                    :pending-operations-function pending-operations))))
+          (if controller
+              (application-input-controller-call-with-primary-steering controller #'work)
+              (work nil nil))))))
   nil)
 
 (define-condition application-goal-error (autolith-error)
@@ -2423,7 +2426,7 @@ The current value and its source sit in aligned columns of their own."
     (:name              "slynk"
      :description       "serve this image to sly"
      :tip               "Use `(slynk)` to start Slynk and show its port for M-x sly-connect, or `(slynk :stop)` to close it."
-     :busy-behavior     :apply
+     :busy-behavior     :inspect
      :terminal-behavior :shared
      :static-options    (:start :stop :status))
     (application &optional (action ':start))
@@ -2756,7 +2759,7 @@ show."
      :argument          nil
      :description       "load earlier transcript history"
      :tip               "loads one configured page of earlier transcript entries."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :shared)
     (application)
   (application-render-history application)
@@ -2769,7 +2772,7 @@ show."
      :argument          "[PATH]"
      :description       "show or change the active workspace"
      :tip               "Use `(cwd pathname)` to change the active workspace, or `(cwd)` to inspect it."
-     :busy-behavior     :apply
+     :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application &optional pathname)
   (application-working-directory-command application pathname)
@@ -2782,7 +2785,7 @@ show."
      :argument          "[PROVIDER] [METHOD]"
      :description       "pick and authenticate a registered provider"
      :tip               "Use `(auth \"chatgpt\" :device-code)` for device authentication, or `:browser`."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :exclusive)
     (application &optional (provider-name nil provider-name-supplied-p) method)
   (when-let ((provider-name
@@ -2868,7 +2871,7 @@ show."
      :help-order        5
      :description       "use Simple Technical English for replies"
      :tip               "Use `(ste t)` to request short, direct Simple Technical English, or `(ste nil)` to remove that style instruction."
-     :busy-behavior     :apply
+     :busy-behavior     :inspect
      :terminal-behavior :shared
      :static-options    (t nil))
     (application &optional (mode ':status))
@@ -2881,7 +2884,7 @@ show."
      :help-order        6
      :description       "show or change hurry-up mode"
      :tip               "Use `(hurry-up t)` to favor direct work with at most two child agents, or `(hurry-up nil)` for normal delegation limits."
-     :busy-behavior     :apply
+     :busy-behavior     :inspect
      :terminal-behavior :shared
      :static-options    (t nil))
     (application &optional (mode ':status))
@@ -2938,7 +2941,7 @@ show."
      :argument          nil
      :description       "show workspace agenda entries"
      :tip               "shows durable commitments and notes for the current workspace."
-     :busy-behavior     :apply
+     :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application)
   (application-present application (application-agenda-entry application))
@@ -2983,7 +2986,7 @@ show."
      :argument          "[ID]"
      :description       "close one resolved papercut report"
      :tip               "removes a fixed or obsolete report from `(papercuts)`."
-     :busy-behavior     :apply
+     :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application &optional identifier)
   (if identifier
@@ -3093,7 +3096,7 @@ show."
      :help-order        5
      :description       "show or refresh configured MCP servers"
      :tip               "Inspect connections with `(mcp)`, rediscover tools with `(mcp :refresh)`, or reread configuration with `(mcp :reload)`."
-     :busy-behavior     :apply
+     :busy-behavior     :inspect
      :terminal-behavior :shared
      :static-options    (:refresh :reload))
     (application &optional (mode ':status))
@@ -3131,7 +3134,7 @@ show."
      :argument          "[:allow-dirty t]"
      :description       "save a retained live generation"
      :tip               "saves the current live state as a retained generation; (checkpoint :allow-dirty t) accepts uncommitted source changes and marks the generation dirty."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :shared)
     (application &key allow-dirty)
   (application-checkpoint application :allow-dirty-p (not (null allow-dirty)))
@@ -3178,7 +3181,7 @@ show."
      :argument          "[ID]"
      :description       "pick a generation for recovery"
      :tip               "selects a retained generation for the next recovery start."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :exclusive-without-arguments)
     (application &optional (identifier nil identifier-supplied-p))
   (when-let ((identifier
@@ -3229,7 +3232,7 @@ show."
      :argument          nil
      :description       "check and install a newer packaged release"
      :tip               "updates curl-installed Autolith and explains source or Nix updates."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :shared)
     (application)
   (application-update application)
@@ -3255,7 +3258,7 @@ show."
      :argument          nil
      :description       "compact conversation context now"
      :tip               "compacts the conversation context immediately, replacing older turns with a summary."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :shared)
     (application)
   (application-compact application)
@@ -3268,7 +3271,7 @@ show."
      :argument          "[comment]"
      :description       "ask the model to rebuild or drop skipped private definitions"
      :tip               "Use `(fix-skipped-definitions \"Drop temporary development overrides.\")` to direct which skipped definitions to rebuild or drop before committing."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :shared)
     (application &optional (comment ""))
   (application-fix-skipped-definitions application comment)

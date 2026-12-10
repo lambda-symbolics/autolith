@@ -142,7 +142,7 @@ local-user override."
 
 (defgeneric tool-active-turn-action (tool)
   (:documentation
-   "Return :EXECUTE or :HOLD for an explicit local call to TOOL during an active turn."))
+   "Return :EXECUTE or :DEFER for an explicit local call to TOOL during an active turn."))
 
 (defmethod tool-active-turn-action ((tool channel-tool))
   "Admit channel messages and subscriptions beside an active turn."
@@ -159,10 +159,10 @@ local-user override."
                 (declare (ignore tool))
                 ,action))))
 
-(define-tool-active-turn-actions :hold
-  (tool "Hold unclassified tools at the agent boundary by default.")
-  (shell-run-tool "Hold shell execution because authorization may require terminal ownership.")
-  (mcp-provider-tool "Hold external MCP calls because approval may require terminal ownership."))
+(define-tool-active-turn-actions :defer
+  (tool "Defer unclassified tools until idle.")
+  (shell-run-tool "Defer shell execution because authorization may require terminal ownership.")
+  (mcp-provider-tool "Defer external MCP calls because approval may require terminal ownership."))
 
 (define-tool-active-turn-actions :execute
   (resource-tool "Permit revision-gated resource operations during an active turn.")
@@ -702,18 +702,10 @@ argument objects to construct a label; only the outer argument list is copied."
 
 (defmethod application-operation-active-turn-action
     ((operation application-command-operation) argument-forms)
-  "Return command busy policy, retaining modal safety unless explicitly immediate."
-  (let* ((command (application-operation-backend operation))
-         (invocation
-           (application-operation--command-invocation command argument-forms))
-         (action  (application-command-busy-action command invocation)))
-    ;; Explicitly immediate commands own only presentation or use a coordinated
-    ;; world transition. A modal state mutation still waits for its safe boundary.
-    (if (and (eq action ':execute)
-             (application-command-terminal-owner-p command invocation)
-             (not (eq (application-command-busy-behavior command) ':execute)))
-        ':hold
-        action)))
+  "Resolve the registered busy policy for the command invocation."
+  (let ((command (application-operation-backend operation)))
+    (application-command-busy-action
+     command (application-operation--command-invocation command argument-forms))))
 
 (defmethod application-operation-active-turn-action
     ((operation application-local-operation) argument-forms)
@@ -741,7 +733,7 @@ argument objects to construct a label; only the outer argument list is copied."
 
 (-> application-operation-source-active-turn-action
     (application string)
-    (member :apply :apply-interactive :execute :hold))
+    (member :apply :apply-interactive :execute :defer))
 (defun application-operation-source-active-turn-action (application source)
   "Classify one complete explicit Lisp SOURCE beside APPLICATION's active turn.
 
@@ -761,11 +753,11 @@ wait for the serialized application boundary."
              (if (and operation
                       (application-operation-immediate-arguments-p operation arguments))
                  (application-operation-active-turn-action operation arguments)
-                 ':hold)))
+                  ':defer)))
           (t
-           ':hold)))
+           ':defer)))
     (error ()
-      ':hold)))
+      ':defer)))
 
 (-> application-operation--vault-place-p (t) boolean)
 (defun application-operation--vault-place-p (form)

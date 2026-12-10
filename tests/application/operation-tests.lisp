@@ -357,8 +357,8 @@
                        ("(vault-contents 0)" :execute)
                        ("(setf (vault-contents) (list (list :message \"x\")))" :execute)
                        ("(setf (vault-contents 0) (progn \"x\"))" :execute)
-                       ("(setf (other-place) 1)" :hold)
-                       ("(setf (vault-contents) 1 (other-place) 2)" :hold)))
+                       ("(setf (other-place) 1)" :defer)
+                       ("(setf (vault-contents) 1 (other-place) 2)" :defer)))
              (destructuring-bind (source expected) case
                (test-assert
                 (eq (application-operation-source-active-turn-action
@@ -509,25 +509,25 @@
                     :name        "safe-looking"
                     :description "An intentionally unclassified test tool."
                     :parameters  (tool-object-schema (json-object) nil))))
-             (test-assert (eq (tool-active-turn-action unclassified) ':hold)
+             (test-assert (eq (tool-active-turn-action unclassified) ':defer)
                           "unclassified tools wait regardless of their names"))
            (dolist (case
                      '(("(help)" :execute)
                        ("(channel.send :text \"text\")" :execute)
                        ("(channel.send :text (read-file \"/tmp/example\"))" :execute)
-                       ("(goal \"pause\")" :hold)
+                       ("(goal \"pause\")" :apply)
                        ("(exit)" :execute)
-                       ("(progn (exit))" :hold)
-                       ("(update)" :hold)
-                       ("(compact)" :hold)
+                       ("(progn (exit))" :defer)
+                       ("(update)" :apply)
+                       ("(compact)" :apply)
                        ("(resource.read :uri \"workspace:.\")" :execute)
                        ("(lisp.paren-check :path \".\")" :execute)
-                       ("(shell.run :command \"true\")" :hold)
-                       ("(test-operation.echo :text \"hello\")" :hold)
+                       ("(shell.run :command \"true\")" :defer)
+                       ("(test-operation.echo :text \"hello\")" :defer)
                        ("(self.status)" :execute)
-                       ("(self.eval :forms (vector \"(+ 1 2)\"))" :hold)
+                       ("(self.eval :forms (vector \"(+ 1 2)\"))" :defer)
                        ("(resource.read :uri (progn (setf *print-base* 8) \"workspace:.\"))"
-                        :hold)
+                        :defer)
                        ("(eval-now (setf *print-base* 8))" :execute)))
              (destructuring-bind (source expected) case
                (test-assert

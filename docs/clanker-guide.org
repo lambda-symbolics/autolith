@@ -2013,14 +2013,14 @@ register the command and set its help, completion and dispatch policies.
   supplied-p parameters. Missing interactive arguments open the restart
   debugger. Use =supply-arguments= to pass replacement Lisp values.
   Autolith rejects excess arguments before dispatch.
-- *Busy behavior:* Choose =:inspect=, =:execute=, =:apply=, =:hold= or =:cancel=.
-  Use =:execute= to run immediately, =:apply= to change state at the next safe
-  provider boundary, or =:hold= to wait for idle. Argument-free =:inspect= and
-  =:apply= invocations can show state immediately.
-- *Terminal behavior:* Choose =:shared=, =:exclusive= or
+- *Busy behavior:* Choose =:inspect=, =:execute=, =:apply=, or =:apply-interactive=.
+  Use =:execute= to run immediately or =:apply= to run at the next safe provider
+  boundary, before queued steering. Use =:inspect= to run a nonmodal query
+  immediately when called without arguments and at the boundary otherwise.
+  Use =:apply-interactive= for settings with a no-argument picker and explicit
+  values that do not need terminal input.
+- *Terminal behavior:* Choose =:shared=, =:exclusive=, or
   =:exclusive-without-arguments= to specify which calls need exclusive input.
-  A modal picker that changes state under =:inspect= or =:apply= waits for
-  idle. A picker under =:execute= can open during inference.
 - *Fixed options:* Use =:static-options= instead of =:argument= for one
   positional choice. Supply strings, keywords or =(t nil)= for a boolean
   choice. Autolith uses these values in help and completion.
@@ -2049,7 +2049,8 @@ Reapply a skipped definition against the current source to keep it. Or run
 =(fix-skipped-definitions)= to give the model the private, old tracked and
 current tracked versions. By default it rebuilds overrides that are still
 needed and publishes the result with =self.commit=. An optional comment takes
-precedence over that policy. If a turn is active, the command waits for idle.
+precedence over that policy. During a turn, the command queues the repair at
+the next safe provider boundary.
 
 #+BEGIN_SRC lisp
 (fix-skipped-definitions "Drop all of these. They were temporary development experiments.")

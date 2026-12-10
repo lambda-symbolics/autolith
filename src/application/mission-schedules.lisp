@@ -464,7 +464,14 @@ neither is awaited."
   (unless (eq application
               (mission-schedule--application (application-operation--tool-context application)))
     (mission--reject ':schedule-authority "Only the owning primary application may consume a wakeup."))
-  (application-mission-schedule-execute application ticket)
+  (cond
+    ((eq *application-boundary-command-application* application)
+     ;; A wakeup starts its own budgeted turn. Leave the ticket unclaimed until
+     ;; the controller can run that turn without nesting it in the current one.
+     (unless (mission-schedule--queue application (format nil "(mission-wakeup '~S)" ticket))
+       (mission--reject ':schedule-ticket "Could not queue the wakeup for execution.")))
+    (t
+     (application-mission-schedule-execute application ticket)))
   nil)
 
 (define-application-command application--builtin-mission-wakeup-command
@@ -472,7 +479,7 @@ neither is awaited."
      :argument          "TICKET"
      :description       "consume an admitted durable mission wakeup"
      :tip               "rechecks the current mission version and records uncertain execution before effects."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :shared)
     (application &optional ticket &rest extra)
   (apply #'application-mission-wakeup-command application ticket extra)

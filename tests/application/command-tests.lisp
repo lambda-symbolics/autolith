@@ -199,7 +199,7 @@
                       (application-command-invocation-supplied-argument-count
                        invocation))
                      (eq (application-command-busy-action command invocation)
-                         ':execute)
+                         ':apply-interactive)
                      (application-command-terminal-owner-p command invocation))
                 "canonical calls without arguments retain argument-free policy"))
              (dolist (argument '(nil ""))
@@ -213,7 +213,7 @@
                        (equal (application-command-invocation-arguments invocation)
                               (list argument))
                        (eq (application-command-busy-action command invocation)
-                           ':hold)
+                           ':apply)
                        (not
                         (application-command-terminal-owner-p command invocation)))
                   "canonical explicit NIL and empty strings count as supplied")))
@@ -383,10 +383,10 @@
                    :aliases         '("i")
                   :busy-behavior    ':inspect)
                  (application-command-tests--command
-                  :definition-name   'application-command-tests--hold
-                  :name              "hold"
+                  :definition-name   'application-command-tests--picker
+                  :name              "picker"
                   :aliases           nil
-                  :busy-behavior     ':hold
+                  :busy-behavior     ':apply
                   :terminal-behavior ':exclusive)
                  (application-command-tests--command
                   :definition-name   'application-command-tests--conditional
@@ -401,9 +401,9 @@
                   (inspection-with-argument
                     (application-client-command-invocation
                      (application-command-find "peek") '("alpha" "beta")))
-                  (held
+                  (picker
                     (application-client-command-invocation
-                     (application-command-find "hold") nil))
+                     (application-command-find "picker") nil))
                   (conditional
                     (application-client-command-invocation
                      (application-command-find "conditional") '("value"))))
@@ -425,11 +425,11 @@
                    (application-command-invocation-command
                     inspection-with-argument)
                    inspection-with-argument)
-                  ':hold)
+                  ':apply)
               (eq (application-command-busy-action
-                   (application-command-invocation-command held)
-                   held)
-                  ':hold)
+                   (application-command-invocation-command picker)
+                   picker)
+                  ':apply-interactive)
               (eq (application-command-busy-action
                    (application-command-invocation-command conditional)
                    conditional)
@@ -438,8 +438,8 @@
             (test-assert
              (and
               (application-command-terminal-owner-p
-               (application-command-invocation-command held)
-               held)
+                (application-command-invocation-command picker)
+                picker)
               (not
                (application-command-terminal-owner-p
                 (application-command-invocation-command conditional)
@@ -458,7 +458,7 @@
          ((cwd) :execute)
          ((model "gpt-5.6-sol") :apply)
          ((exit) :execute)
-         ((fix-skipped-definitions) :hold)
+         ((fix-skipped-definitions) :apply)
          ((vault-restore) :execute)
          ((vault-discard) :execute)))
     (destructuring-bind (form expected) case
@@ -1877,12 +1877,12 @@
              (dolist (case '(("(model)" :apply-interactive)
                              ("(effort)" :apply-interactive)
                              ("(permissions)" :apply-interactive)
-                             ("(effort (read-line))" :hold)
-                             ("(compact)" :hold)
+                             ("(effort (read-line))" :defer)
+                             ("(compact)" :apply)
                              ("(cwd \"elsewhere\")" :apply)
                              ("(cwd)" :execute)
-                             ("(cwd (read-line))" :hold)
-                             ("(tell (read-line) \"message\")" :hold)))
+                             ("(cwd (read-line))" :defer)
+                             ("(tell (read-line) \"message\")" :defer)))
                (destructuring-bind (source expected) case
                  (test-assert (eq (application-operation-source-active-turn-action application source) expected)
                               (format nil "~A has channel admission ~S" source expected))))

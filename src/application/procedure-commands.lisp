@@ -90,7 +90,7 @@ Include the parameters and documentation of the procedures."
      :argument          "[ID] [NAME VALUE ...]"
      :description       "run a procedure without the model."
      :tip               "runs a procedure with keyword arguments"
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :shared)
     (application &optional identifier &rest arguments)
   (application-present
@@ -105,7 +105,7 @@ Include the parameters and documentation of the procedures."
      :argument          "[ID]"
      :description       "retire a procedure until it is defined again."
      :tip               "retires a procedure"
-     :busy-behavior     :apply
+     :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application &optional identifier)
   (application-present
@@ -120,7 +120,7 @@ Include the parameters and documentation of the procedures."
      :argument          nil
      :description       "review workspace experience and procedures in the background."
      :tip               "reviews pending experience and the current uncompacted conversation"
-     :busy-behavior     :apply
+     :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application)
   (let ((configuration (application-configuration application))

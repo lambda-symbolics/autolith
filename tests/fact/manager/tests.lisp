@@ -223,7 +223,8 @@
             (command   (application-operation-backend operation))
             (seen      nil))
        (test-assert (eq ':exclusive (application-command-terminal-behavior command)) "the browser operation owns terminal input")
-       (test-assert (eq ':hold (application-command-busy-behavior command)) "the manager waits for active work before editing")
+      (test-assert (eq ':apply-interactive (application-operation-active-turn-action operation '("needle")))
+                   "the manager opens at the safe boundary with terminal input")
        (test-call-with-function-replacements
         (list (list 'application-fact-manager
                     (lambda (target &key query identifier)

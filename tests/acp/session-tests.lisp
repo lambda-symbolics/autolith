@@ -675,9 +675,9 @@
 
 (-> test-acp-session-busy-nonprose-prompts () null)
 (defun test-acp-session-busy-nonprose-prompts ()
-  "Complete responsive input immediately and defer held or boundary input until execution."
+  "Test that responsive input completes immediately and queued input completes after execution."
   (dolist (case '(("" :inline) ("(status)" :inline)
-                  ("(settings :turn-timestamps-p t)" :apply) ("(+ 1 2)" :hold)))
+                  ("(mission :status)" :apply) ("(+ 1 2)" :defer)))
     (destructuring-bind (text action) case
       (with-test-configuration (configuration root)
         (let ((provider (make-instance 'acp-session-test-gated-provider

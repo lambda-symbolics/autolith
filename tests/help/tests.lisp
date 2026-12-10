@@ -235,7 +235,7 @@
                       ("(help :workspace)" :execute)
                       ("(help 'open)" :execute)
                       ("(help \"test-operation.echo\")" :execute)
-                      ("(help (read-line))" :hold)))
+                      ("(help (read-line))" :defer)))
         (destructuring-bind (source expected) case
           (test-assert (eq (application-operation-source-active-turn-action application source)
                            expected)

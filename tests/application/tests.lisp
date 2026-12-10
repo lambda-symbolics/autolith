@@ -1347,7 +1347,7 @@
                   :argument          nil
                   :description       "Block until the active-turn cancellation test stops it."
                   :tip               "Use this test command only from the application test suite."
-                  :busy-behavior     ':hold
+                  :busy-behavior     ':apply
                   :terminal-behavior ':shared
                   :handler
                   (lambda (application)
@@ -4245,7 +4245,7 @@
 
 (-> test-responsive-command-scheduling () null)
 (defun test-responsive-command-scheduling ()
-  "Test busy commands apply at safe boundaries, hold, or report immediately."
+  "Test that commands run at a safe boundary or execute immediately."
   (labels ((busy-action (name arguments)
              "Return the command policy for evaluated native ARGUMENTS."
              (let ((command (application-command-find name)))
@@ -4255,10 +4255,10 @@
                     ("effort" (:high) :apply) ("mcp" (:refresh) :apply)
                     ("permissions" (:full) :apply) ("hurry-up" (t) :apply)
                     ("cwd" ("one/") :apply) ("cwd" () :execute)
-                    ("goal" (:pause) :hold) ("mcp" () :execute)
+                    ("goal" (:pause) :apply) ("mcp" () :execute)
                     ("hurry-up" () :execute) ("model" () :apply-interactive)
                     ("effort" () :apply-interactive) ("permissions" () :apply-interactive)
-                    ("status" () :execute) ("compact" () :hold)))
+                    ("status" () :execute) ("compact" () :apply)))
       (destructuring-bind (name arguments expected) case
         (test-assert (eq (busy-action name arguments) expected)
                      (format nil "busy ~A ~S resolves to ~A" name arguments expected)))))
@@ -4291,17 +4291,18 @@
              (test-assert (zerop (length (line-editor-text (terminal-ui-editor ui))))
                           "a boundary application does not return source to the editor")
              (application-input-controller--handle-submission
-              controller "(compact)")
+               controller "(mission :status)")
+             (application-input-controller--handle-queue-submission controller "(+ 1 2)")
              (test-assert
               (equal (application-input-controller--state controller :work-items)
-                     (list (list ':lisp "(compact)")))
-              "only genuinely held commands wait behind the active turn")
+                     (list (list ':lisp "(+ 1 2)")))
+              "only the explicitly queued input waits for idle")
              (test-assert
-               (equal (deque->list
-                       (application-input-controller-pending-apply-items
-                        controller))
-                      (list (list ':native-lisp "(settings :turn-timestamps-p t)")))
-              "state changes queue for the next safe boundary instead")
+              (equal (deque->list
+                      (application-input-controller-pending-apply-items controller))
+                     (list (list ':native-lisp "(settings :turn-timestamps-p t)")
+                           (list ':native-lisp "(mission :status)")))
+              "both commands queue for the next safe boundary in input order")
              (application-input-controller--apply-pending-commands controller)
              (test-assert
               (and (deque-empty-p
@@ -4374,8 +4375,8 @@
                   "queued pickers and selected values apply during the active turn in input order")
                  (test-assert
                   (equal (application-input-controller--state controller :work-items)
-                         (list (list ':lisp "(compact)")))
-                  "settings use the active boundary instead of joining the held follow-up")))
+                         (list (list ':lisp "(+ 1 2)")))
+                  "applying boundary commands leaves the explicit follow-up queued")))
              (application-input-controller--handle-submission
                controller "(settings :turn-timestamps-p nil)")
              (test-assert
@@ -4469,7 +4470,20 @@
              (eq (agent-configuration agent) (application-configuration application))
              (eq (agent-provider agent) (application-provider application))
              (eq (agent-tool-registry agent) (application-tool-registry application)))
-        "the boundary resolves relative paths in apply order and updates the running agent"))))
+         "the boundary resolves relative paths in apply order and updates the running agent")
+        (let ((nested-turn-p nil))
+          (test-call-with-function-replacements
+           (list (list 'application--run-turn
+                       (lambda (&rest arguments)
+                         (declare (ignore arguments))
+                         (setf nested-turn-p t)
+                         (error "A boundary command must not start another turn."))))
+           (lambda ()
+             (application-input-controller--handle-submission controller "(goal \"Review the migration\")")
+             (application-input-controller--apply-pending-commands controller :agent agent)))
+          (test-assert (and (not nested-turn-p)
+                            (equal "Review the migration" (getf (application-goal application) :objective)))
+                       "a new goal applies without starting a nested turn")))))
   nil)
 
 (-> test-input-reader-quiescence () null)
@@ -5091,10 +5105,9 @@
              (test-assert
               (and
                 (equal (application-input-controller--state controller :work-items)
-                       '((:message "older follow-up")
-                         (:lisp "(goal :pause)")))
-                (deque-empty-p
-                 (application-input-controller-pending-apply-items controller))
+                        '((:message "older follow-up")))
+                (equal (deque->list (application-input-controller-pending-apply-items controller))
+                       '((:native-lisp "(goal :pause)")))
                (not
                 (application-input-controller--follow-up-editing-p controller)))
               "recalled Enter commands use active-turn busy policy"))

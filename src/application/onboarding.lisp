@@ -239,7 +239,7 @@ Without BOOT-SCREEN-P the session skips both and only takes the screen."
      :argument          nil
      :description       "replay the fullscreen onboarding tour"
      :tip               "Use `(onboard)` to replay the internal onboarding guide."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :exclusive)
     (application)
   (application-onboard application)

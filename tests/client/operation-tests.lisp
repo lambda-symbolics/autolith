@@ -148,9 +148,8 @@
                                    (eq ':full-access (saved-mode)))
                               "busy mode acceptance neither applies nor publishes before the safe boundary")
                  (test-assert
-                    (handler-case (progn (invoke "goal" :pause) nil)
-                     (application-client-operation-busy () t))
-                  "a held busy command retains ACP busy rejection")
+                  (equal "scheduled" (getf (invoke "mission" :status) :delivery))
+                  "a mission command is accepted for the safe boundary")
                  (sb-thread:signal-semaphore release)
                  (join-thread waiter)
                  (setf waiter nil)

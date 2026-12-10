@@ -60,7 +60,7 @@
      :argument          "FILE [--all|--workspace DIRECTORY]"
      :description       "export all portable user data or one workspace"
      :tip               "Use `(data.export pathname :workspace directory)` to export one workspace."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :shared)
     (application pathname &key workspace all)
   (let* ((configuration (application-configuration application))
@@ -75,7 +75,7 @@
      :argument          "FILE [--workspace DIRECTORY]"
      :description       "import portable user data, optionally relocating a workspace"
      :tip               "Use `(data.import pathname :workspace directory)` to relocate an imported workspace."
-     :busy-behavior     :hold
+     :busy-behavior     :apply
      :terminal-behavior :shared)
     (application pathname &key workspace)
   (let* ((configuration (application-configuration application))

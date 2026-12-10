@@ -1494,8 +1494,9 @@ resumes them. Unconsumed steering is promoted in FIFO order after the turn."
 Only terminal picker work runs interactively. AGENT, when supplied, is the loop
 still executing the current turn; it adopts the resulting runtime before the
 next provider request."
-  (let ((items       (application-input-controller--take-pending-applies controller))
-        (application (application-input-controller-application controller)))
+  (let* ((items                                     (application-input-controller--take-pending-applies controller))
+         (application                               (application-input-controller-application controller))
+         (*application-boundary-command-application* (and agent application)))
     (when items
       (dolist (work items)
         (destructuring-bind (kind input &optional invocation) work
@@ -1513,13 +1514,13 @@ next provider request."
 
 (-> application-input-controller--lisp-active-turn-action
     (application-input-controller string)
-    (member :apply :apply-interactive :execute :hold))
+    (member :apply :apply-interactive :execute :defer))
 (defun application-input-controller--lisp-active-turn-action (controller source)
   "Return SOURCE's admission action when CONTROLLER has an active turn."
   (if (application-input-controller-turn-active-p controller)
       (application-operation-source-active-turn-action
        (application-input-controller-application controller) source)
-      ':hold))
+      ':defer))
 
 (-> application-input-controller--prompt-result-failure-p (t) boolean)
 (defun application-input-controller--prompt-result-failure-p (result)
@@ -1640,11 +1641,11 @@ may execute immediately; other Lisp waits for the idle boundary."
                        restored-p (eq delivery ':queued))))
               ((application-input-controller-active-p controller)
                (cond
-                 ((eq busy-action ':hold)
+                ((eq busy-action ':defer)
                   (deque-push-back
                    (application-input-controller-work-items controller)
                    work)
-                  (setf post-action ':hold))
+                 (setf post-action ':defer))
                  (t
                   (setf post-action busy-action)))
                (setf accepted-p t))
@@ -1676,7 +1677,7 @@ may execute immediately; other Lisp waits for the idle boundary."
        (application-input-controller--schedule-interactive-apply controller input))
       (:apply
        (application-input-controller--schedule-apply controller text))
-      (:hold
+      (:defer
        (application-input-controller--present-scheduled-lisp controller text)))
     handled-p))
 
@@ -1791,7 +1792,7 @@ may execute immediately; other Lisp waits for the idle boundary."
                 (if interactive-p
                     (application-input-controller--schedule-interactive-apply controller input)
                     (application-input-controller--schedule-lisp controller input :interactive-p nil))))
-              (:hold
+              (:defer
                (deferred (application-input-controller--schedule-lisp
                           controller input :interactive-p interactive-p))))
              (deferred (application-input-controller--enqueue
