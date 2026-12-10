@@ -68,15 +68,20 @@
          (display (terminal--render-spans terminal spans)))
     (mapcar #'second (clinedi:wrap-styled-text text display (max 1 width)))))
 
+(-> terminal-ui-onboarding--card-width (integer) (integer 1))
+(defun terminal-ui-onboarding--card-width (width)
+  "Return the width of the onboarding card in a terminal of WIDTH cells."
+  (clamp (- width (if (> width 10) 4 0)) 1 76))
+
 (-> terminal-ui-onboarding--prompt-rows (terminal-ui integer) (values list integer integer))
 (defun terminal-ui-onboarding--prompt-rows (ui width)
   "Return UI's existing editor rows and its cursor location for an exercise."
-  (multiple-value-bind (rows cursor-row cursor-offset) (terminal-ui--composer-rows ui)
+  (multiple-value-bind (rows cursor-row cursor-offset) (terminal-ui--composer-rows ui :columns width)
     (multiple-value-bind (text display cursor)
         (terminal-ui--rows-content (terminal-ui-terminal ui) rows
                                   :cursor-row cursor-row :cursor-offset cursor-offset)
       (multiple-value-bind (wrapped row column)
-          (clinedi:wrap-styled-editor-rows text display :cursor cursor :columns (max 1 width))
+          (clinedi:wrap-styled-editor-rows text display :cursor cursor :columns width)
         (values (mapcar #'second wrapped) row column)))))
 
 (-> terminal-ui-onboarding--footer
@@ -229,7 +234,7 @@ Body scrolling never hides the exercise prompt. Recompute geometry each paint."
   (let* ((terminal   (terminal-ui-terminal ui))
          (width      (max 1 (terminal-columns terminal)))
          (height     (max 1 (terminal-rows terminal)))
-         (card-width (clamp (- width (if (> width 10) 4 0)) 1 76))
+         (card-width (terminal-ui-onboarding--card-width width))
          (left       (floor (- width card-width) 2))
          (exercise   (getf page :exercise))
          (spans      (terminal-ui-onboarding--body-spans page stage help-function :width card-width))
@@ -380,14 +385,20 @@ Body scrolling never hides the exercise prompt. Recompute geometry each paint."
                             :kill-word-right :word-left :word-right
                             :history-previous :history-next :toggle-word-delimiter-mode
                             :up :down) :test #'eq)
-      (if (member command '(:up :down) :test #'eq)
-          (unless (line-editor-move-vertical
-                   editor (if (eq command ':up) -1 1)
-                   :columns      (let ((width (terminal-columns (terminal-ui-terminal ui))))
-                                   (clamp (- width (if (> width 10) 4 0)) 1 76))
-                   :prompt-width (text-cell-width (terminal-ui-prompt ui)))
-            (line-editor-handle-event editor (if (eq command ':up) ':history-previous ':history-next)))
-          (line-editor-handle-event editor safe-event))
+      (let ((columns (terminal-ui-onboarding--card-width (terminal-columns (terminal-ui-terminal ui)))))
+        (case command
+          ((:home :end)
+           (unless (terminal-ui--handle-row-boundary ui command columns)
+             (clinedi:line-editor-execute-command editor command safe-event)))
+          ((:up :down)
+           (unless (line-editor-move-vertical
+                    editor (if (eq command ':up) -1 1)
+                    :columns      columns
+                    :prompt-width (text-cell-width (terminal-ui-prompt ui)))
+             (clinedi:line-editor-execute-command
+              editor (if (eq command ':up) ':history-previous ':history-next) safe-event)))
+          (otherwise
+           (clinedi:line-editor-execute-command editor command safe-event))))
       (setf (terminal-ui-prompt-render-cache ui) nil)
       t)))
 

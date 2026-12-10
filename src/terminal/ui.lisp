@@ -475,95 +475,72 @@ fill a row. A background-filled row ends with a reset."
       (values prompt (list (terminal-span ':brand prompt)))))
 
 (-> terminal-ui--prompt-content
-    (terminal-ui)
-    (values (or list terminal-rendered-row) integer))
-(defun terminal-ui--prompt-content (ui)
-  "Return UI's word-wrapped prompt content and cursor character offset.
-
-The rendered row is memoized on its exact inputs, because most repaints
-run while the draft, cursor, and terminal width are unchanged. The editor
-installs a fresh string on every text change, so identity comparison on
-the draft is exact."
-  (let* ((editor             (terminal-ui-editor ui))
-         (raw-content        (line-editor-text editor))
-         (explicit-lisp-p    (terminal-ui-lisp-input-p ui))
-         (async-prefix-length
-           (and (not explicit-lisp-p)
-                (input-async-lisp-prefix-length raw-content)))
-         (async-lisp-draft-p (not (null async-prefix-length)))
-         (lisp-draft-p
-           (not (null (or explicit-lisp-p
-                          (input-lisp-p raw-content)))))
-         (key                (list raw-content (line-editor-cursor editor)
-                                   (terminal-columns (terminal-ui-terminal ui))
-                                   lisp-draft-p async-lisp-draft-p
-                                   (terminal-ui-prompt ui) (terminal-ui-placeholder ui)
-                                   *terminal-style-table* *terminal-style-reset*))
-         (cache              (terminal-ui-prompt-render-cache ui)))
+    (terminal-ui &key (:columns (integer 1)))
+    (values (or list terminal-rendered-row) integer (option (integer 0))))
+(defun terminal-ui--prompt-content (ui &key (columns (max 1 (terminal-columns (terminal-ui-terminal ui)))))
+  "Return the wrapped prompt, the cursor offset and the editable prompt width at COLUMNS.
+The width is NIL if the editor text differs from the text used for layout."
+  (let* ((editor (terminal-ui-editor ui))
+         (key    (list (line-editor-text editor) (line-editor-cursor editor) columns
+                       (terminal-ui-lisp-input-p ui) (terminal-ui-prompt ui) (terminal-ui-placeholder ui)
+                       *terminal-style-table* *terminal-style-reset*))
+         (cache  (terminal-ui-prompt-render-cache ui)))
     (if (and cache (every #'eql (first cache) key))
-        (values (second cache) (third cache))
-        (multiple-value-bind (content cursor-offset)
-            (terminal-ui--render-prompt-content ui lisp-draft-p async-lisp-draft-p)
-          (setf (terminal-ui-prompt-render-cache ui)
-                (list key content cursor-offset))
-          (values content cursor-offset)))))
+        (values (second cache) (third cache) (fourth cache))
+        (multiple-value-bind (content cursor-offset prompt-width)
+            (terminal-ui--render-prompt-content ui columns)
+          (setf (terminal-ui-prompt-render-cache ui) (list key content cursor-offset prompt-width))
+          (values content cursor-offset prompt-width)))))
 
 (-> terminal-ui--render-prompt-content
-    (terminal-ui boolean boolean)
-    (values (or list terminal-rendered-row) integer))
-(defun terminal-ui--render-prompt-content (ui lisp-draft-p async-lisp-draft-p)
-  "Render UI's word-wrapped prompt content and cursor character offset."
-  (let* ((terminal        (terminal-ui-terminal ui))
-         (columns         (terminal-columns terminal))
-         (editor          (terminal-ui-editor ui))
-         (raw-content     (line-editor-text editor))
-         (async-prefix-length
-           (and async-lisp-draft-p
-                (input-async-lisp-prefix-length raw-content)))
-         (display-content (if async-prefix-length
-                              (subseq raw-content async-prefix-length)
-                              raw-content))
-         (safe-prompt     (sanitize-text (terminal-ui-prompt ui)
-                                         :single-line-p t)))
+    (terminal-ui (integer 1))
+    (values (or list terminal-rendered-row) integer (option (integer 0))))
+(defun terminal-ui--render-prompt-content (ui columns)
+  "Render the prompt and return the cursor offset and editable prompt width."
+  (let* ((terminal            (terminal-ui-terminal ui))
+         (editor              (terminal-ui-editor ui))
+         (raw-content         (line-editor-text editor))
+         (explicit-lisp-p     (terminal-ui-lisp-input-p ui))
+         (async-prefix-length (and (not explicit-lisp-p) (input-async-lisp-prefix-length raw-content)))
+         (async-draft-p       (not (null async-prefix-length)))
+         (lisp-draft-p        (not (null (or explicit-lisp-p (input-lisp-p raw-content)))))
+         (display-content     (if async-prefix-length (subseq raw-content async-prefix-length) raw-content))
+         (safe-prompt         (sanitize-text (terminal-ui-prompt ui) :single-line-p t)))
     (multiple-value-bind (prompt-text prompt-spans)
-        (terminal-ui--prompt-spans safe-prompt lisp-draft-p async-lisp-draft-p)
-      (if (and (zerop (length display-content))
-               (non-empty-string-p (terminal-ui-placeholder ui)))
-          (let ((spans
-                  (termdown:fit-spans
-                   (append prompt-spans
-                           (list (terminal-span :hint
-                                                (terminal-ui-placeholder ui))))
-                   columns)))
-            (values spans
-                    (min (length prompt-text)
-                         (length (terminal--spans-text spans)))))
-          (let* ((content         (sanitize-text display-content))
-                 (content-cursor
-                   (length
-                    (sanitize-text
-                     (subseq display-content
-                             0
-                             (max 0 (- (line-editor-cursor editor)
-                                       (or async-prefix-length 0)))))))
-                 (content-spans
-                   (or (and (or lisp-draft-p async-lisp-draft-p)
-                            (syntax--highlight-spans
-                             content
-                             :language (language-find ':common-lisp :errorp nil)))
-                       (list (terminal-span ':plain content))))
-                 (prompt-display  (terminal--render-spans terminal prompt-spans))
-                 (content-display (terminal--render-spans terminal content-spans)))
-            (multiple-value-bind (wrapped-content wrapped-display wrapped-cursor)
-                (wrap-styled-editor-text content content-display
-                                         :cursor       content-cursor
-                                         :columns      columns
-                                         :prompt-width (text-cell-width prompt-text))
-              (values
-               (terminal--make-rendered-row
-                (concatenate 'string prompt-text wrapped-content)
-                (concatenate 'string prompt-display wrapped-display))
-               (+ (length prompt-text) wrapped-cursor))))))))
+        (terminal-ui--prompt-spans safe-prompt lisp-draft-p async-draft-p)
+      (let* ((width        (text-cell-width prompt-text))
+             (separate-p   (>= width columns))
+             (prompt-width (if separate-p 0 width)))
+        (if (and (zerop (length display-content))
+                 (non-empty-string-p (terminal-ui-placeholder ui)))
+            (let* ((spans         (termdown:fit-spans
+                                   (append prompt-spans (list (terminal-span ':hint (terminal-ui-placeholder ui))))
+                                   columns))
+                   (text          (terminal--spans-text spans))
+                   (cursor-offset (min (length prompt-text) (length text))))
+              (values spans cursor-offset (unless async-draft-p (text-cell-width text :end cursor-offset))))
+            (let* ((content         (sanitize-text display-content))
+                   (content-cursor  (length (sanitize-text
+                                             (subseq display-content 0
+                                                     (max 0 (- (line-editor-cursor editor)
+                                                               (or async-prefix-length 0)))))))
+                   (content-spans   (or (and (or lisp-draft-p async-draft-p)
+                                             (syntax--highlight-spans
+                                              content :language (language-find ':common-lisp :errorp nil)))
+                                        (list (terminal-span ':plain content))))
+                   (prompt-display  (terminal--render-spans terminal prompt-spans))
+                   (content-display (terminal--render-spans terminal content-spans))
+                   (separator       (if separate-p (string #\Newline) "")))
+              (multiple-value-bind (wrapped-content wrapped-display wrapped-cursor)
+                  (wrap-styled-editor-text content content-display
+                                           :cursor       content-cursor
+                                           :columns      columns
+                                           :prompt-width prompt-width)
+                (values (terminal--make-rendered-row
+                         (concatenate 'string prompt-text separator wrapped-content)
+                         (concatenate 'string prompt-display separator wrapped-display))
+                        (+ (length prompt-text) (length separator) wrapped-cursor)
+                        (when (string= raw-content content) prompt-width)))))))))
 
 
 ;;;; -- Operation Completion Suggestions --
@@ -2213,34 +2190,30 @@ and the modeline last, so the response being received stays in view."
           (cons nil rows)
           rows))))
 
-(-> terminal-ui--composer-rows (terminal-ui) (values list integer integer))
-(defun terminal-ui--composer-rows (ui)
-  "Return composer rows, its cursor row, and the character offset within that row."
-  (let* ((terminal  (terminal-ui-terminal ui))
-         (row-width (max 1 (terminal-columns terminal)))
-         (selector  (terminal-ui-selector ui)))
+(-> terminal-ui--composer-rows (terminal-ui &key (:columns (integer 1))) (values list integer integer))
+(defun terminal-ui--composer-rows (ui &key (columns (max 1 (terminal-columns (terminal-ui-terminal ui)))))
+  "Return composer rows at COLUMNS, the cursor row, and its character offset."
+  (let ((selector (terminal-ui-selector ui)))
     (cond
       (selector
-          (let* ((hint       (or (terminal-ui-selector-hint ui)
-                                 "Enter to select, Escape to cancel"))
-                 (hint-spans (if (stringp hint)
-                                 (list (terminal-span ':hint hint))
-                                 hint))
-                 (title-spans
-                   (termdown:fit-spans
-                    (append (list (terminal-span ':brand "∙ ")
-                                  (terminal-span ':plain (terminal-ui-selector-title ui))
-                                  (terminal-span ':hint "  "))
-                            hint-spans)
-                    row-width)))
-            (values (append (list title-spans nil)
-                            (terminal-ui--choice-rows selector row-width)
-                            (list nil))
-                    0 (length (terminal--spans-text title-spans)))))
+       (let* ((hint       (or (terminal-ui-selector-hint ui)
+                              "Enter to select, Escape to cancel"))
+              (hint-spans (if (stringp hint) (list (terminal-span ':hint hint)) hint))
+              (title-spans
+                (termdown:fit-spans
+                 (append (list (terminal-span ':brand "∙ ")
+                               (terminal-span ':plain (terminal-ui-selector-title ui))
+                               (terminal-span ':hint "  "))
+                         hint-spans)
+                 columns)))
+         (values (append (list title-spans nil)
+                         (terminal-ui--choice-rows selector columns)
+                         (list nil))
+                 0 (length (terminal--spans-text title-spans)))))
       (t
        (multiple-value-bind (prompt-spans cursor-offset)
-           (terminal-ui--prompt-content ui)
-         (values (cons prompt-spans (terminal-ui--completion-rows ui row-width))
+           (terminal-ui--prompt-content ui :columns columns)
+         (values (cons prompt-spans (terminal-ui--completion-rows ui columns))
                  0 cursor-offset))))))
 
 (-> terminal-ui--live-content
@@ -3765,6 +3738,18 @@ reader still shows why it waits. Without an installed owner the thunk simply run
       (list (first event) (sanitize-text (second event)))
       event))
 
+(-> terminal-ui--handle-row-boundary (terminal-ui (member :home :end) (integer 1)) boolean)
+(defun terminal-ui--handle-row-boundary (ui command columns)
+  "Apply COMMAND to the visual row at COLUMNS. Return true even if the cursor did not move.
+Return NIL if the display does not provide geometry for the editor text."
+  (multiple-value-bind (content cursor-offset prompt-width)
+      (terminal-ui--prompt-content ui :columns columns)
+    (declare (ignore content cursor-offset))
+    (when prompt-width
+      (clinedi:line-editor-move-row-boundary
+       (terminal-ui-editor ui) command :columns columns :prompt-width prompt-width)
+      t)))
+
 (-> terminal-ui--apply-editor-event
     (terminal-ui t)
     (values keyword (option (or string user-message-input))))
@@ -3788,26 +3773,6 @@ reader still shows why it waits. Without an installed owner the thunk simply run
        (values :cycle-queue
                (terminal-ui--submission-input
                 ui (line-editor-text editor))))
-      ((member event '(:up :down))
-       (let* ((terminal  (terminal-ui-terminal ui))
-              (prompt-width
-                (text-cell-width
-                 (sanitize-text (terminal-ui-prompt ui)
-                                :single-line-p t)))
-              (direction (if (eq event :up) -1 1)))
-         (if (line-editor-move-vertical
-              editor direction
-              :columns      (terminal-columns terminal)
-              :prompt-width prompt-width)
-             (values :changed nil)
-             (multiple-value-bind (action payload)
-                 (line-editor-handle-event
-                  editor
-                  (if (eq event :up)
-                      ':history-previous
-                      ':history-next))
-               (values (if (eq action :continue) ':changed action)
-                       payload)))))
       ((eq event :queue-submit)
        (multiple-value-bind (action payload)
            (line-editor-handle-event editor :submit)
@@ -3815,12 +3780,26 @@ reader still shows why it waits. Without an installed owner the thunk simply run
       ((member event '(:clear-screen :complete-unavailable))
        (values :changed nil))
       (t
-       (multiple-value-bind (action payload)
-           (line-editor-handle-event
-            editor
-            (terminal-ui--safe-editor-event event))
-         (values (if (eq action :continue) ':changed action)
-                 payload))))))
+       (let* ((safe-event (terminal-ui--safe-editor-event event))
+              (command    (clinedi:line-editor-command-for-event editor safe-event))
+              (columns    (terminal-columns (terminal-ui-terminal ui))))
+         (block nil
+           (case command
+             ((:home :end)
+              (when (terminal-ui--handle-row-boundary ui command columns)
+                (return (values :changed nil))))
+             ((:up :down)
+              (let ((prompt-width
+                      (text-cell-width (sanitize-text (terminal-ui-prompt ui) :single-line-p t))))
+                (when (line-editor-move-vertical
+                       editor (if (eq command ':up) -1 1)
+                       :columns      columns
+                       :prompt-width prompt-width)
+                  (return (values :changed nil))))
+              (setf command (if (eq command ':up) ':history-previous ':history-next))))
+           (multiple-value-bind (action payload)
+               (clinedi:line-editor-execute-command editor command safe-event)
+             (values (if (eq action :continue) ':changed action) payload))))))))
 
 (-> terminal-ui-process-event
     (terminal-ui t &key (:queue-completion-p boolean) (:queue-editing-p boolean))
