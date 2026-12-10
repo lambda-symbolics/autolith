@@ -2015,14 +2015,12 @@ Mark reports that repeat an active papercut as already reported."
 
 (defmethod application-tool-result-entry
     ((tool lisp-paren-check-tool) (application application) record)
-  "Present a clean delimiter check as one line; problems keep the full report."
+  "Show the number of balanced files on success and the report on failure."
   (if (application--tool-result-success-p record)
-      (let* ((output  (or (getf (rest record) :output) ""))
-             (checked (find-if (lambda (line) (uiop:string-prefix-p "Checked " line))
-                               (application--display-lines output)))
-             (count   (and checked
-                           (parse-integer (remove #\, checked)
-                                          :start (length "Checked ") :junk-allowed t))))
+      (let* ((properties (rest record))
+             (count      (getf (getf properties :details) :lisp-paren-check-file-count ':absent)))
+        (when (eq count ':absent)
+          (setf count (lisp-paren-check-tool--file-count (or (getf properties :output) ""))))
         (application--tool-result-entry
          application
          record

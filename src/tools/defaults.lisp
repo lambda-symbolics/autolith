@@ -626,12 +626,15 @@ them."
           (list
            'lisp-paren-check-tool
            "lisp" "paren-check"
-           "Check one workspace file or directory recursively for unmatched or mismatched Common Lisp, Scheme, and Clojure delimiters."
-           (tool-object-schema
-            (json-object
-             "path" (tool-string-property
-                     "The workspace-relative or absolute source file or directory path."))
-            '("path")))
+            "Check Common Lisp, Scheme, and Clojure files for unmatched or mismatched delimiters. Directories are checked recursively."
+            (tool-object-schema
+             (json-object
+              "path" (json-object
+                      "description" "One path or an array of paths. Use workspace-relative or absolute paths."
+                      "anyOf" (vector (json-object "type" "string" "minLength" 1)
+                                      (json-object "type" "array" "minItems" 1
+                                                   "items" (json-object "type" "string" "minLength" 1)))))
+             '("path")))
           (list
            'lisp-system-tool
            "lisp" "load-system"

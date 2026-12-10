@@ -562,7 +562,32 @@
                              (search "No unmatched or mismatched delimiters found"
                                      value))
                            (application-lisp-evaluation-values evaluation)))
-                "canonical Lisp dispatch executes the built-in source checker")))
+                 "canonical Lisp dispatch executes the built-in source checker"))
+            (test-write-text (merge-pathnames "operation checks/first.scm" root) "(define first 1)")
+            (test-write-text (merge-pathnames "operation checks/second.clj" root) "{:second [2]}")
+            (let* ((evaluation
+                     (application-lisp-evaluate
+                      "(lisp.paren-check :path '(\"operation-check.lisp\" \"operation checks/\"))"
+                      :application application))
+                   (value (first (application-lisp-evaluation-values evaluation))))
+              (test-assert
+               (and (eq (application-lisp-evaluation-status evaluation) ':ok)
+                    (search "operation-check.lisp" value)
+                    (search "Checked 2 of 2" value))
+               "Canonical Lisp dispatch checks a list that contains a file and a directory."))
+            (let* ((registry (application-tool-registry application))
+                   (result   (test-resource-call
+                              registry (application-operation--tool-context application)
+                              :namespace "lisp" :name "paren-check"
+                              :arguments (list "path" #("operation-check.lisp" "operation checks/"))))
+                   (entry    (application-tool-result-entry
+                              (tool-registry-find registry "lisp" "paren-check") application
+                              (list :tool-result :tool "lisp.paren-check" :status ':ok
+                                    :output  (tool-result-content result)
+                                    :details (tool-result-details result)))))
+              (test-assert (and (tool-result-success-p result)
+                                (search "3 files balanced" (test-entry-text entry)))
+                           "The compact result counts files across both targets.")))
            (let ((command-authorizations 0)
                  (tool-authorizations    0))
              (test-call-with-function-replacements
