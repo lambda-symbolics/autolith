@@ -51,6 +51,112 @@
       (values records (if (> (min start before-sequence) 1) (max count (1+ limit)) count)
               outcomes sources (min start before-sequence)))))
 
+(-> application-client-history--origins (application list hash-table &key (:outcomes hash-table)) hash-table)
+(defun application-client-history--origins (application records sources &key outcomes)
+  "Index earlier call records by outcome record without formatting their entries."
+  (let ((origins (make-hash-table :test #'eq)))
+    (when (terminal-ui-fullscreen-p (application-ui application))
+      (let ((entries
+              (loop for record in records
+                    for metadata = (let ((*application-transcript-source-cache* (gethash record sources)))
+                                     (application-client-history--outcome-keys application record outcomes))
+                    when metadata collect (list record nil metadata))))
+        (dolist (entry (application--associate-tool-outcomes entries))
+          (when-let ((origin (getf (third entry) :origin)))
+            (setf (gethash (first entry) origins) (first origin))))))
+    origins))
+
+(-> application-client-history--outcome-keys (application list hash-table) list)
+(defun application-client-history--outcome-keys (application record outcomes)
+  "Return the metadata that links RECORD to a call or job.
+
+For results, use the resolved job key when present, as in the full presentation.
+Read the handoff directly in other cases so we do not format an annotation."
+  (case (first record)
+    (:tool-result
+     (when-let ((call-key (application--tool-outcome-key
+                            application ':call (getf (rest record) :call-id))))
+       (let* ((resolved (gethash call-key outcomes))
+              (job-key  (if resolved
+                            (getf resolved :job-key)
+                            (let* ((handoff (application--tool-execution-handoff record))
+                                   (job     (getf (rest handoff) :job)))
+                              (application--tool-outcome-key application ':job (getf job :id))))))
+         (list :kind ':result :call-key call-key :job-key job-key))))
+    (otherwise
+     (application--record-tool-outcome-basic application record nil :metadata-only-p t))))
+
+(-> application-client-history--local-buckets (list list integer &key (:include-prefix-p boolean)) hash-table)
+(defun application-client-history--local-buckets (local records before &key include-prefix-p)
+  "Group LOCAL by the latest candidate RECORD at or before each publication boundary.
+
+Return the groups in reverse publication order. The oldest candidate can also
+own publications before the first durable record."
+  (let* ((candidates (coerce records 'vector))
+         (count      (length candidates))
+         (buckets    (make-hash-table :test #'eq)))
+    (when (plusp count)
+      (dolist (item local)
+        (let ((boundary (first item)))
+          (when (< boundary before)
+            (let ((low  0)
+                  (high count))
+              (loop for middle = (floor (+ low high) 2)
+                    while (< low high)
+                    if (<= (application--record-sequence (aref candidates middle)) boundary)
+                      do (setf low (1+ middle))
+                    else
+                      do (setf high middle))
+              (when (or (plusp low) include-prefix-p
+                        (and (zerop boundary) (= 1 (application--record-sequence (first records)))))
+                (push item (gethash (aref candidates (max 0 (1- low))) buckets))))))))
+    buckets))
+
+(-> application-client-history--boundary (list list integer &key (:sequence integer) (:fallback-p boolean))
+    (values list (option integer)))
+(defun application-client-history--boundary (wire local character-limit &key sequence fallback-p)
+  "Return the frames and character count of one admitted boundary.
+
+Return NIL and NIL if the frames do not fit. LOCAL is in reverse publication
+order. If FALLBACK-P is true, replace the durable frame with an overflow notice
+and keep the newest local suffix that fits."
+  (flet ((record-event (wire)
+           (list :ui :operation ':records :presentations (list wire))))
+    (let* ((durable (when wire (record-event wire)))
+           (size    (if durable (application-client-history--frame-size durable) 0))
+           (local   (loop for (boundary event) in local
+                          collect (list boundary event (application-client-history--frame-size event))))
+           (total   (and size (every #'third local) (+ size (reduce #'+ local :key #'third :initial-value 0)))))
+      (cond
+        ((and total (<= total character-limit))
+         (let* ((chronological (reverse local))
+                (events        nil))
+           (when durable
+             (loop while (and chronological (< (first (first chronological)) sequence))
+                   do (push (second (pop chronological)) events))
+             (push durable events))
+           (dolist (item chronological)
+             (push (second item) events))
+           (values (nreverse events) total)))
+        (fallback-p
+         (when wire
+           (presentation--validate-transport-shape wire)
+           (setf durable (record-event (presentation--overflow-record wire))
+                 size    (application-client-history--frame-size durable)))
+         (if (and size (<= size character-limit))
+             (let ((kept nil))
+               (dolist (item local)
+                 (destructuring-bind (boundary event weight) item
+                   (when (>= boundary sequence)
+                     (unless (and weight (<= (+ size weight) character-limit))
+                       (return))
+                     (incf size weight)
+                     (push event kept))))
+               (values (if durable (cons durable kept) kept) size))
+             (values nil nil)))
+        (t
+         (values nil nil))))))
+
 (-> application-client-history-page
     (application integer &key (:character-limit (integer 0)) (:initial-p boolean)
                               (:record-limit (option (integer 1)))) (values list list))
@@ -81,62 +187,38 @@
                                              (application--record-sequence (first records))
                                              initial-floor)
                                          0)))
-             (presentations
-                 (let ((*application-transcript-world-reader* (application--transcript-world-reader application)))
-                   (application--associate-tool-outcomes
-                    (loop for record in records
-                          for presentation = (application--record-presentation
-                                              application record :outcomes outcomes
-                                              :source-cache                (gethash record sources))
-                          when presentation collect presentation))))
-             (wires    (getf (channel-presentation--records-fields ui presentations) :presentations))
-             (selected nil)
-             (floor    before-sequence)
-             (upper    before-sequence)
-             (more-p   (> candidate-count limit)))
-        (dolist (record (reverse records))
-          (let* ((sequence (application--record-sequence record))
-                 (wire     (find sequence wires :key (lambda (wire) (third (first wire)))))
-                 (events   (application-client-history--merge
-                            (when wire (list (list :ui :operation ':records :presentations (list wire))))
-                            local :floor   (if (and (eq record (first records))
-                                                    (<= candidate-count limit))
-                                               0 sequence)
-                                   :before upper))
-                 (sizes    (mapcar #'application-client-history--frame-size events))
-                 (size     (when (every #'identity sizes) (reduce #'+ sizes :initial-value 0))))
-            (unless (and size (<= size character-limit))
-              (when (or initial-p selected)
-                (setf more-p t)
-                (return))
-              ;; A single boundary must make progress even when its original
-              ;; output exceeds the page budget. Keep the newest local suffix
-              ;; that fits beside the bounded durable lifecycle notice.
-              (when wire
-                (presentation--validate-transport-shape wire)
-                (setf wire (presentation--overflow-record wire)))
-              (setf events nil)
-              (when wire
-                (push (list :ui :operation ':records :presentations (list wire)) events))
-              (let ((remaining (- character-limit
-                                  (reduce #'+ events :key #'application-client-history--frame-size
-                                          :initial-value  0)))
-                    (kept      nil))
-                (dolist (item (reverse (application-client-history--merge nil local :floor sequence :before upper)))
-                  (let ((weight (application-client-history--frame-size item)))
-                    (unless (and weight (<= weight remaining))
-                      (return))
-                    (decf remaining weight)
-                    (push item kept)))
-                (setf events (append events kept)
-                      size (- character-limit remaining))))
-            (unless (<= size character-limit)
-              (setf more-p t)
-              (return))
-            (decf character-limit size)
-            (setf selected (append events selected)
-                  floor sequence
-                  upper sequence)))
+             (buckets        (application-client-history--local-buckets
+                              local records before-sequence :include-prefix-p (<= candidate-count limit)))
+             (origins        (application-client-history--origins application records sources :outcomes outcomes))
+             (presentations (make-hash-table :test #'eq))
+             (world-reader  (application--transcript-world-reader application))
+             (selected      nil)
+             (floor         before-sequence)
+             (more-p        (> candidate-count limit)))
+        (labels ((present (record)
+                   (or (gethash record presentations)
+                       (let* ((*application-transcript-world-reader* world-reader)
+                              (presentation (application--record-presentation
+                                             application record :outcomes outcomes :source-cache (gethash record sources))))
+                         (when-let ((origin (gethash record origins)))
+                           (setf (getf (third presentation) :origin) (present origin)))
+                         (setf (gethash record presentations) presentation)))))
+          (dolist (record (reverse records))
+            (let* ((sequence     (application--record-sequence record))
+                   (presentation (present record))
+                   (wire         (when (eql sequence (third (first presentation)))
+                                   (first (getf (channel-presentation--records-fields ui (list presentation))
+                                                :presentations)))))
+              (multiple-value-bind (events size)
+                  (application-client-history--boundary
+                   wire (gethash record buckets) character-limit :sequence sequence
+                                                                 :fallback-p (and (not initial-p) (null selected)))
+                (unless size
+                  (setf more-p t)
+                  (return))
+                (decf character-limit size)
+                (setf selected (append events selected)
+                      floor sequence)))))
         (when (and (= floor before-sequence) (or initial-p (null records)))
           (let ((lower (or initial-floor 0)))
             (when (and initial-p records)
@@ -197,26 +279,6 @@
                      (otherwise
                       (push (list sequence event) events))))))
     events))
-
-(-> application-client-history--merge (list list &key (:floor integer) (:before integer)) list)
-(defun application-client-history--merge (events local &key floor before)
-  "Interleave retained LOCAL output with durable EVENTS within [FLOOR, BEFORE)."
-  (let ((pending (remove-if-not
-                  (lambda (item)
-                    (and (or (<= floor (first item))
-                             (and (= floor 1) (zerop (first item))))
-                         (< (first item) before)))
-                  local))
-        (merged  nil))
-    (dolist (event events)
-      (dolist (record (getf (rest event) :presentations))
-        (let ((sequence (third (first record))))
-          (loop while (and pending (< (first (first pending)) sequence))
-                do (push (second (pop pending)) merged))
-          (push (list :ui :operation ':records :presentations (list record)) merged))))
-    (dolist (item pending)
-      (push (second item) merged))
-    (nreverse merged)))
 
 (-> application-client-history--cut (application) (integer 1))
 (defun application-client-history--cut (application)
