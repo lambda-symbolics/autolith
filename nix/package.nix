@@ -36,16 +36,15 @@ let
   minimumSbclVersion = lib.removeSuffix "\n" (builtins.readFile "${src}/sbcl-minimum.version");
   fffSourceCommit = lib.removeSuffix "\n" (builtins.readFile "${src}/native/fff/commit");
 
-  # Git dependencies come from qlfile.lock, the same lock qlot installs from,
-  # so Nix never carries a second copy of a ref. The lock records each git
-  # source as
+  # Git dependencies come from qlfile.lock, the same lock qlot installs from.
+  # The lock records each git source as
   #   ("name" . (:class qlot/source/git:source-git
   #              :initargs (:remote-url "URL" :ref "SHA") :version "git-SHA"))
-  # and the full commit pins the source, which pure evaluation accepts without
-  # a separate hash. A GitHub source is fetched as the archive of that one
-  # commit, so evaluation never clones a repository or its history. The tree
-  # is the same content-addressed store path that a Git checkout produces, so
-  # every derivation built from it stays binary-cacheable.
+  # nix/sources.nix holds the hash of each locked commit and is generated from
+  # the lock by script/lock-nix-sources.lisp. With a hash, a source is a
+  # fixed-output derivation: evaluation downloads nothing, and a substituted
+  # package never needs its sources at all. Evaluation fails while the two
+  # files disagree, so a hash is never edited by hand.
   qlotLock = builtins.readFile "${src}/qlfile.lock";
   qlotGitSources =
     let
@@ -62,23 +61,32 @@ let
   qlotEntry = name:
     qlotGitSources.${name}
       or (throw "qlfile.lock has no git source named ${name}; add it to the qlfile and run ./script/bootstrap.");
+  qlotSourceHashes = import ./sources.nix;
+  qlotSourcesOutOfDate = builtins.filter
+    (name: (qlotSourceHashes.${name}.rev or null) != qlotGitSources.${name}.rev)
+    (builtins.attrNames qlotGitSources);
+  qlotSourcesNotLocked = lib.subtractLists
+    (builtins.attrNames qlotGitSources) (builtins.attrNames qlotSourceHashes);
   qlotSource = name:
     let
-      entry = qlotEntry name;
-      github = builtins.match "https://github.com/([^/]+)/([^/]+)\\.git" entry.url;
+      locked = qlotSourceHashes.${name};
     in
-    if github != null then
-      builtins.fetchTree {
-        type = "github";
-        owner = builtins.elemAt github 0;
-        repo = builtins.elemAt github 1;
-        inherit (entry) rev;
-      }
-    else
-      builtins.fetchGit {
-        inherit (entry) url rev;
-        allRefs = true;
-      };
+    assert lib.assertMsg ((qlotEntry name).rev == locked.rev)
+      "nix/sources.nix does not match qlfile.lock for ${name}; run sbcl --script script/lock-nix-sources.lisp.";
+    pkgs.fetchFromGitHub { inherit (locked) owner repo rev hash; };
+  # Evaluation imports the Nix expression of this source, so evaluation fetches
+  # it. The hash pins the same store path that qlotSource builds.
+  qlotEvaluationSource = name:
+    let
+      locked = qlotSourceHashes.${name};
+    in
+    assert lib.assertMsg ((qlotEntry name).rev == locked.rev)
+      "nix/sources.nix does not match qlfile.lock for ${name}; run sbcl --script script/lock-nix-sources.lisp.";
+    builtins.fetchTree {
+      type = "github";
+      inherit (locked) owner repo rev;
+      narHash = locked.hash;
+    };
   qlotVersion = name: "git-${builtins.substring 0 12 (qlotEntry name).rev}";
 
   # Every git source in the lock must have build metadata below. A dependency
@@ -115,7 +123,7 @@ let
     '';
   });
 
-  defingerprinterSource = qlotSource "defingerprinter";
+  defingerprinterSource = qlotEvaluationSource "defingerprinter";
   defingerprinter = sbcl.buildASDFSystem {
     pname = "defingerprinter";
     version = qlotVersion "defingerprinter";
@@ -965,6 +973,8 @@ let
 in
 assert lib.assertMsg (qlotSourcesWithoutBuildMetadata == [])
   "qlfile.lock git sources without Nix build metadata in nix/package.nix: ${toString qlotSourcesWithoutBuildMetadata}";
+assert lib.assertMsg (qlotSourcesOutOfDate == [] && qlotSourcesNotLocked == [])
+  "nix/sources.nix does not match qlfile.lock for ${toString (qlotSourcesOutOfDate ++ qlotSourcesNotLocked)}; run sbcl --script script/lock-nix-sources.lisp.";
 assert lib.assertMsg (lib.subtractLists (builtins.attrNames qlotGitSources) qlotLibrariesWithBuildMetadata == [])
   "nix/package.nix lists build metadata for libraries no longer in qlfile.lock: ${toString (lib.subtractLists (builtins.attrNames qlotGitSources) qlotLibrariesWithBuildMetadata)}";
 assert with pkgs.stdenv.hostPlatform;

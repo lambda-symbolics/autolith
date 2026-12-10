@@ -93,8 +93,12 @@ research material, not as an Autolith dependency. Adapt only what is needed.
   such as `sb-gray`, so stream code moves into portable libraries unchanged.
 - Pin runtime Git dependencies only in `qlfile`. Generate `qlfile.lock` with
   `./script/bootstrap`. Read Git source pins from that lock in
-  `nix/package.nix`. For a new dependency, add its systems and `lispLibs`
-  metadata to `nix/package.nix`.
+  `nix/package.nix`. Never edit a ref or hash in Nix by hand. Whenever the
+  lock changes, run `sbcl --script script/lock-nix-sources.lisp`, which writes
+  the hash of each locked commit to `nix/sources.nix`. For a new dependency,
+  add its systems and `lispLibs` metadata to `nix/package.nix`. Nix
+  evaluation fails while that metadata is missing or `nix/sources.nix` does
+  not match the lock.
 - List development-only tools in `checks/qlfile` and
   `checks/autolith-check-tools.asd`. Install them through `./script/check`
   into the external Autolith cache. Make them available only to processes
