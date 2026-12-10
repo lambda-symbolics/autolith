@@ -946,15 +946,19 @@
               (list
                (list 'checkpoint-single-threaded-p (lambda () nil))
                (list 'active-image--fresh-process-command
-                     (lambda (saver-source-root temporary)
+                     (lambda (saver-source-root temporary runtime-policy)
                        (declare (ignore saver-source-root temporary))
+                       (test-assert (eq runtime-policy ':os-version-independent)
+                                    "The fresh-process command receives the requested runtime policy.")
                        (list (uiop:native-namestring sb-ext:*runtime-pathname*)
                              "--non-interactive" "--no-sysinit" "--no-userinit"
                              "--eval" "(sb-ext:exit :code 1)"))))
               (lambda ()
                 (handler-case
                     (progn
-                      (active-image-install source-root core-pathname :saver saver)
+                      (active-image-install source-root core-pathname
+                                            :saver          saver
+                                            :runtime-policy ':os-version-independent)
                       nil)
                   (active-image-build-error (condition)
                     (list (active-image-build-error-stage condition)
