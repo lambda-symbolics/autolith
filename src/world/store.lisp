@@ -670,10 +670,10 @@ after publication and before change notifications."
 
 (-> world-channel-paths (world) hash-table)
 (defun world-channel-paths (world)
-  "Return current absolute ancestry paths keyed by channel ID, without changing durable identity.
+  "Return current :/ ancestry paths keyed by channel ID.
 Each component is a sole resident agent's escaped name, or the displayed channel
 ID when unnamed, shared or conflicting with a sibling name or fallback ID.
-The inbox is the address root: its own path is /inbox; its children start at /."
+The inbox is :/inbox. Its children start directly at :/."
   (let ((channels   (world-channels world))
         (residents  (make-hash-table :test #'equal))
         (siblings   (make-hash-table :test #'equal))
@@ -735,7 +735,7 @@ The inbox is the address root: its own path is /inbox; its children start at /."
                          (prog1
                              (setf (gethash identifier paths)
                                    (format nil "~A/~A" (if (and parent (not (channel-inbox-p parent)))
-                                                           (path parent) "")
+                                                            (path parent) ":")
                                            (gethash identifier components)))
                            (remhash identifier visiting))))))))
       (dolist (channel channels) (path channel)))
@@ -746,13 +746,33 @@ The inbox is the address root: its own path is /inbox; its children start at /."
   "Return CHANNEL's exact current human address; PATHS may reuse a catalogue's computed paths."
   (gethash (channel-identifier channel) paths))
 
+(-> world--channel-path-kind (string &key (:bare-p boolean)) (member nil :canonical :legacy :bare))
+(defun world--channel-path-kind (designator &key bare-p)
+  "Classify a :/ or legacy / path, or with BARE-P a hierarchy such as parent/child."
+  (cond
+    ((uiop:string-prefix-p ":/" designator)
+     ':canonical)
+    ((uiop:string-prefix-p "/" designator)
+     ':legacy)
+    ((and bare-p (position #\/ designator))
+     ':bare)))
+
 (-> world-channel-at-path (world string &key (:error-p boolean)) (option channel))
 (defun world-channel-at-path (world path &key (error-p t))
-  "Resolve an exact canonical PATH, never a prefix, suffix or normalized filesystem path."
-  (let* ((paths   (world-channel-paths world))
-         (matches (remove-if-not (lambda (channel)
-                                   (string= path (world-channel-path world channel :paths paths)))
-                                 (world-channels world))))
+  "Resolve PATH by exact ancestry in its :/, legacy / or bare hierarchy spelling."
+  (let* ((canonical (case (world--channel-path-kind path :bare-p t)
+                      (:canonical
+                       path)
+                      (:legacy
+                       (concatenate 'string ":" path))
+                      (:bare
+                       (concatenate 'string ":/" path))))
+         (matches   (when canonical
+                      (let ((paths (world-channel-paths world)))
+                        (remove-if-not (lambda (channel)
+                                         (string= canonical
+                                                  (world-channel-path world channel :paths paths)))
+                                       (world-channels world))))))
     (cond
       ((rest matches)
        (error 'world-channel-ambiguous :message (format nil "Channel path ~S is ambiguous." path)
@@ -871,12 +891,14 @@ nothing. No match signals an error unless ERROR-P is NIL."
   "Return an active participant by ID, @name, exact channel path or unique ID fragment."
   (let* ((explicit-name-p (uiop:string-prefix-p "@" designator))
          (designator      (if explicit-name-p (subseq designator 1) designator)))
-    (if (uiop:string-prefix-p "/" designator)
+    (if (world--channel-path-kind designator)
         (world--path-participant world designator)
         (or (world-message-participant world designator :name-first-p explicit-name-p)
-            (let ((matches (identifier-match designator (world--participants-where world #'participant-residence)
-                                              :key #'participant-identifier)))
-              (and (= (length matches) 1) (first matches)))))))
+            (if (and (not explicit-name-p) (world--channel-path-kind designator :bare-p t))
+                (world--path-participant world designator)
+                (let ((matches (identifier-match designator (world--participants-where world #'participant-residence)
+                                                 :key #'participant-identifier)))
+                  (and (= (length matches) 1) (first matches))))))))
 
 (-> world-participant-named (world string) (option participant))
 (defun world-participant-named (world name)
@@ -891,26 +913,29 @@ nothing. No match signals an error unless ERROR-P is NIL."
 (-> world-channel-designated
     (world string &key (:error-p boolean) (:sender (option participant))) (option channel))
 (defun world-channel-designated (world designator &key (error-p t) sender)
-  "Return the channel DESIGNATOR names in WORLD by identifier, agent or fragment.
+  "Return the channel DESIGNATOR names in WORLD by path, identifier or participant.
 
 The word inbox names the person's inbox, and @NAME the participant NAME's
 residence. With SENDER, @parent names the residence of its parent recipient.
-A full channel identifier takes priority over a bare participant name or
-identifier. Otherwise resolve a channel ID fragment. With ERROR-P NIL, return NIL for an unknown fragment;
-ambiguous or unresolved explicit addresses still signal an error."
-  (when (uiop:string-prefix-p "/" designator)
-    (return-from world-channel-designated (world-channel-at-path world designator :error-p error-p)))
-  (or (and (string-equal designator *world-inbox-designator*)
-           (world-inbox-channel world))
-      (and (uiop:string-prefix-p "@" designator)
-           (world--residence-channel world (subseq designator 1) :sender sender :name-first-p t))
-      (let ((resolved (handler-case (conversation-identifier-storage-component designator)
-                        (conversation-identifier-error () nil))))
-        (and resolved (world-channel-find world resolved)))
-      (and (or (world--participant-name-target world designator)
-               (world-participant-find world designator))
-           (world--residence-channel world designator))
-      (world-channel-resolve world designator :error-p error-p)))
+A full channel ID takes priority over a bare participant name or identifier.
+A bare hierarchy such as parent/child is a path if no participant has that name or ID.
+With ERROR-P NIL, return NIL for an unknown path or ID fragment. Ambiguity and
+unknown @names still signal an error."
+  (if (world--channel-path-kind designator)
+      (world-channel-at-path world designator :error-p error-p)
+      (or (and (string-equal designator *world-inbox-designator*)
+               (world-inbox-channel world))
+          (and (uiop:string-prefix-p "@" designator)
+               (world--residence-channel world (subseq designator 1) :sender sender :name-first-p t))
+          (let ((resolved (handler-case (conversation-identifier-storage-component designator)
+                            (conversation-identifier-error () nil))))
+            (and resolved (world-channel-find world resolved)))
+          (and (or (world--participant-name-target world designator)
+                   (world-participant-find world designator))
+               (world--residence-channel world designator))
+          (if (world--channel-path-kind designator :bare-p t)
+              (world-channel-at-path world designator :error-p error-p)
+              (world-channel-resolve world designator :error-p error-p)))))
 
 (-> world-channel-groups (list (option string)) list)
 (defun world-channel-groups (channels current)

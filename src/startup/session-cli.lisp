@@ -31,7 +31,7 @@ an agent's residence."
   (let ((world (world-load configuration)))
     (handler-case
         (when (or (uiop:string-prefix-p "@" fragment)
-                  (uiop:string-prefix-p "/" fragment)
+                  (world--channel-path-kind fragment :bare-p t)
                   (string-equal fragment *world-inbox-designator*)
                   (world-message-participant world fragment))
           (return-from main-resolve-conversation

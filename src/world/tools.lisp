@@ -47,7 +47,7 @@
                :tool-name tool-name))))
 
 (defparameter *channel-tool-channel-description*
-  "Use @name to address an agent, or inbox for the person's inbox. To address a channel directly, use its exact path, ID, or unique ID fragment."
+  "Use @name or a bare agent name, inbox for the person's inbox, or an exact channel path such as :/parent/child. The forms parent/child and /parent/child also work. You can also use a full ID or a unique ID fragment."
   "How every channel tool describes the channel it acts on.")
 
 (-> channel-tool--channel (tool-context hash-table &key (:sender (option participant))) string)

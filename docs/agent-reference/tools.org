@@ -262,14 +262,19 @@ tools of the parent.
 Children persist: each keeps its channel, name and history until
 you remove it. Reuse comes first. Before spawning, read =channel:current=,
 which lists your children and whether each is busy. Send work to a child with
-=channel.send= and the address =@child-name=. Address your parent by its
-=@name=. You may have at most 32 children. Give each a name for
-its job with the spawn =name= field. Use =child.update= to compact an idle child
-or change its model, effort or permissions. Remove children you no longer need.
+=channel.send= and the address =@child-name= or =child-name=. To specify a
+channel by ancestry, use an exact path such as =:/parent/child=. You can also
+use =parent/child= or the older =/parent/child= spelling. Send a reply to
+=@parent= to reach your parent agent or the nearest active ancestor or person.
+You may have at most 32 children. Name each for its job with the spawn =name=
+field. Use =child.update= to compact an idle child or change its model, effort
+or permissions. Remove children you no longer need.
+
 Give each child a self-contained first message. =child.spawn= creates the
 channel, subscribes you to its idle notifications and delivers that message by
 the same route as =channel.send=. Ask the child to report its findings back to
-your channel. Inspect the child's history with =channel:ID=.
+your channel. To read the child's history, pass =channel:id/ID= to =resource.read=,
+using the channel ID for =ID=.
 
 | Tool          | Use                                                                                                                                               |
 |---------------+---------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -277,7 +282,7 @@ your channel. Inspect the child's history with =channel:ID=.
 | =job.get=       | Inspect a tool job when its completion preview is not enough. |
 | =job.list=      | Rediscover visible IDs.                                                                                                                           |
 | =job.cancel=    | Stop work that is no longer needed.                                                                                                               |
-| =channel.send=  | Send work to =@child-name= or report back to your parent's =@name=.                                                                                |
+| =channel.send=  | Send work to a child by name or channel path, or report back to =@parent=. |
 | =child.rename=  | Give a child a name that says what it does.                                                                                                       |
 | =child.update=  | Update an idle child's model, effort or permissions, or compact its history. All update options are optional.                                     |
 | =child.remove=  | Delete an idle child you no longer need, with its channel and its own children.                                                                   |

@@ -379,6 +379,7 @@ in that image. To send text from a file, or to attach an image, use
 #+BEGIN_SRC lisp
 (channel.send :text (read-file "request.org"))
 (channel.send :channel "@test-review" :text "Run the focused tests.")
+(channel.send :channel ":/researcher/reviewer" :text "Check the release notes.")
 (channel.send :text "Review this diagram" :images #("/tmp/diagram.png"))
 #+END_SRC
 
@@ -1055,25 +1056,28 @@ root.
 ** Channels
 
 A channel has its own history and workspace. Each agent resides in one channel
-and can subscribe to others. You reside in =/inbox=, also shown as *home* in the
+and can subscribe to others. You reside in =:/inbox=, also shown as *home* in the
 sidebar. Viewing or controlling another channel does not move you there.
 Typing ordinary text in the inbox starts no agent turn.
 
 #+BEGIN_SRC lisp
 (open "inbox")
 (tell "@researcher" "Check the release notes.")
-(open "/researcher/reviewer")
-(rename "/researcher/reviewer" "critic")
+(open ":/researcher/reviewer")
+(rename ":/researcher/reviewer" "critic")
 #+END_SRC
 
-Address a channel by agent handle, exact path, full ID or unique ID fragment.
-For =autolith open=, a bare agent name works too. Use a full ID in a bookmark
-or script if the names may change. A path follows channel ancestry and can
-change when an agent is renamed. Copy the displayed path, including case and
-percent escapes. Find paths with =(open)= or =channel:list=. Use =(tell)= to
-pick a recipient and prepare a message. Use =(rename "WHO" "NAME")= to rename
-a participant. Handles accept letters, digits, hyphens and underscores and
-are matched without regard to case.
+Address a channel by agent handle, exact channel path, full ID or unique ID
+fragment. For example, give =channel.send= =@reviewer=, =reviewer= or
+=:/researcher/reviewer=. The spellings =researcher/reviewer= and
+=/researcher/reviewer= also work. A full channel ID takes precedence over a bare
+agent name.
+
+Copy the displayed path from =(open)= or =channel:list=, including case and
+percent escapes. Use a full ID in a bookmark or script if the names may change.
+Use =(tell)= to pick a recipient and prepare a message. To rename a participant,
+use =(rename "WHO" "NAME")=. Handles accept letters, digits, hyphens and
+underscores. They are matched without regard to case.
 
 Use a mention such as =@researcher please check this= to send a copy to a
 participant from your current conversation. A mention starts a word, so the
@@ -1088,10 +1092,10 @@ When you create a child, you subscribe to it automatically. Use
 
 An idle agent starts work when it receives a message. A working agent receives
 it as steering. Messages for you go to the inbox. Open it with =(open "inbox")=
-and use the =open= form at the end of a notice to jump to its source. Read a
-child agent transcript at =channel:id/ID=, where =ID= is its execution ID. Child
-channels nest under the parent; =AUTOLITH_TASK_MAX_DEPTH= defaults to three levels
-below a top-level agent.
+and use the =open= form at the end of a notice to jump to its source. To read a
+transcript with =resource.read=, use =channel:id/ID=, where =ID= is the channel
+ID. Child channels nest under the parent. =AUTOLITH_TASK_MAX_DEPTH= defaults to
+three levels below a top-level agent.
 
 * Configure Autolith
 

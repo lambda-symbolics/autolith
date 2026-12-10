@@ -304,13 +304,15 @@ E.g. you can compute the text or read it from a file:
 
 =(channel.send :text "Review this change")=
 
-Use =:channel= to send a request to a named child channel that is already running:
+Use =:channel= to send a request to an existing child channel:
 
 =(channel.send :channel "@test-review"
               :text "Run focused tests and report failures.")=
 
-The current channel is the default. The optional =:images= argument accepts a vector or list
-of pathname strings, for example =#("/tmp/diagram.png")=.
+You can also use =test-review= or copy the exact path from =channel:list=, for
+example =:/project/test-review=. The current channel is the default. To attach
+an image, pass a vector or list of pathname strings as =:images=, for example
+=#("/tmp/diagram.png")=.
 
 * Steering and follow-ups
 :PROPERTIES:
