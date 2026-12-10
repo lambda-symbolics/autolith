@@ -24,14 +24,26 @@
   "The narrowest terminal with room for both channel and sidebar; below it the drawer is explicit."
   *world-sidebar-minimum-columns*)
 
+(defmethod screen-panel-set-visible ((panel world-sidebar) visible-p)
+  "Allow gathering while the sidebar is visible."
+  (with-lock-held ((world-sidebar-lock panel))
+    (unless (eq visible-p (world-sidebar-visible-p panel))
+      (setf (world-sidebar-visible-p panel) visible-p)
+      (when visible-p
+        (setf (world-sidebar-refreshed-at panel) nil)
+        (sb-thread:condition-broadcast (world-sidebar-condition-variable panel)))))
+  nil)
+
 (defmethod screen-panel-refresh ((panel world-sidebar))
   "Take the newest gathered world and return whether the entries changed.
 
 A started sidebar's thread gathers; without one the panel gathers itself when
 a refresh is due."
+  (unless (world-sidebar-visible-p panel)
+    (return-from screen-panel-refresh nil))
   (if (world-sidebar-gatherer panel)
       (with-lock-held ((world-sidebar-lock panel))
-        (unless (world-sidebar-stopping-p panel)
+        (when (and (world-sidebar-visible-p panel) (not (world-sidebar-stopping-p panel)))
           (if-let ((observation (and (shiftf (world-sidebar-observation-pending-p panel) nil)
                                      (world-sidebar-observation panel))))
             (destructuring-bind (inputs time failure) observation

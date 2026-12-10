@@ -47,6 +47,13 @@ NAME is :NEW, :OPEN or :DELETE, and only :DELETE takes the channel ID."
 (defgeneric screen-panel-refresh (panel)
   (:documentation "Gather PANEL's current content and return whether it changed since the last call."))
 
+(defgeneric screen-panel-set-visible (panel visible-p)
+  (:documentation "Set whether the screen displays PANEL."))
+
+(defmethod screen-panel-set-visible ((panel t) visible-p)
+  (declare (ignore visible-p))
+  nil)
+
 (defgeneric screen-panel-rows (panel terminal &key height width focused-p)
   (:documentation "Return HEIGHT display rows of PANEL rendered for TERMINAL, each exactly WIDTH cells.
 
@@ -212,7 +219,9 @@ switches. The default methods leave the choice local to each screen."))
 (-> world-terminal-screen-create (&key (:terminal terminal) (:panel t)) world-terminal-screen)
 (defun world-terminal-screen-create (&key terminal panel)
   "Return a screen painting a channel's pane on the client's TERMINAL beside PANEL."
-  (make-instance 'world-terminal-screen :terminal terminal :panel panel))
+  (let ((screen (make-instance 'world-terminal-screen :terminal terminal :panel panel)))
+    (screen-panel-set-visible panel (world-terminal-screen-panel-visible-p screen))
+    screen))
 
 ;; The switch pump owns the queue until it is joined. The ordinary reader
 ;; then takes the queued events before it reads the physical terminal again.
@@ -653,6 +662,7 @@ client tells the session, and the next paint rewrites the whole screen."
                    (world-terminal-screen-frame screen) nil
                    (world-terminal-screen-loading screen) nil
                    (world-terminal-screen-boot-ui screen) nil)
+             (screen-panel-set-visible (world-terminal-screen-panel screen) (world-terminal-screen-panel-visible-p screen))
              (unless (= columns (nth-value 1 (world-terminal-screen-pane-size screen)))
                (setf (world-terminal-screen-resize-pending-p screen) t)))
         (terminal-screen-invalidate terminal (world-terminal-screen-painter screen)))))
@@ -670,6 +680,7 @@ client tells the session, and the next paint rewrites the whole screen."
 (-> world-terminal-screen--paint (world-terminal-screen) null)
 (defun world-terminal-screen--paint (screen)
   "Paint the session's frame, beside the side panel when it shows, on the client's terminal."
+  (screen-panel-set-visible (world-terminal-screen-panel screen) (world-terminal-screen-panel-visible-p screen))
   (let ((frame (or (world-terminal-screen-frame screen)
                    (when (world-terminal-screen-loading screen)
                      (world-terminal-screen--loading-frame screen)))))

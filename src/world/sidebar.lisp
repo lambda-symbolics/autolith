@@ -44,6 +44,11 @@
     :accessor      world-sidebar-shown-p
     :type          boolean
     :documentation "Whether the person wants the sidebar beside the session, kept across the terminal's attachments.")
+   (visible-p
+    :initform      t
+    :accessor      world-sidebar-visible-p
+    :type          boolean
+    :documentation "Whether the screen displays the sidebar. A standalone sidebar is visible.")
    (index
     :initform      nil
     :accessor      world-sidebar-index
@@ -352,8 +357,14 @@
   (hidden-mentions 0 :type (integer 0))
   (contains-current-p nil :type boolean))
 
+(defstruct sidebar-topology
+  "The catalogue order, workspace forest and home node without runtime state."
+  (channels nil :type list)
+  (workspaces nil :type list)
+  (home nil :type (option sidebar-node)))
 (defstruct sidebar-index
   "The accepted current channel, catalogue order for ranking, and roots for tree traversal."
+  (topology (make-sidebar-topology) :type sidebar-topology)
   (current nil :type (option string))
   (channels nil :type list)
   (roots nil :type list))
@@ -511,7 +522,9 @@
                  (world-sidebar--connect sidebar))
                (multiple-value-bind (domains previous)
                    (with-lock-held ((world-sidebar-lock sidebar))
-                     (loop until (or (world-sidebar-stopping-p sidebar) (world-sidebar-dirty-domains sidebar))
+                     (loop until (or (world-sidebar-stopping-p sidebar)
+                                     (world-sidebar-connection-closed-p sidebar)
+                                     (and (world-sidebar-visible-p sidebar) (world-sidebar-dirty-domains sidebar)))
                            do (condition-wait (world-sidebar-condition-variable sidebar) (world-sidebar-lock sidebar)))
                      (when (world-sidebar-stopping-p sidebar)
                        (return))
@@ -601,9 +614,15 @@ The caller holds the sidebar lock when the gatherer is active."
          (selected (world-sidebar--item sidebar (world-sidebar-selected sidebar)))
          (current  (world-sidebar-current sidebar))
          (index    (world-sidebar-index sidebar)))
-    (unless (and index (eq inputs (world-sidebar-inputs sidebar))
-                 (equal current (sidebar-index-current index)))
-      (setf index (apply #'world-sidebar--index sidebar inputs)))
+    (let* ((old-inputs (world-sidebar-inputs sidebar))
+           (topology   (and index
+                            (loop for key in '(:inbox :channels :groups :names)
+                                  always (eq (getf inputs key) (getf old-inputs key)))
+                            (sidebar-index-topology index))))
+      (unless (and topology (equal current (sidebar-index-current index))
+                   (loop for key in '(:statuses :pending :runtime-unknown-p)
+                         always (equal (getf inputs key) (getf old-inputs key))))
+        (setf index (world-sidebar--index sidebar (or topology (world-sidebar--topology inputs)) inputs))))
     (multiple-value-bind (result lines) (world-sidebar--result sidebar index)
       (setf (world-sidebar-inputs sidebar) inputs
             (world-sidebar-index sidebar) index
@@ -667,65 +686,110 @@ has not seen yet; check the durable world in that case."
         (autolith-error ()
           nil))))
 
-(-> world-sidebar--index
-    (world-sidebar &key (:inbox (option channel)) (:channels list) (:groups list)
-                       (:names list) (:statuses list) (:pending list) (:runtime-unknown-p boolean))
-    sidebar-index)
-(defun world-sidebar--index (sidebar &key inbox channels groups names statuses pending runtime-unknown-p)
-  "Index the newest-first catalogue and its presentation forest before choosing visible entries."
-  (let ((by-id         (make-hash-table :test #'equal))
-        (name-by-id    (make-hash-table :test #'equal))
+(-> world-sidebar--topology (list) sidebar-topology)
+(defun world-sidebar--topology (inputs)
+  "Index catalogue order and workspace trees without runtime state."
+  (destructuring-bind (&key inbox channels groups names &allow-other-keys) inputs
+    (let ((by-id      (make-hash-table :test #'equal))
+          (name-by-id (make-hash-table :test #'equal)))
+      (loop for (identifier . name) in names
+            do (setf (gethash identifier name-by-id) name))
+      (labels ((channel-node (channel)
+                 "Index the display fields of CHANNEL."
+                 (let* ((identifier (channel-identifier channel))
+                        (name       (gethash identifier name-by-id))
+                        (title      (channel-title channel))
+                        (path       (world-sidebar--short-path (channel-workspace channel))))
+                   (setf (gethash identifier by-id)
+                         (make-sidebar-node
+                          :key       (list ':channel identifier)
+                          :fields    (list name (conversation-identifier-display identifier) title path)
+                          :arguments (list :identifier identifier :parent (channel-parent channel)
+                                           :name name :title title :path path :depth 0)))))
+
+               (nest (node children)
+                 "Set the children and count the descendant channels of NODE."
+                 (setf (sidebar-node-children node) children
+                       (sidebar-node-nested node)
+                       (loop for child in children
+                             sum (+ (sidebar-node-nested child)
+                                    (if (eq (sidebar-node-type child) 'sidebar-channel) 1 0))))
+                 node)
+
+               (tree-node (tree depth)
+                 "Link the indexed nodes in TREE and assign their tree depths."
+                 (let ((node (gethash (channel-identifier (first tree)) by-id)))
+                   (setf (sidebar-node-depth node) depth)
+                   (nest node (loop for child in (rest tree) collect (tree-node child (1+ depth))))))
+
+               (group-node (group)
+                 "Index the workspace heading and channel trees of GROUP."
+                 (let* ((directory (world-repository-group-directory group))
+                        (key       (world-repository-group-key group))
+                        (node      (make-sidebar-node
+                                    :type      'sidebar-workspace
+                                    :key       (list ':workspace key)
+                                    :arguments (list :key key :name (world-workspace-leaf directory)
+                                                     :path (world-sidebar--short-path directory)))))
+                   (nest node (loop for tree in (world-channel-forest (world-repository-group-channels group))
+                                    collect (tree-node tree 0))))))
+        (let* ((ranked     (mapcar #'channel-node channels))
+               (workspaces (mapcar #'group-node (or groups (world-repository-workspace-groups channels nil))))
+               (home       (when inbox
+                             (let ((identifier (channel-identifier inbox)))
+                               (nest (make-sidebar-node :type      'sidebar-home
+                                                        :key       (list ':channel identifier)
+                                                        :arguments (list :identifier identifier))
+                                     workspaces)))))
+          (make-sidebar-topology :channels ranked :workspaces workspaces :home home))))))
+
+(-> world-sidebar--index (world-sidebar sidebar-topology list) sidebar-index)
+(defun world-sidebar--index (sidebar topology inputs)
+  "Project runtime state onto fresh nodes and sum unread counts for all descendants."
+  (let ((current       (world-sidebar-current sidebar))
+        (unknown-p     (getf inputs :runtime-unknown-p))
         (status-by-id  (make-hash-table :test #'equal))
         (pending-by-id (make-hash-table :test #'equal))
-        (current       (world-sidebar-current sidebar)))
-    (loop for (identifier . name) in names
-          do (setf (gethash identifier name-by-id) name))
-    (loop for (identifier . count) in pending
+        (projected     (make-hash-table :test #'eq)))
+    (loop for (identifier . count) in (getf inputs :pending)
           do (setf (gethash identifier pending-by-id) count))
-    (unless runtime-unknown-p
-      (loop for status in statuses
+    (unless unknown-p
+      (loop for status in (getf inputs :statuses)
             for identifier = (getf status :session-id)
             when (stringp identifier)
               do (setf (gethash identifier status-by-id) status)))
-    (labels ((channel-node (channel)
-               "Index CHANNEL and establish its baselines even if it is never displayed."
-               (let* ((identifier (channel-identifier channel))
-                      (current-p  (equal identifier current))
-                      (name       (gethash identifier name-by-id))
+    (labels ((channel-node (source)
+               "Project SOURCE and update unread baselines, including those of folded channels."
+               (let* ((node       (copy-sidebar-node source))
+                      (identifier (second (sidebar-node-key source)))
                       (status     (gethash identifier status-by-id))
-                      (title      (channel-title channel))
-                      (path       (world-sidebar--short-path (channel-workspace channel))))
-                 (setf (gethash identifier by-id)
-                       (make-sidebar-node
-                        :key       (list ':channel identifier)
-                        :fields    (list name (conversation-identifier-display identifier) title path)
-                        :arguments (list :identifier identifier :parent (channel-parent channel)
-                                         :name name :title title :path path :depth 0
-                                         :state              (cond (runtime-unknown-p
-                                                                    ':unknown)
-                                                                   (status
-                                                                    (getf status :state))
-                                                                   (t
-                                                                    ':absent))
-                                         :waiting-for-jobs-p (and (getf status :waiting-for-input-p)
-                                                                  (getf status :waiting-for-jobs-p) t)
-                                         :attached-p         (and (getf status :terminal-attached-p) t)
-                                         :current-p          current-p
-                                         :unread             (world-sidebar--unread (world-sidebar-seen sidebar) identifier
-                                                                                    :count       (getf status :message-count)
-                                                                                    :caught-up-p current-p)
-                                         :mentions           (world-sidebar--unread (world-sidebar-mentions-seen sidebar) identifier
-                                                                                    :count       (getf status :mention-count)
-                                                                                    :caught-up-p current-p)
-                                         :pending            (gethash identifier pending-by-id 0))))))
+                      (current-p  (equal identifier current)))
+                 (setf (sidebar-node-arguments node)
+                       (append (sidebar-node-arguments source)
+                               (list :state              (cond (unknown-p
+                                                                ':unknown)
+                                                               (status
+                                                                (getf status :state))
+                                                               (t
+                                                                ':absent))
+                                     :waiting-for-jobs-p (and (getf status :waiting-for-input-p)
+                                                              (getf status :waiting-for-jobs-p) t)
+                                     :attached-p         (and (getf status :terminal-attached-p) t)
+                                     :current-p          current-p
+                                     :unread             (world-sidebar--unread (world-sidebar-seen sidebar) identifier
+                                                                                :count       (getf status :message-count)
+                                                                                :caught-up-p current-p)
+                                     :mentions           (world-sidebar--unread (world-sidebar-mentions-seen sidebar) identifier
+                                                                                :count       (getf status :mention-count)
+                                                                                :caught-up-p current-p)
+                                     :pending            (gethash identifier pending-by-id 0))))
+                 (setf (gethash source projected) node)))
 
              (nest (node children)
-               "Set NODE's children and sum each child's subtree once, after its own children."
+               "Set the children of NODE and sum their unread and mention counts."
                (setf (sidebar-node-children node) children)
                (dolist (child children node)
                  (let ((arguments (sidebar-node-arguments child)))
-                   (incf (sidebar-node-nested node)
-                         (+ (sidebar-node-nested child) (if (eq (sidebar-node-type child) 'sidebar-channel) 1 0)))
                    (incf (sidebar-node-hidden-unread node)
                          (+ (sidebar-node-hidden-unread child) (getf arguments :unread 0)))
                    (incf (sidebar-node-hidden-mentions node)
@@ -733,37 +797,22 @@ has not seen yet; check the durable world in that case."
                    (when (or (getf arguments :current-p) (sidebar-node-contains-current-p child))
                      (setf (sidebar-node-contains-current-p node) t)))))
 
-             (tree-node (tree depth)
-               "Link the indexed nodes in TREE and assign their tree depths."
-               (let ((node (gethash (channel-identifier (first tree)) by-id)))
-                 (setf (sidebar-node-depth node) depth)
-                 (nest node (loop for child in (rest tree) collect (tree-node child (1+ depth))))))
-
-             (group-node (group)
-               "Index GROUP's workspace heading and its channel forest."
-               (let* ((directory (world-repository-group-directory group))
-                      (key       (world-repository-group-key group))
-                      (node      (make-sidebar-node
-                                  :type      'sidebar-workspace
-                                  :key       (list ':workspace key)
-                                  :arguments (list :key key :name (world-workspace-leaf directory)
-                                                   :path (world-sidebar--short-path directory)))))
-                 (nest node (loop for tree in (world-channel-forest (world-repository-group-channels group))
-                                  collect (tree-node tree 0))))))
-      (let* ((ranked (mapcar #'channel-node channels))
-             (roots  (mapcar #'group-node
-                             (world-repository-current-groups
-                              (or groups (world-repository-workspace-groups channels current)) current))))
-        (when inbox
-          (let ((identifier (channel-identifier inbox)))
-            (setf roots
-                  (list (nest (make-sidebar-node
-                               :type      'sidebar-home
-                               :key       (list ':channel identifier)
-                               :arguments (list :identifier identifier :current-p (equal identifier current)
-                                                :unread (or (rest (assoc identifier pending :test #'string=)) 0)))
-                              roots)))))
-        (make-sidebar-index :current current :channels ranked :roots roots)))))
+             (tree-node (source)
+               "Project SOURCE and the nodes below it."
+               (nest (or (gethash source projected) (copy-sidebar-node source))
+                     (mapcar #'tree-node (sidebar-node-children source)))))
+      (let* ((ranked     (mapcar #'channel-node (sidebar-topology-channels topology)))
+             (workspaces (mapcar #'tree-node (sidebar-topology-workspaces topology)))
+             (first      (find-if #'sidebar-node-contains-current-p workspaces))
+             (roots      (if first (cons first (remove first workspaces)) workspaces)))
+        (when-let ((source (sidebar-topology-home topology)))
+          (let* ((node       (copy-sidebar-node source))
+                 (identifier (second (sidebar-node-key source))))
+            (setf (sidebar-node-arguments node)
+                  (list :identifier identifier :current-p (equal identifier current)
+                        :unread (or (rest (assoc identifier (getf inputs :pending) :test #'string=)) 0))
+                  roots (list (nest node roots)))))
+        (make-sidebar-index :topology topology :current current :channels ranked :roots roots)))))
 
 (-> world-sidebar--result (world-sidebar sidebar-index &key (:include-closed-p boolean))
     (values vector (integer 0)))
