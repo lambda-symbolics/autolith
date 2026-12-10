@@ -1823,6 +1823,7 @@
 
 (define-test-suite help
   test-help-selection-and-bounds
+  test-help-keybinds
   test-help-dynamic-discovery-and-completion
   test-help-public-invocation
   test-help-markdown-rendering)

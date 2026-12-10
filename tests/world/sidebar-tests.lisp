@@ -421,7 +421,7 @@
              (world-terminal-screen-show-loading first "Channel" :start-p t)
              (test-assert (world-terminal-screen-panel-visible-p first)
                           "a wide fullscreen terminal shows the sidebar at first")
-             (test-assert (eq (world-terminal-screen-filter-event first *world-terminal-screen-toggle-event*)
+             (test-assert (eq (world-terminal-screen-filter-event first ':toggle-sidebar)
                               ':ignore)
                           "the toggle key is consumed by the screen")
              (test-assert (not (world-terminal-screen-panel-visible-p first))

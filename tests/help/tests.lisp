@@ -160,6 +160,49 @@
                    "the explicit full reference includes newly registered tools")))
   nil)
 
+(-> test-help-keybinds () null)
+(defun test-help-keybinds ()
+  "Test that a saved binding controls terminal input and appears in help."
+  (with-help-tests-application (application terminal)
+    (let* ((configuration (application-configuration application))
+           (root          (configuration-ensure-root-directory configuration ':config-root))
+           (pathname      (merge-pathnames "keybinds.sexp" root))
+           (input         (make-string-input-stream (map 'string #'code-char '(7 19 24 19))))
+           (keyboard      (stream-terminal-create :configuration configuration
+                                                 :input-stream  input
+                                                 :output-stream (make-string-output-stream)
+                                                 :input-file-descriptor -1))
+           (screen        (world-terminal-screen-create :terminal keyboard))
+           (ui            (application-ui application)))
+      (setf (terminal-interactive-p keyboard) t)
+      (test-assert (search "(help :keybinds)" (application-operation-help application))
+                   "the help overview links to keybindings")
+      (test-assert (find "(help :keybinds)" (application-help-completion-entries application)
+                        :test #'string= :key (lambda (entry) (getf entry :name)))
+                   "help completion offers the keybindings topic")
+      (with-open-file (stream pathname :direction ':output :if-exists ':supersede)
+        (write-line "((\"Ctrl-G\" :left) (\"Ctrl-S\" :ignore) (\"Ctrl-X\" :toggle-sidebar))" stream))
+      (terminal-ui-set-input ui "ab")
+      (terminal-ui-process-event ui (world-terminal-screen-read-event screen))
+      (test-assert (= 1 (line-editor-cursor (terminal-ui-editor ui)))
+                   "a physical Ctrl-G moves the composer cursor")
+      (test-assert (eq ':ignore (world-terminal-screen-read-event screen))
+                   "the former sidebar key no longer invokes its action")
+      (test-assert (eq ':toggle-sidebar (world-terminal-screen-read-event screen))
+                   "the hosted screen reads the rebound sidebar action")
+      (let ((bindings (application-operation-help application ':keybinds)))
+        (test-assert (and (search "` Ctrl-G `" bindings)
+                          (search "` Ctrl-X `" bindings)
+                          (not (search "` Ctrl-S `" bindings)))
+                     "help lists the effective keys, not the overridden defaults"))
+      (with-open-file (stream pathname :direction ':output :if-exists ':supersede)
+        (write-line "((\"Home\" :left) (\"Ctrl-A\" :right))" stream))
+      (test-assert (search "Could not load" (application-operation-help application ':keybinds))
+                   "help identifies a conflicting alias override instead of applying it")
+      (test-assert (eq ':toggle-sidebar (world-terminal-screen-read-event screen))
+                   "the same terminal returns to default bindings after a malformed edit")))
+  nil)
+
 (-> test-help-dynamic-discovery-and-completion () null)
 (defun test-help-dynamic-discovery-and-completion ()
   "Test unclassified live commands and contextual help-subject completions."
@@ -216,7 +259,7 @@
   (with-help-tests-application (application terminal)
     (let* ((conversation (application-conversation application))
            (before       (conversation-next-sequence conversation)))
-      (dolist (source '("(help)" "(help :workspace)" "(help :resume)" "(help 'open)"
+      (dolist (source '("(help)" "(help :workspace)" "(help :resume)" "(help 'open)" "(help :keybinds)"
                         "(help \"test-operation.echo\")" "(help 42)"
                         "(help \"definitely-unknown\")"))
         (recording-terminal-reset terminal)

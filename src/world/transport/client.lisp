@@ -577,12 +577,14 @@ to another checkpoint."
           (return (cons pathname record))))
       (sleep 0.05))))
 
-(-> world-terminal-client-screen-create (&key (:panel t)) world-terminal-screen)
-(defun world-terminal-client-screen-create (&key panel)
-  "Return a screen on a new terminal for this process's standard input and output, with PANEL beside the session."
+(-> world-terminal-client-screen-create (&key (:panel t) (:configuration (option configuration))) world-terminal-screen)
+(defun world-terminal-client-screen-create (&key panel configuration)
+  "Return a screen for this process's standard input and output, with PANEL beside the session.
+Use CONFIGURATION to locate the user's keybindings."
   (multiple-value-bind (rows columns)
       (terminal-current-size)
     (let ((terminal (stream-terminal-create
+                     :configuration         configuration
                      :rows                  rows
                      :columns               columns
                      :input-file-descriptor (terminal-standard-input-file-descriptor))))

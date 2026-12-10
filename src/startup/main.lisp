@@ -1097,7 +1097,7 @@ Interactive switches wait for discovery and attachment until completion or cance
 A failed switch restores its source, or reports a disconnected terminal if that source disappeared.
 Return success and bounded secondary cleanup metadata without replacing a primary condition or exit."
   (let* ((panel            (world-sidebar-create configuration))
-         (screen           (world-terminal-client-screen-create :panel panel))
+         (screen           (world-terminal-client-screen-create :panel panel :configuration configuration))
          (launch-directory (namestring (uiop:getcwd)))
          (update-notice
            (update-availability-notice

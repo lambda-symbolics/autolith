@@ -56,7 +56,7 @@ commands before sections. Tool namespaces and command aliases are also accepted.
              (operation  (and name (application-help--find-operation name operations)))
              (section    (and name
                               (or section-p (null operation))
-                              (application-help--topic-document name operations))))
+                              (application-help--topic-document application name operations))))
         (cond
           ((and section-p section)
            section)
@@ -82,7 +82,7 @@ commands before sections. Tool namespaces and command aliases are also accepted.
       (let* ((operations (application-operation-list application))
              (topics     (append (mapcar (lambda (entry) (getf entry :topic))
                                          *application-help-sections*)
-                                 '(:local :commands :tools :all)))
+                                 '(:local :commands :tools :keybinds :all)))
              (namespaces (application-help--tool-namespaces operations)))
         (remove-duplicates
          (append
@@ -137,10 +137,12 @@ For one command, use `(help 'open)`. For a tool, use `(help \"lisp.eval\")`."
     (format stream "
 Local Lisp: `(help :local)` · Tools: `(help :tools)`
 
+Terminal keys: `(help :keybinds)`
+
 All commands: `(help :commands)` · Full reference: `(help :all)`")))
 
-(-> application-help--topic-document (string list) (option string))
-(defun application-help--topic-document (name operations)
+(-> application-help--topic-document (application string list) (option string))
+(defun application-help--topic-document (application name operations)
   "Return a named section or tool namespace document, or NIL when unknown."
   (let ((section (find name *application-help-sections*
                            :test #'string-equal
@@ -156,13 +158,16 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
       ((string= name "local")
        (application-help--operation-list
         "Local Lisp" (application-help--operations-of-kind operations ':local)))
+      ((string= name "keybinds")
+       (application-help--keybinds-document application))
       ((string= name "all")
-       (format nil "~A~%~%~A~%~%~A"
+       (format nil "~A~%~%~A~%~%~A~%~%~A"
                (application-help--command-document operations)
                (application-help--operation-list
                 "Local Lisp" (application-help--operations-of-kind operations ':local))
                (application-help--operation-list
-                "Tools" (application-help--operations-of-kind operations ':tool))))
+                "Tools" (application-help--operations-of-kind operations ':tool))
+               (application-help--keybinds-document application)))
       ((find name (application-help--tool-namespaces operations) :test #'string-equal)
        (application-help--operation-list
         (format nil "~A tools" name)
@@ -172,6 +177,37 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
          (application-help--operations-of-kind operations ':tool))))
       (t
        nil))))
+
+(-> application-help--keybinds-document (application) string)
+(defun application-help--keybinds-document (application)
+  "Describe the user's effective bindings from the same configuration as terminal input."
+  (multiple-value-bind (keymap failure)
+      (funcall (terminal-keybinds-source (application-configuration application)))
+    (with-output-to-string (stream)
+      (format stream "## Terminal keybindings~%~%")
+      (when failure
+        (format stream "Could not load `keybinds.sexp`. The default bindings are listed below: ~A~%~%"
+                (application-help--inline-code (bounded-string (princ-to-string failure) :limit 300))))
+      (dolist (row *terminal-keybind-defaults*)
+        (let* ((action (terminal-keybinds--action row))
+               (labels (terminal-keybinds-labels keymap action)))
+          (format stream "- ~A: ~A (~A)~%"
+                  (if labels
+                      (format nil "~{~A~^, ~}" (mapcar #'application-help--inline-code labels))
+                      "Unbound")
+                  (third row)
+                  (application-help--inline-code (format nil ":~(~A~)" action)))))
+      (format stream "
+To customize, put a list of ` (\"Key\" :ACTION) ` entries in `keybinds.sexp` in
+your Autolith config directory. For example:
+
+```lisp
+((\"Ctrl-G\" :escape) (\"Ctrl-S\" :ignore))
+```
+
+Use a key shown above or an unused Ctrl-letter such as Ctrl-G. Keys that decode
+to the same event share a binding. Use `:ignore` to disable a binding.
+Modified keys require terminal support."))))
 
 (-> application-help--operations-of-kind (list keyword) list)
 (defun application-help--operations-of-kind (operations kind)

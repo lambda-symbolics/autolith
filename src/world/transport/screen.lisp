@@ -7,12 +7,6 @@
 ;;; alternate buffer, the frame painter and the cursor, and composes its own
 ;;; side panel beside the pane's rows.
 
-(defparameter *world-terminal-screen-toggle-event* '(:control #\s)
-  "The key event showing or hiding the side panel.")
-
-(defparameter *world-terminal-screen-focus-event* ':focus-next
-  "The key event, Ctrl-Space or Ctrl-Tab, that moves the focus between the side panel and the session.")
-
 (define-condition channel-loading-progress (condition)
   ((step :initarg :step :reader channel-loading-progress-step :type (integer 1 6)
          :documentation "The loading milestone currently in progress.")
@@ -395,10 +389,10 @@ and its channel command goes to the session."
     (cond
       ((null (world-terminal-screen-panel screen))
        event)
-      ((equal event *world-terminal-screen-toggle-event*)
+      ((eq event ':toggle-sidebar)
        (world-terminal-screen-toggle-panel screen)
        ':ignore)
-      ((equal event *world-terminal-screen-focus-event*)
+      ((eq event ':focus-next)
        ;; A hidden panel is shown first; a narrow terminal's drawer has the
        ;; focus by being open. The wanted layout decides, not the painted one.
        (let ((beside-p (eq (world-terminal-screen-layout screen) ':beside)))

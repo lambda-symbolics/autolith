@@ -12,23 +12,22 @@
                           :idle-seconds       *terminal-control-v-paste-idle-seconds*
                           :maximum-characters *terminal-unbracketed-paste-maximum-characters*))
 
+(-> terminal--event-prefix-p (character &optional clinedi:keymap) boolean)
+(defun terminal--event-prefix-p (character &optional (keymap *terminal-keybinds-default*))
+  "Return true if CHARACTER starts an escape sequence or invokes literal paste."
+  (or (char= character #\Escape)
+      (and (< (char-code character) 32)
+           (eq ':paste-burst
+               (terminal-keybinds-action
+                keymap (read-event :stream (make-string-input-stream (string character))))))))
+
 (-> terminal--decode-editing-event
-    (stream &key (:escape-delay real))
+    (stream &key (:escape-delay real) (:keymap clinedi:keymap))
     t)
 (defun terminal--decode-editing-event
-    (stream &key (escape-delay *terminal-escape-delay-seconds*))
-  "Decode one Clinedi event, including the detach control key."
-  (let ((character (read-char stream nil nil)))
-    (cond
-      ((null character)
-       ':stream-end)
-      ((char= character (code-char 26))
-       ':detach)
-      ((char= character (code-char 22))
-       (terminal--read-control-v-paste stream))
-      (t
-       (unread-char character stream)
-       (let ((event (read-event :stream stream :escape-delay escape-delay)))
-         (if (equal event '(:control #\z))
-             ':detach
-             event))))))
+    (stream &key (escape-delay *terminal-escape-delay-seconds*) (keymap *terminal-keybinds-default*))
+  "Decode one Clinedi event and resolve its binding in KEYMAP."
+  (let ((action (terminal-keybinds-action keymap (read-event :stream stream :escape-delay escape-delay))))
+    (if (eq action ':paste-burst)
+        (terminal--read-control-v-paste stream)
+        action)))

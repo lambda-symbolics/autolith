@@ -355,18 +355,16 @@ when the last gather could not reach the server."
             (focused-p
              (list (terminal-span ':hint " type to filter")))))))
 
-(-> world-sidebar--legend (boolean) list)
-(defun world-sidebar--legend (focused-p)
-  "Return the key hints for a focused sidebar, or how to reach it."
-  (if focused-p
-      (list (terminal-span ':legend-accent " Del")
-            (terminal-span ':legend-dim " delete  ")
-            (terminal-span ':legend-accent "Esc")
-            (terminal-span ':legend-dim " back"))
-      (list (terminal-span ':legend-accent " Ctrl-Space")
-            (terminal-span ':legend-dim " focus  ")
-            (terminal-span ':legend-accent "Ctrl-S")
-            (terminal-span ':legend-dim " hide"))))
+(-> world-sidebar--legend (clinedi:keymap boolean) list)
+(defun world-sidebar--legend (keymap focused-p)
+  "Return the sidebar hints for usable keys in KEYMAP."
+  (loop for (action description) in (if focused-p
+                                       '((:delete "delete") (:escape "back"))
+                                       '((:focus-next "focus") (:toggle-sidebar "hide")))
+        for label = (first (terminal-keybinds-labels keymap action))
+        when label
+          append (list (terminal-span ':legend-accent (format nil " ~A" label))
+                       (terminal-span ':legend-dim (format nil " ~A " description)))))
 
 (-> world-sidebar--render-state
     (world-sidebar terminal &key (:height integer) (:width integer) (:focused-p boolean))
@@ -375,6 +373,7 @@ when the last gather could not reach the server."
   "Return everything SIDEBAR's rendered rows depend on, to tell when earlier rows still hold."
   (list height width focused-p
         (terminal-styled-p terminal)
+        (funcall (terminal-keybinds-reader terminal))
         *terminal-theme*
         (world-sidebar-result-revision sidebar)
         (world-sidebar-selected sidebar)
@@ -432,7 +431,8 @@ something they show changed."
                                                             (terminal-span ':sidebar-action
                                                                            (getf button :label))))))
                                  (when (plusp legend-count)
-                                   (list (world-sidebar--legend focused-p))))
+                                    (list (world-sidebar--legend
+                                           (funcall (terminal-keybinds-reader terminal)) focused-p))))
             collect (terminal--render-spans terminal (termdown:pad-spans spans width))))))
 
 

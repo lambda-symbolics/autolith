@@ -20,6 +20,7 @@
 
 (-> stream-terminal-create
     (&key
+     (:configuration (option configuration))
      (:input-stream stream)
      (:output-stream stream)
      (:input-file-descriptor integer)
@@ -27,23 +28,31 @@
      (:columns integer))
     stream-terminal)
 (defun stream-terminal-create
-    (&key
+    (&key configuration
        (input-stream *standard-input*)
        (output-stream *standard-output*)
        (input-file-descriptor 0)
        (rows *terminal-default-rows*)
        (columns *terminal-default-columns*))
-  "Create a stream terminal using INPUT-STREAM, OUTPUT-STREAM, and a POSIX descriptor."
-  (make-instance 'stream-terminal
-                 :input-stream          input-stream
-                 :output-stream         output-stream
-                 :input-file-descriptor input-file-descriptor
-                 :rows                  (if (plusp rows)
-                                            rows
-                                            *terminal-default-rows*)
-                 :columns               (if (plusp columns)
-                                            columns
-                                            *terminal-default-columns*)))
+  "Create a stream terminal. Use CONFIGURATION to locate the user's keybindings."
+  (let ((keybinds (terminal-keybinds-source configuration)))
+    (make-instance 'stream-terminal
+                   :keybinds-source       keybinds
+                   :event-decoder
+                   (lambda (stream &key (escape-delay *terminal-escape-delay-seconds*))
+                     (terminal--decode-editing-event stream :escape-delay escape-delay :keymap (funcall keybinds)))
+                   :event-prefix-p-function
+                   (lambda (character)
+                     (terminal--event-prefix-p character (funcall keybinds)))
+                   :input-stream          input-stream
+                   :output-stream         output-stream
+                   :input-file-descriptor input-file-descriptor
+                   :rows                  (if (plusp rows)
+                                              rows
+                                              *terminal-default-rows*)
+                   :columns               (if (plusp columns)
+                                              columns
+                                              *terminal-default-columns*))))
 
 (-> terminal--terminal-mode-or-nil (stream-terminal) t)
 (defun terminal--terminal-mode-or-nil (terminal)

@@ -22,7 +22,12 @@ Older inputs page in from the conversation as history traversal reaches them.")
 ;;;; -- Terminal Objects --
 
 (defclass terminal (clinedi:terminal)
-  ()
+  ((keybinds-source
+    :initarg       :keybinds-source
+    :initform      (terminal-keybinds-source nil)
+    :reader        terminal-keybinds-reader
+    :type          function
+    :documentation "Returns the effective keymap for this terminal."))
   (:documentation "Autolith's terminal transport extension point."))
 
 
@@ -96,10 +101,9 @@ hide its side panel while such frames show, as during the boot screen."))
 ;;;; -- Stream Terminals --
 
 (defclass stream-terminal (terminal clinedi:host-terminal) ()
-  (:default-initargs                    :event-decoder #'terminal--decode-editing-event
-                    :event-prefix-p-function
-                    (lambda (character) (find character (list #\Escape (code-char 22))))
-                    :styling-p-function #'terminal-environment-styling-p)
+  (:default-initargs :event-decoder           #'terminal--decode-editing-event
+                     :event-prefix-p-function #'terminal--event-prefix-p
+                     :styling-p-function      #'terminal-environment-styling-p)
   (:documentation "Native stream transport with Autolith's input and styling policy."))
 
 (defparameter *terminal-program-status-application* "autolith"

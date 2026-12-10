@@ -334,6 +334,20 @@ For example, you can inspect the workspace directly:
 - If there is nothing to complete, Tab submits the prompt or queues it during
   a turn. Finish an open Lisp form before submitting it.
 
+Run =(help :keybinds)= to see the current terminal shortcuts. To customize them,
+put a list of key and action pairs in =keybinds.sexp= in your Autolith config
+directory (usually =~/.config/autolith/= on Linux). For example:
+
+#+BEGIN_SRC lisp
+(("Ctrl-G" :escape)
+ ("Ctrl-S" :ignore)
+ ("Ctrl-X" :toggle-sidebar))
+#+END_SRC
+
+This adds Ctrl-G as a cancel key and moves the sidebar toggle from Ctrl-S to
+Ctrl-X. Keys that the terminal reports as the same event, such as Home and
+Ctrl-A, share one binding. Use an action name from =(help :keybinds)= or
+=:ignore= to disable a binding.
 ** Onboarding
 
 1. Open a channel. At the boot screen, press Space or Enter to start the tour.

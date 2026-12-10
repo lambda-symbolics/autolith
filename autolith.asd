@@ -310,6 +310,7 @@
                                           (:file "world/children")
                                           (:file "agent/context-rules")
                                           (:file "agent/saved-context-rules")
+                                          (:file "terminal/keybinds")
                                           (:file "terminal/protocol")
                                           (:file "terminal/input")
                                           (:file "terminal/style")
