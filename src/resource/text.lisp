@@ -190,16 +190,15 @@
             (if elisions (format nil "~{~A~^; ~}" elisions) "none") body)))
 
 (-> text-resource--window-result
-    (tool-context text-resource-observation
+    (tool-context text-resource-observation vector
      &key (:start-line (integer 1)) (:line-count (integer 1)) (:carried list) (:reading-p boolean))
     (values string list &optional))
-(defun text-resource--window-result (context observation &key start-line line-count carried reading-p)
-  "Return the rendered window and, for reads, its visible source metadata.
+(defun text-resource--window-result (context observation lines &key start-line line-count carried reading-p)
+  "Render a window of LINES from OBSERVATION. For reads, return visible source metadata too.
 
 A nonempty read with no complete visible line fails before retaining its snapshot.
 An edit may produce an overlong line; its successful publication is still reported."
-  (let* ((lines       (text-resource-observation-lines observation))
-         (total-lines (length lines)))
+  (let ((total-lines (length lines)))
     (multiple-value-bind (body visible-ranges last-line truncated-p)
         (text--numbered-line-window lines :start-line start-line :line-count line-count
                                    :maximum-characters   *workspace-file-resource-maximum-result-characters*
@@ -254,10 +253,12 @@ An edit may produce an overlong line; its successful publication is still report
                                        arguments "line-count" :fallback *workspace-file-resource-default-line-count*)
                                       *workspace-file-resource-default-line-count*))))
          (observation (resource-observe resource context))
-         (start       (text-resource-read-start resource :start-line start-line :line-count line-count
-                                                        :total-lines (length (text-resource-observation-lines observation)))))
+         (lines       (text-resource-observation-lines observation))
+         (start       (text-resource-read-start resource :start-line  start-line
+                                                         :line-count  line-count
+                                                         :total-lines (length lines))))
     (multiple-value-bind (content details)
-        (text-resource--window-result context observation :start-line start :line-count line-count :reading-p t)
+        (text-resource--window-result context observation lines :start-line start :line-count line-count :reading-p t)
       (text-resource-read-tool-result observation content :details details))))
 
 (defmethod resource-tool-edit
@@ -274,21 +275,24 @@ An edit may produce an overlong line; its successful publication is still report
     (handler-case
         (multiple-value-bind (observation normalized carried)
             (resource-apply-operations resource context :base-revision base-revision :operations (coerce operation-array 'list))
-          (multiple-value-bind (start-line line-count)
-              (text-resource--operation-window normalized (length (text-resource-observation-lines observation)))
-            (let* ((summary (format nil "Applied ~{~A~^; ~}."
-                                    (mapcar (lambda (operation) (getf operation :summary)) normalized)))
-                   (result  (format nil "~A~A~%~A"
-                                    summary (text-resource-edit-notice resource)
-                                    (text-resource--window-result context observation :start-line start-line
-                                                                                    :line-count line-count :carried carried)))
-                   (path    (text-resource-source-pathname observation))
-                   (warning (and path (lisp-source-edit-result-content
-                                       "" path (resource-observation-content observation)))))
-              (tool-success (if warning (concatenate 'string result warning) result)
-                            :details (list :resource-edit
-                                           (list :summary             (resource-tool--detail-text summary)
-                                                 :delimiter-warning-p (and warning (plusp (length warning)))))))))
+          (let ((lines (text-resource-observation-lines observation)))
+            (multiple-value-bind (start-line line-count)
+                (text-resource--operation-window normalized (length lines))
+              (let* ((summary (format nil "Applied ~{~A~^; ~}."
+                                      (mapcar (lambda (operation) (getf operation :summary)) normalized)))
+                     (result  (format nil "~A~A~%~A"
+                                      summary (text-resource-edit-notice resource)
+                                      (text-resource--window-result context observation lines
+                                                                    :start-line start-line
+                                                                    :line-count line-count
+                                                                    :carried    carried)))
+                     (path    (text-resource-source-pathname observation))
+                     (warning (and path (lisp-source-edit-result-content
+                                         "" path (resource-observation-content observation)))))
+                (tool-success (if warning (concatenate 'string result warning) result)
+                              :details (list :resource-edit
+                                             (list :summary             (resource-tool--detail-text summary)
+                                                   :delimiter-warning-p (and warning (plusp (length warning))))))))))
       (resource-revision-stale ()
         (tool-failure
          (format nil "Resource revision ~A is stale, expired, or was not observed in this conversation. Reread ~A with resource.read and retry against the returned revision."
