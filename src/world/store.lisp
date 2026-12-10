@@ -942,11 +942,19 @@ unknown @names still signal an error."
   "Return (WORKSPACE . CHANNELS) groups of CHANNELS, the group of CURRENT first.
 
 CHANNELS arrive newest first, which orders the groups and their members."
-  (let ((groups nil))
+  (let ((by-workspace (make-hash-table :test #'equal))
+        (groups       nil))
     (dolist (channel channels)
-      (if-let ((group (assoc (channel-workspace channel) groups :test #'string=)))
-          (setf (rest group) (append (rest group) (list channel)))
-          (setf groups (append groups (list (list (channel-workspace channel) channel))))))
+      (let* ((workspace (channel-workspace channel))
+             (group     (gethash workspace by-workspace)))
+        (unless group
+          (setf group (list workspace)
+                (gethash workspace by-workspace) group)
+          (push group groups))
+        (push channel (rest group))))
+    (setf groups (nreverse groups))
+    (dolist (group groups)
+      (setf (rest group) (nreverse (rest group))))
     (if-let ((home (find-if (lambda (group)
                               (find current (rest group) :key #'channel-identifier :test #'equal))
                             groups)))

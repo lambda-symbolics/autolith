@@ -97,6 +97,7 @@ repository. Unattributed channels keep their exact workspace group. This
 function never writes the world store or changes the supplied channel objects."
   (let ((descriptions (first memo))
         (origins      (second memo))
+        (by-key       (make-hash-table :test #'equal))
         (groups       nil))
     (labels ((description (directory)
                "Memoize DIRECTORY's metadata for as long as MEMO lives."
@@ -130,29 +131,31 @@ function never writes the world store or changes the supplied channel objects."
                (metadata  (description directory)))
           (when metadata (origin directory metadata))))
       (dolist (channel channels)
-        (let* ((directory       (channel-workspace channel))
-               (common          (getf (description directory) :common))
-               (key             (cond
-                                  ((and common (gethash common origins))
-                                   (concatenate 'string "git:" common))
-                                  ((channel-repository-key channel)
-                                   (channel-repository-key channel))
-                                  (t
-                                   directory)))
-               (observed-origin (and (uiop:string-prefix-p "git:" key)
-                                     (gethash (subseq key 4) origins)))
-               (origin          (or observed-origin (channel-repository-directory channel) directory))
-               (group           (find key groups :key #'world-repository-group-key :test #'string=)))
-          (if group
-              (setf (world-repository-group-channels group)
-                    (append (world-repository-group-channels group) (list channel)))
-              (setf groups
-                    (append groups
-                            (list (make-instance 'world-repository-group
-                                                 :key key :directory origin
-                                                 :origin-observed-p (not (null observed-origin))
-                                                 :channels          (list channel))))))))
-      (world-repository-current-groups groups current))))
+        (let* ((directory (channel-workspace channel))
+               (common    (getf (description directory) :common))
+               (key       (cond
+                            ((and common (gethash common origins))
+                             (concatenate 'string "git:" common))
+                            ((channel-repository-key channel)
+                             (channel-repository-key channel))
+                            (t
+                             directory)))
+               (group     (gethash key by-key)))
+          (unless group
+            (let* ((observed-origin (and (uiop:string-prefix-p "git:" key)
+                                        (gethash (subseq key 4) origins)))
+                   (origin          (or observed-origin (channel-repository-directory channel) directory)))
+              (setf group (make-instance 'world-repository-group
+                                         :key               key
+                                         :directory         origin
+                                         :origin-observed-p (not (null observed-origin))
+                                         :channels          nil)
+                    (gethash key by-key) group)
+              (push group groups)))
+          (push channel (world-repository-group-channels group))))
+      (dolist (group groups)
+        (setf (world-repository-group-channels group) (nreverse (world-repository-group-channels group))))
+      (world-repository-current-groups (nreverse groups) current))))
 
 
 ;;;; -- Durable Repository Observations --

@@ -52,6 +52,25 @@
         (test-assert (string= (world-workspace-name main)
                               (world-repository-group-directory (first groups)))
                      "The originating main folder supplies the heading."))
+      (let* ((other         (merge-pathnames "other/" root))
+             (child         (world-repository-tests--channel "linked" linked))
+             (outside       (world-repository-tests--channel "outside" other))
+             (primary       (world-repository-tests--channel "primary" main))
+             (third         (world-repository-tests--channel "third" (merge-pathnames "third/" root)))
+             (outside-next  (world-repository-tests--channel "outside-next" other))
+             (channels      (list child outside primary third outside-next))
+             (outside-group (list outside outside-next)))
+        (loop for (grouping expected) in
+              (list (list #'world-repository-groups
+                          (list (list child primary) outside-group (list third)))
+                    (list #'world-repository-workspace-groups
+                          (list (list child) outside-group (list primary) (list third))))
+              do (test-assert (equal expected
+                                     (mapcar #'world-repository-group-channels (funcall grouping channels "absent")))
+                              "Without a current channel, groups and members follow their first appearance.")
+                 (test-assert (equal (cons outside-group (remove outside-group expected))
+                                     (mapcar #'world-repository-group-channels (funcall grouping channels "outside-next")))
+                              "A later member promotes its group without reordering other groups or members.")))
       (let ((describe-function (symbol-function 'world-repository--describe))
             (git-output        (symbol-function 'world-repository--git-output))
             (descriptions      (make-hash-table :test #'equal))
