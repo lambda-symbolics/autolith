@@ -350,9 +350,10 @@
   (let ((source-command '("sbcl" "--noinform" "--script" "bin/autolith-active" "--telemetry-worker"))
         (core-command   '("sbcl" "--noinform" "--core" "active.core" "--end-runtime-options" "/src/"
                           "--telemetry-worker"))
-        (names          '("AUTOLITH_PROJECT_SETUP" "ASDF" "CL_SOURCE_REGISTRY" "ASDF_OUTPUT_TRANSLATIONS"
-                          "AUTOLITH_NIX_SOURCE_ROOT" "AUTOLITH_ASDF_CACHE"))
-        (expected       '("AUTOLITH_PROJECT_SETUP=/store/qlot/setup.lisp" "ASDF=/store/asdf.fasl"
+        (names          '("AUTOLITH_PROJECT_SETUP" "AUTOLITH_DEPENDENCY_SOURCE" "ASDF" "CL_SOURCE_REGISTRY"
+                          "ASDF_OUTPUT_TRANSLATIONS" "AUTOLITH_NIX_SOURCE_ROOT" "AUTOLITH_ASDF_CACHE"))
+        (expected       '("AUTOLITH_PROJECT_SETUP=/store/qlot/setup.lisp" "AUTOLITH_DEPENDENCY_SOURCE=asdf"
+                          "ASDF=/store/asdf.fasl"
                           "CL_SOURCE_REGISTRY=/store/systems//" "ASDF_OUTPUT_TRANSLATIONS=/store::/cache"
                           "AUTOLITH_NIX_SOURCE_ROOT=/store/autolith/" "AUTOLITH_ASDF_CACHE=/cache/autolith/")))
     (flet ((entries (environment)
@@ -361,6 +362,7 @@
                                     names))
                             environment)))
       (with-test-environment (("AUTOLITH_PROJECT_SETUP" "/store/qlot/setup.lisp")
+                              ("AUTOLITH_DEPENDENCY_SOURCE" "asdf")
                               ("ASDF" "/store/asdf.fasl")
                               ("CL_SOURCE_REGISTRY" "/store/systems//")
                               ("ASDF_OUTPUT_TRANSLATIONS" "/store::/cache")
@@ -380,7 +382,7 @@
                                   ("AUTOLITH_ASDF_CACHE" "/caller/cache/"))
             (test-assert (equal (entries (supervised-process-command-environment source-command)) expected)
                          "A recorded start-up selection wins over a later restored caller environment."))))
-      (with-test-environment (("AUTOLITH_PROJECT_SETUP" nil) ("ASDF" nil)
+      (with-test-environment (("AUTOLITH_PROJECT_SETUP" nil) ("AUTOLITH_DEPENDENCY_SOURCE" nil) ("ASDF" nil)
                               ("CL_SOURCE_REGISTRY" nil) ("ASDF_OUTPUT_TRANSLATIONS" nil)
                               ("AUTOLITH_NIX_SOURCE_ROOT" nil) ("AUTOLITH_ASDF_CACHE" nil))
         (let ((*supervised-process-loader-environment* ':unrecorded))

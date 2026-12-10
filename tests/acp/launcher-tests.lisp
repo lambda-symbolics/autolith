@@ -535,24 +535,62 @@ exit 1
                    "a repeated restore does not overwrite later consumers")))
   nil)
 
+(-> test-dependency-loader-selection () null)
+(defun test-dependency-loader-selection ()
+  "Test that the dependency loader ignores a qlot setup only for inherited dependencies."
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let ((setup   (merge-pathnames "setup.lisp" root))
+          (missing (merge-pathnames "missing-setup.lisp" root))
+          (marker  (merge-pathnames "setup-loaded" root)))
+      (test-write-text
+       setup
+       (format nil "(with-open-file (stream ~S :direction :output :if-exists :supersede :if-does-not-exist :create))~%"
+               (namestring marker)))
+      (dolist (case (list (list nil    setup   ':locked    t)
+                          (list nil    missing nil         nil)
+                          (list "qlot" setup   ':locked    t)
+                          (list "asdf" setup   ':inherited nil)
+                          (list "asdf" missing ':inherited nil)))
+        (destructuring-bind (source pathname expected-mode expected-loaded-p) case
+          (when (probe-file marker)
+            (delete-file marker))
+          (with-test-environment (("AUTOLITH_DEPENDENCY_SOURCE" source)
+                                  ("ASDF" nil)
+                                  ("AUTOLITH_NIX_SOURCE_ROOT" nil)
+                                  ("AUTOLITH_ASDF_CACHE" nil))
+            (let ((mode (uiop:symbol-call '#:cl-user '#:autolith-script-load-dependencies
+                                          pathname)))
+              (test-assert (eq mode expected-mode)
+                           (format nil "~S selects ~S" case mode))
+              (test-assert (eq (and (probe-file marker) t) expected-loaded-p)
+                           (format nil "~S loads the setup only if expected" case))))))))
+  nil)
+
 (-> test-source-worker-bootstrap-output () null)
 (defun test-source-worker-bootstrap-output ()
   "Keep bootstrap streams off the real worker protocol without hiding evaluated output."
   (with-test-fixture (':posix-shell "the source worker bootstrap boundary")
     (with-test-configuration (configuration root)
       (declare (ignore configuration))
-      (let ((setup      (merge-pathnames "setup.lisp" root))
-            (real-setup (or (uiop:getenv "AUTOLITH_PROJECT_SETUP")
-                            (namestring (asdf:system-relative-pathname
-                                         :autolith ".qlot/setup.lisp")))))
+      ;; The worker loads the setup file only for locked dependencies. A
+      ;; caller with inherited dependencies has no qlot setup to load, and the
+      ;; worker inherits its source registry instead.
+      (let* ((setup       (merge-pathnames "setup.lisp" root))
+             (inherited-p (equal (uiop:getenv "AUTOLITH_DEPENDENCY_SOURCE") "asdf"))
+             (real-setup  (and (not inherited-p)
+                               (or (uiop:getenv "AUTOLITH_PROJECT_SETUP")
+                                   (namestring (asdf:system-relative-pathname
+                                                :autolith ".qlot/setup.lisp"))))))
         (test--write-lisp-worker-text
          setup
-         (format nil "(write-line ~S)~%(write-line ~S *trace-output*)~%(finish-output)~%(finish-output *trace-output*)~%(load ~S)~%"
+         (format nil "(write-line ~S)~%(write-line ~S *trace-output*)~%(finish-output)~%(finish-output *trace-output*)~%~@[(load ~S)~%~]"
                  "bootstrap-stdout" "bootstrap-trace" real-setup))
         (acp-launcher-tests--call-with-roots
          root
          (lambda ()
-           (with-test-environment (("AUTOLITH_PROJECT_SETUP" (namestring setup)))
+           (with-test-environment (("AUTOLITH_PROJECT_SETUP"      (namestring setup))
+                                   ("AUTOLITH_DEPENDENCY_SOURCE" "qlot"))
              (with-input-from-string
                  (input (format nil "(:request :id 1 :operation :eval :arguments (:forms (~S)))~%"
                                 "(write-string \"worker-evaluation\")"))

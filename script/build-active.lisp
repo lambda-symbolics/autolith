@@ -6,7 +6,7 @@
 #+netbsd
 (setf asdf:*compile-file-failure-behaviour* :warn)
 (pushnew ".qlot" asdf::*default-source-registry-exclusions* :test #'string=)
-(unless (uiop:getenvp "AUTOLITH_NIX_SOURCE_ROOT")
+(unless (equal (uiop:getenv "AUTOLITH_DEPENDENCY_SOURCE") "asdf")
   (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration)))
 (load (merge-pathnames "roots.lisp" (uiop:pathname-directory-pathname *load-truename*)))
 
@@ -39,11 +39,10 @@
               (uiop:native-namestring default-core)))))
   (load (merge-pathnames "script/runtime-requirement.lisp" source-root))
   (autolith-require-minimum-runtime version-pathname)
-  (unless (probe-file project-setup)
-    (error "Active-image builds need locked dependencies; run ./script/bootstrap."))
   (format t "~&Loading Autolith for its preloaded active image.~%")
   (finish-output)
-  (load project-setup)
+  (unless (autolith-script-load-dependencies project-setup)
+    (error "Active-image builds need locked dependencies; run ./script/bootstrap."))
   (load (merge-pathnames "script/build-sandbox.lisp" source-root))
   (autolith-script-configure-locked-cffi)
   (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
