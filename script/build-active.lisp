@@ -19,14 +19,24 @@
          (merge-pathnames "active/autolith-active.core"
                           (autolith-application-root :data)))
        (arguments        (uiop:command-line-arguments))
-       (child-core
-         (and (string= (or (first arguments) "") "--child")
-              (second arguments)))
+       (child-p          (equal (first arguments) "--child"))
+       (output           (if child-p (second arguments) (first arguments)))
+       (options          (if child-p (rest (rest arguments)) (rest arguments)))
+       (runtime-policy
+         (cond
+           ((null options)
+            ':strict)
+           ((equal options '("--runtime-policy" "os-version-independent"))
+            ':os-version-independent)
+           (t
+            (error "Invalid active-image build options: ~S." options))))
        (core-pathname
-         (pathname
-          (or (and (not child-core) (first arguments))
-              (uiop:getenv "AUTOLITH_ACTIVE_CORE")
-              default-core))))
+         (uiop:parse-native-namestring
+          (or output
+              (if child-p
+                  (error "The active-image saver needs an output pathname.")
+                  (uiop:getenv "AUTOLITH_ACTIVE_CORE"))
+              (uiop:native-namestring default-core)))))
   (load (merge-pathnames "script/runtime-requirement.lisp" source-root))
   (autolith-require-minimum-runtime version-pathname)
   (unless (probe-file project-setup)
@@ -39,16 +49,14 @@
   (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
   (asdf:load-system :autolith)
   (cond
-    (child-core
+    (child-p
      (format t "~&Saving the preloaded active image.~%")
      (finish-output)
-     (uiop:symbol-call '#:autolith '#:active-image-save
-                       source-root
-                       (uiop:parse-native-namestring child-core)))
+     (uiop:symbol-call '#:autolith '#:active-image-save source-root core-pathname
+                       :runtime-policy runtime-policy))
     (t
      (format t "~&Saving and validating the preloaded active image.~%")
      (finish-output)
-     (uiop:symbol-call '#:autolith '#:active-image-install
-                       source-root
-                       core-pathname)
+     (uiop:symbol-call '#:autolith '#:active-image-install source-root core-pathname
+                       :runtime-policy runtime-policy)
      (format t "~&Installed preloaded active image at ~A.~%" core-pathname))))

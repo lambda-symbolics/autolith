@@ -643,6 +643,10 @@ stable launcher
 
 - =active-image.lisp= builds the preloaded image for normal startup and for
   every fresh Autolith process, such as pristine =lisp.*= workers
+- The Nix package builds its active image without requiring an exact match of
+  the build and host OS releases. The launcher and fresh-process selector
+  use this image format only for a matching Nix store installation. They
+  still verify the packaged source and the other runtime fields.
 - =script/bootstrap= finds a supported SBCL, builds the pristine recovery
   core and a separate active image, and boot-probes both
 - Updates validate provenance and refresh a readable availability cache.

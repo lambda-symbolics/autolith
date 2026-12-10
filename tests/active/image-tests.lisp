@@ -82,7 +82,7 @@
 
 (-> test-active-image-process-command () null)
 (defun test-active-image-process-command ()
-  "Test fresh Autolith processes boot a matching active core and fall back to source."
+  "Test that fresh Autolith processes select an active core or load from source."
   (with-test-configuration (configuration root)
     (let* ((core          (merge-pathnames "active/autolith-active.core" root))
            (configuration (configuration-copy configuration :active-image-core core))
@@ -100,7 +100,7 @@
                  (write-string "core" stream))
                (snapshot-write (merge-pathnames "manifest.sexp" core)
                                (list :sbcl-generations-image-manifest
-                                     :version  2
+                                     :version  (getf (rest record) :version)
                                      :core     (namestring core)
                                      :built-at (get-universal-time)
                                      :record   record))))
@@ -122,7 +122,19 @@
         (snapshot-write (merge-pathnames "manifest.sexp" core)
                         '(:sbcl-generations-image-manifest :version 2))
         (test-assert (member "--script" (command) :test #'string=)
-                     "an incomplete manifest falls back to source"))))
+                     "an incomplete manifest falls back to source")
+        (let ((checkout (merge-pathnames "source/" root)))
+          (active-image-tests--git-checkout source-root checkout)
+          (install (active-image-build-record-create checkout :runtime-policy ':os-version-independent))
+          (let ((configuration (configuration-copy configuration :source-root checkout)))
+            (with-test-environment (("AUTOLITH_INSTALLATION_KIND" "nix")
+                                    ("AUTOLITH_NIX_SOURCE_ROOT" (namestring checkout)))
+              (test-assert
+               (equal (rest (active-image-process-command configuration '("--worker")))
+                      (list "--noinform" "--script"
+                            (namestring (merge-pathnames "bin/autolith-active" checkout))
+                            "--worker"))
+               "a source checkout loads from source even with Nix provenance variables")))))))
   nil)
 
 (-> test-image-commit-surface-battery () null)

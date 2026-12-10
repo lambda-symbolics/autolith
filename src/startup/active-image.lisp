@@ -32,17 +32,20 @@
                   lisp-paths)
           #'string<)))
 
-(-> active-image-build-record-create (pathname) list)
-(defun active-image-build-record-create (source-root)
-  "Return the exact source and runtime identity for a new active image of SOURCE-ROOT."
+(-> active-image-build-record-create
+    (pathname &key (:runtime-policy (member :strict :os-version-independent)))
+    list)
+(defun active-image-build-record-create (source-root &key (runtime-policy ':strict))
+  "Return the source and build runtime identity for SOURCE-ROOT under RUNTIME-POLICY."
   (active-image--call-translating-errors
    (lambda ()
      (image-build-record (uiop:ensure-directory-pathname source-root)
-                         :inputs #'active-image-source-paths))))
+                         :inputs         #'active-image-source-paths
+                         :runtime-policy runtime-policy))))
 
 (-> active-image-build-record-compatible-p (t pathname) boolean)
 (defun active-image-build-record-compatible-p (record source-root)
-  "Return true when RECORD exactly matches SOURCE-ROOT and this runtime."
+  "Return true if SOURCE-ROOT and this runtime match RECORD under the saved policy."
   (handler-case
       (image-build-record-compatible-p
        record
@@ -61,14 +64,16 @@
 
 (-> active-image-current-core (configuration) (option pathname))
 (defun active-image-current-core (configuration)
-  "Return CONFIGURATION's installed active core when it matches the source, else NIL.
-
-The manifest beside the core carries the build record that the core embeds, so
-the exact source and runtime comparison needs no extra boot of the image."
-  (let ((core (config :active-image-core configuration)))
-    (and (active-image-build-record-compatible-p (active-image-installed-build-record core)
-                                                 (config :source-root configuration))
-         (probe-file core)
+  "Return the compatible installed active core for CONFIGURATION, or NIL."
+  (let* ((core    (config :active-image-core configuration))
+         (record  (and (probe-file core) (active-image-installed-build-record core)))
+         (version (getf (rest record) :version)))
+    (and (or (eql version 2)
+             (and (eql version 3)
+                  (eq (installation-provenance-method
+                       (installation-provenance-detect configuration))
+                      ':nix)))
+         (active-image-build-record-compatible-p record (config :source-root configuration))
          core)))
 
 (-> active-image-process-command (configuration list) list)
@@ -143,30 +148,34 @@ cleared, UIOP reads TMPDIR again in the booted image."
         *secret-use-quiescence-owner* nil)
   nil)
 
-(-> active-image-save (pathname pathname) null)
-(defun active-image-save (source-root pathname)
-  "Save this process as the preloaded active image of SOURCE-ROOT at PATHNAME.
-
-The build record is computed here, so it names exactly the source this process
-loaded; the process exits inside the save. Hosts without fork build their image
-this way, from a fresh process that script/build-active.lisp starts."
+(-> active-image-save
+    (pathname pathname &key (:runtime-policy (member :strict :os-version-independent)))
+    null)
+(defun active-image-save (source-root pathname &key (runtime-policy ':strict))
+  "Save this process at PATHNAME with the record for SOURCE-ROOT and RUNTIME-POLICY."
   (image-save pathname
               (active-image-build-record-create
-               (uiop:ensure-directory-pathname (platform-truename *platform* source-root)))
+               (uiop:ensure-directory-pathname (platform-truename *platform* source-root))
+               :runtime-policy runtime-policy)
               :inputs         #'active-image-source-paths
               :toplevel       #'active-image--toplevel
               :prepare        #'active-image--prepare-saver
               :probe-argument *active-image-probe-argument*)
   nil)
 
-(-> active-image--fresh-process-command (pathname pathname) list)
-(defun active-image--fresh-process-command (source-root temporary)
-  "Return the argv that loads SOURCE-ROOT in a new SBCL and saves it at TEMPORARY."
-  (list (uiop:native-namestring sb-ext:*runtime-pathname*)
-        "--noinform"
-        "--script" (uiop:native-namestring
-                    (merge-pathnames "script/build-active.lisp" source-root))
-        "--child" (uiop:native-namestring temporary)))
+(-> active-image--fresh-process-command
+    (pathname pathname (member :strict :os-version-independent))
+    list)
+(defun active-image--fresh-process-command (source-root temporary runtime-policy)
+  "Return the argv for saving SOURCE-ROOT at TEMPORARY with RUNTIME-POLICY."
+  (append (list (uiop:native-namestring sb-ext:*runtime-pathname*)
+                "--noinform"
+                "--script" (uiop:native-namestring
+                            (merge-pathnames "script/build-active.lisp" source-root))
+                "--child" (uiop:native-namestring temporary))
+          (if (eq runtime-policy ':os-version-independent)
+              (list "--runtime-policy" "os-version-independent")
+              nil)))
 
 (-> active-image--publish-core (pathname pathname) null)
 (defun active-image--publish-core (temporary core-pathname)
@@ -192,13 +201,15 @@ this way, from a fresh process that script/build-active.lisp starts."
              :pathname (sbcl-generations:checkpoint-error-pathname condition)))))
 
 (-> active-image-install
-    (pathname pathname &key (:saver (member :automatic :fresh-process)))
+    (pathname pathname &key (:saver (member :automatic :fresh-process))
+                            (:runtime-policy (member :strict :os-version-independent)))
     pathname)
-(defun active-image-install (source-root core-pathname &key (saver ':automatic))
-  "Build, validate, and atomically install a preloaded active image.
+(defun active-image-install (source-root core-pathname
+                             &key (saver ':automatic) (runtime-policy ':strict))
+  "Build, validate, and install the active image of SOURCE-ROOT at CORE-PATHNAME.
 
-SAVER :AUTOMATIC forks this process where the host can; :FRESH-PROCESS always
-loads the system in a new SBCL, so the image holds nothing else from this heap."
+SAVER :AUTOMATIC saves by fork on supported hosts. SAVER :FRESH-PROCESS loads
+and saves the source in a new SBCL. RUNTIME-POLICY applies to both savers."
   (let ((source-root (uiop:ensure-directory-pathname
                       (platform-truename *platform* source-root))))
     (active-image--call-translating-errors
@@ -210,9 +221,10 @@ loads the system in a new SBCL, so the image holds nothing else from this heap."
                       :saver            (if (platform-supports-p *platform* ':forked-image-saver)
                                             saver
                                             ':fresh-process)
+                      :runtime-policy   runtime-policy
                       :fresh-process-command
                       (lambda (temporary)
-                        (active-image--fresh-process-command source-root temporary))
+                        (active-image--fresh-process-command source-root temporary runtime-policy))
                       :probe-runner     (make-sbcl-core-probe-runner
                                          :command (sbcl-command))
                       :probe-argument   *active-image-probe-argument*

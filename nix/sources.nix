@@ -237,8 +237,8 @@
   "sbcl-generations" = {
     owner = "lambda-symbolics";
     repo = "sbcl-generations";
-    rev = "c69264f0b53dc540829c754f11afd004a837dbcf";
-    hash = "sha256-Ngbk89S1h8mD3fB/BFHfXvgz8+Gk1Q6rkijH3ook2ns=";
+    rev = "8007d504236d8968daa666a878ed73abfa750f93";
+    hash = "sha256-zbubnRDVSeaGEcuj/l+jpEZwBr6Fa5Ke2h8IyjuagYU=";
   };
   "sbcl-workers" = {
     owner = "lambda-symbolics";

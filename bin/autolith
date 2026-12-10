@@ -206,8 +206,15 @@ run_recovery()
 
 active_image_valid()
 {
+  local manifest_version=2
+  local nix_source_root=${AUTOLITH_NIX_SOURCE_ROOT:-}
+
+  if [[ $autolith_installation_kind == nix && ${AUTOLITH_INSTALLATION_KIND:-} == nix &&
+        ${nix_source_root%/} == "$source_root" ]]; then
+    manifest_version='(2|3)'
+  fi
   [[ -f "$active_core" && -f "$active_manifest" ]] &&
-     grep -Eq '^\(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2([[:space:]]|$)' "$active_manifest" &&
+     grep -Eq "^\(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION $manifest_version([[:space:]]|$)" "$active_manifest" &&
      "$sbcl_command" --noinform --core "$active_core" \
        --end-runtime-options "$source_root" \
        --autolith-internal-active-image-probe >/dev/null 2>&1

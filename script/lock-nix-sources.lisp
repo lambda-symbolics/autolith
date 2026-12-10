@@ -1,10 +1,10 @@
-;;;; Write nix/sources.nix, the Nix hashes of the git sources locked in qlfile.lock.
-;;;;
-;;;; Run from any directory after ./script/bootstrap changes qlfile.lock:
-;;;;
-;;;;   sbcl --script script/lock-nix-sources.lisp
-;;;;
-;;;; Nix evaluation fails while nix/sources.nix and qlfile.lock disagree.
+;;;; -- Lock Nix Sources --
+
+;; Run this command after ./script/bootstrap changes qlfile.lock:
+;;
+;;   sbcl --script script/lock-nix-sources.lisp
+;;
+;; The command generates nix/sources.nix from qlfile.lock.
 
 (require :asdf)
 

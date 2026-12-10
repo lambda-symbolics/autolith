@@ -135,13 +135,44 @@
               test "$(cat "$concurrent_output")" = \
                 "autolith version ${autolith.autolithSystem.version}"
 
-              # The packaged active core is valid for the packaged source.
-              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
+              # Trace the shared launcher to distinguish an active boot from a source load.
+              active_core="${autolith.activeImage}/autolith-active.core"
+              grep -Eq '^\(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 3([[:space:]]|$)' \
+                "${autolith.activeImage}/manifest.sexp"
+              cat > "$TMPDIR/trace-launcher" <<'SH'
+              if [ "$0" = "${autolith.autolithSystem}/bin/autolith" ]; then
+                set -x
+              fi
+              SH
+              BASH_ENV="$TMPDIR/trace-launcher" autolith --version \
+                > "$TMPDIR/active-output" 2> "$TMPDIR/active-trace"
+              test "$(cat "$TMPDIR/active-output")" = \
+                "autolith version ${autolith.autolithSystem.version}"
+              grep -F -- "--core $active_core --end-runtime-options ${autolith.autolithSystem} --version" \
+                "$TMPDIR/active-trace"
+
+              AUTOLITH_INSTALLATION_KIND=nix \
+                AUTOLITH_NIX_SOURCE_ROOT="${autolith.autolithSystem}/" \
+                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
                 GIT_CONFIG_VALUE_0="${autolith.autolithSystem}" \
-                "${autolith.runtime}/bin/sbcl" --noinform \
-                --core "${autolith.activeImage}/autolith-active.core" \
-                --end-runtime-options "${autolith.autolithSystem}/" \
-                --autolith-internal-active-image-probe > /dev/null
+                "${autolith.runtime}/bin/sbcl" \
+                --noinform --no-sysinit --no-userinit --non-interactive \
+                --load "${autolith.runtime.asdfFasl}/asdf.${autolith.runtime.faslExt}" \
+                --eval '(asdf:load-system :autolith)' \
+                --eval '(let* ((source #P"${autolith.autolithSystem}/")
+                                (core #P"${autolith.activeImage}/autolith-active.core")
+                                (config (autolith::make-configuration
+                                         :source-root source :active-image-core core
+                                         :provider-validation-p nil))
+                                (arguments (list "--version")))
+                           (assert (equal (rest (autolith::active-image-process-command config arguments))
+                                          (list "--noinform" "--core" (namestring core)
+                                                "--end-runtime-options" (namestring source) "--version")))
+                           (autolith::platform-setenv "AUTOLITH_NIX_SOURCE_ROOT" "${upgradeAutolith.autolithSystem}/")
+                           (assert (equal (rest (autolith::active-image-process-command config arguments))
+                                          (list "--noinform" "--script"
+                                                (namestring (merge-pathnames "bin/autolith-active" source))
+                                                "--version"))))'
               test ! -e "$XDG_DATA_HOME/autolith/nix"
               test ! -e "$XDG_DATA_HOME/autolith/active"
 

@@ -1266,6 +1266,20 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
            (and (search "ACTIVE" output)
                 (search (format nil "~{~A~^ ~}" arguments) output))
            "launcher-looking operands are forwarded to the active image")))
+      (test-write-text log "")
+      (test-write-text active-manifest
+                       (format nil "(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 3~%)~%"))
+      (let ((output
+              (release-script-tests--run
+               (list (namestring launcher) "fixture-argument")
+               :environment (append environment
+                                    (list "AUTOLITH_INSTALLATION_KIND=nix"
+                                          (format nil "AUTOLITH_NIX_SOURCE_ROOT=~A"
+                                                  (namestring fixture-root)))))))
+        (test-assert
+         (and (uiop:string-prefix-p "SOURCE " output)
+              (not (search "--autolith-internal-active-image-probe" (uiop:read-file-string log))))
+         "the source launcher loads source without probing a portable core"))
       (dolist (pathname (list active-core active-manifest))
         (when (probe-file pathname)
           (delete-file pathname)))
@@ -4177,8 +4191,9 @@ esac
   (when (find-package \"CL+SSL/CONFIG\")
     (mapcar (lambda (name) (symbol-value (find-symbol name \"CL+SSL/CONFIG\")))
             '(\"*CRYPTO*\" \"*SSL*\"))))
-(defun active-image-save (source-root core)
+(defun active-image-save (source-root core &key (runtime-policy ':strict))
   (declare (ignore source-root core))
+  (assert (eq runtime-policy ':strict))
   (let ((*print-pretty* nil))
     (format t \"~&openssl-paths: ~S~%\" *openssl-paths*)))
 (defun main (arguments)

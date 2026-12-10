@@ -40,11 +40,10 @@ let
   # The lock records each git source as
   #   ("name" . (:class qlot/source/git:source-git
   #              :initargs (:remote-url "URL" :ref "SHA") :version "git-SHA"))
-  # nix/sources.nix holds the hash of each locked commit and is generated from
-  # the lock by script/lock-nix-sources.lisp. With a hash, a source is a
-  # fixed-output derivation: evaluation downloads nothing, and a substituted
-  # package never needs its sources at all. Evaluation fails while the two
-  # files disagree, so a hash is never edited by hand.
+  # script/lock-nix-sources.lisp generates nix/sources.nix from this lock.
+  # Evaluation checks the repository URL and revision before using each hash.
+  # Most sources are fetched by fixed-output derivations at build time.
+  # Defingerprinter is still fetched at evaluation because its Nix code is imported.
   qlotLock = builtins.readFile "${src}/qlfile.lock";
   qlotGitSources =
     let
@@ -62,26 +61,31 @@ let
     qlotGitSources.${name}
       or (throw "qlfile.lock has no git source named ${name}; add it to the qlfile and run ./script/bootstrap.");
   qlotSourceHashes = import ./sources.nix;
+  qlotSourceMatches = name:
+    let
+      entry = qlotEntry name;
+      locked = qlotSourceHashes.${name} or {};
+    in
+    locked ? owner && locked ? repo
+    && entry.url == "https://github.com/${locked.owner}/${locked.repo}.git"
+    && entry.rev == (locked.rev or null);
   qlotSourcesOutOfDate = builtins.filter
-    (name: (qlotSourceHashes.${name}.rev or null) != qlotGitSources.${name}.rev)
+    (name: !qlotSourceMatches name)
     (builtins.attrNames qlotGitSources);
   qlotSourcesNotLocked = lib.subtractLists
     (builtins.attrNames qlotGitSources) (builtins.attrNames qlotSourceHashes);
-  qlotSource = name:
-    let
-      locked = qlotSourceHashes.${name};
-    in
-    assert lib.assertMsg ((qlotEntry name).rev == locked.rev)
+  qlotLockedSource = name:
+    assert lib.assertMsg (qlotSourceMatches name)
       "nix/sources.nix does not match qlfile.lock for ${name}; run sbcl --script script/lock-nix-sources.lisp.";
-    pkgs.fetchFromGitHub { inherit (locked) owner repo rev hash; };
+    qlotSourceHashes.${name};
+  qlotSource = name:
+    pkgs.fetchFromGitHub { inherit (qlotLockedSource name) owner repo rev hash; };
   # Evaluation imports the Nix expression of this source, so evaluation fetches
   # it. The hash pins the same store path that qlotSource builds.
   qlotEvaluationSource = name:
     let
-      locked = qlotSourceHashes.${name};
+      locked = qlotLockedSource name;
     in
-    assert lib.assertMsg ((qlotEntry name).rev == locked.rev)
-      "nix/sources.nix does not match qlfile.lock for ${name}; run sbcl --script script/lock-nix-sources.lisp.";
     builtins.fetchTree {
       type = "github";
       inherit (locked) owner repo rev;
@@ -949,7 +953,7 @@ let
 
     mkdir -p "$HOME" "$AUTOLITH_ASDF_CACHE" "$out"
     "$AUTOLITH_SBCL" --script "${autolithSystem}/script/build-active.lisp" \
-      "$out/autolith-active.core"
+      "$out/autolith-active.core" --runtime-policy os-version-independent
     test -f "$out/autolith-active.core"
     test -f "$out/manifest.sexp"
   '';

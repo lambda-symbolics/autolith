@@ -200,8 +200,8 @@
   :version "git-d6c7cf7db674dbf625e88b3a2560545b6c3d61e8"))
 ("sbcl-generations" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/sbcl-generations.git" :ref "c69264f0b53dc540829c754f11afd004a837dbcf")
-  :version "git-c69264f0b53dc540829c754f11afd004a837dbcf"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/sbcl-generations.git" :ref "8007d504236d8968daa666a878ed73abfa750f93")
+  :version "git-8007d504236d8968daa666a878ed73abfa750f93"))
 ("sexp-config" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/sexp-config.git" :ref "51815089ac9b59fd7498d0ef6867d66b3e1a8b13")
