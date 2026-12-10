@@ -1207,6 +1207,24 @@ a Responses function-call output has."
           (incf (test-character-input-stream-position stream)))
         :eof)))
 
+(defclass test-delayed-sse-stream (test-character-input-stream)
+  ((line-delays
+    :initarg       :line-delays
+    :accessor      test-delayed-sse-stream-line-delays
+    :type          list
+    :documentation "The delays before successive SSE lines, in seconds."))
+  (:documentation "A character stream with scripted SSE line arrival times."))
+
+(defmethod trivial-gray-streams:stream-read-char :before ((stream test-delayed-sse-stream))
+  "Wait for the next scripted line before reading the first character."
+  (let ((position (test-character-input-stream-position stream))
+        (source   (test-character-input-stream-source stream)))
+    (when (and (< position (length source))
+               (or (zerop position)
+                   (char= (char source (1- position)) #\Newline)))
+      (when-let ((delay (pop (test-delayed-sse-stream-line-delays stream))))
+        (sleep delay)))))
+
 (defclass test-tls-eof-stream (test-character-input-stream)
   ()
   (:documentation "A provider stream that signals an unclean TLS EOF after its source."))
@@ -2355,6 +2373,53 @@ a Responses function-call output has."
 (-> test-provider-response-deadlines () null)
 (defun test-provider-response-deadlines ()
   "Test response deadlines, diagnostic body draining, and transport routing."
+  (dolist (keepalive-p '(t nil))
+    (with-test-configuration (configuration root)
+      (declare (ignore root))
+      (let* ((conversation (conversation-create configuration))
+             (stream
+               (make-instance
+                'test-delayed-sse-stream
+                :source
+                (if keepalive-p
+                    (concatenate 'string
+                                 (format nil "event: message~%: OPENROUTER PROCESSING~%~%: OPENROUTER PROCESSING~%")
+                                 (provider-tests--completed-sse-source "late-data"))
+                    (provider-tests--completed-sse-source "periodic-data"))
+                :line-delays (if keepalive-p '(0.3 0.3 0.3 0.3) '(0.6 0 0.6 0))))
+             (provider
+               (provider-tests--transport-provider
+                configuration
+                (list stream
+                      (make-instance 'test-character-input-stream
+                                     :source (provider-tests--completed-sse-source "inactivity-recovered")))))
+             (*sse-inactivity-seconds* 1)
+             (*bounded-retry-sleep-function* (constantly nil))
+             (events nil))
+        (credential-source-save
+         (credential-manager-primary-source (provider-credential-manager provider))
+         (provider-tests--credentials configuration))
+        (let ((result (provider-stream-turn
+                       provider conversation :tool-namespaces #()
+                       :event-callback (lambda (event) (push event events)))))
+          (test-assert
+           (string= (provider-result-response-id result)
+                    (if keepalive-p "inactivity-recovered" "periodic-data"))
+           "Only data lines renew the provider response inactivity budget")
+          (test-assert
+           (= (test-transport-provider-attempt-count provider) (if keepalive-p 2 1))
+           "Keepalive-only attempts reconnect while periodic data completes one attempt")
+          (when keepalive-p
+            (test-assert
+             (some (lambda (event)
+                     (and (typep event 'provider-attempt-failed-event)
+                          (provider-attempt-failed-event-retryable-p event)
+                          (typep (provider-attempt-failed-event-condition event)
+                                 'response-stream-error)))
+                   events)
+             "SSE data inactivity produces a retryable stream failure"))
+          (test-assert (not (open-stream-p stream))
+                       "Response cleanup closes the completed or stalled stream")))))
   (multiple-value-bind (stream client accepted listener)
       (provider-tests--connected-stream-pair)
     (unwind-protect

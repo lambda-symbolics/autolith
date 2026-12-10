@@ -746,6 +746,37 @@ and codes follow the Codex reference at commit 6f51c65958."
 (setf *sse-read-line-function* #'sse-read-line-within-inactivity-deadline)
 (setf *stream-limit-error-class* 'response-stream-limit-error)
 
+(-> provider--call-with-sse-inactivity-deadline (function) t)
+(defun provider--call-with-sse-inactivity-deadline (function)
+  "Call FUNCTION with an SSE inactivity deadline renewed by data lines."
+  (let ((seconds *sse-inactivity-seconds*))
+    (if (and seconds (plusp seconds))
+        (let ((deadline (+ (get-internal-real-time)
+                           (* seconds internal-time-units-per-second))))
+          (labels ((read-line-with-deadline (stream)
+                     (handler-case
+                         (let ((remaining (/ (- deadline (get-internal-real-time))
+                                             internal-time-units-per-second)))
+                           (unless (plusp remaining)
+                             (error 'sb-sys:deadline-timeout :seconds seconds))
+                           (let ((line (provider-call-with-response-deadline
+                                        remaining
+                                        (lambda () (sse-read-line-characters stream)))))
+                             (when (and (stringp line)
+                                        (>= (length line) 5)
+                                        (string= line "data:" :end1 5))
+                               (setf deadline (+ (get-internal-real-time)
+                                                 (* seconds internal-time-units-per-second))))
+                             line))
+                       (sb-sys:deadline-timeout ()
+                         (error 'response-stream-error
+                                :message (format nil "The provider stream delivered no data for ~A second~:P."
+                                                 seconds)
+                                :status nil :request-id nil :response nil)))))
+            (let ((*sse-read-line-function* #'read-line-with-deadline))
+              (funcall function))))
+        (funcall function))))
+
 
 ;;;; -- Rate Limit Snapshots --
 
@@ -878,6 +909,7 @@ are request-scoped and included in transport and result redaction."))
                 (let ((result
                         (cl-llm-provider-api:provider-execute-request
                          adapter request :secrets *provider-active-credential-values*
+                         :call-with-deadline      #'provider--call-with-sse-inactivity-deadline
                          :event-callback          event-callback
                          :transport               (lambda (request)
                                                     (provider--open-response-stream
