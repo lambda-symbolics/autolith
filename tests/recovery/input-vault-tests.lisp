@@ -211,13 +211,13 @@
             (recovery-input-vault-tests--vault-form
              conversation
              (list
-              (list :id                 "active-restore-capture"
-                    :captured-at        10
-                    :active-work        nil
-                    :steering-in-flight nil
-                    :steering           nil
+              (list :id                              "active-restore-capture"
+                    :captured-at                     10
+                    :active-work                     nil
+                    :steering-in-flight              nil
+                    :steering                        nil
                     :steering-promotion-prefix-count 2
-                    :work '((:message "restored active") (:message "restored queued")))))
+                    :work                            '((:message "restored active") (:message "restored queued")))))
             :mode #o600)
            (test-assert
             (= (application-input-controller-vault-restore controller) 2)
@@ -276,7 +276,7 @@
                                                    :pending-input-identifier identifier)
                  (application-input-controller--acknowledge-steering controller identifier)))
              (application-input-controller--finish-work controller)
-             (let ((follow-up (application-input-controller-take-queued-work controller))
+             (let ((follow-up  (application-input-controller-take-queued-work controller))
                    (identifier (application-input-controller-active-work-identifier controller)))
                (test-assert (equal follow-up '(:message "newer follow-up"))
                             "The ordinary follow-up dispatches as a separate turn.")

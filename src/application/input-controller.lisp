@@ -469,8 +469,8 @@ The caller must hold CONTROLLER's lock."
                (application-input-controller-vault-capture-identifiers controller))
              (old-steering-promotion-prefix-count
                (application-input-controller-steering-promotion-prefix-count controller))
-             (restore-state          (application-input-controller-vault-restore-state controller))
-             (state                  (application-input-controller--state controller)))
+             (restore-state           (application-input-controller-vault-restore-state controller))
+             (state                   (application-input-controller--state controller)))
         (multiple-value-bind (work prefix-count)
             (application-input-controller--virtual-work-items controller)
           (setf (getf state :work-items) work
@@ -1123,8 +1123,10 @@ not steer the active primary message."
       (some (lambda (input)
               (equal identifier
                      (typecase input
-                       (agent-steering-input (agent-steering-input-identifier input))
-                       ((or string user-message-input) (user-message-input-pending-input-identifier input)))))
+                       (agent-steering-input
+                        (agent-steering-input-identifier input))
+                       ((or string user-message-input)
+                        (user-message-input-pending-input-identifier input)))))
             (append (mapcar #'second (application-input-controller--virtual-work-items controller))
                     (deque->list (application-input-controller-steering-items controller))
                     (deque->list (application-input-controller-steering-in-flight-items controller))))))

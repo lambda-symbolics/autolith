@@ -362,6 +362,7 @@
   (channels nil :type list)
   (workspaces nil :type list)
   (home nil :type (option sidebar-node)))
+
 (defstruct sidebar-index
   "The accepted current channel, catalogue order for ranking, and roots for tree traversal."
   (topology (make-sidebar-topology) :type sidebar-topology)

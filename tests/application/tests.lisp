@@ -8014,8 +8014,8 @@
          (restored-after-append   nil)
          (restored-after-shutdown nil)
          (legacy-controller       nil)
-         (active-receipt           nil)
-         (steering-receipt         nil)
+         (active-receipt          nil)
+         (steering-receipt        nil)
          (snapshot-identifier     nil))
     (unwind-protect
          (progn

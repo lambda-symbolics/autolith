@@ -51,6 +51,7 @@ NAME is :NEW, :OPEN or :DELETE, and only :DELETE takes the channel ID."
   (:documentation "Set whether the screen displays PANEL."))
 
 (defmethod screen-panel-set-visible ((panel t) visible-p)
+  "Leave PANEL unchanged if it has no visibility state."
   (declare (ignore visible-p))
   nil)
 

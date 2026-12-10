@@ -973,49 +973,49 @@
                   (and (not (tool-result-success-p expired))
                        (search "expired" (tool-result-content expired)))
                   "unrecorded or expired revision aliases require a reread")))
-              (let* ((crlf           (format nil "~C~C" #\Return #\Newline))
-                     (path           (merge-pathnames "crlf.txt" workspace))
-                     (original       (format nil "one~Atwo~A" crlf crlf))
-                     (updated        (format nil "one~ATWO~A" crlf crlf))
-                     (split          (symbol-function 'text--split-lines))
-                     (lines          (symbol-function 'text-resource-observation-lines))
-                     (read-splits    0)
-                     (response-reads 0))
-                (test-write-text path original)
-                (when (test-fixture-available-p *platform* ':file-modes)
-                  (test-fixture-set-file-mode *platform* path #o640))
-                (test-call-with-function-replacements
-                 (list (list 'text--split-lines
-                             (lambda (content)
-                               (when (string= content original)
-                                 (incf read-splits))
-                               (funcall split content)))
-                       (list 'text-resource-observation-lines
-                             (lambda (observation)
-                               (when (string= (resource-observation-content observation) updated)
-                                 (incf response-reads))
-                               (funcall lines observation))))
-                 (lambda ()
-                   (multiple-value-bind (read-result uri revision)
-                       (read-resource first-context "workspace:crlf.txt")
-                     (test-assert (and (tool-result-success-p read-result) (= read-splits 1))
-                                  "The CRLF read splits the snapshot once to count and render lines.")
-                     (test-assert
-                      (tool-result-success-p
-                       (edit-resource
-                        first-context uri revision
-                        (list
-                         (workspace-resource-tests--operation
-                          "replace-lines" "start-line" 2 "end-line" 2 "content" "TWO"))))
-                      "resource.edit rewrites CRLF files")
-                     (test-assert (= response-reads 1)
-                                  "The edit response obtains the successor lines once to count and render them.")
-                     (test-assert
-                      (string= (workspace-file--read-content path) updated)
-                      "resource.edit preserves CRLF and the final newline")
-                     (with-test-fixture (':file-modes "resource.edit preserving file modes")
-                       (test-assert (= (test-fixture-file-mode *platform* path) #o640)
-                                    "resource.edit preserves file permissions where practical")))))
+             (let* ((crlf           (format nil "~C~C" #\Return #\Newline))
+                    (path           (merge-pathnames "crlf.txt" workspace))
+                    (original       (format nil "one~Atwo~A" crlf crlf))
+                    (updated        (format nil "one~ATWO~A" crlf crlf))
+                    (split          (symbol-function 'text--split-lines))
+                    (lines          (symbol-function 'text-resource-observation-lines))
+                    (read-splits    0)
+                    (response-reads 0))
+               (test-write-text path original)
+               (when (test-fixture-available-p *platform* ':file-modes)
+                 (test-fixture-set-file-mode *platform* path #o640))
+               (test-call-with-function-replacements
+                (list (list 'text--split-lines
+                            (lambda (content)
+                              (when (string= content original)
+                                (incf read-splits))
+                              (funcall split content)))
+                      (list 'text-resource-observation-lines
+                            (lambda (observation)
+                              (when (string= (resource-observation-content observation) updated)
+                                (incf response-reads))
+                              (funcall lines observation))))
+                (lambda ()
+                  (multiple-value-bind (read-result uri revision)
+                      (read-resource first-context "workspace:crlf.txt")
+                    (test-assert (and (tool-result-success-p read-result) (= read-splits 1))
+                                 "The CRLF read splits the snapshot once to count and render lines.")
+                    (test-assert
+                     (tool-result-success-p
+                      (edit-resource
+                       first-context uri revision
+                       (list
+                        (workspace-resource-tests--operation
+                         "replace-lines" "start-line" 2 "end-line" 2 "content" "TWO"))))
+                     "resource.edit rewrites CRLF files")
+                    (test-assert (= response-reads 1)
+                                 "The edit response obtains the successor lines once to count and render them.")
+                    (test-assert
+                     (string= (workspace-file--read-content path) updated)
+                     "resource.edit preserves CRLF and the final newline")
+                    (with-test-fixture (':file-modes "resource.edit preserving file modes")
+                      (test-assert (= (test-fixture-file-mode *platform* path) #o640)
+                                   "resource.edit preserves file permissions where practical")))))
               (let* ((crlf     (format nil "~C~C" #\Return #\Newline))
                      (path     (merge-pathnames "mixed-line-endings.txt" workspace))
                      (original (format nil "one~%two~Athree~%" crlf)))

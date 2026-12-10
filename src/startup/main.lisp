@@ -960,7 +960,7 @@ and so is a note when CLIENT-VERSION differs from the server's. A screen that
 still shows the boot panel keeps it until the user starts the session."
   (channel-view-run (channel-view-create configuration identifier screen
                                          :read-only-p (eq mode ':read-only))
-                    :endpoint          (shiftf endpoint nil)
+                    :endpoint           (shiftf endpoint nil)
                     :notice             notice
                     :update-notice      update-notice
                     :client-version     client-version

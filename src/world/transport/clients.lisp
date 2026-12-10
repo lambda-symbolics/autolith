@@ -548,8 +548,8 @@ whatever would change the channel."
                  (eql (getf (rest state) :pid) (getf (rest record) :pid))
                  (eql (getf (rest state) :created-at) (getf (rest record) :created-at)))
       (error 'world-terminal-error :operation ':client
-             :session-id identifier
-             :message    "The channel attachment did not match the endpoint from the world server.")))
+             :session-id                      identifier
+             :message                         "The channel attachment did not match the endpoint from the world server.")))
   nil)
 
 (-> world-terminal-client-connect

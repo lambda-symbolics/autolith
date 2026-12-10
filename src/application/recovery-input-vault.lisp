@@ -407,18 +407,18 @@ When CREATE-P is false, only an existing capture for the snapshot is updated."
 (-> application-recovery-input-vault--capture-state (list integer) list)
 (defun application-recovery-input-vault--capture-state (state captured-at)
   "Return a vault capture for normalized pending STATE at CAPTURED-AT."
-  (list :id                        (copy-seq (getf state :snapshot-identifier))
-        :captured-at               captured-at
-        :active-work               (getf state :active-work)
-        :active-work-identifier    (getf state :active-work-identifier)
+  (list :id                         (copy-seq (getf state :snapshot-identifier))
+        :captured-at                captured-at
+        :active-work                (getf state :active-work)
+        :active-work-identifier     (getf state :active-work-identifier)
         :active-promoted-steering-p (getf state :active-promoted-steering-p)
-        :steering-in-flight-items  (getf state :steering-in-flight-items)
-        :steering-items            (getf state :steering-items)
-        :work-items                (getf state :work-items)
-        :vault-capture-identifiers nil
+        :steering-in-flight-items   (getf state :steering-in-flight-items)
+        :steering-items             (getf state :steering-items)
+        :work-items                 (getf state :work-items)
+        :vault-capture-identifiers  nil
         :steering-promotion-prefix-count
         (getf state :steering-promotion-prefix-count)
-        :legacy-p                  nil))
+        :legacy-p                   nil))
 
 (-> application-recovery-input-vault--delete (pathname keyword) null)
 (defun application-recovery-input-vault--delete (pathname operation)

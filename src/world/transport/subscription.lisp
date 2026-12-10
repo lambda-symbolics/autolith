@@ -173,7 +173,7 @@ After accepting the greeting, initialization can apply replay and is not retried
                 (setf initializing-p t)
                 (channel-subscription-initialize-connection subscription connection))
               :event-function    (lambda (event) (channel-subscription-receive-event subscription event)))))
-      (let ((entry            (or endpoint (discover)))
+      (let ((entry             (or endpoint (discover)))
             (verify-endpoint-p (not (null endpoint))))
         (handler-case (connect entry verify-endpoint-p)
           (error (condition)

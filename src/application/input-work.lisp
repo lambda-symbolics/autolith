@@ -484,9 +484,9 @@
                           (append (getf state :steering-in-flight-items)
                                   (remove-if-not (lambda (entry) (typep entry 'agent-steering-input))
                                                  (getf state :steering-items))))
-                  :steering     (loop for input in (getf state :steering-items)
-                                      unless (typep input 'agent-steering-input)
-                                        collect (input-value->form input))
+                  :steering    (loop for input in (getf state :steering-items)
+                                     unless (typep input 'agent-steering-input)
+                                       collect (input-value->form input))
                  :work         (remove ':native-lisp work :key #'first)
                  :vault-capture-identifiers
                  (mapcar #'copy-seq (getf state :vault-capture-identifiers))
@@ -553,7 +553,7 @@
                   :active-promoted-steering-p active-promoted-p
                   :steering-in-flight-items in-flight :steering-items steering :work-items
                   (append (subseq work 0 prefix-count) (reverse upgraded-work) (nthcdr prefix-count work))
-                  :vault-capture-identifiers (mapcar #'copy-seq vault-capture-identifiers)
+                  :vault-capture-identifiers  (mapcar #'copy-seq vault-capture-identifiers)
                   :steering-promotion-prefix-count (+ prefix-count (length upgraded-work)) :legacy-p nil)))))))
 
 (-> input-state-form-shape-p (t) boolean)

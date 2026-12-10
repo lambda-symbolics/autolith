@@ -187,9 +187,9 @@ and keep the newest local suffix that fits."
                                              (application--record-sequence (first records))
                                              initial-floor)
                                          0)))
-             (buckets        (application-client-history--local-buckets
-                              local records before-sequence :include-prefix-p (<= candidate-count limit)))
-             (origins        (application-client-history--origins application records sources :outcomes outcomes))
+             (buckets       (application-client-history--local-buckets
+                             local records before-sequence :include-prefix-p (<= candidate-count limit)))
+             (origins       (application-client-history--origins application records sources :outcomes outcomes))
              (presentations (make-hash-table :test #'eq))
              (world-reader  (application--transcript-world-reader application))
              (selected      nil)
@@ -198,8 +198,8 @@ and keep the newest local suffix that fits."
         (labels ((present (record)
                    (or (gethash record presentations)
                        (let* ((*application-transcript-world-reader* world-reader)
-                              (presentation (application--record-presentation
-                                             application record :outcomes outcomes :source-cache (gethash record sources))))
+                              (presentation                          (application--record-presentation
+                                                                      application record :outcomes outcomes :source-cache (gethash record sources))))
                          (when-let ((origin (gethash record origins)))
                            (setf (getf (third presentation) :origin) (present origin)))
                          (setf (gethash record presentations) presentation)))))
@@ -211,7 +211,7 @@ and keep the newest local suffix that fits."
                                                 :presentations)))))
               (multiple-value-bind (events size)
                   (application-client-history--boundary
-                   wire (gethash record buckets) character-limit :sequence sequence
+                   wire (gethash record buckets) character-limit :sequence   sequence
                                                                  :fallback-p (and (not initial-p) (null selected)))
                 (unless size
                   (setf more-p t)
