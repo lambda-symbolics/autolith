@@ -725,7 +725,7 @@ The rule is heavy and bright while the panel has the focus."
          (rule       (terminal--render-spans
                       terminal (list (if focused-p
                                          (terminal-span ':legend-accent "┃")
-                                         (terminal-span ':dim "│"))))))
+                                         (terminal-span ':dim "▕"))))))
     (loop for index below height
           collect (concatenate 'string
                                (or (nth index panel-rows) "")
