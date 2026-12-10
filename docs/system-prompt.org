@@ -30,7 +30,7 @@ This is the Autolith system prompt.
 | =:source-root=                | JSON string | =configuration-source-root=                                    |
 | =:workspace=                  | JSON string | =configuration-working-directory=                              |
 | =:session-date=               | date        | local ISO-8601 day this process started serving requests     |
-| =:workspace-instructions=     | text or nil | bounded AGENTS.md concatenation                              |
+| =:workspace-instructions=     | text or nil | AGENTS.md files from the project root to the workspace         |
 
 Pass explicit search flags to =system-prompt=.
 Set =:web-run-p= only if the selected provider supports standalone search.

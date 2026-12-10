@@ -33,9 +33,6 @@ prompt instead of the full Autolith persona.")
 (defparameter *request-context-template-cache* nil
   "The request-context template text cached for the current source load.")
 
-(defparameter *workspace-instructions-limit* 16000
-  "The characters of workspace AGENTS.md included in the prompt.")
-
 (defparameter *system-prompt-context-value-limit* 256
   "The maximum decoded length of one dynamic system-prompt value.")
 
@@ -82,15 +79,13 @@ prompt instead of the full Autolith persona.")
                                    (namestring path))
                                   contents))))
     (when sections
-      (bounded-string
-       (format nil "Workspace instructions from ~A follow, project root ~
-                    first; deeper files refine earlier ones. Respect them ~
-                    for work in this workspace.~2%~{~A~^~2%~}"
-               (if (rest sections)
-                   "AGENTS.md files"
-                   "AGENTS.md")
-               sections)
-       :limit *workspace-instructions-limit*))))
+      (format nil "Workspace instructions from ~A follow, project root ~
+                   first; deeper files refine earlier ones. Respect them ~
+                   for work in this workspace.~2%~{~A~^~2%~}"
+              (if (rest sections)
+                  "AGENTS.md files"
+                  "AGENTS.md")
+              sections))))
 
 (-> system-prompt--current-date () string)
 (defun system-prompt--current-date ()
