@@ -142,26 +142,19 @@ the terminal wraps the semantic spans."
          (loop for (style text) in (nth (- index (length commands)) *application-startup-tips*)
                collect (terminal-span style text))))))
 
-(-> application--update-notice (application) (option list))
-(defun application--update-notice (application)
-  "Return the cached update notice appropriate to APPLICATION's installation."
-  (when-let ((availability (application-update-availability application)))
-    (let ((current-version *autolith-version*)
-          (latest-version  (subseq (update-availability-tag availability) 1)))
-      (list
-       (terminal-span
-        ':notice
-         (format nil "· ~Aupdate available: ~A ~A -> ~A~%"
-                 (if (application-world-server application)
-                     "world server "
-                     "")
-                 (product-name) current-version latest-version))
-       (terminal-span
-        ':dim
-        (if (eq (update-availability-method availability) ':nix)
-            (format nil "  This installation uses Nix. Update the flake or profile that provides ~A"
-                    (product-name))
-            "  choose whether to install it before continuing"))))))
+(-> update-availability-notice ((option update-availability) &key (:world-server-p boolean))
+    (option string))
+(defun update-availability-notice (availability &key world-server-p)
+  "Return update instructions for AVAILABILITY, or NIL without a newer release."
+  (when availability
+    (format nil "~A ~A is available~A. ~A"
+            (product-name) (subseq (update-availability-tag availability) 1)
+            (if world-server-p " for the world server" "")
+            (ecase (update-availability-method availability)
+              (:release
+               "Run (update).")
+              (:nix
+               (format nil "Update the Nix flake or profile that provides ~A." (product-name)))))))
 
 (-> application-present-generation-health-warning (application) boolean)
 (defun application-present-generation-health-warning (application)
@@ -177,47 +170,6 @@ presents the warning in the first channel it opens only."
     (when warning
       (application-present application (application-notice-line (format nil "checkpoints: ~A" warning)))
       t)))
-
-(-> application--update-choice-items () list)
-(defun application--update-choice-items ()
-  "Return the explicit user choices for a packaged release update."
-  '((:name "Not now" :value :not-now :argument nil
-     :description "continue with the installed release")
-    (:name "Update now" :value :update :argument nil
-     :description "install the verified release and restart")
-    (:name "Skip this version" :value :skip :argument nil
-     :description "hide this exact release until a newer one appears")))
-
-(-> application--offer-startup-update (application) null)
-(defun application--offer-startup-update (application)
-  "Offer APPLICATION's cached release only through an interactive terminal."
-  ;; Startup offers precede installation of the input controller.
-  (let ((availability (application-update-availability application))
-        (ui           (application-ui application)))
-    (when (and availability
-               (eq (update-availability-method availability) ':release)
-               ui
-               (terminal-interactive-p (terminal-ui-terminal ui)))
-      (let* ((tag (update-availability-tag availability))
-             (choice
-               (terminal-ui-select
-                ui
-                :title           (format nil "~A ~A is available" (product-name) (subseq tag 1))
-                :items           (application--update-choice-items)
-                :resize-callback #'application-pending-terminal-size)))
-        (case choice
-          (:update
-           (error 'update-requested
-                  :message (format nil "Update to ~A ~A." (product-name) (subseq tag 1))
-                  :tag     tag))
-          (:skip
-           (update-state-dismiss (application-configuration application) tag)
-           (setf (application-update-availability application) nil)
-           (application-present
-            application
-            (list (terminal-span ':dim
-                                 (format nil "· skipped ~A ~A" (product-name) (subseq tag 1))))))))))
-  nil)
 
 (-> application--expected-error-entry
     ((or autolith-error cl-llm-provider-api:provider-api-error))
@@ -373,8 +325,10 @@ controller's exit reason."
                     (application-sync-window-title application)
                     (unless resume-p
                       (when-let ((update-notice
-                                   (application--update-notice application)))
-                        (application-present application update-notice)))
+                                   (update-availability-notice
+                                    (application-update-availability application)
+                                    :world-server-p (not (null (application-world-server application))))))
+                        (application-present application (application-notice-line update-notice))))
                     (when-let ((provenance
                                  (application-installation-provenance application)))
                       (setf (application-update-check-thread application)
@@ -425,8 +379,6 @@ controller's exit reason."
                       (with-terminal-ui-locked (ui)
                         (setf (terminal-ui-live-output-suspended-p ui) nil)
                         (terminal-ui--paint-live ui)))
-                    (when (and (not resume-p) (null initial-command) (null initial-input))
-                      (application--offer-startup-update application))
                     (application-input-controller--open-prompt-if-ready
                      input-controller)
                     (application-input-controller--start-reader
@@ -993,10 +945,11 @@ request it conflicts with from one that says nothing."
 (-> main--attach-world-channel
     (configuration string keyword
      &key (:screen world-terminal-screen) (:notice (option string)) (:client-version (option string))
-          (:attached-function (option function)) (:wait-p boolean) (:initial-input list))
+           (:attached-function (option function)) (:wait-p boolean) (:initial-input list)
+           (:update-notice (option string)))
     list)
 (defun main--attach-world-channel
-    (configuration identifier mode &key screen notice client-version attached-function wait-p initial-input)
+    (configuration identifier mode &key screen notice client-version attached-function wait-p initial-input update-notice)
   "Show channel IDENTIFIER on SCREEN until this terminal leaves it, and return why it left.
 
 The terminal follows the channel as a client that renders it: a view applies
@@ -1007,6 +960,7 @@ still shows the boot panel keeps it until the user starts the session."
   (channel-view-run (channel-view-create configuration identifier screen
                                          :read-only-p (eq mode ':read-only))
                     :notice             notice
+                    :update-notice      update-notice
                     :client-version     client-version
                     :boot-p             (not (null (world-terminal-screen-boot-ui screen)))
                     :wait-function      (when wait-p
@@ -1030,10 +984,11 @@ still shows the boot panel keeps it until the user starts the session."
 
 (-> main--welcome-frame
     (world-terminal-screen string &key (:total (option integer)) (:local (option integer))
-     (:immutable-p boolean) (:tip list) (:height-limit (option integer)) (:notice (option string)))
+     (:immutable-p boolean) (:tip list) (:height-limit (option integer)) (:notice (option string))
+     (:update-notice (option string)))
     clinedi:frame-snapshot)
 (defun main--welcome-frame
-    (screen directory &key total local immutable-p tip notice height-limit)
+    (screen directory &key total local immutable-p tip notice height-limit update-notice)
   "Render safe client startup information centered in the current pane."
   (multiple-value-bind (height width) (world-terminal-screen-pane-size screen)
     (let* ((height        (if height-limit (min height height-limit) height))
@@ -1065,6 +1020,8 @@ still shows the boot panel keeps it until the user starts the session."
                 (application--banner-stacked-spans metadata content-width))))
            (spans
              (append header
+               (when update-notice
+                 (application--banner-terminate-row (list (terminal-span ':notice update-notice))))
                (list (terminal-span ':dim "Sidebar: select channel. Enter: new. Ctrl-C/Z: quit.")
                     (terminal-span ':plain (format nil "~%")))
               (when notice
@@ -1099,11 +1056,11 @@ still shows the boot panel keeps it until the user starts the session."
 
 (-> main--welcome-world-client
     (world-terminal-screen configuration string
-     &key (:immutable-p boolean) (:notice (option string))
+     &key (:immutable-p boolean) (:notice (option string)) (:update-notice (option string))
      (:launch list) (:input t))
     (option list))
 (defun main--welcome-world-client
-    (screen configuration directory &key immutable-p notice launch input)
+    (screen configuration directory &key immutable-p notice launch input update-notice)
   "Show startup information above the normal composer and retain its first input for a new channel."
   (let* ((overrides     (loop for key in '(:model :provider)
                               for value = (getf launch key)
@@ -1122,9 +1079,8 @@ still shows the boot panel keeps it until the user starts the session."
      screen configuration
      (lambda (height)
        (main--welcome-frame screen directory :total total :local local :immutable-p immutable-p
-                           :tip tip :notice notice
-                            :height-limit height))
-     :input input)))
+                           :tip tip :notice notice :update-notice update-notice :height-limit height))
+     :input input :update-notice update-notice)))
 
 (-> main--run-world-client
     (configuration &key (:permission-mode keyword) (:immutable-p boolean)
@@ -1143,6 +1099,9 @@ Return success and bounded secondary cleanup metadata without replacing a primar
   (let* ((panel            (world-sidebar-create configuration))
          (screen           (world-terminal-client-screen-create :panel panel))
          (launch-directory (namestring (uiop:getcwd)))
+         (update-notice
+           (update-availability-notice
+            (update-availability-current configuration (installation-provenance-detect configuration))))
          (last-channel     nil)
          (final-exit       nil)
          (cleanup-failures nil))
@@ -1187,24 +1146,27 @@ Return success and bounded secondary cleanup metadata without replacing a primar
                              (if (null session-id)
                                  (main--welcome-world-client
                                   screen configuration launch-directory
-                                  :immutable-p immutable-p :notice (shiftf notice nil)
-                                  :launch launch :input (getf pending-input :payload))
-                               (prog1
-                                   (main--attach-world-channel configuration session-id attachment-mode
-                                                           :initial-input pending-input
-                                                          :screen screen :notice
-                                                          (shiftf notice nil) :client-version
-                                                          (shiftf client-version nil)
-                                                          :wait-p         switching-p
-                                                          :attached-function
-                                                          (lambda ()
-                                                            (setf (world-sidebar-current panel)
-                                                                  session-id
-                                                                  last-channel session-id
-                                                                  origin nil
-                                                                  switching-p nil
-                                                                  restoring-p nil
-                                                                  started-p nil)))
+                                   :immutable-p   immutable-p
+                                   :notice        (shiftf notice nil)
+                                   :update-notice update-notice
+                                   :launch        launch
+                                   :input         (getf pending-input :payload))
+                                 (prog1
+                                     (main--attach-world-channel
+                                      configuration session-id attachment-mode
+                                      :initial-input     pending-input
+                                      :screen            screen
+                                      :notice            (shiftf notice nil)
+                                      :client-version    (shiftf client-version nil)
+                                      :update-notice     (unless welcome-p (shiftf update-notice nil))
+                                      :wait-p            switching-p
+                                      :attached-function (lambda ()
+                                                           (setf (world-sidebar-current panel) session-id
+                                                                 last-channel session-id
+                                                                 origin nil
+                                                                 switching-p nil
+                                                                 restoring-p nil
+                                                                 started-p nil)))
                                  (setf pending-input nil)))
                             (error (condition)
                                    (when started-p

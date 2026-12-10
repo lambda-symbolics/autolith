@@ -58,7 +58,7 @@
 
 (-> test-update-state-and-installation-provenance () null)
 (defun test-update-state-and-installation-provenance ()
-  "Test strict cached availability, dismissal, refresh, and trusted provenance."
+  "Test that cached releases and refreshes work with validated installation provenance."
   (let* ((configuration   (test-configuration))
          (root            (test-configuration-root configuration))
          (state-path      (configuration-update-state-path configuration))
@@ -152,12 +152,10 @@
                  (test-fixture-make-symbolic-link
                   *platform* (format nil "releases/~A" release-tag) current))
 
-               (update-state--write
-                configuration
-                (make-instance 'update-state
-                               :last-attempt-at 100
-                               :last-success-at 100
-                               :latest-tag      newer-tag))
+               (snapshot-write state-path
+                               (list :update-state :version 1
+                                     :last-attempt-at 100 :last-success-at 100
+                                     :latest-tag newer-tag :dismissed-tag newer-tag))
                (test-assert
                 (not (update-state-check-due-p
                       (update-state-load configuration)
@@ -175,15 +173,13 @@
                  (update-availability-tag
                   (update-availability-current configuration release))
                  newer-tag)
-                "a newer cached release becomes startup availability")
-               (update-state-dismiss configuration newer-tag)
-               (test-assert
-                (null (update-availability-current configuration release))
-                "skipping one exact cached version suppresses its notice")
-               (update-state--record-success configuration 130 "v100.0.0")
-               (test-assert
-                (update-availability-current configuration release)
-                "a later release becomes visible despite an older dismissal")))
+                "the latest release in a v1 cache is available even if it was previously dismissed")
+               (let ((*update-check-fetch-function* (constantly "v100.0.0")))
+                 (test-assert
+                  (and (update-state-refresh configuration :now 130 :force-p t)
+                       (string= (update-availability-tag (update-availability-current configuration release))
+                                "v100.0.0"))
+                  "refreshing a v1 cache makes the newly fetched release available"))))
 
            (snapshot-write state-path '(:update-state :version 999))
            (let ((state (update-state-load configuration)))

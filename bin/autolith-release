@@ -216,6 +216,7 @@ release_restart()
 
   [[ -x $launcher ]] || fail "the selected release launcher is unavailable."
   export AUTOLITH_NO_UPDATE_CHECK=1
+  # A failed install can restart an older target that still has the update picker.
   export AUTOLITH_SUPPRESS_UPDATE_OFFER=1
   exec "$launcher" ${remaining_arguments[@]+"${remaining_arguments[@]}"}
 }

@@ -52,6 +52,9 @@
     :brand-gradient-4 :brand-gradient-5 :brand-gradient-6)
   "Row styles cycling top-to-bottom across the boot mark art.")
 
+(defparameter *terminal-ui-boot-notice* nil
+  "The notice rendered during the current boot sequence, or NIL.")
+
 (defparameter *terminal-ui-boot-linger-p* nil
   "Whether the boot screen currently advertises Space to start the session.")
 
@@ -158,20 +161,23 @@ runtime label above the box when RUNTIME-LABEL-P is true."
                          "[ SYSTEM CONSOLE ]                         Ctrl-C: halt"))
               (row ':brand bottom-border)))))))
 
+(-> terminal-ui--boot-centered-rows (terminal-ui list integer) list)
+(defun terminal-ui--boot-centered-rows (ui spans columns)
+  "Return SPANS wrapped to the boot panel width and centered within COLUMNS."
+  (mapcar (lambda (row)
+            (concatenate 'string
+                         (make-string (max 0 (floor (- columns (clinedi:ansi-display-width row)) 2))
+                                      :initial-element #\Space)
+                         row))
+          (terminal-ui-fullscreen--display-rows ui (list spans) (terminal-ui--boot-panel-width columns))))
+
 (-> terminal-ui--boot-tip-rows (terminal-ui integer) list)
 (defun terminal-ui--boot-tip-rows (ui columns)
-  "Wrap and center one cached startup tip, preserving its display styles."
+  "Wrap and center one cached startup tip."
   (when (terminal-ui-fullscreen-p ui)
-    (let* ((width (terminal-ui--boot-panel-width columns))
-           (tip   (or (fullscreen-terminal-ui-welcome-tip ui)
-                      (setf (fullscreen-terminal-ui-welcome-tip ui)
-                            (application--startup-tip-spans)))))
-      (mapcar (lambda (row)
-                (concatenate 'string
-                             (make-string (max 0 (floor (- columns (clinedi:ansi-display-width row)) 2))
-                                          :initial-element #\Space)
-                             row))
-              (terminal-ui-fullscreen--display-rows ui (list tip) width)))))
+    (let ((tip (or (fullscreen-terminal-ui-welcome-tip ui)
+                   (setf (fullscreen-terminal-ui-welcome-tip ui) (application--startup-tip-spans)))))
+      (terminal-ui--boot-centered-rows ui tip columns))))
 
 (-> terminal-ui--boot-screen-frame
     (terminal-ui &key (:phase (or string symbol)) (:detail (option string)) (:height integer))
@@ -185,20 +191,15 @@ the tip."
          (columns         (max 1 (terminal-columns terminal)))
          (tip             (terminal-ui--boot-tip-rows ui columns))
          (prompt          (when *terminal-ui-boot-linger-p*
-                            (cons ""
-                                  (mapcar
-                                   (lambda (row)
-                                     (concatenate
-                                      'string
-                                      (make-string (max 0 (floor (- columns (clinedi:ansi-display-width row)) 2))
-                                                   :initial-element #\Space)
-                                      row))
-                                   (terminal-ui-fullscreen--display-rows
-                                    ui (list (list (terminal-span ':strong *terminal-ui-boot-linger-prompt*)))
-                                    (terminal-ui--boot-panel-width columns))))))
+                            (cons "" (terminal-ui--boot-centered-rows
+                                      ui (list (terminal-span ':strong *terminal-ui-boot-linger-prompt*)) columns))))
+         (notice          (when *terminal-ui-boot-notice*
+                            (append (terminal-ui--boot-centered-rows
+                                     ui (list (terminal-span ':notice *terminal-ui-boot-notice*)) columns)
+                                    (list ""))))
          (available       (max 0 (1- height)))
          ;; Keep status and advice visible before allocating rows to the mascot.
-         (panel-budget    (- available (if tip (1+ (length tip)) 0) (length prompt)))
+         (panel-budget    (- available (if tip (1+ (length tip)) 0) (length prompt) (length notice)))
          (runtime-label-p (>= panel-budget 12))
          (mascot-limit    (max 0 (- panel-budget (if runtime-label-p 12 11))))
          (art             (terminal-ui--boot-art))
@@ -207,7 +208,9 @@ the tip."
                                   (terminal-ui--boot-screen-panel phase detail columns
                                                                    :mark-rows       mark-rows
                                                                    :runtime-label-p runtime-label-p)))
-         (rows            (append panel (when tip (cons "" tip)) prompt))
+         (rows            (if (and notice (< panel-budget 11))
+                              (append notice prompt panel)
+                              (append notice panel (when tip (cons "" tip)) prompt)))
          (visible         (subseq rows 0 (min (length rows) available)))
          (top             (max 0 (floor (- height (length visible)) 2))))
     (values (append (make-list top :initial-element "") visible)
@@ -360,16 +363,17 @@ DIRECT-INPUT-P-FUNCTION permits. Rotate tips on WAIT-FUNCTION intervals."
 (-> terminal-ui-boot-sequence
     (terminal-ui &key (:wait-function function) (:linger-p boolean) (:tip-seconds real)
                       (:halted-function function) (:direct-input-p-function function)
-                      (:resize-callback (option function)))
+                      (:resize-callback (option function)) (:notice (option string)))
     keyword)
 (defun terminal-ui-boot-sequence
     (ui &key (wait-function #'sleep) linger-p
              (tip-seconds *terminal-ui-boot-tip-default-seconds*)
              (halted-function (constantly nil))
-             (direct-input-p-function (constantly t)) resize-callback)
+             (direct-input-p-function (constantly t)) resize-callback notice)
   "Acquire the fullscreen terminal and optionally wait for Space when ready.
 
-With LINGER-P the ready screen appears immediately and waits for input.
+If LINGER-P is true, show the ready screen immediately and wait for input.
+Show NOTICE above the ready panel if supplied.
 Keep ordinary output deferred during the wait. The responsive reader
 routes keys through TERMINAL-UI-BOOT-DIVERT-EVENT; read directly only when
 DIRECT-INPUT-P-FUNCTION allows it. HALTED-FUNCTION checks for exit requests.
@@ -391,13 +395,14 @@ or :INTERRUPT when the wait is interrupted."
               (terminal-ui-boot-waiting-p ui) t)
         (return-from terminal-ui-boot-sequence
           (unwind-protect
-               (terminal-ui--boot-linger
-                ui
-                :wait-function           wait-function
-                :resize-callback         resize-callback
-                :tip-seconds             tip-seconds
-                :halted-function         halted-function
-                :direct-input-p-function direct-input-p-function)
+               (let ((*terminal-ui-boot-notice* notice))
+                 (terminal-ui--boot-linger
+                  ui
+                  :wait-function           wait-function
+                  :resize-callback         resize-callback
+                  :tip-seconds             tip-seconds
+                  :halted-function         halted-function
+                  :direct-input-p-function direct-input-p-function))
             (setf (terminal-ui-boot-waiting-p ui) nil)
             (with-terminal-ui-locked (ui)
               (setf (terminal-ui-live-output-suspended-p ui) suspended-p)

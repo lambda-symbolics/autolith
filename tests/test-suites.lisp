@@ -1626,7 +1626,6 @@
   test-replay-skips-notice
   test-fix-skipped-definitions-prompt
   test-application-git-branch
-  test-startup-update-choice
   test-explicit-update-operation
   test-hurry-up-mode
   test-command-permission-modes

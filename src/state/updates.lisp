@@ -289,14 +289,8 @@ that carries a platform accepts only that platform's qualified name."
     :initform      nil
     :reader        update-state-latest-tag
     :type          (option non-empty-string)
-    :documentation "The newest strictly validated release tag, if known.")
-   (dismissed-tag
-    :initarg       :dismissed-tag
-    :initform      nil
-    :reader        update-state-dismissed-tag
-    :type          (option non-empty-string)
-    :documentation "The exact release tag the user chose to skip."))
-  (:documentation "Validated cached release availability and dismissal state."))
+    :documentation "The newest strictly validated release tag, if known."))
+  (:documentation "The cached timestamps and latest release tag."))
 
 (defvar *update-state-lock* (make-lock "Autolith update state")
   "The in-process lock serializing cached update-state replacement.")
@@ -322,8 +316,7 @@ that carries a platform accepts only that platform's qualified name."
     (make-instance 'update-state
                    :last-attempt-at (getf properties :last-attempt-at)
                    :last-success-at (getf properties :last-success-at)
-                   :latest-tag      (getf properties :latest-tag)
-                   :dismissed-tag   (getf properties :dismissed-tag))))
+                   :latest-tag      (getf properties :latest-tag))))
 
 (-> update-state--state->form (update-state) list)
 (defun update-state--state->form (state)
@@ -332,8 +325,7 @@ that carries a platform accepts only that platform's qualified name."
         :version *update-state-version*
         :last-attempt-at (update-state-last-attempt-at state)
         :last-success-at (update-state-last-success-at state)
-        :latest-tag      (update-state-latest-tag state)
-        :dismissed-tag   (update-state-dismissed-tag state)))
+        :latest-tag       (update-state-latest-tag state)))
 
 (-> update-state-load (configuration) update-state)
 (defun update-state-load (configuration)
@@ -353,9 +345,9 @@ that carries a platform accepts only that platform's qualified name."
                                 (list :indicator ':latest-tag
                                       :validate  #'update-state--optional-tag-p
                                       :required  t)
+                                ;; Version 1 records from the update picker can include this field.
                                 (list :indicator ':dismissed-tag
-                                      :validate  #'update-state--optional-tag-p
-                                      :required  t))
+                                      :validate  #'update-state--optional-tag-p))
         :allow-other-keys nil))
     (error ()
       (make-instance 'update-state))))
@@ -389,8 +381,7 @@ that carries a platform accepts only that platform's qualified name."
        (make-instance 'update-state
                       :last-attempt-at now
                       :last-success-at (update-state-last-success-at state)
-                      :latest-tag      (update-state-latest-tag state)
-                      :dismissed-tag   (update-state-dismissed-tag state)))))
+                      :latest-tag      (update-state-latest-tag state)))))
   nil)
 
 (-> update-state--record-success (configuration integer string) null)
@@ -401,33 +392,13 @@ that carries a platform accepts only that platform's qualified name."
            :message (format nil "The release service returned malformed tag ~S."
                             latest-tag)))
   (with-lock-held (*update-state-lock*)
-    (let ((state (update-state-load configuration)))
-      (update-state--write
-       configuration
-       (make-instance 'update-state
-                      :last-attempt-at now
-                      :last-success-at now
-                      :latest-tag      latest-tag
-                      :dismissed-tag   (update-state-dismissed-tag state)))))
+    (update-state--write
+     configuration
+     (make-instance 'update-state
+                    :last-attempt-at now
+                    :last-success-at now
+                    :latest-tag      latest-tag)))
   nil)
-
-(-> update-state-dismiss (configuration string) null)
-(defun update-state-dismiss (configuration tag)
-  "Atomically suppress the exact release TAG while preserving newer cache data."
-  (unless (release-tag-valid-p tag)
-    (error 'configuration-error
-           :message (format nil "Cannot skip malformed release tag ~S." tag)))
-  (with-lock-held (*update-state-lock*)
-    (let ((state (update-state-load configuration)))
-      (update-state--write
-       configuration
-       (make-instance 'update-state
-                      :last-attempt-at (update-state-last-attempt-at state)
-                      :last-success-at (update-state-last-success-at state)
-                      :latest-tag      (update-state-latest-tag state)
-                      :dismissed-tag   tag))))
-  nil)
-
 
 ;;;; -- Availability Refresh --
 
@@ -448,20 +419,15 @@ that carries a platform accepts only that platform's qualified name."
     (configuration installation-provenance)
     (option update-availability))
 (defun update-availability-current (configuration provenance)
-  "Return a newer nondismissed cached release for PROVENANCE, or NIL."
+  "Return a newer cached release for PROVENANCE, or NIL."
   (let* ((method      (installation-provenance-method provenance))
          (current-tag (installation-provenance-current-tag provenance))
          (state       (update-state-load configuration))
          (latest-tag  (update-state-latest-tag state)))
-    (when (and (not (string= (or (uiop:getenv
-                                  "AUTOLITH_SUPPRESS_UPDATE_OFFER") "")
-                             "1"))
-               (member method '(:nix :release))
+    (when (and (member method '(:nix :release))
                current-tag
                latest-tag
-               (release-tag< current-tag latest-tag)
-               (not (string= latest-tag
-                             (or (update-state-dismissed-tag state) ""))))
+               (release-tag< current-tag latest-tag))
       (make-instance 'update-availability
                      :tag    latest-tag
                      :method method))))

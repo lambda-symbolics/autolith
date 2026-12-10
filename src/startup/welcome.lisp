@@ -58,8 +58,9 @@
                       :cursor-row cursor-row :cursor-column cursor-column
                       :cursor-visible-p cursor-visible-p :whole-screen-p whole-screen-p)))
 
-(-> welcome-view-run (world-terminal-screen configuration function &key (:input t)) (option list))
-(defun welcome-view-run (screen configuration banner-function &key input)
+(-> welcome-view-run (world-terminal-screen configuration function &key (:input t) (:update-notice (option string)))
+    (option list))
+(defun welcome-view-run (screen configuration banner-function &key input update-notice)
   "Serve the normal composer beside SCREEN's sidebar until its first submission or navigation.
 
 Return the navigation request with its first input, or NIL when the user leaves."
@@ -105,7 +106,9 @@ Return the navigation request with its first input, or NIL when the user leaves.
                ;; until the composer has the sidebar's pane size.
                (setf (terminal-ui-live-output-suspended-p ui) t)
                (terminal-ui-start ui)
-               (when (eq (terminal-ui-boot-sequence ui :linger-p t :resize-callback #'pending-size)
+               (when (eq (terminal-ui-boot-sequence ui :linger-p        t
+                                                     :resize-callback #'pending-size
+                                                     :notice          update-notice)
                          ':interrupt)
                  (return-from welcome-view-run nil)))
              (with-lock-held ((world-terminal-screen-lock screen))

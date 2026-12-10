@@ -721,8 +721,8 @@ and is named at once."
                      (bounded-string server-version :limit 64)))))))))
   nil)
 
-(-> channel-view--boot (channel-view) null)
-(defun channel-view--boot (view)
+(-> channel-view--boot (channel-view &key (:notice (option string))) null)
+(defun channel-view--boot (view &key notice)
   "Hold the boot screen the client already shows until the user starts the session.
 
 The transcript the channel replays meanwhile waits behind it."
@@ -733,15 +733,17 @@ The transcript the channel replays meanwhile waits behind it."
     (terminal-ui-start ui)
     (unwind-protect
          (when (eq (terminal-ui-boot-sequence
-                    ui :linger-p        (config :boot-screen-linger-p configuration)
-                       :resize-callback (lambda (target)
-                                          (declare (ignore target))
-                                          (multiple-value-bind (rows columns changed-p)
-                                              (channel-view--pending-pane-size view)
-                                            (when changed-p
-                                              (setf (channel-view-pane-changed-at view)
-                                                    (get-internal-real-time))
-                                              (cons rows columns)))))
+                    ui
+                    :linger-p        (config :boot-screen-linger-p configuration)
+                    :notice          notice
+                    :resize-callback (lambda (target)
+                                       (declare (ignore target))
+                                       (multiple-value-bind (rows columns changed-p)
+                                           (channel-view--pending-pane-size view)
+                                         (when changed-p
+                                           (setf (channel-view-pane-changed-at view)
+                                                 (get-internal-real-time))
+                                           (cons rows columns)))))
                    ':interrupt)
            (channel-view--finish view (list ':detached)))
       (with-terminal-ui-locked (ui)
@@ -808,9 +810,10 @@ The transcript the channel replays meanwhile waits behind it."
 (-> channel-view-run
     (channel-view &key (:attached-function (option function)) (:notice (option string))
                   (:client-version (option string)) (:boot-p boolean) (:wait-function (option function))
-                  (:initial-input list))
+                    (:initial-input list) (:update-notice (option string)))
     list)
-(defun channel-view-run (view &key attached-function notice client-version boot-p wait-function initial-input)
+(defun channel-view-run
+    (view &key attached-function notice client-version boot-p wait-function initial-input update-notice)
   "Attach VIEW to its channel and serve its terminal until it ends, returning why.
 
 The result is what the client's main loop reads: (:SWITCH :SESSION-ID ID) to
@@ -819,9 +822,9 @@ the exited channel's (:STATUS N :MESSAGE TEXT :DETAILS PLIST), or NIL after a
 detach, which leaves the channel running. ATTACHED-FUNCTION is called once
 the channel accepted the view. WAIT-FUNCTION, when supplied, calls an attachment
 thunk while the caller serves its cancellable loading screen.
-NOTICE and a CLIENT-VERSION that differs from the server's are shown below
-the transcript once the channel has replayed it. With BOOT-P the client's boot screen stays until the user
-starts the session."
+NOTICE and a CLIENT-VERSION that differs from the server version are shown
+below the transcript after replay. UPDATE-NOTICE is shown on the boot screen
+if BOOT-P and the linger setting apply. Otherwise it is shown below the transcript."
   (let* ((ui            (channel-view-ui view))
          (terminal      (world-terminal-screen-terminal (channel-view-screen view)))
          (resize-watch  nil)
@@ -831,9 +834,9 @@ starts the session."
              :message    "Opening a channel requires an interactive terminal."
              :operation  ':attach
              :session-id (channel-subscription-identifier view)))
+    (setf (channel-view-notes view) (list :notice notice :client-version client-version))
     (unwind-protect
          (progn
-           (setf (channel-view-notes view) (list :notice notice :client-version client-version))
            (flet ((attach ()
                     "Attach VIEW and prepare the transcript for the first paint."
                     (channel-subscription-attach view)
@@ -855,9 +858,17 @@ starts the session."
            (when attached-function
              (funcall attached-function))
            ;; Leave queued input for the composer after the draft is restored.
-           (if (and boot-p (not (world-terminal-screen-wait-input-p (channel-view-screen view))))
-               (channel-view--boot view)
-               (terminal-ui-start ui))
+           (let* ((boot-p      (and boot-p
+                                    (not (world-terminal-screen-wait-input-p (channel-view-screen view)))))
+                  (boot-notice (and boot-p
+                                    (config :boot-screen-linger-p (channel-subscription-configuration view))
+                                    update-notice)))
+             (when (and update-notice (not boot-notice))
+               (terminal-ui-append-finalized ui (list ':view-notice (make-identifier))
+                                             (application-notice-line update-notice)))
+             (if boot-p
+                 (channel-view--boot view :notice boot-notice)
+                 (terminal-ui-start ui)))
            (channel-view--restore-draft view)
            (setf draft-ready-p t)
            (unless (with-lock-held ((channel-view-state-lock view)) (channel-view-exit view))

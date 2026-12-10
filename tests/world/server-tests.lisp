@@ -751,10 +751,11 @@ run once the wake has."
   nil)
 
 (-> world-server-tests--call-with-terminal-client
-    (configuration string function &key (:read-only-p boolean) (:client-version (option string)))
+    (configuration string function &key (:read-only-p boolean) (:client-version (option string))
+                                       (:update-notice (option string)))
     null)
 (defun world-server-tests--call-with-terminal-client
-    (configuration identifier function &key read-only-p client-version)
+    (configuration identifier function &key read-only-p client-version update-notice)
   "Run a terminal client's view of channel IDENTIFIER on a thread while FUNCTION drives it.
 
 FUNCTION is called once the channel accepted the view, with a function that
@@ -789,6 +790,7 @@ the version the client says it is, when it says one."
                       (handler-case
                           (channel-view-run view
                                             :client-version    client-version
+                                            :update-notice      update-notice
                                             :attached-function (lambda ()
                                                                  (sb-thread:signal-semaphore attached)))
                         (error (condition)
@@ -855,7 +857,14 @@ the version the client says it is, when it says one."
                    (world-server-tests--call-with-terminal-client
                     configuration identifier
                     (lambda (type await-exit view)
-                      (declare (ignore view))
+                       (let ((terminal (world-terminal-screen-terminal (channel-view-screen view))))
+                         (test-assert
+                          (task-tests--wait-until
+                           (lambda ()
+                             (let ((output (recording-terminal-output terminal)))
+                               (and (search "99.0.0" output) (search "(update)" output))))
+                           5)
+                          "the transcript shows the cached release and update command if boot is skipped"))
                       (test-assert (world-host-attached-p host)
                                    "the terminal client shows the channel")
                       ;; Compile cold native highlighting before timing the detach event.
@@ -883,7 +892,9 @@ the version the client says it is, when it says one."
                                    "the same work completes after its client detached")
                       (test-assert (task-tests--wait-until
                                     (lambda () (not (application-input-controller-busy-p controller))) 5)
-                                   "the host runner returns to idle after completing its work")))))
+                                    "the host runner returns to idle after completing its work"))
+                     :update-notice (update-availability-notice
+                                     (make-instance 'update-availability :tag "v99.0.0" :method ':release)))))
              (sb-thread:signal-semaphore gate)))))))
   nil)
 
@@ -2779,8 +2790,9 @@ the version the client says it is, when it says one."
                               (declare (ignore candidate arguments))
                               (values "bfirst1" nil)))
                       (list 'channel-view-run
-                            (lambda (view &key attached-function notice client-version boot-p wait-function initial-input)
-                              (declare (ignore boot-p wait-function initial-input))
+                            (lambda (view &key attached-function notice client-version boot-p wait-function
+                                               initial-input update-notice)
+                              (declare (ignore boot-p wait-function initial-input update-notice))
                               (let ((identifier (channel-subscription-identifier view)))
                                 (push identifier attaches)
                                 (push client-version client-versions)
@@ -3160,8 +3172,9 @@ the version the client says it is, when it says one."
           (list 'world-terminal-client-screen-release
                 (lambda (screen) (funcall release screen)))
           (list 'channel-view-run
-                (lambda (view &key attached-function notice client-version boot-p wait-function initial-input)
-                  (declare (ignore client-version boot-p wait-function initial-input))
+                (lambda (view &key attached-function notice client-version boot-p wait-function
+                                   initial-input update-notice)
+                  (declare (ignore client-version boot-p wait-function initial-input update-notice))
                   (let ((identifier (channel-subscription-identifier view))
                         (panel      (world-terminal-screen-panel (channel-view-screen view))))
                     (push identifier attaches)
