@@ -91,7 +91,7 @@ side panel takes."))
 (defmethod terminal-read-event ((terminal pane-terminal))
   "Read one event for a modal reader of the pane, less what the side panel takes.
 
-An event the screen consumed reads as :IGNORE. A panel's request to leave the
+An event the screen consumed reads as NIL. A panel's request to leave the
 channel goes to the request function and reads as :ESCAPE, which closes the
 modal reader so the view can act on it."
   (when-let ((service (pane-terminal-service-function terminal))) (funcall service))
@@ -422,9 +422,17 @@ goes to its terminal UI."))
   nil)
 
 (defmethod channel-view-apply
-    ((view channel-view) (operation (eql :keybinds)) &key overrides &allow-other-keys)
-  "Set the client terminal's key overrides from the attached channel."
-  (setf (config :keybinds (channel-subscription-configuration view)) overrides)
+    ((view channel-view) (operation (eql :keybinds)) &key (bindings nil supplied-p) &allow-other-keys)
+  "Set the client terminal's action bindings from the attached channel."
+  (when supplied-p
+    (let ((table (make-hash-table :test #'eq)))
+      (dolist (row bindings)
+        (destructuring-bind (action keys description) row
+          (setf (gethash action table) (cons keys description))))
+      (setf (config :keybinds (channel-subscription-configuration view)) table))
+    (let ((screen (channel-view-screen view)))
+      (with-lock-held ((world-terminal-screen-lock screen))
+        (world-terminal-screen--paint screen))))
   nil)
 
 (defmethod channel-view-apply ((view channel-view) operation &rest fields &key &allow-other-keys)
@@ -692,7 +700,7 @@ its user submits."
     (if (world-terminal-screen-input-ready-p screen)
         (let ((event (world-terminal-screen-filter-event screen (world-terminal-screen-read-event screen))))
           (cond
-            ((eq event ':ignore)
+            ((null event)
              nil)
             ((and (consp event) (eq (first event) ':switch))
              (channel-view--finish view event))

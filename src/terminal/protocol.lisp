@@ -27,7 +27,7 @@ Older inputs page in from the conversation as history traversal reaches them.")
     :initform      (constantly *terminal-keybinds-default*)
     :reader        terminal-keybinds-reader
     :type          function
-    :documentation "Returns the effective keymap for this terminal."))
+    :documentation "Returns the effective action bindings for this terminal."))
   (:documentation "Autolith's terminal transport extension point."))
 
 

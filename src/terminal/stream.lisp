@@ -35,13 +35,14 @@
        (rows *terminal-default-rows*)
        (columns *terminal-default-columns*))
   "Create a stream terminal that uses the keybindings in CONFIGURATION."
-  (let ((keybinds (terminal-keybinds-source
-                   (lambda () (and configuration (config :keybinds configuration))))))
+  (let ((keybinds (if configuration
+                      (lambda () (config :keybinds configuration))
+                      (constantly *terminal-keybinds-default*))))
     (make-instance 'stream-terminal
                    :keybinds-source       keybinds
                    :event-decoder
                    (lambda (stream &key (escape-delay *terminal-escape-delay-seconds*))
-                     (terminal--decode-editing-event stream :escape-delay escape-delay :keymap (funcall keybinds)))
+                      (terminal--decode-editing-event stream :escape-delay escape-delay :bindings (funcall keybinds)))
                    :event-prefix-p-function
                    (lambda (character)
                      (terminal--event-prefix-p character (funcall keybinds)))

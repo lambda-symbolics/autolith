@@ -334,21 +334,24 @@ For example, you can inspect the workspace directly:
 - If there is nothing to complete, Tab submits the prompt or queues it during
   a turn. Finish an open Lisp form before submitting it.
 
-Run =(help :keybinds)= to see the current terminal shortcuts. To customize them,
-set =(config :keybinds)= in your =init.lisp= (usually
-=~/.config/autolith/init.lisp= on Linux). For example:
+Run =(help :keybinds)= to see the current terminal shortcuts. Customize them
+with =setkey= in your =init.lisp= (usually =~/.config/autolith/init.lisp= on
+Linux). For example:
 
 #+BEGIN_SRC lisp
-(setf (config :keybinds)
-      '(("Ctrl-G" :escape)
-        ("Ctrl-S" :ignore)
-        ("Ctrl-X" :toggle-sidebar)))
+(setkey :escape "Ctrl-G"
+        :toggle-sidebar '("Ctrl-X" . "Show or hide channels.")
+        :clear-screen nil)
 #+END_SRC
 
-This adds Ctrl-G as a cancel key and moves the sidebar toggle from Ctrl-S to
-Ctrl-X. Keys that the terminal reports as the same event, such as Home and
-Ctrl-A, share one binding. Use an action name from =(help :keybinds)= or
-=:ignore= to disable a binding.
+A string replaces the action's keys without changing its description. Give a
+list of strings for several keys, or =(keys . description)= to change the help
+text too. Use =nil= to unbind an action. Keys that Clinedi decodes to the same
+event, such as Home and Ctrl-A, share a binding. The last assignment wins.
+Extensions can add action names and handle their keys with a method on
+=terminal-ui-dispatch-event= specialized on the action, in the process that
+reads terminal input.
+
 ** Onboarding
 
 1. Open a channel. At the boot screen, press Space or Enter to start the tour.

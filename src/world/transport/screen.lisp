@@ -246,7 +246,7 @@ switches. The default methods leave the choice local to each screen."))
           (case event
              ((:escape :interrupt :abort :detach :eof :stream-end)
               event)
-            (:ignore
+             ((nil)
              nil)
             (:deferred
              (setf (world-terminal-screen-wait-input-deferred-p screen) t)
@@ -363,7 +363,7 @@ panel shows it without a resize."
 
 (-> world-terminal-screen-filter-event (world-terminal-screen t) t)
 (defun world-terminal-screen-filter-event (screen event)
-  "Return EVENT as the session should see it, :IGNORE when SCREEN consumed it, or a panel's request.
+  "Return EVENT for the session, NIL if consumed, or a panel's request.
 
 The toggle key shows or hides the side panel, and the focus key moves the
 keyboard to it and back. A click lands in the panel, which takes the focus and
@@ -374,6 +374,8 @@ pane's edge, so selecting never takes the panel's text. A focused panel gets
 every key and the wheel; the session gets none until the focus returns. A
 panel's (:SWITCH :SESSION-ID ID) request moves the terminal to another channel
 and its channel command goes to the session."
+  (unless event
+    (return-from world-terminal-screen-filter-event nil))
   (when (member event '(:interrupt :detach))
     (return-from world-terminal-screen-filter-event ':detach))
   (unless (world-terminal-screen-active-p screen)
@@ -391,7 +393,7 @@ and its channel command goes to the session."
        event)
       ((eq event ':toggle-sidebar)
        (world-terminal-screen-toggle-panel screen)
-       ':ignore)
+       nil)
       ((eq event ':focus-next)
        ;; A hidden panel is shown first; a narrow terminal's drawer has the
        ;; focus by being open. The wanted layout decides, not the painted one.
@@ -400,7 +402,7 @@ and its channel command goes to the session."
            (world-terminal-screen-toggle-panel screen))
          (world-terminal-screen-focus-panel
           screen (not (and beside-p (world-terminal-screen-panel-focus-p screen)))))
-       ':ignore)
+       nil)
       ((member event '(:end-of-input :stream-end))
        event)
       ((and click-p (or (eq layout ':alone)
@@ -443,11 +445,11 @@ and its channel command goes to the session."
     ((eq result ':redraw)
      (with-lock-held ((world-terminal-screen-lock screen))
        (world-terminal-screen--paint screen))
-     ':ignore)
+     nil)
     ((consp result)
      result)
     (t
-     ':ignore)))
+     nil)))
 
 (-> world-terminal-screen-toggle-panel (world-terminal-screen) null)
 (defun world-terminal-screen-toggle-panel (screen)

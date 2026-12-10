@@ -49,12 +49,16 @@ ACTION is one of
         (t
          nil)))))
 
-(-> terminal-ui-dispatch-event (terminal-ui t t) null)
-(defun terminal-ui-dispatch-event (ui port event)
-  "Apply terminal EVENT to UI's composer and hand what it asks of the session to PORT.
+(defgeneric terminal-ui-dispatch-event (ui port event)
+  (:documentation "Apply terminal EVENT to UI, with PORT for session input.
 
-Ctrl-C and Ctrl-Z detach. Escape closes the completion menu before it cancels."
+Extensions may specialize on their action keywords in the terminal process."))
+
+(defmethod terminal-ui-dispatch-event ((ui terminal-ui) port event)
+  "Edit the composer and pass requests for session work to PORT."
   (cond
+    ((null event)
+     nil)
     ((member event '(:detach :interrupt))
      (input-port-apply port ':detach))
     ((terminal-ui-boot-divert-event ui event)

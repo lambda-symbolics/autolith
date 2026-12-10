@@ -477,10 +477,10 @@ channel, the client sends its events, and they are read here."))
     :type          (option function)
     :documentation "The function returning the :TURN fields: whether the channel works, cancels, or edits a follow-up.")
    (keybinds-function
-    :initform      (constantly nil)
+    :initform      (constantly *terminal-keybinds-default*)
     :accessor      channel-presentation-keybinds-function
     :type          function
-    :documentation "The function returning the channel's configured key overrides.")
+    :documentation "The function returning the channel's configured action bindings.")
    (history-function
     :initform      nil
     :accessor      channel-presentation-history-function
@@ -902,9 +902,9 @@ change exactly once."
     (values state state)))
 
 (defmethod channel-presentation-state ((ui channel-presentation) (operation (eql :keybinds)))
-  "Describe the key overrides the client should use in this channel."
-  (let ((overrides (funcall (channel-presentation-keybinds-function ui))))
-    (values (list :overrides overrides) overrides)))
+  "Describe the action bindings the client should use in this channel."
+  (let ((bindings (terminal-keybinds-snapshot (funcall (channel-presentation-keybinds-function ui)))))
+    (values (list :bindings bindings) bindings)))
 
 (-> channel-presentation-note-turn (channel-presentation) null)
 (defun channel-presentation-note-turn (ui)

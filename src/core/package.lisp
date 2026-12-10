@@ -1466,6 +1466,8 @@
            #:register-application-command
            #:release-server-main
            #:run-tests
+           #:setkey
+           #:terminal-ui-dispatch-event
            #:unregister-application-command
            #:unregister-context-contributor
            #:vault-contents

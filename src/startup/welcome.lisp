@@ -131,7 +131,7 @@ Return the navigation request with its first input, or NIL when the user leaves.
                                     (welcome-input-port-finished-p port) t))
                              ((eq event ':resize)
                               (setf *terminal-resize-pending-p* t))
-                             ((eq event ':ignore)
+                              ((null event)
                               nil)
                              ((or (equal event '(:channel-command :new))
                                   (and (member event '(:submit :enter :return))

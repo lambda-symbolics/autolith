@@ -181,27 +181,26 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
 (-> application-help--keybinds-document (application) string)
 (defun application-help--keybinds-document (application)
   "Describe the user's effective bindings from the same configuration as terminal input."
-  (let ((keymap (terminal-keybinds-for-overrides (config :keybinds (application-configuration application)))))
+  (let ((bindings (config :keybinds (application-configuration application))))
     (with-output-to-string (stream)
       (format stream "## Terminal keybindings~%~%")
-      (dolist (row *terminal-keybind-defaults*)
-        (let* ((action (terminal-keybinds--action row))
-               (labels (terminal-keybinds-labels keymap action)))
-          (format stream "- ~A: ~A (~A)~%"
-                  (if labels
-                      (format nil "~{~A~^, ~}" (mapcar #'application-help--inline-code labels))
-                      "Unbound")
-                  (third row)
-                  (application-help--inline-code (format nil ":~(~A~)" action)))))
+      (loop for (action keys description) in (terminal-keybinds-snapshot bindings)
+            for labels = (terminal-keybinds--labels keys)
+            do (format stream "- ~A: ~A~@[. ~A~]~%"
+                       (application-help--inline-code (format nil ":~(~A~)" action))
+                       (if labels
+                           (format nil "~{~A~^, ~}" (mapcar #'application-help--inline-code labels))
+                           "Unbound")
+                       description))
       (format stream "
-To customize, set `(config :keybinds)` in your `init.lisp`. For example:
+In your `init.lisp`, use `setkey` to replace an action's keys. Give it `nil` to
+unbind the action, or a `(keys . description)` pair to edit its help text.
 
 ```lisp
-(setf (config :keybinds) '((\"Ctrl-G\" :escape) (\"Ctrl-S\" :ignore)))
+(setkey :escape \"Ctrl-G\" :toggle-sidebar '(\"Ctrl-X\" . \"Show or hide channels.\"))
 ```
 
-Use a key shown above or an unused Ctrl-letter such as Ctrl-G. Keys that decode
-to the same event share a binding. Use `:ignore` to disable a binding.
+Keys that decode to the same event share a binding. The last assignment wins.
 Modified keys require terminal support."))))
 
 (-> application-help--operations-of-kind (list keyword) list)

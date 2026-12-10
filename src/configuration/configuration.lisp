@@ -530,9 +530,13 @@ exist yet, and is only put in directory form."
 (define-setting :keybinds (setting)
   :label         "Terminal keybindings"
   :group         :terminal
-  :documentation "Terminal key overrides as a list of (key action) pairs."
+  :documentation "Terminal actions mapped to (keys . description) entries."
   :scope         :session
   :visible-p     nil
+  :type          'hash-table
+  :default       (lambda (configuration)
+                   (declare (ignore configuration))
+                   (alexandria:copy-hash-table *terminal-keybinds-default*))
   :validator     'terminal-keybinds--configuration-problem)
 
 (define-setting :boot-screen-linger-p (boolean-setting)

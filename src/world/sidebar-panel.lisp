@@ -355,13 +355,13 @@ when the last gather could not reach the server."
             (focused-p
              (list (terminal-span ':hint " type to filter")))))))
 
-(-> world-sidebar--legend (clinedi:keymap boolean) list)
-(defun world-sidebar--legend (keymap focused-p)
-  "Return the sidebar hints for usable keys in KEYMAP."
+(-> world-sidebar--legend (hash-table boolean) list)
+(defun world-sidebar--legend (bindings focused-p)
+  "Return the sidebar hints for usable keys in BINDINGS."
   (loop for (action description) in (if focused-p
                                        '((:delete "delete") (:escape "back"))
                                        '((:focus-next "focus") (:toggle-sidebar "hide")))
-        for label = (first (terminal-keybinds-labels keymap action))
+        for label = (first (terminal-keybinds-labels bindings action))
         when label
           append (list (terminal-span ':legend-accent (format nil " ~A" label))
                        (terminal-span ':legend-dim (format nil " ~A " description)))))
@@ -373,7 +373,7 @@ when the last gather could not reach the server."
   "Return everything SIDEBAR's rendered rows depend on, to tell when earlier rows still hold."
   (list height width focused-p
         (terminal-styled-p terminal)
-        (funcall (terminal-keybinds-reader terminal))
+        (world-sidebar--legend (funcall (terminal-keybinds-reader terminal)) focused-p)
         *terminal-theme*
         (world-sidebar-result-revision sidebar)
         (world-sidebar-selected sidebar)
