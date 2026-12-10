@@ -59,8 +59,8 @@ let
     "cl-jpeg" "cl-llm-provider-api" "cl-lsp" "cl-resources" "cl-rfc8252" "cl-rfc8628"
     "cl-skills" "cl-termdown" "cl-worktree" "clasted" "clermaid" "clifff" "clinedi"
     "clinker-transcript" "colordiff" "colorlisp" "daphne" "datalisp" "defingerprinter" "fetch-gist"
-    "idsmall" "image-daemon" "lambda-debugger" "lisp-em" "llh2" "ls-compat" "ls-flock" "mcparen"
-    "org-templater" "parenchek" "prezdivka" "sbcl-generations" "sbcl-workers" "setinka" "sexp-config"
+    "idsmall" "image-daemon" "lambda-debugger" "lisp-em" "lisp-layout" "llh2" "ls-compat" "ls-flock"
+    "mcparen" "org-templater" "parenchek" "prezdivka" "sbcl-generations" "sbcl-workers" "setinka" "sexp-config"
     "sexp-store" "sito" "sophisticated-clipboard" "structlisp" "surgeon" "yolokuva"
   ];
   qlotSourcesWithoutBuildMetadata =
@@ -389,6 +389,14 @@ let
     lispLibs = [ argo lispPackages.cl-base64 ];
   };
 
+  lispLayout = pkgs.sbcl.buildASDFSystem {
+    pname = "lisp-layout";
+    version = qlotVersion "lisp-layout";
+    src = qlotSource "lisp-layout";
+    systems = [ "lisp-layout" ];
+    lispLibs = [ lispPackages.serapeum ];
+  };
+
   clTermdown = pkgs.sbcl.buildASDFSystem {
     pname = "cl-termdown";
     version = qlotVersion "cl-termdown";
@@ -649,6 +657,7 @@ let
       colordiff
       clTermdown
       lispEm
+      lispLayout
       dexador
       defingerprinter
       fetchGist

@@ -5,7 +5,11 @@
 ("cheque" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/cheque.git")
-  :version "git-c50b4c72e2b6bc198b6948305aa3d786ecbd94d5"))
+  :version "git-bcc6f258b1609379dc0fe80988ab22eb9c1ea6f0"))
+("lisp-layout" .
+ (:class qlot/source/git:source-git
+  :initargs (:remote-url "https://github.com/lambda-symbolics/lisp-layout.git" :ref "364870f7f59af0ca5f9958e6c586757e4d23cbfb")
+  :version "git-364870f7f59af0ca5f9958e6c586757e4d23cbfb"))
 ("trivial-glob" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/fukamachi/trivial-glob.git" :ref "0c2675d9452ed164970f2fc4a0e41784ebee819a")

@@ -178,6 +178,10 @@
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/lisp-em.git" :ref "c949c9a25589b4b8bd09862a326c17e262399b44")
   :version "git-c949c9a25589b4b8bd09862a326c17e262399b44"))
+("lisp-layout" .
+ (:class qlot/source/git:source-git
+  :initargs (:remote-url "https://github.com/lambda-symbolics/lisp-layout.git" :ref "364870f7f59af0ca5f9958e6c586757e4d23cbfb")
+  :version "git-364870f7f59af0ca5f9958e6c586757e4d23cbfb"))
 ("ls-compat" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/ls-compat.git" :ref "e21e2ead2dc8e7d839cb5e207680e564817d34f2")

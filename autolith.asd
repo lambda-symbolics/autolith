@@ -73,6 +73,7 @@
                             #:ironclad/mac/siphash
                             #:lambda-debugger
                             #:lisp-em
+                            #:lisp-layout
                             #:ls-flock
                             #:bordeaux-threads
                             #:mcparen/managed

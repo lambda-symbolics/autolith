@@ -1943,13 +1943,14 @@
                                        :tool-registry              (make-default-tool-registry)
                                        :conversation (conversation-create configuration) :ui ui))
            (forms       (concatenate 'vector
+                                     (vector "(let ((x 1) (longer-name (+ 1 2))) (list x longer-name))"
+                                             (format nil "(let ((short-name 20)~%      (longer-multiline-name 200)) (list short-name longer-multiline-name))"))
                                      (loop for index below 12
-                                            collect (format nil "(let ((value ~D)) (list :value value :complete-source \"the complete compact input extends beyond the visible preview\"))" index))
+                                           collect (format nil "(let ((value ~D)) (list :value value :complete-source \"the complete compact input extends beyond the visible preview\"))" index))
                                      #("(list :expanded-final #.(error \"display only\") absent-package:item)")))
-           (call        (list :provider-item :seq 1 :wire-json
-                              (json-encode
-                               (agent-test-call :call-id "expand-call" :namespace "lisp" :name "eval"
-                                                :arguments (json-encode (json-object "forms" forms))))))
+           (item        (agent-test-call :call-id "expand-call" :namespace "lisp" :name "eval"
+                                         :arguments (json-encode (json-object "forms" forms))))
+           (call        (list :provider-item :seq 1 :wire-json (json-encode item)))
            (result      (list :tool-result :seq 2 :call-id "expand-call" :tool "lisp.eval"
                               :status ':error :output "Failure detail")))
       (with-terminal-ui (active ui)
@@ -1969,12 +1970,31 @@
             (test-assert (not (search ":expanded-final" preview))
                          "the initial input uses the bounded preview")
             (toggle-input)
-            (test-assert (search ":expanded-final" (clinedi:transcript-viewport-chunk-text viewport 0))
-                         "clicking input exposes every form, including unreadable display-only source")
-            (let* ((record (gethash key (fullscreen-terminal-ui-presentation-records active)))
-                   (entry  (funcall (getf record :expanded-entry-layout) 100)))
+            (let* ((expanded (clinedi:transcript-viewport-chunk-text viewport 0))
+                   (lines    (uiop:split-string expanded :separator '(#\Newline))))
+              (test-assert (search ":expanded-final" expanded)
+                           "clicking input exposes every form, including unreadable display-only source")
+              (dolist (binding-pair '(("(x " "1)" "(longer-name " "(+ 1 2)")
+                                      ("(short-name " "20)" "(longer-multiline-name "
+                                       "200)) (list short-name longer-multiline-name))")))
+                (destructuring-bind (short-name short-value long-name long-value) binding-pair
+                  (let* ((short-line   (find-if (lambda (line) (search short-name line)) lines))
+                         (long-line    (find-if (lambda (line) (search long-name line)) lines))
+                         (short-column (and short-line (search short-value short-line)))
+                         (long-column  (and long-line (search long-value long-line))))
+                    (test-assert (and short-column long-column (= short-column long-column))
+                                 (format nil "the expanded input aligns the binding values in ~A" short-line))))))
+            (let* ((record     (gethash key (fullscreen-terminal-ui-presentation-records active)))
+                   (entry      (funcall (getf record :expanded-entry-layout) 100))
+                   (invocation (application--tool-call-invocation "lisp.eval" item)))
               (test-assert (find ':syntax-keyword entry :key #'terminal-span-style)
-                           "expanded input uses the existing Lisp syntax renderer"))
+                           "expanded input uses the existing Lisp syntax renderer")
+              (test-assert (and invocation
+                                (some (lambda (span)
+                                        (and (termdown:widget-p span)
+                                             (equal (termdown:widget-action span) (list ':insert invocation))))
+                                      entry))
+                           "the expanded call header inserts the original invocation"))
             (dolist (width '(32 100))
               (terminal-ui-resize active width :rows 48)
               (test-assert (and (search ":expanded-final" (clinedi:transcript-viewport-chunk-text viewport 0))

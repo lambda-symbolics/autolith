@@ -701,20 +701,22 @@ structural discriminator as a readable heading instead."
    (lambda ()
      (let* ((arguments     (application--function-call-arguments call))
             (value         (and arguments (json-get arguments argument-name)))
-            (restart-value (and arguments (json-get arguments "restart-value"))))
-       (list :version 1 :header (format nil "▸ ~A" (function-call-canonical-name call))
-             :sources       (if (and (vectorp value) (not (stringp value)) (every #'stringp value))
-                                (coerce value 'list)
-                                (list (application--presentation-value (or value ""))))
-             :fields        (when arguments
-                              (application--argument-fields arguments :excluded-keys (list argument-name "restart-value")))
-             :restart-value (and (stringp restart-value) restart-value)
-             :input-key     (when (terminal-ui-fullscreen-p (application-ui application))
-                              (application--tool-outcome-key application ':call (json-get call "call_id")))
-             :invocation    *application-tool-call-invocation*
-             :detail        (application--turn-timestamp-text application nil)
-             :line-limit    *application-tool-call-lines*
-             :lisp-columns  *application-lisp-input-columns*)))))
+             (restart-value (and arguments (json-get arguments "restart-value")))
+             (tool-name     (function-call-canonical-name call)))
+        (list :version 1 :header (format nil "▸ ~A" tool-name)
+              :sources        (if (and (vectorp value) (not (stringp value)) (every #'stringp value))
+                                  (coerce value 'list)
+                                  (list (application--presentation-value (or value ""))))
+              :fields         (when arguments
+                                (application--argument-fields arguments :excluded-keys (list argument-name "restart-value")))
+              :restart-value  (and (stringp restart-value) restart-value)
+              :input-key      (when (terminal-ui-fullscreen-p (application-ui application))
+                                (application--tool-outcome-key application ':call (json-get call "call_id")))
+              :invocation     *application-tool-call-invocation*
+              :detail         (application--turn-timestamp-text application nil)
+              :line-limit     *application-tool-call-lines*
+              :lisp-columns   *application-lisp-input-columns*
+              :align-values-p (equal tool-name "lisp.eval"))))))
 
 (-> application--wrap-source-row ((integer 1) list) list)
 (defun application--wrap-source-row (columns row)
@@ -761,6 +763,18 @@ structural discriminator as a readable heading instead."
           (push (cons rail (take-through (length text))) rows)))
       (nreverse rows))))
 
+(-> application--expanded-lisp-source (string (integer 1) boolean) string)
+(defun application--expanded-lisp-source (text width align-values-p)
+  "Return the expanded display of TEXT at WIDTH. Preserve existing line breaks."
+  (let ((multiline-p (find-if (lambda (character) (find character '(#\Newline #\Return))) text)))
+    (if (and multiline-p (not align-values-p))
+        text
+        (application--transcript-source-value
+         (list ':formatted-lisp text width align-values-p)
+         (lambda ()
+           (let ((layout (if multiline-p text (clinedi:lisp-source-layout text width))))
+             (if align-values-p (lisp-layout:format-source layout) layout)))))))
+
 (-> application--source-input-entry (list (integer 1) &key (:expanded-p boolean)) list)
 (defun application--source-input-entry (description columns &key expanded-p)
   "Lay out source display DESCRIPTION locally; its strings are never read or evaluated."
@@ -772,14 +786,11 @@ structural discriminator as a readable heading instead."
          (source
            (format nil "~{~A~^~%~}"
                    (loop for text in (getf description :sources)
-                         collect
-                         (if (and expanded-p
-                                  (not (find-if (lambda (character) (find character '(#\Newline #\Return))) text)))
-                             (let ((width (min (getf description :lisp-columns) (max 1 (- columns 5)))))
-                               (application--transcript-source-value
-                                (list ':formatted-lisp text width)
-                                (lambda () (clinedi:lisp-source-layout text width))))
-                             text))))
+                          collect (if expanded-p
+                                      (application--expanded-lisp-source
+                                       text (min (getf description :lisp-columns) (max 1 (- columns 5)))
+                                       (eq t (getf description :align-values-p)))
+                                      text))))
          (source-rows
            (application--source-preview-rows
             source :language *application-common-lisp-language* :rainbow-parentheses-p t
