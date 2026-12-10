@@ -770,7 +770,7 @@ structural discriminator as a readable heading instead."
     (if (and multiline-p (not align-values-p))
         text
         (application--transcript-source-value
-         (list ':formatted-lisp text width align-values-p)
+         (list ':formatted-lisp text (unless multiline-p width) align-values-p)
          (lambda ()
            (let ((layout (if multiline-p text (clinedi:lisp-source-layout text width))))
              (if align-values-p (lisp-layout:format-source layout) layout)))))))
