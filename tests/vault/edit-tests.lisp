@@ -53,10 +53,13 @@
                     (recovery-input-vault-error () t)) "out-of-range edits are rejected")
      (application-input-controller--enqueue controller ':message "newer")
      (test-assert (= 3 (application-input-controller-vault-restore controller)) "edited vault restores without waiting for active turn")
-     (test-assert (equal (application-input-controller--state controller :work-items)
-                         '((:message "steer") (:message "edited") (:lisp "(+ 1 2)") (:message "newer")))
-                  "restored edits precede newer input")
-     (test-assert (null (vault-contents)) "restored work is no longer parked")
+     (test-assert
+      (and (equal (mapcar #'agent-steering-input-content
+                          (application-input-controller--take-steering controller))
+                  '("steer"))
+           (equal (application-input-controller--state controller :work-items)
+                  '((:message "edited") (:lisp "(+ 1 2)") (:message "newer"))))
+      "An indexed follow-up edit preserves delivery of the untouched steer as steering.")
      (setf (vault-contents) nil)
      (test-assert (null (vault-contents)) "whole-vault SETF can clear parked input")))
   nil)

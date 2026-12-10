@@ -105,6 +105,11 @@
     :type     boolean
     :documentation
     "Whether the active work consumes prose steering despite its kind.")
+   (primary-steering-opened-p
+    :initform      nil
+    :accessor      application-input-controller-primary-steering-opened-p
+    :type          boolean
+    :documentation "Whether the current work has admitted primary steering.")
    (active-p
     :initform      nil
     :accessor      application-input-controller-active-p
@@ -167,16 +172,11 @@
     :type     list
     :documentation
     "Vault captures transactionally represented by the current pending snapshot.")
-   (vault-restore-work-items
+   (vault-restore-state
     :initform      nil
-    :accessor      application-input-controller-vault-restore-work-items
+    :accessor      application-input-controller-vault-restore-state
     :type          list
-    :documentation "Recovered work staged for durable publication before queue admission.")
-   (vault-restore-capture-identifiers
-    :initform      nil
-    :accessor      application-input-controller-vault-restore-capture-identifiers
-    :type          list
-    :documentation "Vault capture identifiers staged with pending recovered work.")
+    :documentation "Recovered input staged for durable publication before queue admission.")
    (steering-promotion-prefix-count
     :initform 0
     :accessor application-input-controller-steering-promotion-prefix-count
@@ -357,11 +357,30 @@ second reports whether shutdown was prepared."
        controller pending-publication nil))
     (values active-p prepared-p)))
 
-(-> application-input-controller--virtual-work-items
-    (application-input-controller)
-    list)
+(-> application-input-controller--merge-recovered-work (list (integer 0) list) (values list (integer 0)))
+(defun application-input-controller--merge-recovered-work (work prefix-count recovered)
+  "Return the merged work and promotion prefix count, with recovered work first in each lane."
+  (let* ((restored       (getf recovered :work-items))
+         (restored-count (or (getf recovered :steering-promotion-prefix-count) 0))
+         (prefix-count   (min prefix-count (length work))))
+    (values (append (subseq restored 0 restored-count)
+                    (subseq work 0 prefix-count)
+                    (nthcdr restored-count restored)
+                    (nthcdr prefix-count work))
+            (+ restored-count prefix-count))))
+
+(-> application-input-controller--merge-recovered-steering (list list) list)
+(defun application-input-controller--merge-recovered-steering (steering recovered)
+  "Return reserved steering before queued steering, with recovered entries first in each lane."
+  (flet ((reserved-p (entry) (typep entry 'agent-steering-input)))
+    (append (getf recovered :steering-in-flight-items)
+            (remove-if-not #'reserved-p steering)
+            (getf recovered :steering-items)
+            (remove-if #'reserved-p steering))))
+
+(-> application-input-controller--virtual-work-items (application-input-controller) (values list (integer 0)))
 (defun application-input-controller--virtual-work-items (controller)
-  "Return CONTROLLER's FIFO work including restore and recalled follow-ups.
+  "Return queued work and its promotion prefix count, including staged and recalled work.
 
 The caller must hold CONTROLLER's lock."
   (let ((work-items
@@ -372,9 +391,10 @@ The caller must hold CONTROLLER's lock."
           (application-input-controller-follow-up-edit-work controller)))
     (when (and index work)
       (deque-insert work-items (min index (deque-count work-items)) work))
-    (append
-     (application-input-controller-vault-restore-work-items controller)
-     (deque->list work-items))))
+    (application-input-controller--merge-recovered-work
+     (deque->list work-items)
+     (application-input-controller-steering-promotion-prefix-count controller)
+     (application-input-controller-vault-restore-state controller))))
 
 (-> application-input-controller--state
     (application-input-controller &optional keyword)
@@ -392,6 +412,8 @@ lock."
             :active-work              (application-input-controller-active-work controller)
             :active-work-identifier
             (application-input-controller-active-work-identifier controller)
+            :active-promoted-steering-p
+            (application-input-controller-active-promoted-steering-p controller)
             :work-items               (first queues)
             :steering-items           (second queues)
             :steering-in-flight-items (third queues)
@@ -447,28 +469,19 @@ The caller must hold CONTROLLER's lock."
                (application-input-controller-vault-capture-identifiers controller))
              (old-steering-promotion-prefix-count
                (application-input-controller-steering-promotion-prefix-count controller))
-             (restore-work
-               (application-input-controller-vault-restore-work-items controller))
-             (state                   (application-input-controller--state controller))
-             (work                    (application-input-controller--virtual-work-items controller))
-             (pending-p
-               (not
-                (null
-                 (or (getf state :active-work)
-                     (getf state :steering-in-flight-items)
-                     (getf state :steering-items)
-                     work)))))
-        (setf (getf state :work-items) work
-              (getf state :vault-capture-identifiers)
-              (remove-duplicates
-               (append
-                old-vault-capture-identifiers
-                (application-input-controller-vault-restore-capture-identifiers
-                 controller))
-               :test #'string=)
-              (getf state :steering-promotion-prefix-count)
-              (+ old-steering-promotion-prefix-count (length restore-work)))
-        (if pending-p
+             (restore-state          (application-input-controller-vault-restore-state controller))
+             (state                  (application-input-controller--state controller)))
+        (multiple-value-bind (work prefix-count)
+            (application-input-controller--virtual-work-items controller)
+          (setf (getf state :work-items) work
+                (getf state :steering-promotion-prefix-count) prefix-count
+                (getf state :vault-capture-identifiers)
+                (union old-vault-capture-identifiers (getf restore-state :vault-capture-identifiers) :test #'string=))
+          (when restore-state
+            (setf (getf state :steering-items)
+                  (application-input-controller--merge-recovered-steering
+                   (getf state :steering-items) restore-state))))
+        (if (or (getf state :vault-capture-identifiers) (plusp (input-state-count state)))
             (let ((snapshot-identifier
                     (or (getf state :snapshot-identifier)
                         (setf
@@ -660,12 +673,14 @@ The caller must hold CONTROLLER's publication lock."
                               (input-state-filter-persisted
                                state conversation))))
                   (when filtered-state
-                    (let* ((active-work         (getf filtered-state :active-work))
-                           (steering
+                    (let* ((steering
                              (application-input-controller-steering-items
                               controller))
                            (work
                              (application-input-controller-work-items controller))
+                           (capture-identifiers
+                             (application-recovery-input-vault--retained-identifiers
+                              application (getf filtered-state :vault-capture-identifiers)))
                            (pending-publication nil))
                       (with-lock-held
                           ((application-input-controller-lock controller))
@@ -675,26 +690,16 @@ The caller must hold CONTROLLER's publication lock."
                          (getf filtered-state :snapshot-identifier)
                          (application-input-controller-vault-capture-identifiers
                           controller)
-                         (getf filtered-state :vault-capture-identifiers)
-                         (application-input-controller-steering-promotion-prefix-count
-                          controller)
-                         (getf filtered-state :steering-promotion-prefix-count)
+                         capture-identifiers
                          (application-input-controller-active-work controller) nil
-                         (application-input-controller-active-work-identifier
-                          controller)
-                         nil)
-                        (deque-clear
-                         (application-input-controller-steering-in-flight-items
-                          controller))
-                        (deque-prepend
-                         steering (getf filtered-state :steering-items))
-                        (deque-prepend
-                         steering
-                         (getf filtered-state :steering-in-flight-items)
-                         :key #'agent-steering-input-content)
-                        (deque-prepend work (getf filtered-state :work-items))
-                        (when active-work
-                          (deque-push-front work active-work))
+                         (application-input-controller-active-work-identifier controller) nil)
+                        (multiple-value-bind (promoted ordinary)
+                            (input-state-queued-work filtered-state)
+                          (setf (application-input-controller-steering-promotion-prefix-count controller)
+                                (length promoted))
+                          (deque-prepend work (append promoted ordinary)))
+                        (deque-prepend steering
+                                       (application-input-controller--merge-recovered-steering nil filtered-state))
                         (setf pending-publication
                               (application-input-controller--capture-pending-publication-locked
                                controller
@@ -730,7 +735,7 @@ The caller must hold CONTROLLER's publication lock."
              (application-input-controller-application controller))
             steering-inputs
             (mapcar (lambda (input)
-                      (copy-seq (user-message-input-text input)))
+                        (copy-seq (user-message-input-text (input-steering-content input))))
                     (deque->list
                      (application-input-controller-steering-items controller)))
             queued-inputs
@@ -1114,15 +1119,15 @@ not steer the active primary message."
     (application-input-controller non-empty-string) boolean)
 (defun application-input-controller--has-message-receipt-p (controller identifier)
   "Return true if CONTROLLER holds the human message receipt IDENTIFIER."
-  (some (lambda (input)
-          (and (typep input '(or string user-message-input))
-               (equal identifier (user-message-input-pending-input-identifier input))))
-        (append (when (application-input-controller-active-work controller)
-                  (list (second (application-input-controller-active-work controller))))
-                (mapcar #'second (application-input-controller--virtual-work-items controller))
-                (deque->list (application-input-controller-steering-items controller))
-                (mapcar #'agent-steering-input-content
-                        (deque->list (application-input-controller-steering-in-flight-items controller))))))
+  (or (equal identifier (application-input-controller-active-work-identifier controller))
+      (some (lambda (input)
+              (equal identifier
+                     (typecase input
+                       (agent-steering-input (agent-steering-input-identifier input))
+                       ((or string user-message-input) (user-message-input-pending-input-identifier input)))))
+            (append (mapcar #'second (application-input-controller--virtual-work-items controller))
+                    (deque->list (application-input-controller-steering-items controller))
+                    (deque->list (application-input-controller-steering-in-flight-items controller))))))
 
 (-> application-input-controller-admit-world-message
     (application-input-controller (or string user-message-input) non-empty-string
@@ -1265,7 +1270,8 @@ entry. While FUNCTION runs, submitted prose steers even though the
 active work item is not a message, so command-driven turns such as goal
 work receive steering as soon as possible instead of as follow-ups."
   (with-lock-held ((application-input-controller-lock controller))
-    (setf (application-input-controller-primary-steering-p controller) t))
+    (setf (application-input-controller-primary-steering-p controller) t
+          (application-input-controller-primary-steering-opened-p controller) t))
   (unwind-protect
        (funcall function
                 (lambda ()
@@ -1429,12 +1435,22 @@ resumes them. Unconsumed steering is promoted in FIFO order after the turn."
     t))
 
 (-> application-input-controller--steering-entry
-    ((or string user-message-input)) agent-steering-input)
+    ((or agent-steering-input string user-message-input)) agent-steering-input)
 (defun application-input-controller--steering-entry (input)
-  "Assign an identifier to steering INPUT before delivery."
-  (agent-steering-input-create :identifier (or (user-message-input-pending-input-identifier input)
-                                            (make-identifier))
-                               :content    input))
+  "Return a reserved steering entry for INPUT."
+  (if (typep input 'agent-steering-input)
+      input
+      (agent-steering-input-create :identifier (or (user-message-input-pending-input-identifier input)
+                                                  (make-identifier))
+                                   :content    input)))
+
+(-> application-input-controller--steering-work ((or agent-steering-input string user-message-input)) list)
+(defun application-input-controller--steering-work (entry)
+  "Return the promoted work for ENTRY with the existing delivery identifier."
+  (list ':message (if (typep entry 'agent-steering-input)
+                      (input-message-with-identifier (agent-steering-input-content entry)
+                                                     (agent-steering-input-identifier entry))
+                      entry)))
 
 (-> application-input-controller--enqueue-apply
     (application-input-controller list) boolean)
@@ -1845,7 +1861,7 @@ may execute immediately; other Lisp waits for the idle boundary."
                   (application-input-controller-follow-up-edit-work controller)
                   work
                   steering-inputs
-                  (mapcar #'user-message-input-text
+                  (mapcar (lambda (entry) (user-message-input-text (input-steering-content entry)))
                           (deque->list (application-input-controller-steering-items controller)))
                   queued-inputs
                   (loop for queued-work across (deque->vector work-items)
@@ -1909,7 +1925,7 @@ may execute immediately; other Lisp waits for the idle boundary."
                      (application-input-controller-follow-up-edit-work controller)
                      selected-work
                      steering-inputs
-                     (mapcar #'user-message-input-text
+                     (mapcar (lambda (entry) (user-message-input-text (input-steering-content entry)))
                              (deque->list (application-input-controller-steering-items controller)))
                      queued-inputs
                      (loop for queued-work across (deque->vector work-items)
@@ -2863,7 +2879,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
     (application-input-controller)
     null)
 (defun application-input-controller--finish-work (controller)
-  "Finish current work and promote unconsumed steering at its ordered position."
+  "Finish current work and promote unconsumed steering after a primary turn."
   (let ((application    (application-input-controller-application controller))
         (clear-notice-p nil)
         (pause-notice   nil)
@@ -2873,30 +2889,35 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
         (reopen-p       nil))
     (with-lock-held ((application-input-controller-lock controller))
       (sb-sys:without-interrupts
-        (unless (application-input-controller-stopping-p controller)
+        (when (and (not (application-input-controller-stopping-p controller))
+                   (or (eq (application-input-controller-active-work-kind controller) ':message)
+                       (application-input-controller-primary-steering-opened-p controller)))
           (let* ((work-items
                    (application-input-controller-work-items controller))
                  (in-flight
                    (application-input-controller-steering-in-flight-items controller))
                  (steering
                    (application-input-controller-steering-items controller))
-                 (steering-promotion-prefix-count
-                   (min
-                    (application-input-controller-steering-promotion-prefix-count controller)
-                    (deque-count work-items)))
+                 (edit-index
+                   (application-input-controller-follow-up-edit-index controller))
+                 (prefix-count
+                   (application-input-controller-steering-promotion-prefix-count controller))
+                 (recalled-promoted-p
+                   (and edit-index (< edit-index prefix-count)))
+                 (queued-prefix-count
+                   (min (- prefix-count (if recalled-promoted-p 1 0))
+                        (deque-count work-items)))
                  (promoted-count
                    (+ (deque-count in-flight) (deque-count steering)))
                  (suffix
-                   (deque-split-at work-items steering-promotion-prefix-count)))
-            (deque-move-all
-             in-flight work-items
-             :key (lambda (entry) (list ':message (agent-steering-input-content entry))))
-            (deque-move-all steering work-items :key (lambda (input) (list ':message input)))
+                   (deque-split-at work-items queued-prefix-count)))
+            (deque-move-all in-flight work-items :key #'application-input-controller--steering-work)
+            (deque-move-all steering work-items :key #'application-input-controller--steering-work)
             (deque-move-all suffix work-items)
-            (when (application-input-controller-follow-up-edit-index controller)
+            (when (and edit-index (not recalled-promoted-p))
               (incf (application-input-controller-follow-up-edit-index controller) promoted-count))
             (setf (application-input-controller-steering-promotion-prefix-count controller)
-                  (+ steering-promotion-prefix-count promoted-count))))
+                  (+ queued-prefix-count (if recalled-promoted-p 1 0) promoted-count))))
         (when (application-input-controller-turn-cancellation-p controller)
           (setf (application-input-controller-prompt-marker-status controller) 130))
         (setf clear-notice-p
@@ -2921,6 +2942,8 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
               (application-input-controller-active-work-kind controller) nil
               (application-input-controller-active-work controller) nil
               (application-input-controller-active-work-identifier controller) nil
+              (application-input-controller-active-promoted-steering-p controller) nil
+              (application-input-controller-primary-steering-opened-p controller) nil
               (application-input-controller-active-work-interactive-p controller) nil
               (application-input-controller-prompt-marker-work-p controller) nil
               (application-input-controller-prompt-marker-status controller) 0

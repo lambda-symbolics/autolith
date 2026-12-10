@@ -159,8 +159,9 @@ OTHER-CONVERSATION-P permits a valid legacy record for another conversation."
            (when (and state (plusp (input-state-count state)))
              (list :id (copy-seq identifier) :captured-at captured-at :active-work
                    (getf state :active-work) :active-work-identifier
-                   (getf state :active-work-identifier) :steering-in-flight-items
-                   (getf state :steering-in-flight-items) :steering-items
+                    (getf state :active-work-identifier) :active-promoted-steering-p
+                    (getf state :active-promoted-steering-p) :steering-in-flight-items
+                    (getf state :steering-in-flight-items) :steering-items
                    (getf state :steering-items) :work-items (getf state :work-items)
                    :vault-capture-identifiers nil :steering-promotion-prefix-count
                    (getf state :steering-promotion-prefix-count) :legacy-p nil)))
@@ -239,6 +240,16 @@ OTHER-CONVERSATION-P permits a valid legacy record for another conversation."
 (defun application-recovery-input-vault-captures (application)
   "Return APPLICATION's validated recovery input captures chronologically."
   (application-recovery-input-vault--read-captures application))
+
+(-> application-recovery-input-vault--retained-identifiers (application list) list)
+(defun application-recovery-input-vault--retained-identifiers (application identifiers)
+  "Return IDENTIFIERS whose vaulted copies have not been retired."
+  (when identifiers
+    (handler-case
+        (let ((retained (mapcar (lambda (capture) (getf capture :id))
+                                (application-recovery-input-vault-captures application))))
+          (intersection identifiers retained :test #'string=))
+      (recovery-input-vault-error () identifiers))))
 
 (-> application-recovery-input-vault--form (application list) list)
 (defun application-recovery-input-vault--form (application captures)
@@ -400,6 +411,7 @@ When CREATE-P is false, only an existing capture for the snapshot is updated."
         :captured-at               captured-at
         :active-work               (getf state :active-work)
         :active-work-identifier    (getf state :active-work-identifier)
+        :active-promoted-steering-p (getf state :active-promoted-steering-p)
         :steering-in-flight-items  (getf state :steering-in-flight-items)
         :steering-items            (getf state :steering-items)
         :work-items                (getf state :work-items)
@@ -457,32 +469,50 @@ When CREATE-P is false, only an existing capture for the snapshot is updated."
      (mapcar #'application-recovery-input-vault--copy-work
              (nthcdr prefix-count work-items)))))
 
-(-> application-recovery-input-vault--restore-controller-state
-    (application-input-controller list)
-    null)
-(defun application-recovery-input-vault--restore-controller-state
-    (controller state)
-  "Restore CONTROLLER from transaction snapshot STATE.
+(-> application-recovery-input-vault--restore-state (list list conversation) list)
+(defun application-recovery-input-vault--restore-state (captures represented conversation)
+  "Return the work, steering and capture identities for one restore."
+  (loop with promoted-work and ordinary-work and reserved and steering
+        for capture in captures
+        for identifier = (getf capture :id)
+        collect identifier into identifiers
+        unless (member identifier represented :test #'equal)
+          do (let ((state (input-state-filter-persisted capture conversation)))
+               (multiple-value-bind (promoted ordinary) (input-state-queued-work state)
+                 (setf promoted-work (nreconc promoted promoted-work)
+                       ordinary-work (nreconc (copy-list ordinary) ordinary-work)
+                       reserved      (nreconc (copy-list (getf state :steering-in-flight-items)) reserved)
+                       steering      (nreconc (copy-list (getf state :steering-items)) steering))))
+        finally (let ((prefix-count (length promoted-work)))
+                  (return (list :work-items                      (nreconc promoted-work (nreverse ordinary-work))
+                                :steering-promotion-prefix-count prefix-count
+                                :steering-in-flight-items        (nreverse reserved)
+                                :steering-items                  (nreverse steering)
+                                :vault-capture-identifiers       identifiers)))))
 
-The caller must hold CONTROLLER's lock."
-  (let ((work-items     (application-input-controller-work-items controller))
-        (steering-items (application-input-controller-steering-items controller))
-        (steering-in-flight
-          (application-input-controller-steering-in-flight-items controller)))
-    (mapc #'deque-clear (list work-items steering-items steering-in-flight))
-    (deque-append work-items (getf state :work-items))
-    (deque-append steering-items (getf state :steering-items))
-    (deque-append steering-in-flight (getf state :steering-in-flight-items)))
-  (setf (application-input-controller-follow-up-edit-index controller)
-        (getf state :follow-up-edit-index)
-        (application-input-controller-follow-up-edit-work controller)
-        (getf state :follow-up-edit-work)
-        (application-input-controller-pending-snapshot-identifier controller)
-        (getf state :snapshot-identifier)
-        (application-input-controller-vault-capture-identifiers controller)
-        (getf state :vault-capture-identifiers)
-        (application-input-controller-steering-promotion-prefix-count controller)
-        (getf state :steering-promotion-prefix-count))
+(-> application-input-controller--commit-vault-restore-locked (application-input-controller list) null)
+(defun application-input-controller--commit-vault-restore-locked (controller state)
+  "Install staged STATE into the live controller queues."
+  (let* ((work-items      (application-input-controller-work-items controller))
+         (steering-items  (application-input-controller-steering-items controller))
+         (edit-index      (application-input-controller-follow-up-edit-index controller))
+         (old-prefix      (application-input-controller-steering-promotion-prefix-count controller))
+         (restored-prefix (getf state :steering-promotion-prefix-count))
+         (steering        (application-input-controller--merge-recovered-steering (deque->list steering-items) state)))
+    (multiple-value-bind (work prefix-count) (application-input-controller--virtual-work-items controller)
+      (deque-clear work-items)
+      (deque-append work-items work)
+      (when edit-index
+        (let ((index (+ edit-index (if (< edit-index old-prefix) restored-prefix (length (getf state :work-items))))))
+          (deque-remove-at work-items index)
+          (setf (application-input-controller-follow-up-edit-index controller) index)))
+      (setf (application-input-controller-steering-promotion-prefix-count controller) prefix-count))
+    (deque-clear steering-items)
+    (deque-append steering-items steering)
+    (setf (application-input-controller-vault-capture-identifiers controller)
+          (union (application-input-controller-vault-capture-identifiers controller)
+                 (getf state :vault-capture-identifiers) :test #'string=)
+          (application-input-controller-vault-restore-state controller) nil))
   nil)
 
 (-> application-recovery-input-vault--pending-path (application) pathname)
@@ -514,20 +544,12 @@ The caller must hold CONTROLLER's lock."
                            controller)
                           (application-input-controller-vault-capture-identifiers
                            controller)))))
-             (restore-captures
-               (remove-if
-                (lambda (capture)
-                  (member (getf capture :id)
-                          represented-identifiers
-                          :test #'equal))
-                captures))
-             (capture-identifiers
-               (mapcar (lambda (capture) (getf capture :id)) restore-captures))
-             (restored-work
-               (mapcan #'application-recovery-input-vault--capture-work
-                       restore-captures)))
-        (setf restored-count (length restored-work))
-        (unless (zerop restored-count)
+             (state
+               (application-recovery-input-vault--restore-state
+                captures represented-identifiers (application-conversation application)))
+             (capture-identifiers (getf state :vault-capture-identifiers)))
+        (setf restored-count (input-state-count state))
+        (when capture-identifiers
           (unless
               (application-input-controller-pending-persistence-enabled-p controller)
             (application-recovery-input-vault--signal
@@ -540,13 +562,7 @@ The caller must hold CONTROLLER's lock."
                   (let ((publication
                           (with-lock-held
                               ((application-input-controller-lock controller))
-                            (setf
-                             (application-input-controller-vault-restore-work-items
-                              controller)
-                             restored-work
-                             (application-input-controller-vault-restore-capture-identifiers
-                              controller)
-                             capture-identifiers)
+                            (setf (application-input-controller-vault-restore-state controller) state)
                             (application-input-controller--capture-pending-publication-locked
                              controller
                              (application-input-controller--next-publication-generation-locked
@@ -555,33 +571,8 @@ The caller must hold CONTROLLER's lock."
                     (application-input-controller--publish-pending-publication-locked
                      controller publication t))
                   (with-lock-held ((application-input-controller-lock controller))
-                    (deque-prepend
-                     (application-input-controller-work-items controller)
-                     restored-work)
-                    (setf
-                     (application-input-controller-follow-up-edit-index controller)
-                     (let ((index
-                             (application-input-controller-follow-up-edit-index
-                              controller)))
-                       (and index (+ restored-count index)))
-                     (application-input-controller-steering-promotion-prefix-count
-                      controller)
-                     (+ restored-count
-                        (application-input-controller-steering-promotion-prefix-count
-                         controller))
-                     (application-input-controller-vault-capture-identifiers controller)
-                     (remove-duplicates
-                      (append
-                       (application-input-controller-vault-capture-identifiers
-                        controller)
-                       capture-identifiers)
-                      :test #'string=)
-                     (application-input-controller-vault-restore-work-items controller)
-                     nil
-                     (application-input-controller-vault-restore-capture-identifiers
-                      controller)
-                     nil
-                     committed-p t))
+                    (application-input-controller--commit-vault-restore-locked controller state)
+                    (setf committed-p t))
                   (application-recovery-input-vault--write-captures application nil)
                   (let ((publication
                           (with-lock-held
@@ -594,6 +585,7 @@ The caller must hold CONTROLLER's lock."
                                 (member identifier capture-identifiers :test #'string=))
                               (application-input-controller-vault-capture-identifiers
                                controller)))
+                            (setf (application-input-controller-live-vault-sync-p controller) nil)
                             (application-input-controller--capture-pending-publication-locked
                              controller
                              (application-input-controller--next-publication-generation-locked
@@ -606,13 +598,7 @@ The caller must hold CONTROLLER's lock."
                   (let ((rollback-publication
                           (with-lock-held
                               ((application-input-controller-lock controller))
-                            (setf
-                             (application-input-controller-vault-restore-work-items
-                              controller)
-                             nil
-                             (application-input-controller-vault-restore-capture-identifiers
-                              controller)
-                             nil)
+                            (setf (application-input-controller-vault-restore-state controller) nil)
                             (application-input-controller--capture-pending-publication-locked
                              controller
                              (application-input-controller--next-publication-generation-locked
@@ -649,8 +635,6 @@ The caller must hold CONTROLLER's lock."
                          "Could not publish restored recovery input. The staged restore was discarded without replacing concurrent controller state.")
                      :cause condition))))))))
     (unless (zerop restored-count)
-      (with-lock-held ((application-input-controller-lock controller))
-        (setf (application-input-controller-live-vault-sync-p controller) nil))
       (setf (application-recovery-input-vault-failure application) nil)
       (application-input-controller--publish-counts controller))
     restored-count))
@@ -941,9 +925,8 @@ The caller must hold CONTROLLER's lock."
      :help-order        11
      :argument          nil
      :description       "restore recovered queued input"
-     :tip               "queues all vaulted input in its original order without automatic submission."
-     ;; Restoring only reorders the follow-up queue, so it must act while
-     ;; the agent works instead of waiting behind the queue it manages.
+     :tip               "restores saved steering and follow-ups to their respective queues."
+     ;; Restore can admit steering during an active turn.
      :busy-behavior     :execute
      :terminal-behavior :shared)
     (application)

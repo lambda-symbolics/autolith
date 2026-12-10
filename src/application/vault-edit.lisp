@@ -77,6 +77,9 @@ copy before reconstructing input. No filesystem I/O holds the controller lock."
             (setf queued (copy-list state)
                   (getf queued :active-work) nil
                   (getf queued :active-work-identifier) nil
+                  (getf queued :active-promoted-steering-p) nil
+                  (getf queued :steering-items)
+                  (deque->list (application-input-controller-steering-items controller))
                   (getf queued :steering-in-flight-items) nil
                   (getf queued :snapshot-identifier) identifier
                   (getf queued :vault-capture-identifiers) nil
@@ -198,6 +201,42 @@ SETF of this place to publish a replacement, rather than mutating a returned lis
                     (invalid)))
               value))))
 
+(-> application-vault--replace-capture-entry (application list &key (:index (integer 0)) (:work list)) null)
+(defun application-vault--replace-capture-entry (application capture &key index work)
+  "Replace an indexed entry without rewriting the other lanes of CAPTURE."
+  (block nil
+    (when (getf capture :active-work)
+      (when (zerop index)
+        (setf (getf capture :active-work) work)
+        (unless (eq (first work) ':message)
+          (setf (getf capture :active-promoted-steering-p) nil))
+        (return nil))
+      (decf index))
+    (let ((prefix (getf capture :steering-promotion-prefix-count)))
+      (when (< index prefix)
+        (setf (nth index (getf capture :work-items)) work)
+        (return nil))
+      (decf index prefix)
+      (dolist (lane '(:steering-in-flight-items :steering-items))
+        (let ((items (getf capture lane)))
+          (when (< index (length items))
+            (unless (eq (first work) ':message)
+              (application-recovery-input-vault--signal
+               (application-recovery-input-vault--path application) ':edit
+               :message "A steering entry requires a message."))
+            (let ((entry (nth index items)))
+              (setf (nth index items)
+                    (if (typep entry 'agent-steering-input)
+                        (agent-steering-input-create
+                         :identifier        (agent-steering-input-identifier entry)
+                         :operation-request (agent-steering-input-operation-request entry)
+                         :content           (second work))
+                        (second work))))
+            (return nil))
+          (decf index (length items))))
+      (setf (nth (+ index prefix) (getf capture :work-items)) work)))
+  nil)
+
 (-> (setf vault-contents) (t &optional t) t)
 (defun (setf vault-contents) (value &optional (index nil index-p))
   "Atomically replace parked entries, or just INDEX, and return VALUE.
@@ -207,20 +246,26 @@ The live queue, active work and already consumed steering are not edited."
     (application-recovery-input-vault--call-with-publication-lock
      application
      (lambda ()
-       (let* ((captures    (application-recovery-input-vault-captures application))
-              (represented (application-vault--represented-identifiers application))
-              (live        (remove-if-not (lambda (capture) (member (getf capture :id) represented :test #'equal)) captures))
-              (work        (if index-p (application-vault--work application) value)))
-         (when index-p
-           (application-vault--check-index application index work)
-           (setf (nth index work) value))
-         (setf work (application-vault--validate-work application work))
-         (application-recovery-input-vault--write-captures
-          application
-          (append live
-                  (when work
-                    (list (list :id (make-identifier) :captured-at (get-universal-time)
-                                :work-items work :steering-promotion-prefix-count 0)))))))))
+        (let* ((captures    (application-recovery-input-vault-captures application))
+               (represented (application-vault--represented-identifiers application)))
+          (if index-p
+              (let* ((parked (application-vault--parked-captures captures represented))
+                     (work   (first (application-vault--validate-work application (list value)))))
+                (application-vault--check-index application index (mapcan #'application-recovery-input-vault--capture-work parked))
+                (loop for capture in parked
+                      for count = (input-state-count capture)
+                      if (< index count)
+                        do (application-vault--replace-capture-entry application capture :index index :work work)
+                           (return)
+                      else do (decf index count))
+                (application-recovery-input-vault--write-captures application captures))
+              (let ((work (application-vault--validate-work application value)))
+                (application-recovery-input-vault--write-captures
+                 application
+                 (append (remove-if-not (lambda (capture) (member (getf capture :id) represented :test #'equal)) captures)
+                         (when work
+                           (list (list :id (make-identifier) :captured-at (get-universal-time)
+                                       :work-items work :steering-promotion-prefix-count 0)))))))))))
   value)
 
 (define-application-command application--builtin-vault-store-command

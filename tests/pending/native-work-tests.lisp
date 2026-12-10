@@ -15,14 +15,12 @@
 
 (-> test-pending-native--call-old (function) t)
 (defun test-pending-native--call-old (function)
-  "Call FUNCTION with the complete 0.67.8 decoder, work reader and writer."
+  "Call FUNCTION with the 0.67.8 readers and the current pending writer."
   (test-call-with-function-replacements
    (list (list 'input-state-from-form
                #'test-pending-native--old-state)
          (list 'input-work-from-form
-               #'test-pending-native--old-work)
-         (list 'input-state->form
-               #'test-pending-native--old-form))
+               #'test-pending-native--old-work))
    function))
 
 (-> test-pending-native--projection (list) list)
@@ -261,25 +259,24 @@
                 (test-assert (if old-p (not (probe-file path)) (probe-file path))
                              "empty downgrade publication may remove the native-only file"))
                (t
-                ;; Without an active item, the existing filter promotes steering into work.
-                (test-assert
-                 (equal (application-input-controller--state controller :work-items)
-                        (cond
-                          ((and old-p native-active-p)
-                           '((:message "flight") (:message "steer") (:message "keep")))
-                          (old-p
-                           '((:message "active") (:message "keep")))
-                          (native-active-p
-                           '((:native-lisp "active-native") (:native-lisp "head")
-                             (:message "keep") (:native-lisp "tail")))
-                          (t
-                           '((:message "active") (:native-lisp "head")
-                             (:message "keep") (:native-lisp "tail")))))
-                 "controller restore follows active movement and steering-filter ordering")
-                (test-assert
-                 (equal (application-input-controller--state controller :steering-items)
-                        (unless (and old-p native-active-p) '("flight" "steer")))
-                 "in-flight steering moves to steering unless promoted by the existing filter")
+                 (let ((work (application-input-controller--state controller :work-items)))
+                   (test-assert
+                    (equal (mapcar (lambda (item) (list (first item) (user-message-input-text (second item)))) work)
+                           (cond
+                             (old-p
+                              (if native-active-p '((:message "keep")) '((:message "active") (:message "keep"))))
+                             (native-active-p
+                              '((:native-lisp "head") (:native-lisp "active-native")
+                                (:message "keep") (:native-lisp "tail")))
+                             (t
+                              '((:native-lisp "head") (:message "active") (:message "keep") (:native-lisp "tail")))))
+                    "Restart restores the promoted prefix before ordinary interrupted and queued work."))
+                 (let ((entries (application-input-controller--take-steering controller)))
+                   (test-assert
+                    (and (equal (mapcar #'agent-steering-input-content entries) '("flight" "steer"))
+                         (equal (agent-steering-input-identifier (first entries))
+                                (agent-steering-input-identifier (first (getf state :steering-in-flight-items)))))
+                    "Both readers restore steering in order and preserve the reserved receipt."))
                 (multiple-value-bind (saved complete-p) (snapshot-read path)
                   (test-assert complete-p "initial controller publication keeps ordinary inputs")
                   (test-assert (input-state-from-form saved "c")
@@ -380,32 +377,6 @@
    "historical inline-native v2 input stays readable without an extension")
   nil)
 
-(-> test-pending-native--old-form (list string) list)
-(defun test-pending-native--old-form (state conversation-identifier)
-  "Return the version-two durable form for normalized pending STATE."
-  (let ((active-work            (getf state :active-work))
-        (active-work-identifier (getf state :active-work-identifier)))
-    (list :pending-inputs :version 2 :snapshot-identifier
-          (getf state :snapshot-identifier) :conversation-id
-          conversation-identifier :active-work
-          (and active-work active-work-identifier
-               (list :identifier active-work-identifier :work
-                     (input-work->form
-                      active-work)))
-          :steering-in-flight
-          (mapcar #'input-steering->form
-                  (getf state :steering-in-flight-items))
-          :steering
-          (mapcar #'input-value->form
-                  (getf state :steering-items))
-          :work
-          (input-work-list->forms
-           (getf state :work-items))
-          :vault-capture-identifiers
-          (mapcar #'copy-seq (getf state :vault-capture-identifiers))
-          :steering-promotion-prefix-count
-          (or (getf state :steering-promotion-prefix-count) 0))))
-
 (-> test-pending-native-work-identities () null)
 (defun test-pending-native-work-identities ()
   "Test serialized FIFO indices, persisted native identity, and foreign legacy input."
@@ -417,6 +388,16 @@
                  "native positions index only the writer's restorable FIFO")
     (test-assert (= (getf decoded :steering-promotion-prefix-count) 1)
                  "full prefix is projected through omitted non-restorable work"))
+  (let* ((state (test-pending-native--state
+                 :active '(:message "promoted") :work '((:message "companion") (:native-lisp "queued")) :prefix 1)))
+    (setf (getf state :active-promoted-steering-p) t)
+    (let ((decoded (input-state-from-form (input-state->form state "c") "c")))
+      (multiple-value-bind (promoted ordinary) (input-state-queued-work decoded)
+        (test-assert (and (equal (user-message-input-pending-input-identifier (second (first promoted))) "active-id")
+                          (equal (mapcar (lambda (item) (user-message-input-text (second item))) promoted)
+                                 '("promoted" "companion"))
+                          (equal ordinary '((:native-lisp "queued"))))
+                     "An active promoted receipt and queued native work survive the same snapshot."))))
   (with-test-configuration (configuration root)
     (declare (ignore root))
     (let* ((application  (recovery-input-vault-tests--application configuration "c"))

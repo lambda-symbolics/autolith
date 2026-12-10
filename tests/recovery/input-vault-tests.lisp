@@ -107,6 +107,7 @@
                  (application-input-controller-create
                   application :load-pending-p nil))
            (ensure-directories-exist vault-pathname)
+           (conversation-append-user-message conversation "queued steering" :pending-input-identifier "delivered")
            (snapshot-write
             vault-pathname
             (recovery-input-vault-tests--vault-form
@@ -120,7 +121,8 @@
                           (list ':message
                                 (input-value->form image-input)))
                     :steering-in-flight
-                    '((:identifier "flight" :input "in-flight steering"))
+                    '((:identifier "delivered" :input "queued steering")
+                      (:identifier "flight" :input "in-flight steering"))
                     :steering    '("queued steering")
                     :work        '((:message "old follow-up")))
               (list :id                 "newer-capture"
@@ -148,59 +150,28 @@
             (application-input-controller--recall-follow-up controller)
             "restore test holds one newer recalled follow-up")
            (application-operation-call application 'vault-restore)
-           (test-assert
-            (and (not (probe-file vault-pathname))
-                 (= (application-input-controller-steering-promotion-prefix-count
-                     controller)
-                    5)
-                 (= (application-input-controller-follow-up-edit-index controller)
-                    5))
-            "restore publishes five older items and retains recalled FIFO position")
-           (application-input-controller-submit-primary-prompt
-            controller "typed during restore")
-           (multiple-value-bind (pending-form complete-p)
-               (snapshot-read pending-pathname)
-             (let* ((state
-                      (and complete-p
-                           (input-state-from-form
-                            pending-form (conversation-identifier conversation))))
-                    (filtered
-                      (and state
-                           (input-state-filter-persisted
-                            state conversation)))
-                    (work (and filtered (getf filtered :work-items))))
+           (application-input-controller-submit-primary-prompt controller "typed during restore")
+           (multiple-value-bind (form complete-p) (snapshot-read pending-pathname)
+             (let* ((state (and complete-p (input-state-from-form form (conversation-identifier conversation))))
+                    (work  (getf state :work-items))
+                    (input (second (first work))))
                (test-assert
-                (and complete-p
-                     (= (length work) 7)
-                     (typep (second (first work)) 'user-message-input)
-                     (equal (user-message-input-image-pathnames
-                             (second (first work)))
-                            (list image-pathname))
-                     (equal (user-message-input-submission (second (first work)))
-                            (user-message-input-submission image-input))
-                     (string= (user-message-input-text (second (second work))) "in-flight steering")
-                     (string= (user-message-input-text (second (third work))) "queued steering")
-                     (string= (user-message-input-text (second (fourth work))) "old follow-up")
-                     (equal (fifth work) '(:lisp "(status)"))
-                     (string= (user-message-input-text (second (sixth work))) "typed during restore")
-                     (string= (user-message-input-text (second (seventh work))) "current recalled"))
-                "a crash during restore preserves older input before new steering and recalled work")))
-           (application-input-controller--finish-work controller)
-           (with-lock-held ((application-input-controller-lock controller))
-             (let ((work
-                     (application-input-controller--virtual-work-items controller)))
-               (test-assert
-                (and (= (length work) 7)
-                     (= (application-input-controller-steering-promotion-prefix-count
-                         controller)
-                        6)
-                     (= (application-input-controller-follow-up-edit-index
-                         controller)
-                        6)
-                     (typep (second (first work)) 'user-message-input)
-                     (string= (user-message-input-text (second (sixth work))) "typed during restore")
-                     (string= (user-message-input-text (second (seventh work))) "current recalled"))
-                "finishing restore promotes newer steering and retains its durable prefix"))))
+                (and (equal (mapcar #'first work) '(:message :message :lisp :message))
+                     (equal (user-message-input-image-pathnames input) (list image-pathname))
+                     (equal (user-message-input-submission input) (user-message-input-submission image-input))
+                     (equal (user-message-input-pending-input-identifier input) "active-image")
+                     (equal (mapcar #'second (rest work)) '("old follow-up" "(status)" "current recalled"))
+                     (= (application-input-controller-follow-up-edit-index controller) 3)
+                     (zerop (getf state :steering-promotion-prefix-count)))
+                "Restore preserves ordinary FIFO, the recalled position, and the active image receipt.")))
+           (let ((entries (application-input-controller--take-steering controller)))
+             (test-assert
+              (and (equal (mapcar (lambda (entry) (user-message-input-text (agent-steering-input-content entry))) entries)
+                          '("in-flight steering" "queued steering" "typed during restore"))
+                   (equal (agent-steering-input-identifier (first entries)) "flight"))
+              "Restore dispatches undelivered steers in order, even if a different receipt has the same text."))
+           (test-assert (zerop (application-input-controller-vault-restore controller))
+                        "A second restore admits no input while the first deliveries are in flight."))
       (when controller
         (ignore-errors (application-input-controller-stop controller)))
       (ignore-errors (terminal-ui-stop ui))
@@ -245,8 +216,8 @@
                     :active-work        nil
                     :steering-in-flight nil
                     :steering           nil
-                    :work               '((:message "restored active")
-                                          (:message "restored queued")))))
+                    :steering-promotion-prefix-count 2
+                    :work '((:message "restored active") (:message "restored queued")))))
             :mode #o600)
            (test-assert
             (= (application-input-controller-vault-restore controller) 2)
@@ -267,40 +238,65 @@
               application (list (application-recovery-input-vault--capture-state
                                  state (get-universal-time))))
              (delete-file pending))
-           (let* ((captures
-                    (application-recovery-input-vault-captures application))
-                  (capture (first captures))
-                  (ordered-work
-                    (and capture
-                         (application-recovery-input-vault--capture-work capture))))
+           (let ((capture (first (application-recovery-input-vault-captures application))))
              (test-assert
-              (and (= (length captures) 1)
-                   (= (getf capture :steering-promotion-prefix-count) 1)
-                   (equal (mapcar (lambda (work)
-                                    (list (first work) (user-message-input-text (second work))))
-                                  ordered-work)
-                          '((:message "restored active")
-                            (:message "restored queued")
-                            (:message "late steering")
-                            (:message "newer follow-up"))))
-              "vault capture keeps older restored work ahead of later steering"))
+              (and (getf capture :active-promoted-steering-p)
+                   (= (getf capture :steering-promotion-prefix-count) 1))
+              "The capture records the promotion of the work that already became active."))
            (application-input-controller-stop controller)
            (setf controller nil)
            (setf controller
                  (application-input-controller-create
                   application :load-pending-p nil))
+           (let ((write (symbol-function 'application-recovery-input-vault--write-captures)))
+             (test-call-with-function-replacements
+              (list (list 'application-recovery-input-vault--write-captures
+                          (lambda (target captures)
+                            (if captures (funcall write target captures) (throw 'restore-crash :crashed)))))
+              (lambda ()
+                (test-assert (eq (catch 'restore-crash (application-input-controller-vault-restore controller)) :crashed)
+                             "The restore terminates after publishing pending work and before deleting the capture."))))
+           (application-input-controller-stop controller)
+           (setf controller (application-input-controller-create application :start-reader-p nil))
+           (let* ((active   (application-input-controller-take-queued-work controller))
+                  (promoted (application-input-controller--take-promoted-steering controller))
+                  (steering (application-input-controller--take-steering controller)))
+             (test-assert
+              (and (eq (first active) ':message) (string= (user-message-input-text (second active)) "restored active")
+                   (equal (mapcar #'agent-steering-input-content promoted) '("restored queued"))
+                   (equal (mapcar (lambda (entry) (user-message-input-text (agent-steering-input-content entry))) steering)
+                          '("late steering")))
+              "After restart, the promoted companion and queued steer dispatch as steering.")
+             (let ((identifier (application-input-controller-active-work-identifier controller)))
+               (conversation-append-user-message conversation (second active) :pending-input-identifier identifier)
+               (application-input-controller--acknowledge-active-work controller identifier))
+             (dolist (entry (append promoted steering))
+               (let ((identifier (agent-steering-input-identifier entry)))
+                 (conversation-append-user-message conversation (agent-steering-input-content entry)
+                                                   :pending-input-identifier identifier)
+                 (application-input-controller--acknowledge-steering controller identifier)))
+             (application-input-controller--finish-work controller)
+             (let ((follow-up (application-input-controller-take-queued-work controller))
+                   (identifier (application-input-controller-active-work-identifier controller)))
+               (test-assert (equal follow-up '(:message "newer follow-up"))
+                            "The ordinary follow-up dispatches as a separate turn.")
+               (conversation-append-user-message conversation (second follow-up) :pending-input-identifier identifier)
+               (application-input-controller--acknowledge-active-work controller identifier))
+             (application-input-controller--finish-work controller)
+             (application-recovery-input-vault--write-captures
+              application
+              (append (application-recovery-input-vault-captures application)
+                      (list (list :id "receipted-capture" :captured-at (get-universal-time)
+                                  :steering-in-flight-items steering)))))
+           (application-input-controller-stop controller)
+           (setf controller (application-input-controller-create application :start-reader-p nil))
            (test-assert
-            (= (application-input-controller-vault-restore controller) 4)
-            "the active crash capture restores all four inputs")
-           (test-assert
-             (equal (mapcar (lambda (work)
-                              (list (first work) (user-message-input-text (second work))))
-                            (application-input-controller--state controller :work-items))
-                    '((:message "restored active")
-                      (:message "restored queued")
-                      (:message "late steering")
-                      (:message "newer follow-up")))
-            "restoring the active crash capture preserves its exact input order"))
+            (and (zerop (application-input-controller-vault-restore controller))
+                 (null (application-recovery-input-vault-captures application))
+                 (zerop (application-input-controller-vault-restore controller))
+                 (null (application-input-controller-take-queued-work controller))
+                 (null (application-input-controller--take-steering controller)))
+            "Marker-only restart retires both the represented capture and the receipted steer without replays."))
       (when controller
         (ignore-errors (application-input-controller-stop controller)))
       (ignore-errors (terminal-ui-stop ui))
@@ -848,7 +844,7 @@
 
 (-> test-recovery-input-vault-ordinary-startup () null)
 (defun test-recovery-input-vault-ordinary-startup ()
-  "Test ordinary startup retains normal pending-input loading."
+  "Test that ordinary startup dispatches unreceipted steering in the steering lane."
   (let* ((configuration           (test-configuration))
          (root                    (test-configuration-root configuration))
          (terminal                (make-instance 'waiting-recording-terminal :columns 90))
@@ -868,11 +864,13 @@
          (observed-persistence-p  :unset)
          (observed-start-reader-p :unset)
          (observed-first-work     :unset)
-         (observed-work           :unset)
          (observed-steering       :unset))
     (unwind-protect
          (progn
            (configuration-ensure-directories configuration)
+           (conversation-append-user-message conversation "active" :pending-input-identifier "active-id")
+           (conversation-append-user-message conversation "appended steer" :pending-input-identifier "delivered-id")
+           (setf (application-conversation application) (conversation-load (conversation-pathname conversation)))
            (ensure-directories-exist pending-pathname)
            (snapshot-write
             pending-pathname
@@ -880,8 +878,9 @@
                   :version 2
                   :snapshot-identifier             "ordinary-startup-pending"
                   :conversation-id                 (conversation-identifier conversation)
-                  :active-work                     nil
-                  :steering-in-flight              nil
+                  :active-work                     '(:identifier "active-id" :work (:message "active"))
+                  :steering-in-flight              '((:identifier "delivered-id" :input "appended steer")
+                                                     (:identifier "reserved-id" :input "reserved steer"))
                   :steering                        '("ordinary steering")
                   :work                            '((:message "ordinary follow-up"))
                   :vault-capture-identifiers       nil
@@ -902,10 +901,11 @@
               'application-input-controller--run-work
               (lambda (controller work)
                 (setf observed-first-work (copy-tree work)
-                      observed-work
-                      (application-input-controller--state controller :work-items)
-                      observed-steering
-                      (application-input-controller--state controller :steering-items))
+                       observed-steering
+                       (mapcar (lambda (entry)
+                                 (list (agent-steering-input-identifier entry)
+                                       (agent-steering-input-content entry)))
+                               (application-input-controller--take-steering controller)))
                 (with-lock-held ((application-input-controller-lock controller))
                   (setf (application-input-controller-stopping-p controller) t)
                   (sb-thread:condition-broadcast
@@ -919,16 +919,12 @@
             (and observed-load-pending-p
                  observed-persistence-p
                  (null observed-start-reader-p)
-                 (equal observed-first-work
-                        '(:message "ordinary steering"))
-                 (equal observed-work
-                        '((:message "ordinary follow-up")))
-                 (null observed-steering))
-            "ordinary startup schedules conversation-scoped pending input")
-           (test-assert
-            (and (probe-file pending-pathname)
-                 (not (probe-file vault-pathname)))
-            "ordinary startup does not vault pending input"))
+                 (equal observed-first-work '(:message "ordinary follow-up"))
+                 (equal (first observed-steering) '("reserved-id" "reserved steer"))
+                 (equal (mapcar #'second (rest observed-steering)) '("ordinary steering")))
+            "Startup dispatches the follow-up as work and delivers the two unreceipted steers in order.")
+           (test-assert (and (probe-file pending-pathname) (not (probe-file vault-pathname)))
+                        "Ordinary startup does not vault pending input."))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 

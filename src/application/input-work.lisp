@@ -301,9 +301,10 @@
            (or (null active)
                (and
                 (record-check active :properties-p t :allow-other-keys nil
-                              :maximum-length 4 :fields
+                              :maximum-length 6 :fields
                               '((:indicator :identifier :required t)
-                                (:indicator :work :required t)))
+                                (:indicator :work :required t)
+                                (:indicator :promoted-steering-p)))
                 (let ((entry (getf active :work)))
                   (or (and (input-work--form-shape-p entry)
                            (member (first entry) '(:message :lisp)))
@@ -392,39 +393,65 @@
      (length (getf state :steering-items))
      (length (getf state :work-items))))
 
-(-> input-state-filter-persisted
-    (list conversation)
-    list)
+(-> input-steering-content ((or agent-steering-input string user-message-input)) (or string user-message-input))
+(defun input-steering-content (entry)
+  "Return the user input from a queued or reserved steering entry."
+  (if (typep entry 'agent-steering-input) (agent-steering-input-content entry) entry))
+
+(-> input-message-with-identifier ((or string user-message-input) non-empty-string) user-message-input)
+(defun input-message-with-identifier (input identifier)
+  "Return INPUT as a user message with delivery receipt IDENTIFIER."
+  (if (equal (user-message-input-pending-input-identifier input) identifier)
+      input
+      (user-message-input-create :text                     (user-message-input-text input)
+                                 :image-pathnames          (user-message-input-image-pathnames input)
+                                 :submission               (user-message-input-submission input)
+                                 :pending-input-identifier identifier)))
+
+(-> input-state-filter-persisted (list conversation) list)
 (defun input-state-filter-persisted (state conversation)
-  "Return STATE after removing input already durable in CONVERSATION."
-  (let* ((persisted         (conversation-pending-input-identifiers conversation))
-         (active-work       (getf state :active-work))
+  "Remove input with a durable receipt in CONVERSATION from each lane in STATE."
+  (let* ((filtered          (copy-list state))
          (active-identifier (getf state :active-work-identifier))
-         (active-survives-p (and active-work (not (member active-identifier persisted :test #'string=)))))
-    (labels ((received-p (input)
-               (member (user-message-input-pending-input-identifier input) persisted :test #'equal))
+         (work              (getf state :work-items))
+         (prefix-count      (or (getf state :steering-promotion-prefix-count) 0)))
+    (labels ((received-p (identifier)
+               (and identifier (conversation-pending-input-identifier-p conversation identifier)))
+
+             (received-input-p (input)
+               (received-p (user-message-input-pending-input-identifier input)))
 
              (pending-work (items)
-               (remove-if (lambda (work) (received-p (second work))) items)))
-      (let* ((in-flight    (remove-if (lambda (entry)
-                                       (member (agent-steering-input-identifier entry) persisted :test #'string=))
-                                     (getf state :steering-in-flight-items)))
-             (steering     (remove-if #'received-p (getf state :steering-items)))
-             (work         (getf state :work-items))
-             (prefix-count (min (getf state :steering-promotion-prefix-count) (length work)))
-             (prefix       (pending-work (subseq work 0 prefix-count)))
-             (suffix       (pending-work (nthcdr prefix-count work)))
-             (promoted     (mapcar (lambda (input) (list ':message input))
-                                   (append (mapcar #'agent-steering-input-content in-flight) steering))))
-        (list :snapshot-identifier             (getf state :snapshot-identifier)
-              :active-work                     (and active-survives-p active-work)
-              :active-work-identifier          (and active-survives-p active-identifier)
-              :steering-in-flight-items        (and active-survives-p in-flight)
-              :steering-items                  (and active-survives-p steering)
-              :work-items                      (append prefix (unless active-survives-p promoted) suffix)
-              :vault-capture-identifiers       (getf state :vault-capture-identifiers)
-              :steering-promotion-prefix-count (if active-survives-p (length prefix) 0)
-              :legacy-p                        (getf state :legacy-p))))))
+               (remove-if (lambda (item) (received-input-p (second item))) items)))
+      (when (received-p active-identifier)
+        (setf (getf filtered :active-work) nil
+              (getf filtered :active-work-identifier) nil
+              (getf filtered :active-promoted-steering-p) nil))
+      (let ((prefix (pending-work (subseq work 0 prefix-count))))
+        (setf (getf filtered :steering-in-flight-items)
+              (remove-if #'received-p (getf state :steering-in-flight-items) :key #'agent-steering-input-identifier)
+              (getf filtered :steering-items)
+              (remove-if #'received-input-p (getf state :steering-items))
+              (getf filtered :work-items)
+              (append prefix (pending-work (nthcdr prefix-count work)))
+              (getf filtered :steering-promotion-prefix-count) (length prefix))))
+    filtered))
+
+(-> input-state-queued-work (list) (values list list))
+(defun input-state-queued-work (state)
+  "Return the promoted and ordinary work from STATE, including interrupted active work."
+  (let* ((work         (getf state :work-items))
+         (prefix-count (or (getf state :steering-promotion-prefix-count) 0))
+         (promoted     (subseq work 0 prefix-count))
+         (ordinary     (nthcdr prefix-count work)))
+    (when-let ((active (getf state :active-work)))
+      (when (eq (first active) ':message)
+        (setf active (list ':message (input-message-with-identifier (second active)
+                                                                   (getf state :active-work-identifier)))))
+      (if (getf state :active-promoted-steering-p)
+          (push active promoted)
+          (push active ordinary)))
+    (values promoted ordinary)))
 
 (-> input-state->payload (list) list)
 (defun input-state->payload (state)
@@ -434,8 +461,10 @@
          (active-work-identifier (getf state :active-work-identifier))
          (active-form
            (and active-work active-work-identifier
-                (list :identifier active-work-identifier
-                      :work       (input-work->form active-work))))
+                 (append (list :identifier active-work-identifier
+                               :work       (input-work->form active-work))
+                         (when (getf state :active-promoted-steering-p)
+                           (list :promoted-steering-p t)))))
          (work-items             (getf state :work-items))
          (work                   (input-work-list->forms work-items))
          (prefix
@@ -449,10 +478,15 @@
                    collect (list :position position :work entry)))
          (form
             (list :active-work (unless native-active active-form)
-                 :steering-in-flight
-                 (mapcar #'input-steering->form
-                         (getf state :steering-in-flight-items))
-                 :steering     (mapcar #'input-value->form (getf state :steering-items))
+                  ;; Preserve the receipt of reserved steering queued for retry.
+                  :steering-in-flight
+                  (mapcar #'input-steering->form
+                          (append (getf state :steering-in-flight-items)
+                                  (remove-if-not (lambda (entry) (typep entry 'agent-steering-input))
+                                                 (getf state :steering-items))))
+                  :steering     (loop for input in (getf state :steering-items)
+                                      unless (typep input 'agent-steering-input)
+                                        collect (input-value->form input))
                  :work         (remove ':native-lisp work :key #'first)
                  :vault-capture-identifiers
                  (mapcar #'copy-seq (getf state :vault-capture-identifiers))
@@ -484,6 +518,7 @@
   (let* ((active-form               (getf payload :active-work))
          (active-work               (and active-form (input-state--work-from-form (getf active-form :work))))
          (active-work-identifier    (and active-form (getf active-form :identifier)))
+         (active-promoted-p         (and active-form (getf active-form :promoted-steering-p)))
          (in-flight-forms           (getf payload :steering-in-flight))
          (steering-forms            (getf payload :steering))
          (work-forms                (getf payload :work))
@@ -504,6 +539,8 @@
                                else collect (input-value-from-form form)))
               (work      (mapcar #'input-state--work-from-form work-forms)))
           (when (and (or (null active-form) (and (non-empty-string-p active-work-identifier) active-work))
+                     (or (null active-promoted-p)
+                         (and (eq active-promoted-p t) (eq (first active-work) ':message)))
                      (every #'identity in-flight) (every #'identity steering)
                      (every #'identity work) (every #'identity upgraded-work)
                      (every #'non-empty-string-p vault-capture-identifiers)
@@ -513,6 +550,7 @@
             ;; that has not yet been promoted. Do not change the prose lanes.
             (list :active-work active-work :active-work-identifier
                   (and active-work-identifier (copy-seq active-work-identifier))
+                  :active-promoted-steering-p active-promoted-p
                   :steering-in-flight-items in-flight :steering-items steering :work-items
                   (append (subseq work 0 prefix-count) (reverse upgraded-work) (nthcdr prefix-count work))
                   :vault-capture-identifiers (mapcar #'copy-seq vault-capture-identifiers)
