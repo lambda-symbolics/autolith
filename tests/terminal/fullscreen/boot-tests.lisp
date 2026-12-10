@@ -334,40 +334,53 @@
 
 (-> test-fullscreen-boot-idle-resize () null)
 (defun test-fullscreen-boot-idle-resize ()
-  "Repaint a waiting boot screen on a resize without waiting for input."
-  (let* ((terminal    (make-instance 'queued-recording-terminal :columns 80 :rows 24))
-         (waits       0)
-         (repainted-p nil)
-         (pending     nil)
-         (boot-screen (symbol-function 'terminal-ui-boot-screen)))
-    (with-terminal-ui (ui (terminal-ui-create :terminal terminal :fullscreen-p t))
-      (test-call-with-function-replacements
-       (list (list 'terminal-ui-boot-screen
-                    (lambda (target phase &optional detail)
-                     (when (and (eq phase ':listener-ready)
-                                (= 28 (terminal-columns terminal))
-                                (= 9 (terminal-rows terminal)))
-                       (setf repainted-p t))
-                     (funcall boot-screen target phase detail))))
-       (lambda ()
-         (test-assert
-          (eq ':start
-              (terminal-ui-boot-sequence
-                ui :linger-p    t
-               :resize-callback (lambda (target)
-                                  (declare (ignore target))
-                                  (shiftf pending nil))
-               :wait-function
-               (lambda (seconds)
-                 (declare (ignore seconds))
-                 (case (incf waits)
-                   (1
-                    (setf pending (cons 9 28)))
-                   (2
-                    (test-assert repainted-p "resize redraws before a start key is available")
-                    (queued-recording-terminal-enqueue terminal '(:insert " ")))
-                   (otherwise
-                    (error "Boot resize test exceeded its deterministic wait budget."))))))
-          "Space starts the resized boot screen")))
-      (test-assert repainted-p "the boot screen followed the pending resize")))
+  "Test that a channel boot repaints after resize before Space, then gives the sidebar room."
+  (with-test-configuration (configuration)
+    (let* ((terminal                    (make-instance 'queued-recording-terminal :columns 80 :rows 24))
+           (panel                       (make-instance 'world-terminal-tests-panel :rows '("sidebar")))
+           (screen                      (world-terminal-screen-create :terminal terminal :panel panel))
+           (view                        (channel-view-create
+                                         (configuration-copy configuration :boot-screen-linger-p t)
+                                         "bboot1" screen))
+           (ui                          (channel-view-ui view))
+           (input-ready-p               (symbol-function 'terminal-input-ready-p))
+           (physical-size               '(24 . 80))
+           (output-start                nil)
+           (*terminal-resize-pending-p* nil))
+      (unwind-protect
+           (progn
+             (world-terminal-screen-show-loading screen "Connecting to channel" :start-p t :boot-p t)
+             (terminal-start terminal)
+             (test-call-with-function-replacements
+              (list (list 'terminal-current-size
+                          (lambda () (values (first physical-size) (rest physical-size))))
+                    (list 'terminal-input-ready-p
+                          (lambda (candidate)
+                            (when (eq candidate terminal)
+                              (cond
+                                ((null output-start)
+                                 (setf output-start                (length (recording-terminal-output terminal))
+                                       physical-size               '(30 . 96)
+                                       *terminal-resize-pending-p* t))
+                                (t
+                                 (let ((frame  (world-terminal-screen-frame screen))
+                                       (output (recording-terminal-output terminal)))
+                                   (test-assert
+                                    (and frame
+                                         (= 30 (clinedi:frame-snapshot-height frame))
+                                         (= 96 (clinedi:frame-snapshot-width frame))
+                                         (eq ':session (world-terminal-screen-painted-layout screen))
+                                         (search *terminal-ui-boot-linger-prompt* output :start2 output-start))
+                                    "The boot prompt is repainted at the new full-screen size before Space."))
+                                 (queued-recording-terminal-enqueue terminal '(:insert " ")))))
+                            (funcall input-ready-p candidate))))
+              (lambda ()
+                (channel-view--boot view)
+                (channel-view--follow-size view)))
+             (test-assert (and (eq ':beside (world-terminal-screen-painted-layout screen))
+                               (search "sidebar" (recording-terminal-output terminal)))
+                          "The sidebar is painted beside the channel after Space."))
+        (terminal-ui-stop ui)
+        (world-terminal-screen-close screen)
+        (terminal-stop terminal))))
   nil)

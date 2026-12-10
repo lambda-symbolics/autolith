@@ -618,20 +618,27 @@ its user submits."
 
 ;;;; -- Running a View --
 
-(-> channel-view--follow-size (channel-view) null)
-(defun channel-view--follow-size (view)
-  "Give the pane's UI the size the screen now leaves it, and tell the channel once it settles."
-  (let* ((screen (channel-view-screen view))
-         (ui     (channel-view-ui view))
-         (now    (get-internal-real-time)))
+(-> channel-view--pending-pane-size (channel-view) (values integer integer boolean))
+(defun channel-view--pending-pane-size (view)
+  "Apply pending terminal geometry. Return the pane rows, columns, and whether the UI needs a resize."
+  (let ((screen (channel-view-screen view))
+        (pane   (terminal-ui-terminal (channel-view-ui view))))
     (when (shiftf *terminal-resize-pending-p* nil)
       (world-terminal-screen-refresh-size screen))
     (world-terminal-screen-take-resize screen)
     (multiple-value-bind (rows columns) (world-terminal-screen-pane-size screen)
-      (let ((pane (terminal-ui-terminal ui)))
-        (unless (and (= rows (terminal-rows pane)) (= columns (terminal-columns pane)))
-          (terminal-ui-resize ui columns :rows rows)
-          (setf (channel-view-pane-changed-at view) now)))
+      (values rows columns
+              (not (and (= rows (terminal-rows pane)) (= columns (terminal-columns pane))))))))
+
+(-> channel-view--follow-size (channel-view) null)
+(defun channel-view--follow-size (view)
+  "Give the pane UI the current size and tell the channel once the size settles."
+  (let ((ui  (channel-view-ui view))
+        (now (get-internal-real-time)))
+    (multiple-value-bind (rows columns changed-p) (channel-view--pending-pane-size view)
+      (when changed-p
+        (terminal-ui-resize ui columns :rows rows)
+        (setf (channel-view-pane-changed-at view) now))
       (when (and (channel-view-pane-changed-at view)
                  (>= (- now (channel-view-pane-changed-at view))
                      (* *channel-view-geometry-seconds* internal-time-units-per-second))
@@ -726,7 +733,15 @@ The transcript the channel replays meanwhile waits behind it."
     (terminal-ui-start ui)
     (unwind-protect
          (when (eq (terminal-ui-boot-sequence
-                      ui :linger-p (config :boot-screen-linger-p configuration))
+                    ui :linger-p        (config :boot-screen-linger-p configuration)
+                       :resize-callback (lambda (target)
+                                          (declare (ignore target))
+                                          (multiple-value-bind (rows columns changed-p)
+                                              (channel-view--pending-pane-size view)
+                                            (when changed-p
+                                              (setf (channel-view-pane-changed-at view)
+                                                    (get-internal-real-time))
+                                              (cons rows columns)))))
                    ':interrupt)
            (channel-view--finish view (list ':detached)))
       (with-terminal-ui-locked (ui)
