@@ -450,94 +450,100 @@ skips the repository check."
                      (world-restart-test-cleanup-failures condition)))))
 
 (-> world-restart-tests--stop (configuration list) null)
-(defun world-restart-tests--stop (configuration processes)
-  "Attempt cleanup of every retained launch before reporting accumulated failures."
+(defun world-restart-tests--stop (configuration launches)
+  "Reap every retained launch before reporting accumulated cleanup failures."
   (let ((failures nil))
     (labels ((attempt (function)
-               "Return FUNCTION's result and success flag, recording any error."
-               (handler-case
-                   (values (funcall function) t)
+               "Return FUNCTION's result and record any error."
+               (handler-case (funcall function)
                  (error (condition)
                    (push condition failures)
-                   (values nil nil)))))
-      (attempt (lambda ()
-                 (let ((world (world-client-entry configuration)))
-                   (when world
-                     ; mallet:suppress no-ignore-errors -- stopping an endpoint that may already be closed is advisory
-                     (ignore-errors (world-terminal-query-record world ':stop))))))
-      (dolist (process processes)
-        (multiple-value-bind (alive-p known-p)
-            (attempt (lambda () (platform-process-object-alive-p *platform* process)))
-          (when (or alive-p (not known-p))
-            (attempt (lambda () (platform-terminate-process-object *platform* process :force t)))))
-        (multiple-value-bind (ended-p checked-p)
-            (attempt (lambda ()
-                       (task-tests--wait-until
-                        (lambda () (not (platform-process-object-alive-p *platform* process))) 10)))
-          (when checked-p
-            (if ended-p
-                (attempt (lambda () (platform-wait-process *platform* process)))
-                (push (make-condition 'platform-error :operation ':terminate
-                                      :message                   "The retained launcher tree did not end during cleanup.")
-                      failures))))
-        (attempt (lambda () (platform-release-process *platform* process)))))
+                   nil))))
+      (let ((stopped-p
+              (and launches
+                   (attempt (lambda ()
+                              (when-let ((world (world-client-entry configuration)))
+                                (handler-case (world-terminal-query-record world ':stop)
+                                  (world-terminal-error () nil))))))))
+        (dolist (launch launches)
+          (let* ((process  (first launch))
+                 (pathname (rest launch))
+                 (reaped-p
+                   (if (and stopped-p
+                            (attempt (lambda ()
+                                       ;; Leave time for handoff cancellation and the five-second reap.
+                                       (task-tests--wait-until
+                                        (lambda () (not (world-startup--replacement-alive-p process pathname))) 4))))
+                       (attempt (lambda () (platform-wait-process *platform* process) t))
+                       (attempt (lambda () (world-startup--stop-replacement process pathname))))))
+            (when reaped-p
+              (attempt (lambda () (platform-release-process *platform* process))))))))
     (when failures
       (error 'world-restart-test-cleanup-error :failures (nreverse failures))))
   nil)
 
-(-> world-restart-tests--call-with-owned-launch (configuration function) t)
-(defun world-restart-tests--call-with-owned-launch (configuration function)
-  "Call FUNCTION with a launch lookup function, retaining its fresh launches until cleanup."
+(-> world-restart-tests--call-with-owned-launch (configuration function &key (:root (option pathname))) t)
+(defun world-restart-tests--call-with-owned-launch (configuration function &key root)
+  "Call FUNCTION with a launch lookup. Delete ROOT after reaping all owned launches."
   (let ((launch     *world-startup-launch-function*)
         (release    (symbol-function 'platform-release-process))
-        (processes  nil)
+        (launches   nil)
         (finished-p nil))
     (unwind-protect
          (multiple-value-prog1
              (let ((*world-startup-launch-function*
                      (lambda (&rest arguments)
                        (let ((process (apply launch arguments)))
-                         (push process processes)
+                         (push (cons process (getf (rest arguments) :handoff-pathname)) launches)
                          process))))
                (test-call-with-function-replacements
                 (list (list 'platform-release-process
                             (lambda (platform process)
-                              (unless (member process processes :test #'eq)
+                              (unless (assoc process launches :test #'eq)
                                 (funcall release platform process)))))
-                (lambda () (funcall function (lambda () (first processes))))))
+                (lambda () (funcall function (lambda () (first (first launches)))))))
            (setf finished-p t))
       (handler-case
-          (world-restart-tests--stop configuration processes)
+          (progn
+            (world-restart-tests--stop configuration launches)
+            (when root
+              (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
         (error (condition)
+          (when root
+            (format *error-output* "~&Restart fixture root retained at ~A.~%" root))
           (if finished-p
               (error condition)
               (format *error-output* "~&Restart fixture cleanup failed: ~A~%" condition)))))))
 
 (-> test-world-server-restart-owned-cleanup () null)
 (defun test-world-server-restart-owned-cleanup ()
-  "Test owned-launch cleanup without an endpoint, on normal return and nonlocal exit."
-  (with-test-configuration (configuration)
-    (dolist (exit-p '(nil t))
+  "Test that cleanup reaps owned launches on normal return and nonlocal exit."
+  (with-test-configuration (configuration root)
+    (dolist (stop-p '(nil t))
       (let* ((owned                           (list ':owned))
              (other                           (list ':other))
-             (alive-p                         t)
+             (ticket                          (merge-pathnames "handoff.sexp" root))
              (events                          nil)
              (*world-startup-launch-function* (lambda (&rest arguments)
-                                                  (declare (ignore arguments))
-                                                  owned)))
+                                                (declare (ignore arguments))
+                                                owned)))
         (test-call-with-function-replacements
          (list (list 'world-client-entry (lambda (configuration)
-                                          (declare (ignore configuration))
-                                          nil))
-               (list 'platform-terminate-process-object
-                     (lambda (platform process &key force)
-                       (declare (ignore platform force))
-                       (push (list ':terminate process) events)
-                       (setf alive-p nil)))
-               (list 'platform-process-object-alive-p
-                     (lambda (platform process)
-                       (declare (ignore platform process))
-                       alive-p))
+                                           (declare (ignore configuration))
+                                           (when stop-p (list ticket))))
+               (list 'world-terminal-query-record
+                     (lambda (entry operation)
+                       (declare (ignore entry))
+                       (push operation events)
+                       (list ':ok)))
+               (list 'world-startup--replacement-alive-p
+                     (lambda (process pathname)
+                       (declare (ignore process pathname))
+                       (not (member ':stop events))))
+               (list 'world-startup--stop-replacement
+                     (lambda (process pathname)
+                       (push (list ':reap process pathname) events)
+                       t))
                (list 'platform-wait-process
                      (lambda (platform process)
                        (declare (ignore platform))
@@ -551,41 +557,45 @@ skips the repository check."
              (world-restart-tests--call-with-owned-launch
               configuration
               (lambda (launch-process)
-                (declare (ignore launch-process))
-                (let ((process (funcall *world-startup-launch-function*)))
+                (let ((process (funcall *world-startup-launch-function* configuration :handoff-pathname ticket)))
                   (platform-release-process *platform* process)
-                  (test-assert (null events) "handoff does not release the retained launch")
+                  (test-assert (and (eq process (funcall launch-process)) (null events))
+                               "the fixture retains access to the launch after handoff")
                   (platform-release-process *platform* other)
-                  (when exit-p
+                  (unless stop-p
                     (throw 'fixture-exit nil))))))))
         (test-assert (equal (reverse events)
-                            (list (list ':release other) (list ':terminate owned)
-                                  (list ':wait owned) (list ':release owned)))
-                     "cleanup terminates, waits and releases the owned launch without an endpoint"))))
+                            (append (list (list ':release other))
+                                    (if stop-p
+                                        (list ':stop (list ':wait owned))
+                                        (list (list ':reap owned ticket)))
+                                    (list (list ':release owned))))
+                     "cleanup waits for STOP or reaps the launch using the handoff ticket"))))
   nil)
 
 (-> test-world-server-restart-cleanup-failures () null)
 (defun test-world-server-restart-cleanup-failures ()
-  "Test all retained launches are attempted despite cleanup errors, preserving body failures."
-  (with-test-configuration (configuration)
-    (dolist (stage '(:lookup :probe :terminate :wait :release))
+  "Test that failed cleanup preserves the root and any error from the body."
+  (with-test-configuration (configuration root)
+    (dolist (stage '(:lookup :probe :reap :wait :release))
       (dolist (body-fails-p '(nil t))
         (let* ((first-launch   (list ':first))
                (faulty-launch  (list ':faulty))
                (pending        (list first-launch faulty-launch))
-               (alive          (copy-list pending))
+               (fixture-root   (test-make-temporary-root root))
+               (ticket         (merge-pathnames "handoff.sexp" fixture-root))
                (events         nil)
                (cleanup-error  (make-condition 'platform-error :operation stage
-                                                :message                  "Injected cleanup failure."))
+                                                               :message   "Injected cleanup failure."))
                (body-error     (make-condition 'platform-error :operation ':fixture-body
-                                                :message                  "Injected body failure."))
+                                                               :message   "Injected body failure."))
                (*error-output* (make-string-output-stream))
                (*world-startup-launch-function*
                  (lambda (&rest arguments)
                    (declare (ignore arguments))
                    (pop pending))))
           (labels ((record (operation process)
-                     "Record an attempted cleanup operation and inject its selected failure."
+                     "Record an attempted cleanup operation and inject the selected failure."
                      (push (list operation process) events)
                      (when (and (eq process faulty-launch) (eq operation stage))
                        (error cleanup-error))))
@@ -595,17 +605,22 @@ skips the repository check."
                            (declare (ignore configuration))
                            (when (eq stage ':lookup)
                              (error cleanup-error))
-                           nil))
-                   (list 'platform-process-object-alive-p
-                         (lambda (platform process)
-                           (declare (ignore platform))
+                           (when (member stage '(:probe :wait))
+                             (list ticket))))
+                   (list 'world-terminal-query-record
+                         (lambda (entry operation)
+                           (declare (ignore entry operation))
+                           (list ':ok)))
+                   (list 'world-startup--replacement-alive-p
+                         (lambda (process pathname)
+                           (declare (ignore pathname))
                            (record ':probe process)
-                           (not (null (member process alive :test #'eq)))))
-                   (list 'platform-terminate-process-object
-                         (lambda (platform process &key force)
-                           (declare (ignore platform force))
-                           (setf alive (remove process alive :test #'eq))
-                           (record ':terminate process)))
+                           nil))
+                   (list 'world-startup--stop-replacement
+                         (lambda (process pathname)
+                           (declare (ignore pathname))
+                           (record ':reap process)
+                           t))
                    (list 'platform-wait-process
                          (lambda (platform process)
                            (declare (ignore platform))
@@ -621,10 +636,11 @@ skips the repository check."
                             configuration
                             (lambda (launch-process)
                               (declare (ignore launch-process))
-                              (funcall *world-startup-launch-function*)
-                              (funcall *world-startup-launch-function*)
+                              (funcall *world-startup-launch-function* configuration :handoff-pathname ticket)
+                              (funcall *world-startup-launch-function* configuration :handoff-pathname ticket)
                               (when body-fails-p
-                                (error body-error))))
+                                (error body-error)))
+                            :root fixture-root)
                          (error (condition) condition))))
                  (test-assert (if body-fails-p
                                   (eq observed body-error)
@@ -632,12 +648,10 @@ skips the repository check."
                                        (member cleanup-error
                                                (world-restart-test-cleanup-failures observed)
                                                :test #'eq)))
-                              "cleanup reports its failures only after preserving any original body error")
-                 (test-assert (and (find (list ':release faulty-launch) events :test #'equal)
-                                   (find (list ':terminate first-launch) events :test #'equal)
-                                   (find (list ':wait first-launch) events :test #'equal)
+                              "cleanup reports the failure without replacing an error from the body")
+                 (test-assert (and (uiop:directory-exists-p fixture-root)
                                    (find (list ':release first-launch) events :test #'equal))
-                              "a cleanup error cannot abandon the remaining retained launch")))))))))
+                              "failed cleanup retains the root and releases the other reaped launch")))))))))
   nil)
 
 (-> world-restart-tests--check-resumed-runtime (list) null)
@@ -666,72 +680,74 @@ skips the repository check."
                  (format nil "The resumed core retains native teardown and can schedule timers: ~S" events)))
   nil)
 
-(-> world-restart-tests--call-with-roots (pathname function) t)
-(defun world-restart-tests--call-with-roots (root function)
-  "Call FUNCTION with isolated CLI roots and the test's saved active core."
-  (test-call-with-environment
-   (append
-    (loop for (variable directory) in '(("XDG_CONFIG_HOME" "config/")
-                                        ("XDG_DATA_HOME" "data/")
-                                        ("XDG_STATE_HOME" "state/")
-                                        ("XDG_CACHE_HOME" "cache/"))
-          collect (list variable (namestring (merge-pathnames directory root))))
-    (list (list "AUTOLITH_ACTIVE_CORE" (uiop:getenv "AUTOLITH_TEST_ACTIVE_CORE"))
-          (list "AUTOLITH_SOURCE_ROOT" (namestring (asdf:system-source-directory :autolith)))
-          (list "AUTOLITH_SBCL" (sbcl-command))
-          (list "AUTOLITH_SITE_CONFIG_ROOT" nil)
-          (list "AUTOLITH_RECOVERED" nil)))
-   function))
+(-> world-restart-tests--call-with-roots (function) t)
+(defun world-restart-tests--call-with-roots (function)
+  "Call FUNCTION with a configuration, a private root, and a launch lookup."
+  (let ((root          (test-make-temporary-root))
+        (transferred-p nil))
+    (unwind-protect
+         (test-call-with-environment
+          (append
+           (loop for (variable directory) in '(("XDG_CONFIG_HOME" "config/")
+                                               ("XDG_DATA_HOME" "data/")
+                                               ("XDG_STATE_HOME" "state/")
+                                               ("XDG_CACHE_HOME" "cache/"))
+                 collect (list variable (namestring (merge-pathnames directory root))))
+           (list (list "AUTOLITH_ACTIVE_CORE" (uiop:getenv "AUTOLITH_TEST_ACTIVE_CORE"))
+                 (list "AUTOLITH_SOURCE_ROOT" (namestring (asdf:system-source-directory :autolith)))
+                 (list "AUTOLITH_SBCL" (sbcl-command))
+                 (list "AUTOLITH_SITE_CONFIG_ROOT" nil)
+                 (list "AUTOLITH_RECOVERED" nil)))
+          (lambda ()
+            (let ((configuration (configuration-create :defer-provider-validation-p t)))
+              (setf transferred-p t)
+              (world-restart-tests--call-with-owned-launch
+               configuration (lambda (launch-process) (funcall function configuration root launch-process))
+               :root root))))
+      (unless transferred-p
+        (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))))
 
 (-> test-world-server-restart-checkpoint () null)
 (defun test-world-server-restart-checkpoint ()
   "Test a world server that cannot fork restarts from its saved heap under its launcher, twice, and serves its channel again."
   (with-platform-capability (':detached-sessions "a launcher-supervised world server restart")
-    (with-test-configuration (unused root)
-      (declare (ignore unused))
-      (world-restart-tests--call-with-roots
-       root
-       (lambda ()
-         (let ((configuration (configuration-create :defer-provider-validation-p t)))
-           (world-restart-tests--call-with-owned-launch
-            configuration
-            (lambda (launch-process)
-              (world-restart-tests--start configuration root)
-              (let* ((entry   (first (world-terminal-endpoint-records configuration)))
-                     (channel (getf (rest (rest entry)) :session-id))
-                     (token   (getf (rest (rest entry)) :token)))
-                (destructuring-bind (world resumed events &optional diagnostics)
-                    (world-restart-tests--checkpoint configuration entry
-                                                     :process (funcall launch-process))
-                  (test-assert (and world resumed)
-                               (format nil "a new process serves the world and the channel after the checkpoint~%~S~%~S~%~A"
-                                       events diagnostics (world-restart-tests--logs configuration)))
-                  (when (and world resumed)
-                    (test-assert (equal (getf (rest (rest resumed)) :token) token)
-                                 "the channel keeps the token its clients hold")
-                    (test-assert (directory (merge-pathnames "generations/*/autolith.core"
-                                                             (config :data-root configuration)))
-                                 "the launcher published the saved heap as a generation")
-                    (let* ((marker-present    (not (null (probe-file (world-server-restart-pathname configuration)))))
-                           (world-running     (not (null (world-server-running-p configuration))))
-                           (conversation-held (world-restart-tests--conversation-held-p configuration channel))
-                           (ready             (and (not marker-present) world-running conversation-held)))
-                      (test-assert
-                       ready
-                       (if ready
-                           "the restarted server holds the world and the conversation, and removed its marker"
-                           (format nil "the restarted server holds the world and the conversation, and removed its marker~%marker-present=~S world-running=~S conversation-held=~S~%~A"
-                                   marker-present world-running conversation-held
-                                   (world-restart-tests--logs configuration)))))
-                    (world-restart-tests--check-resumed-runtime resumed)
-                    ;; The heap was saved holding locks of a thread that
-                    ;; is gone; a second checkpoint needs them again.
-                    (destructuring-bind (again again-resumed again-events &optional diagnostics)
-                        (world-restart-tests--checkpoint configuration resumed
-                                                         :process (funcall launch-process))
-                      (test-assert (and again again-resumed)
-                                   (format nil "the restarted server checkpoints and restarts again~%~S~%~S~%~A"
-                                           again-events diagnostics (world-restart-tests--logs configuration)))
-                      (when again-resumed
-                        (world-restart-tests--check-resumed-runtime again-resumed)))))))))))))
+    (world-restart-tests--call-with-roots
+     (lambda (configuration root launch-process)
+       (world-restart-tests--start configuration root)
+       (let* ((entry   (first (world-terminal-endpoint-records configuration)))
+              (channel (getf (rest (rest entry)) :session-id))
+              (token   (getf (rest (rest entry)) :token)))
+         (destructuring-bind (world resumed events &optional diagnostics)
+             (world-restart-tests--checkpoint configuration entry
+                                              :process (funcall launch-process))
+           (test-assert (and world resumed)
+                        (format nil "a new process serves the world and the channel after the checkpoint~%~S~%~S~%~A"
+                                events diagnostics (world-restart-tests--logs configuration)))
+           (when (and world resumed)
+             (test-assert (equal (getf (rest (rest resumed)) :token) token)
+                          "the channel keeps the token its clients hold")
+             (test-assert (directory (merge-pathnames "generations/*/autolith.core"
+                                                      (config :data-root configuration)))
+                          "the launcher published the saved heap as a generation")
+             (let* ((marker-present    (not (null (probe-file (world-server-restart-pathname configuration)))))
+                    (world-running     (not (null (world-server-running-p configuration))))
+                    (conversation-held (world-restart-tests--conversation-held-p configuration channel))
+                    (ready             (and (not marker-present) world-running conversation-held)))
+               (test-assert
+                ready
+                (if ready
+                    "the restarted server holds the world and the conversation, and removed its marker"
+                    (format nil "the restarted server holds the world and the conversation, and removed its marker~%marker-present=~S world-running=~S conversation-held=~S~%~A"
+                            marker-present world-running conversation-held (world-restart-tests--logs configuration)))))
+             (world-restart-tests--check-resumed-runtime resumed)
+             ;; The heap was saved holding locks of a thread that
+             ;; is gone; a second checkpoint needs them again.
+             (destructuring-bind (again again-resumed again-events &optional diagnostics)
+                 (world-restart-tests--checkpoint configuration resumed
+                                                  :process (funcall launch-process))
+               (test-assert (and again again-resumed)
+                            (format nil "the restarted server checkpoints and restarts again~%~S~%~S~%~A"
+                                    again-events diagnostics (world-restart-tests--logs configuration)))
+               (when again-resumed
+                 (world-restart-tests--check-resumed-runtime again-resumed)))))))))
   nil)
