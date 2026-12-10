@@ -158,37 +158,52 @@
 
 (-> test-provider-reserved-web-schema () null)
 (defun test-provider-reserved-web-schema ()
-  "Exercise reserved web parameters through registered eager and deferred requests."
+  "Test that web.run can be declared eagerly or loaded through native discovery."
   (with-test-configuration (configuration)
-    (let* ((registry     (make-default-tool-registry :configuration configuration))
-           (conversation (conversation-create configuration)))
+    (let ((registry     (make-default-tool-registry :configuration configuration))
+          (conversation (conversation-create configuration)))
       (unwind-protect
-           (dolist (model '("gpt-5.3-codex" "gpt-6.1-sol"))
-             (let* ((provider
-                      (provider-family-create
-                       ':codex
-                       (configuration-copy configuration :model   model
-                                           :provider-validation-p nil)))
-                    (request
-                      (provider-request-object
-                       provider conversation (tool-registry-provider-schemas registry)))
-                    (tools (provider-tests--request-tools request))
-                    (web
-                      (if (provider-deferred-tool-loading-p provider)
-                          (let ((namespace
-                                  (find "web" tools
-                                        :key  (lambda (entry) (json-get entry "name"))
-                                        :test #'equal)))
-                            (and namespace
-                                 (find "run" (json-get namespace "tools")
-                                       :key  (lambda (entry) (json-get entry "name"))
-                                       :test #'equal)))
-                          (find (provider-wire-tool-name provider "web" "run") tools
-                                :key  (lambda (entry) (json-get entry "name"))
-                                :test #'equal))))
-               (test-assert
-                (and web (equalp (json-get web "parameters") (web-run-parameters)))
-                "The provider-reserved web schema reaches the request without client metadata.")))
+           (let* ((schemas
+                    (tool-registry-provider-schemas registry :canonical-names '("web.run")))
+                  (eager
+                    (provider-family-create
+                     ':codex (configuration-copy configuration :model                 "gpt-5.3-codex"
+                                                 :provider-validation-p nil)))
+                  (deferred
+                    (provider-family-create
+                     ':codex (configuration-copy configuration :model                 "gpt-6.1-sol"
+                                                 :provider-validation-p nil)))
+                  (expected (web-run-provider-schema)))
+             (setf (gethash "name" expected) (provider-wire-tool-name eager "web" "run"))
+             (dolist (scenario (list (cons eager ':auto) (cons deferred '("web" "run"))))
+               (let* ((*provider-tool-choice* (rest scenario))
+                      (request                (provider-request-object (first scenario) conversation schemas))
+                      (tools                  (provider-tests--request-tools request)))
+                 ;; The encoder uses a different Lisp value for JSON false.
+                 (test-assert (equalp (json-decode (json-encode tools)) (vector expected))
+                              "Eager and forced requests declare the complete reserved web tool.")))
+             (let* ((request (provider-request-object deferred conversation schemas))
+                    (tools   (provider-tests--request-tools request))
+                    (search  (provider-tests--request-tool-of-type request "tool_search"))
+                    (call    (json-object "type" "tool_search_call" "call_id" "web-search"
+                                          "execution" "client" "status" "completed"
+                                          "arguments" (json-object "query" "web.run")))
+                    (output  (provider-answer-tool-search deferred call schemas)))
+               (test-assert (and (= (length tools) 1) (equal (json-get search "execution") "client"))
+                            "A web-only request starts with client tool discovery.")
+               (conversation-append-provider-item conversation call)
+               (conversation-append-provider-item conversation output)
+               (let* ((request   (provider-request-object deferred conversation schemas))
+                      (replayed  (find "tool_search_output" (json-get request "input") :test #'equal
+                                       :key (lambda (item) (json-get item "type"))))
+                      (namespace (and replayed (first (coerce (json-get replayed "tools") 'list))))
+                      (web       (web-run-provider-schema)))
+                 (setf (gethash "defer_loading" web) t)
+                 (test-assert (and (equal (json-get replayed "call_id") "web-search")
+                                   (equal (json-get namespace "name") "web")
+                                   (equalp (json-decode (json-encode (json-get namespace "tools")))
+                                           (vector web)))
+                              "The search result carries the complete reserved web tool on replay."))))
         (tool-registry-close-runtime-state registry))))
   nil)
 

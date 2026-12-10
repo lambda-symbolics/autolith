@@ -316,30 +316,31 @@ adjacent source items into one message. Do not move items in the sent request."
   "Return true when TOOLS contains a provider-hosted search declaration."
   (and (some #'provider-hosted-web-search-tool-p tools) t))
 
-(-> provider-request--without-web-run (json-object) (option json-object))
-(defun provider-request--without-web-run (entry)
-  "Return a copy of namespace ENTRY without web.run, or NIL when empty.
+(-> provider-request--map-web-run (vector function) vector)
+(defun provider-request--map-web-run (namespaces function)
+  "Apply FUNCTION to web.run declarations in NAMESPACES. Drop NIL results."
+  (coerce (loop for entry across namespaces
+                for projected =
+                   (if (and (json-object-p entry)
+                            (json-string= (json-get entry "type") "namespace")
+                            (json-string= (json-get entry "name") "web"))
+                       (let ((tools (loop for tool in (coerce (json-get entry "tools") 'list)
+                                          for result = (if (and (json-object-p tool)
+                                                                (json-string= (json-get tool "name") "run"))
+                                                           (funcall function tool) tool)
+                                          when result collect result)))
+                         (when tools
+                           (let ((copy (json-object-copy entry)))
+                             (setf (gethash "tools" copy) (coerce tools 'vector))
+                             copy)))
+                       entry)
+                when projected collect projected)
+          'vector))
 
-web.run is the only provider-backed web search tool. Independent web
-namespace tools such as web_extra.gist page retrieval keep working without
-provider search and stay advertised."
-  (if (and (json-object-p entry)
-           (json-string= (json-get entry "type") "namespace")
-           (json-string= (json-get entry "name") "web"))
-      (let ((tools
-              (remove "run"
-                      (coerce (json-get entry "tools") 'list)
-                      :key  (lambda (tool)
-                              (and (json-object-p tool)
-                                   (json-get tool "name")))
-                      :test #'json-string=)))
-        (and tools
-             (json-object
-              "type" (json-get entry "type")
-              "name" (json-get entry "name")
-              "description" (json-get entry "description")
-              "tools" (coerce tools 'vector))))
-      entry))
+(-> provider-request--lazy-web-run-p (t) boolean)
+(defun provider-request--lazy-web-run-p (tool)
+  "Return true if TOOL is the local web.run discovery entry."
+  (and (json-object-p tool) (eq (json-get tool "autolith_lazy_web_run") t)))
 
 (defgeneric provider-request-hosted-tools (provider)
   (:documentation "Return the hosted tools for the current request to PROVIDER."))
@@ -383,10 +384,7 @@ provider search and stay advertised."
 (-> provider-request--without-web-run-namespaces (vector) vector)
 (defun provider-request--without-web-run-namespaces (tool-namespaces)
   "Return TOOL-NAMESPACES without web.run or a namespace emptied by removing that tool."
-  (coerce (loop for entry across tool-namespaces
-                for filtered = (provider-request--without-web-run entry)
-                when filtered collect filtered)
-          'vector))
+  (provider-request--map-web-run tool-namespaces (constantly nil)))
 
 (-> provider-request-tool-namespaces
     (model-provider vector &key (:hosted-web-search-p boolean))
@@ -493,9 +491,25 @@ entry with supports_search_tool."
 (-> provider-answer-tool-search (model-provider json-object vector) json-object)
 (defun provider-answer-tool-search (provider call tool-namespaces)
   "Return PROVIDER's tool_search_output for CALL over the offered TOOL-NAMESPACES."
-  (provider-tool-search-output
-   call
-   (provider-tool-search-namespaces provider tool-namespaces)))
+  (let* ((namespaces (provider-tool-search-namespaces provider tool-namespaces))
+         (output     (provider-tool-search-output call namespaces))
+         (web        (find-if (lambda (entry)
+                               (and (json-object-p entry)
+                                    (json-string= (json-get entry "type") "namespace")
+                                    (json-string= (json-get entry "name") "web")))
+                             namespaces)))
+    ;; The search projection copies function fields and drops local metadata.
+    (when (and web (some #'provider-request--lazy-web-run-p (json-get web "tools")))
+      (setf (gethash "tools" output)
+            (provider-request--map-web-run
+             (json-get output "tools")
+             (lambda (tool)
+               (if (json-object-p (json-get tool "parameters"))
+                   tool
+                   (let ((schema (web-run-provider-schema)))
+                     (setf (gethash "defer_loading" schema) t)
+                     schema))))))
+    output))
 
 (defmethod provider-wire-tool-name
     ((provider responses-function-name-mixin) (namespace string) (name string))
@@ -587,6 +601,38 @@ NIL leaves the service default in place."))
                       copy)
                     item)))
 
+(-> provider-request--project-web-run (vector &key (:deferred-p boolean)) vector)
+(defun provider-request--project-web-run (namespaces &key deferred-p)
+  "Replace the local web.run entry with a full declaration or a tool_search declaration."
+  (let* ((forced-namespace (and (consp *provider-tool-choice*) (first *provider-tool-choice*)))
+         (lazy-web-p       (and deferred-p (not (equal forced-namespace "web"))))
+         (discover-web-p  nil)
+         (projected
+           (provider-request--map-web-run
+            namespaces
+            (lambda (tool)
+              (cond
+                 ((not (provider-request--lazy-web-run-p tool))
+                 tool)
+                (lazy-web-p
+                 (setf discover-web-p t)
+                 nil)
+                (t
+                 (web-run-provider-schema)))))))
+    ;; The wire encoder adds tool_search if there are other deferred namespaces.
+    (if (and discover-web-p
+             (notany (lambda (entry)
+                       (and (json-object-p entry)
+                            (json-string= (json-get entry "type") "namespace")
+                            (not (member (json-get entry "name")
+                                         (list forced-namespace (first *continuation-submit-tool*))
+                                         :test #'equal))))
+                     projected))
+        (concatenate 'vector projected
+                     (list (cl-llm-provider-api:provider-tool-search-tool
+                            :description *codex-tool-search-description*)))
+        projected)))
+
 (defmethod provider-request-object
     ((provider responses-api-provider) (conversation conversation)
      (tool-namespaces vector)
@@ -602,11 +648,16 @@ instructions after the durable history."
          (web-run-p           (and (provider-standalone-web-search-endpoint
                                     provider :hosted-web-search-p hosted-web-search-p)
                                    t))
+         ;; The standalone search path is currently specialized only for Codex Responses.
          (request-namespaces  (if web-run-p tool-namespaces
                                   (provider-request--without-web-run-namespaces tool-namespaces)))
+         (deferred-p          (and (typep provider 'codex-subscription-provider)
+                                   (provider-deferred-tool-loading-p provider)))
          (effective-namespaces
            (concatenate 'vector
-                        (provider-responses-request-namespaces provider request-namespaces)
+                        (provider-request--project-web-run
+                         (provider-responses-request-namespaces provider request-namespaces)
+                         :deferred-p deferred-p)
                         (coerce hosted-tools 'vector)))
          (delivery
            (unless compaction-p
@@ -629,9 +680,7 @@ instructions after the durable history."
                 :suffix suffix
                 :options
                 (list :tool-choice             *provider-tool-choice*
-                      :deferred-tool-loading-p
-                      (and (typep provider 'codex-subscription-provider)
-                           (provider-deferred-tool-loading-p provider))
+                        :deferred-tool-loading-p deferred-p
                       ;; Share the eager compaction prefix with ordinary requests.
                       :always-eager-namespaces
                       (and (typep provider 'codex-subscription-provider)

@@ -100,7 +100,8 @@ may use provider token counts when available; the default is not a tokenizer."))
 (-> provider-context-request-create (model-provider conversation vector) list)
 (defun provider-context-request-create (provider conversation tools)
   "Start ordinary request-local evidence; ephemera require the unmeasured fallback."
-  (let ((header (provider-context--soft-header provider tools)))
+  (let* ((tools  (provider-request-tool-namespaces provider tools))
+         (header (provider-context--soft-header provider tools)))
     ;; Preallocate mutable fields to preserve the shared evidence plist head.
     (append (and header (provider-context--header-components provider tools))
      (list :provider provider :conversation conversation

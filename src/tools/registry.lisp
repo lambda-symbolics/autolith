@@ -1573,6 +1573,8 @@ signals with the candidate canonical names."
               (error 'tool-error
                      :message   (format nil "Unknown tool ~A." canonical-name)
                      :tool-name canonical-name))
+            (when (typep tool 'web-run-tool)
+              (web--search-route context))
             (let* ((source
                      (if native-p
                          (multiple-value-bind (value present-p) (gethash "arguments" call)

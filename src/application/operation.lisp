@@ -206,13 +206,17 @@ local-user override."
 
 (-> application-operation--tools (application) list)
 (defun application-operation--tools (application)
-  "Return APPLICATION's ordered locally callable tools."
-  (let ((registry
-          (and (slot-boundp application 'tool-registry)
-               (application-tool-registry application))))
-    (and (typep registry 'tool-registry)
-         (remove-if-not #'tool-user-callable-p
-                        (tool-registry-tools registry)))))
+  "Return the locally callable tools available to APPLICATION in registry order."
+  (let ((registry (and (slot-boundp application 'tool-registry)
+                       (application-tool-registry application)))
+        (provider (and (slot-boundp application 'provider)
+                       (application-provider application))))
+    (when (typep registry 'tool-registry)
+      (remove-if-not (lambda (tool)
+                       (and (tool-user-callable-p tool)
+                            (or (not (typep tool 'web-run-tool))
+                                (and provider (provider-standalone-web-search-endpoint provider)))))
+                     (tool-registry-tools registry)))))
 
 (-> application-operation--validate-unique-names (list) list)
 (defun application-operation--validate-unique-names (operations)

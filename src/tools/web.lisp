@@ -2,7 +2,9 @@
 
 ;;;; -- Standalone Provider Web Search --
 
-(defparameter *web-run-description*
+(-> web-run-description () string)
+(defun web-run-description ()
+  "Return the standalone web.run instructions from Codex reference ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
   "Tool for accessing the internet.
 
 
@@ -109,8 +111,7 @@ Responses may not excessively quote or draw on a specific source. There are seve
 - **Copyright compliance:**
   - You must avoid providing full articles, long verbatim passages, or extensive direct quotes due to copyright concerns.
   - If the user asked for a verbatim quote, the response should provide a short compliant excerpt and then answer with paraphrases and summaries.
-  - Again, this limit does not apply to reddit, as long as you indicate that those are direct quotes via a markdown blockquote starting with \">\", copy verbatim, and link the source."
-  "The Codex standalone web.run instructions at reference commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b.")
+- Again, this limit does not apply to reddit, as long as you indicate that those are direct quotes via a markdown blockquote starting with \">\", copy the text verbatim, and link the source.")
 
 (-> web--object-schema (json-object &key (:required list)) json-object)
 (defun web--object-schema (properties &key required)
@@ -272,6 +273,27 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
     "response_length" (web--enum-schema '("short" "medium" "long")
                                          "Set the length of the response to be returned."))))
 
+(defmethod tool-parameters ((tool web-run-tool))
+  "Return the reserved argument schema for TOOL."
+  (declare (ignore tool))
+  (web-run-parameters))
+
+(defmethod tool-provider-schema ((tool web-run-tool))
+  "Return the discovery entry for TOOL without loading the reserved declaration."
+  (json-object "type" "function"
+               "name" (tool-name tool)
+               "description" (tool-description tool)
+               "autolith_lazy_web_run" t))
+
+(-> web-run-provider-schema () json-object)
+(defun web-run-provider-schema ()
+  "Return the exact standalone web.run declaration for the provider."
+  (json-object "type" "function"
+               "name" "run"
+               "description" (web-run-description)
+               "strict" (json-false)
+               "parameters" (web-run-parameters)))
+
 (-> web--search-content-item (json-object (member :user :assistant)) (option json-object))
 (defun web--search-content-item (item role)
   "Return ITEM as a standalone-search text content item for ROLE, or NIL."
@@ -355,9 +377,9 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
       "external_web_access" (web--external-web-access configuration))
      "max_output_tokens" 4000)))
 
-(defmethod tool-execute ((tool web-run-tool) (context tool-context) (arguments hash-table))
-  "Run one standalone web command batch on the selected provider."
-  (declare (ignore tool))
+(-> web--search-route (tool-context) (values model-provider string))
+(defun web--search-route (context)
+  "Return the provider and standalone search URL for CONTEXT, or signal TOOL-ERROR."
   (let* ((configuration (tool-context-configuration context))
          (agent         (tool-context-agent context))
          (provider      (if agent
@@ -367,25 +389,31 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
                                      (provider--standalone-web-search-base configuration)
                                      (provider-create configuration))
                               (configuration-error () nil))))
-         (endpoint      (and provider (provider-standalone-web-search-endpoint provider)))
-         (conversation  (tool-context-conversation context)))
+         (endpoint      (and provider (provider-standalone-web-search-endpoint provider))))
     (unless endpoint
       (error 'tool-error
              :message   "Standalone web search is unavailable for the selected provider and search mode."
              :tool-name "web.run"))
+    (values provider endpoint)))
+
+(defmethod tool-execute ((tool web-run-tool) (context tool-context) (arguments hash-table))
+  "Run one standalone web command batch on the selected provider."
+  (declare (ignore tool))
+  (multiple-value-bind (provider endpoint) (web--search-route context)
     (with-credentials (credentials (provider-credential-manager provider))
-      (multiple-value-bind (body status headers)
-          (dexador:post endpoint
-                        :headers (provider-web-search-request-headers provider credentials conversation)
-                        :content (json-encode (web--search-request context provider arguments)))
-        (declare (ignore headers))
-        (unless (= status 200)
-          (error 'tool-error
-                 :message   (format nil "Provider web search returned HTTP ~D." status)
-                 :tool-name "web.run"))
-        (let ((output (json-get (json-decode body) "output")))
-          (unless (non-empty-string-p output)
+      (let ((conversation (tool-context-conversation context)))
+        (multiple-value-bind (body status headers)
+            (dexador:post endpoint
+                          :headers (provider-web-search-request-headers provider credentials conversation)
+                          :content (json-encode (web--search-request context provider arguments)))
+          (declare (ignore headers))
+          (unless (= status 200)
             (error 'tool-error
-                   :message   "Provider web search returned no text output."
+                   :message   (format nil "Provider web search returned HTTP ~D." status)
                    :tool-name "web.run"))
-          (tool-success output))))))
+          (let ((output (json-get (json-decode body) "output")))
+            (unless (non-empty-string-p output)
+              (error 'tool-error
+                     :message   "Provider web search returned no text output."
+                     :tool-name "web.run"))
+            (tool-success output)))))))

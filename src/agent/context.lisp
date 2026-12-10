@@ -554,15 +554,18 @@ stays cached across midnight; this separate block carries the change instead."
 
 A matched measurement already includes request-local guidance. Charge only
 new retained history here; admission replaces temporary context when encoding."
-  (let* ((tools  (if tool-registry (tool-registry-provider-schemas tool-registry) #()))
-         (items  (conversation-input-items-for-family
-                  conversation (or family (and provider (provider-family provider))
-                                   (model-family (config :model configuration)
-                                                 (config :model-provider configuration)))
-                  :model (when (or (null provider) (typep provider 'responses-api-provider)
-                                   (null (compute-applicable-methods #'provider-configuration (list provider))))
-                           (config :model configuration))))
-         (sample (conversation-context-usage-sample conversation)))
+  (let* ((schemas (if tool-registry (tool-registry-provider-schemas tool-registry) #()))
+         (tools   (if provider
+                      (provider-request-tool-namespaces provider schemas)
+                      (provider-request--without-web-run-namespaces schemas)))
+         (items   (conversation-input-items-for-family
+                    conversation (or family (and provider (provider-family provider))
+                                     (model-family (config :model configuration)
+                                                   (config :model-provider configuration)))
+                    :model (when (or (null provider) (typep provider 'responses-api-provider)
+                                     (null (compute-applicable-methods #'provider-configuration (list provider))))
+                             (config :model configuration))))
+         (sample  (conversation-context-usage-sample conversation)))
     ;; Without a measurement, estimate the current input directly.
     (when (and provider sample (null (conversation-ephemeral-input-entries conversation)))
       (let ((header     (provider-context--soft-header provider tools))

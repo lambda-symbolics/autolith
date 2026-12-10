@@ -314,15 +314,12 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
 (-> default-tools--register-web (tool-registry) tool-registry)
 (defun default-tools--register-web (registry)
   "Register the web search and web page retrieval tools in REGISTRY."
-  (default-tools--register
+  (tool-registry-register
    registry
-   (list
-    'web-run-tool
-    "web" "run"
-    *web-run-description*
-     (web-run-parameters))
-    ;; The subscription backend validates this provider-reserved schema exactly.
-   :correction-metadata-p nil)
+   (make-instance 'web-run-tool
+                  :namespace   "web"
+                  :name        "run"
+                  :description "Search the web, find current information, and open results."))
   (default-tools--register
    registry
    (list
