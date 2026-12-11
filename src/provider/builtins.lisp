@@ -78,8 +78,14 @@
 ;; GPT-6.2 IDs: https://openai.com/index/introducing-gpt-6-2-astra-sol/
 ;; They are absent from Codex catalog 7457b7268fe109e5387bf0eac80ef4acd7c31365;
 ;; use their predecessors' subscription context and reasoning defaults.
+;; GPT-6.3 Astra uses the Codex catalog at 24f95b8ce11b58453b2fc93c0c27e16b8a881034.
+;; See codex-rs/models-manager/models.json in the same repository.
+;; Codex uses Persistent as a client mode and sends "disabled" on the wire.
 (defparameter *codex-models*
   '((:name              "gpt-6.1-sol"
+     :context-window    272000
+     :reasoning-efforts ("low" "medium" "high" "xhigh" "max" "ultra"))
+    (:name              "gpt-6.3-astra"
      :context-window    272000
      :reasoning-efforts ("low" "medium" "high" "xhigh" "max" "ultra"))
     (:name              "gpt-6.2-astra"

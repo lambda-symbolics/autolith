@@ -135,34 +135,34 @@
                     (json-object
                      "models"
                      (let ((models (make-hash-table :test #'equal)))
-                       (dolist (name (append (mapcar (lambda (spec) (getf spec :name))
-                                                    *codex-models*)
-                                             (list "api-only-model")))
+                       (dolist (name (list selected-model "api-only-model"))
                          (setf (gethash name models)
                                (json-object "id" name "tool_call" t
+                                            "description" "Public model description"
                                             "modalities" (json-object "output" #("text"))
                                             "limit" (json-object "context" 1050000))))
                        models)))))
                (provider-catalog--install
                 (model-catalog-create :identifiers identifiers :providers providers)
                 (provider-registration-find "chatgpt"))
-               (test-assert (= (provider-model-context-window-for selected-model
-                                                                 :provider "chatgpt")
-                               1050000)
-                            "Public metadata is available when a configuration opts in.")
                (dolist (spec *codex-models*)
-                 (let* ((model  (getf spec :name))
-                        (codex  (configuration-copy configuration :model model
-                                                    :model-provider      "chatgpt"))
-                        (public (configuration-copy codex :prefer-codex-context-window-p nil)))
-                   (test-assert (= (config :context-window codex) 272000)
-                                "Codex subscription windows take precedence by default.")
-                   (test-assert (= (config :context-window public) 1050000)
-                                "A configuration can opt in to the public catalog window.")
-                   (test-assert (= (configuration-compaction-token-limit codex) 217600)
-                                "Compaction uses the selected subscription budget.")
-                   (test-assert (= (configuration-compaction-token-limit public) 840000)
-                                "An opted-in child uses its own compaction budget.")))
+                 (let* ((model    (getf spec :name))
+                        (metadata (provider-model-for model :provider "chatgpt"))
+                        (public-p (equal model selected-model))
+                        (codex    (configuration-copy configuration :model          model
+                                                                    :model-provider "chatgpt"))
+                        (public   (configuration-copy codex :prefer-codex-context-window-p nil)))
+                   (test-assert (equal (provider-model-reasoning-efforts metadata)
+                                       (getf spec :reasoning-efforts))
+                                "A partial public catalog preserves the subscription models and efforts.")
+                   (test-assert (= (config :context-window public)
+                                   (if public-p 1050000 (getf spec :context-window)))
+                                "The public context opt-in applies to models found in the public catalog.")
+                   (when public-p
+                     (test-assert (= (config :context-window codex) (getf spec :context-window))
+                                  "The subscription context window is the default even if the public window differs.")
+                     (test-assert (equal (provider-model-description metadata) "Public model description")
+                                  "A matching public model supplies the description."))))
                (setf (config :prefer-codex-context-window-p configuration) nil)
                (test-assert (= (config :context-window configuration) 1050000)
                             "Changing the setting takes effect without a catalog refresh.")

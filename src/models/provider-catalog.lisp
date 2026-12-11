@@ -53,8 +53,9 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
             (copy-list *supported-reasoning-efforts*)
             (list "none")))))
 
-(-> provider-catalog--models (model-catalog list &key (:allowed-models (option list))) list)
-(defun provider-catalog--models (catalog source &key allowed-models)
+(-> provider-catalog--models
+    (model-catalog list &key (:allowed-models (option list)) (:subscription-p boolean)) list)
+(defun provider-catalog--models (catalog source &key allowed-models subscription-p)
   "Project tool-capable text models to registry metadata, keeping exact wire IDs."
   (destructuring-bind (name key prefix) source
     (declare (ignore name))
@@ -77,23 +78,39 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
                (unless (or (null description) (stringp description))
                  (model-catalog--reject "invalid model description"))
                (push (list :name              (concatenate 'string prefix identifier)
-                           :description description :context-window window
-                           :reasoning-efforts (provider-catalog--efforts record))
+                           :description       description
+                           :context-window    window
+                           :reasoning-efforts (unless subscription-p (provider-catalog--efforts record)))
                      result)))))
        models)
-      (unless result (model-catalog--reject "no usable provider models"))
+      (unless (or result subscription-p) (model-catalog--reject "no usable provider models"))
       (sort result #'string< :key (lambda (spec) (getf spec :name))))))
+
+(-> provider-catalog--codex-models (model-catalog list list) list)
+(defun provider-catalog--codex-models (catalog source models)
+  "Add public descriptions and context windows to matching subscription MODELS."
+  (let ((public (provider-catalog--models
+                 catalog source :allowed-models (mapcar #'provider-model-name models)
+                                :subscription-p t)))
+    (loop for model in models
+          for name = (provider-model-name model)
+          for match = (find name public :key (lambda (entry) (getf entry :name)) :test #'equal)
+          collect (list :name              name
+                        :description       (or (getf match :description) (provider-model-description model))
+                        :context-window    (or (getf match :context-window) (provider-model-context-window model))
+                        :reasoning-efforts (provider-model-reasoning-efforts model)))))
 
 (-> provider-catalog--install (model-catalog provider-registration) null)
 (defun provider-catalog--install (catalog registration)
-  "Replace built-in fallback metadata while preserving its transport and authentication."
+  "Install public model metadata for the built-in transport in REGISTRATION."
   (when-let ((source (provider-catalog--source registration)))
-    (let ((models (provider-catalog--models
-                   catalog source
-                   :allowed-models
-                   (when (member (provider-registration-name registration)
-                                 '("chatgpt" "grok") :test #'string=)
-                     (mapcar #'provider-model-name (provider-registration-models registration))))))
+    (let* ((name    (first source))
+           (current (provider-registration-models registration))
+           (models  (if (equal name "chatgpt")
+                        (provider-catalog--codex-models catalog source current)
+                        (provider-catalog--models
+                         catalog source :allowed-models (when (equal name "grok")
+                                                          (mapcar #'provider-model-name current))))))
       (when (member *provider-cache-selection-hint-model*
                     (provider-registration-discovered-models registration) :test #'eq)
         (unregister-provider (provider-registration-name registration) :source ':builtin)
