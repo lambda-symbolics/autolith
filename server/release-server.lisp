@@ -324,6 +324,61 @@
   (release-server--response 200 "text/plain; charset=utf-8" (format nil "~A~%" tag)
                             :headers '(("Cache-Control" . "no-store"))))
 
+(-> release-server--latest-response ((option string)) release-server-response)
+(defun release-server--latest-response (tag)
+  "Redirect to TAG, or report that no release is available if TAG is NIL."
+  (if tag
+      (release-server--response
+       302 "text/plain; charset=utf-8" (format nil "~A~%" tag)
+       :headers (list (cons "Location" (format nil "/releases/~A" tag))
+                      (cons "Cache-Control" "no-store")))
+      (release-server--response 503 "text/plain; charset=utf-8"
+                                (format nil "no release is available~%")
+                                :headers '(("Cache-Control" . "no-store")))))
+
+(-> release-server--upstream-unavailable () release-server-response)
+(defun release-server--upstream-unavailable ()
+  "Report a GitHub release failure without exposing the upstream response."
+  (release-server--response 502 "text/plain; charset=utf-8"
+                            (format nil "GitHub release unavailable~%")
+                            :headers '(("Cache-Control" . "no-store"))))
+
+(-> release-server--local-platform-pair-p (release-server-configuration string string) boolean)
+(defun release-server--local-platform-pair-p (configuration tag platform)
+  "Return true if the local release has both files for PLATFORM."
+  (let ((directory (release-server--release-directory configuration tag))
+        (archive   (release-server--archive-name tag platform)))
+    (not (null (and (uiop:file-exists-p (merge-pathnames archive directory))
+                    (uiop:file-exists-p (merge-pathnames (format nil "~A.sha256" archive) directory)))))))
+
+(-> release-server--catalog-platform-tag (vector string (option string)) (option string))
+(defun release-server--catalog-platform-tag (catalog platform local-tag)
+  "Return the newest tag in CATALOG with both assets for PLATFORM, except LOCAL-TAG."
+  (loop for release across catalog
+        for tag = (release-proxy-metadata-tag release)
+        for archive = (release-server--archive-name tag platform)
+        for assets = (release-proxy-metadata-assets release)
+        when (and (not (equal tag local-tag))
+                  (gethash archive assets)
+                  (gethash (format nil "~A.sha256" archive) assets))
+          return tag))
+
+(-> release-server--latest-platform (release-server-configuration string (option string)) release-server-response)
+(defun release-server--latest-platform (configuration platform local-tag)
+  "Redirect to a local or GitHub release that has both files for PLATFORM."
+  (if (and local-tag (release-server--local-platform-pair-p configuration local-tag platform))
+      (release-server--latest-response local-tag)
+      (let* ((catalog (release-proxy-catalog))
+             (current (release-server-latest-tag configuration)))
+        ;; Publication can change during the GitHub request. The active tag only uses local assets.
+        (cond
+          ((and current (release-server--local-platform-pair-p configuration current platform))
+           (release-server--latest-response current))
+          (catalog
+           (release-server--latest-response (release-server--catalog-platform-tag catalog platform current)))
+          (t
+           (release-server--upstream-unavailable))))))
+
 (-> release-server--historical-release
     (string (option string) &key (:head-p boolean)) release-server-response)
 (defun release-server--historical-release (tag asset &key head-p)
@@ -340,34 +395,28 @@
         (t
          (release-server--not-found)))
     (release-proxy-upstream-error ()
-      (release-server--response 502 "text/plain; charset=utf-8"
-                                (format nil "GitHub release unavailable~%")
-                                :headers '(("Cache-Control" . "no-store"))))))
+      (release-server--upstream-unavailable))))
 
 (-> release-server--release-route
     (release-server-configuration string &key (:head-p boolean)) release-server-response)
 (defun release-server--release-route (configuration path &key head-p)
-  "Serve the complete local release or proxy an exact GitHub release."
+  "Serve local releases, platform redirects and exact GitHub releases."
   (let* ((remainder (subseq path (length "/releases/")))
-         (latest-p  (string= remainder "latest"))
          (separator (position #\/ remainder))
          (tag       (subseq remainder 0 separator))
-         (asset     (and separator (subseq remainder (1+ separator)))))
-    (unless (or latest-p
+         (asset     (and separator (subseq remainder (1+ separator))))
+         (latest-p  (string= tag "latest")))
+    (unless (if latest-p
+                (or (null asset) (member asset *release-server-platform-ids* :test #'string=))
                 (and (release-tag-valid-p tag)
                      (or (null asset) (release-server--artifact-name-p tag asset))))
       (return-from release-server--release-route (release-server--not-found)))
     (let ((local-tag (release-server-latest-tag configuration)))
       (cond
         (latest-p
-         (if local-tag
-             (release-server--response
-              302 "text/plain; charset=utf-8" (format nil "~A~%" local-tag)
-              :headers (list (cons "Location" (format nil "/releases/~A" local-tag))
-                             (cons "Cache-Control" "no-store")))
-             (release-server--response 503 "text/plain; charset=utf-8"
-                                       (format nil "no release is available~%")
-                                       :headers '(("Cache-Control" . "no-store")))))
+         (if asset
+             (release-server--latest-platform configuration asset local-tag)
+             (release-server--latest-response local-tag)))
         ((and local-tag (string= tag local-tag))
          (if asset
              (or (release-server--local-asset (release-server--release-directory configuration tag)

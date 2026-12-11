@@ -68,6 +68,14 @@ release's upload and verification, the previous complete release is current.
 A first publication requires the Linux x86-64 archive and checksum. Other
 platforms may arrive later.
 
+=GET= and =HEAD= on =/releases/latest/PLATFORM= redirect to =/releases/TAG=.
+The server prefers the active local release if both the archive and checksum
+for that platform are available. Otherwise, it selects the highest version
+with both assets from the first 20 entries in the public GitHub release list.
+Drafts and prereleases are skipped. The server shares one cached list across
+platforms for five minutes. It returns 503 if no pair is available and 502 if
+the list could not be fetched.
+
 * Filesystem layout
 
 #+BEGIN_SRC text
@@ -272,9 +280,10 @@ deployment, which predates source-specific health.
 
 Release artifacts remain immutable across host implementation updates.
 
-Installed clients use the =latest= redirect only for bounded availability
-requests and again after an attended update choice. The background request
-updates private cached metadata but cannot install anything. After an update
-is accepted and the terminal interface exits cleanly, the selected release
-launcher uses its own bundled installer to fetch the archive and checksum from
-this service, verify them, atomically select the release, and restart.
+Installed clients poll =/releases/latest= for background availability. The
+background request updates private cached metadata without installing anything.
+For attended updates, the release launcher uses =/releases/latest/PLATFORM=.
+After you accept an update and the terminal interface exits cleanly, the
+launcher uses the bundled installer to fetch and verify the archive and
+checksum. The installer atomically selects the release before the launcher
+restarts.

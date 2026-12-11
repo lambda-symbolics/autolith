@@ -254,7 +254,7 @@ exec ~A \"$@\"
 (defun release-script-tests--fixture-curl ()
   "Return a curl substitute serving files from the test fixture root."
   (format nil
-          "#!/bin/sh~%set -eu~%output=~%write_out=~%url=~%while [ \"$#\" -gt 0 ]; do~%  case $1 in~%    --output) output=$2; shift 2 ;;~%    --write-out) write_out=$2; shift 2 ;;~%    --retry|--proto|--max-time) shift 2 ;;~%    --*) shift ;;~%    *) url=$1; shift ;;~%  esac~%done~%case $url in~%  */latest)~%    [ -n \"$write_out\" ]~%    printf \"%s\" \"https://example.invalid/releases/${AUTOLITH_TEST_LATEST_TAG:-v0.11.0}\"~%    exit 0~%    ;;~%esac~%cp \"$AUTOLITH_TEST_RELEASE_FIXTURE/${url##*/}\" \"$output\"~%"))
+          "#!/bin/sh~%set -eu~%output=~%write_out=~%url=~%while [ \"$#\" -gt 0 ]; do~%  case $1 in~%    --output) output=$2; shift 2 ;;~%    --write-out) write_out=$2; shift 2 ;;~%    --retry|--proto|--max-time) shift 2 ;;~%    --*) shift ;;~%    *) url=$1; shift ;;~%  esac~%done~%case $url in~%  */latest|*/latest/*)~%    [ -n \"$write_out\" ]~%    [ -z \"${AUTOLITH_TEST_LATEST_PATH:-}\" ] || [ \"${url#https://example.invalid}\" = \"$AUTOLITH_TEST_LATEST_PATH\" ]~%    printf \"%s\" \"https://example.invalid/releases/${AUTOLITH_TEST_LATEST_TAG:-v0.11.0}\"~%    exit 0~%    ;;~%esac~%cp \"$AUTOLITH_TEST_RELEASE_FIXTURE/${url##*/}\" \"$output\"~%"))
 
 (-> release-script-tests--install-linux-host-tools
     (pathname &key (:architecture string) (:libc string))
@@ -1978,8 +1978,10 @@ exec ~A \"$@\"
                       error-output))
          "the Darwin installer rejects Linux libc selection"))
       (release-script-tests--run
-       (list (namestring installer) "--version" tag)
-       :environment base-environment
+       (list (namestring installer))
+       :environment (list* (format nil "AUTOLITH_TEST_LATEST_TAG=~A" tag)
+                           "AUTOLITH_TEST_LATEST_PATH=/latest/arm64-darwin"
+                           base-environment)
        :output      nil)
       (test-assert
        (probe-file
@@ -1991,7 +1993,7 @@ exec ~A \"$@\"
        (string= (release-script-tests--readlink
                  (merge-pathnames "current" install-root))
                 (format nil "releases/~A-arm64-darwin" tag))
-       "the Darwin installer selects the requested version")
+       "the Darwin installer selects the version from the arm64 latest URL")
       (test-assert
        (string= (release-script-tests--readlink
                  (merge-pathnames "autolith" bin-directory))

@@ -414,6 +414,53 @@
                            tag tag)))
                  404)
               "unknown platform archives are rejected"))
+           (let ((*release-proxy-catalog-at* nil)
+                 (*release-proxy-catalog*    nil)
+                 (requests                   0))
+             (flet ((release-entry (tag &key draft-p prerelease-p archive-only-p)
+                      (let ((archive (release-server--archive-name tag "x86_64-freebsd")))
+                        (json-object
+                         "tag_name" tag
+                         "draft" (json-boolean draft-p)
+                         "prerelease" (json-boolean prerelease-p)
+                         "assets" (map 'vector (lambda (name)
+                                                 (json-object "name" name "size" 1 "state" "uploaded"))
+                                       (if archive-only-p
+                                           (list archive)
+                                           (list archive (format nil "~A.sha256" archive))))))))
+               (test-call-with-function-replacements
+                (list (list 'release-proxy--request
+                            (lambda (url method accept)
+                              (declare (ignore accept))
+                              (unless (and (equal url *release-proxy-catalog-url*) (eq method ':get))
+                                (error "Unexpected platform lookup request."))
+                              (incf requests)
+                              (values
+                               (flexi-streams:make-in-memory-input-stream
+                                (sb-ext:string-to-octets
+                                 (json-encode (vector (release-entry "v0.9.9")
+                                                      (release-entry "v0.9.12")
+                                                      (release-entry "v0.10.1")
+                                                      (release-entry "v0.11.0" :draft-p t)
+                                                      (release-entry "v0.12.0" :archive-only-p t)
+                                                      (release-entry "v0.13.0" :prerelease-p t)))
+                                 :external-format ':utf-8))
+                               200 (make-hash-table :test #'equal)))))
+                (lambda ()
+                  (dolist (case '(("GET" "arm64-darwin" 302 "/releases/v0.10.1" 0)
+                                  ("HEAD" "x86_64-freebsd" 302 "/releases/v0.9.12" 1)
+                                  ("GET" "x86_64-netbsd" 503 nil 1)
+                                  ("GET" "ARM64-darwin" 404 nil 1)))
+                    (destructuring-bind (method platform status location request-count) case
+                      (let ((response (release-server-route
+                                       configuration method (format nil "/releases/latest/~A" platform))))
+                        (test-assert
+                         (and (= status (release-server-response-status response))
+                              (equal location (rest (assoc "Location" (release-server-response-headers response)
+                                                           :test #'string=)))
+                              (= request-count requests))
+                         (format nil "~A latest for ~A uses a complete pair and shares metadata"
+                                 method platform)))))))))
            (test-assert
             (= (release-server-response-status
                 (release-server-route

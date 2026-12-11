@@ -21,12 +21,25 @@
 (defparameter *release-proxy-metadata* nil
   "Latest release snapshot, or NIL if the last refresh failed.")
 
+(defparameter *release-proxy-catalog-url*
+  "https://api.github.com/repos/lambda-symbolics/autolith/releases?per_page=20"
+  "The first page of public releases in the GitHub repository.")
+
+(defparameter *release-proxy-catalog-limit* (* 4 1024 1024)
+  "Maximum encoded bytes accepted for the GitHub release list.")
+
+(defparameter *release-proxy-catalog-at* nil
+  "Internal real time of the last completed release list request, including failure.")
+
+(defparameter *release-proxy-catalog* nil
+  "A vector of stable release snapshots, or NIL if the last refresh failed.")
+
 (defclass release-proxy-metadata ()
   ((tag
     :initarg       :tag
     :reader        release-proxy-metadata-tag
     :type          string
-    :documentation "The latest public GitHub release tag.")
+    :documentation "The public GitHub release tag.")
    (assets
     :initarg       :assets
     :reader        release-proxy-metadata-assets
@@ -86,40 +99,53 @@
     (or (null encoding)
         (and (stringp encoding) (string-equal encoding "identity")))))
 
-(-> release-proxy--decode-metadata (stream) release-proxy-metadata)
-(defun release-proxy--decode-metadata (stream)
-  "Read one bounded GitHub release document and keep only its tag and asset sizes."
-  (let* ((buffer   (make-array (1+ *release-proxy-metadata-limit*) :element-type '(unsigned-byte 8)))
+(-> release-proxy--read-metadata (stream (integer 1)) t)
+(defun release-proxy--read-metadata (stream limit)
+  "Decode the GitHub metadata in STREAM within the byte LIMIT."
+  (let* ((buffer   (make-array (1+ limit) :element-type '(unsigned-byte 8)))
          (received (read-sequence buffer stream)))
-    (when (> received *release-proxy-metadata-limit*)
+    (when (> received limit)
       (error 'release-proxy-upstream-error :operation ':metadata))
-    (let* ((document (json-decode (sb-ext:octets-to-string buffer :end received :external-format ':utf-8)))
-           (tag      (and (json-object-p document) (json-get document "tag_name")))
-           (entries  (and (json-object-p document) (json-get document "assets")))
-           (assets   (make-hash-table :test #'equal)))
-      (unless (and (stringp tag) (release-tag-valid-p tag)
-                   (vectorp entries) (not (stringp entries)))
-        (error 'release-proxy-upstream-error :operation ':metadata))
-      (loop for entry across entries
-            when (json-object-p entry)
-              do (let ((name  (json-get entry "name"))
-                       (size  (json-get entry "size"))
-                       (state (json-get entry "state")))
-                   (when (and (stringp name) (typep size '(integer 1))
-                              (stringp state) (string= state "uploaded"))
-                     (setf (gethash name assets) size))))
-      (make-instance 'release-proxy-metadata :tag tag :assets assets))))
+    (json-decode (sb-ext:octets-to-string buffer :end received :external-format ':utf-8)
+                 :limits (make-json-limits :maximum-depth             32
+                                           :maximum-number-characters 64))))
+
+(-> release-proxy--metadata (t) (option release-proxy-metadata))
+(defun release-proxy--metadata (document)
+  "Extract a valid release tag and the sizes of uploaded assets from DOCUMENT."
+  (when (json-object-p document)
+    (let ((tag     (json-get document "tag_name"))
+          (entries (json-get document "assets")))
+      (when (and (stringp tag) (release-tag-valid-p tag)
+                 (vectorp entries) (not (stringp entries)))
+        (let ((assets (make-hash-table :test #'equal)))
+          (loop for entry across entries
+                when (json-object-p entry)
+                  do (let ((name  (json-get entry "name"))
+                           (size  (json-get entry "size"))
+                           (state (json-get entry "state")))
+                       (when (and (stringp name) (typep size '(integer 1))
+                                  (stringp state) (string= state "uploaded"))
+                         (setf (gethash name assets) size))))
+          (make-instance 'release-proxy-metadata :tag tag :assets assets))))))
+
+(-> release-proxy--fetch-metadata-document (string (integer 1)) t)
+(defun release-proxy--fetch-metadata-document (url limit)
+  "Fetch, decode and close one public GitHub metadata response."
+  (multiple-value-bind (body status headers)
+      (release-proxy--request url ':get "application/vnd.github+json")
+    (unwind-protect
+         (if (and (= status 200) (streamp body) (release-proxy--identity-encoding-p headers))
+             (release-proxy--read-metadata body limit)
+             (error 'release-proxy-upstream-error :operation ':metadata))
+      (release-proxy--close body))))
 
 (-> release-proxy--fetch-metadata () release-proxy-metadata)
 (defun release-proxy--fetch-metadata ()
-  "Fetch and close the public latest release metadata response."
-  (multiple-value-bind (body status headers)
-      (release-proxy--request *release-proxy-metadata-url* ':get "application/vnd.github+json")
-    (unwind-protect
-         (if (and (= status 200) (streamp body) (release-proxy--identity-encoding-p headers))
-             (release-proxy--decode-metadata body)
-             (error 'release-proxy-upstream-error :operation ':metadata))
-      (release-proxy--close body))))
+  "Fetch the metadata of the latest public GitHub release."
+  (or (release-proxy--metadata
+       (release-proxy--fetch-metadata-document *release-proxy-metadata-url* *release-proxy-metadata-limit*))
+      (error 'release-proxy-upstream-error :operation ':metadata)))
 
 (-> release-proxy-latest () (option release-proxy-metadata))
 (defun release-proxy-latest ()
@@ -135,6 +161,37 @@
                 nil))
             *release-proxy-metadata-at* (get-internal-real-time)))
     *release-proxy-metadata*))
+
+(-> release-proxy--fetch-catalog () vector)
+(defun release-proxy--fetch-catalog ()
+  "Return the stable releases on one GitHub page, in descending version order."
+  (let ((document (release-proxy--fetch-metadata-document *release-proxy-catalog-url* *release-proxy-catalog-limit*)))
+    (unless (and (vectorp document) (not (stringp document)) (<= (length document) 20))
+      (error 'release-proxy-upstream-error :operation ':catalog))
+    (coerce (stable-sort (loop for entry across document
+                               for release = (and (json-object-p entry)
+                                                  (json-false-p (gethash "draft" entry))
+                                                  (json-false-p (gethash "prerelease" entry))
+                                                  (release-proxy--metadata entry))
+                               when release collect release)
+                         (lambda (left right) (release-tag< right left))
+                         :key #'release-proxy-metadata-tag)
+            'vector)))
+
+(-> release-proxy-catalog () (option vector))
+(defun release-proxy-catalog ()
+  "Return the shared release list, or NIL if the last refresh failed."
+  (bordeaux-threads:with-lock-held (*release-proxy-metadata-lock*)
+    (when (or (null *release-proxy-catalog-at*)
+              (>= (- (get-internal-real-time) *release-proxy-catalog-at*)
+                  (* *release-proxy-metadata-seconds* internal-time-units-per-second)))
+      (setf *release-proxy-catalog*
+            (handler-case (release-proxy--fetch-catalog)
+              (error ()
+                (format *error-output* "~&GitHub release list unavailable.~%")
+                nil))
+            *release-proxy-catalog-at* (get-internal-real-time)))
+    *release-proxy-catalog*))
 
 
 ;;;; -- GitHub Asset Streams --

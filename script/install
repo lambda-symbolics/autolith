@@ -11,7 +11,6 @@ xdg_base_directory()
 }
 
 release_base_url=${AUTOLITH_RELEASE_BASE_URL:-https://sh.lambda-symbolics.com/releases}
-release_latest_url=${AUTOLITH_RELEASE_LATEST_URL:-$release_base_url/latest}
 home=${HOME:-}
 data_home=$(xdg_base_directory "${XDG_DATA_HOME:-}" "$home/.local/share")
 install_root=${AUTOLITH_INSTALL_ROOT:-$data_home/autolith/installation}
@@ -428,6 +427,7 @@ if ! command -v sha256sum >/dev/null 2>&1 &&
 fi
 
 if [ -z "$requested_tag" ]; then
+  release_latest_url=${AUTOLITH_RELEASE_LATEST_URL:-$release_base_url/latest/$platform}
   requested_tag=$(release_latest_tag) ||
     fail "the latest release tag could not be discovered."
 fi

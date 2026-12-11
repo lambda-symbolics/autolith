@@ -32,7 +32,6 @@ xdg_base_directory()
   esac
 }
 
-release_latest_url=${AUTOLITH_RELEASE_LATEST_URL:-https://sh.lambda-symbolics.com/releases/latest}
 launcher_path=$(resolve_path "${BASH_SOURCE[0]}")
 release_root=$(CDPATH= cd -P -- "$(dirname -- "$launcher_path")/.." && pwd)
 release_record=$release_root/RELEASE
@@ -166,6 +165,7 @@ semantic_version_newer_p()
 
 release_latest_tag()
 {
+  local release_latest_url=${AUTOLITH_RELEASE_LATEST_URL:-https://sh.lambda-symbolics.com/releases/latest/$release_platform}
   local effective_url
   local tag
 
