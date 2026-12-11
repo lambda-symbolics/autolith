@@ -604,10 +604,8 @@ request that carries its expansion."
            :conversation-id (conversation-identifier (agent-conversation agent))
            :request-number  nil))
   (unless (agent-provider agent)
-    (error 'agent-loop-error
-           :message         "No model is selected. Use (model) to select one. Sign in to the provider first if needed."
-           :conversation-id (conversation-identifier (agent-conversation agent))
-           :request-number  nil))
+    (error 'configuration-error
+           :message "No model is selected. Use (model) to select one. Sign in to the provider first if needed."))
   (call-with-skill-logical-turn
    content
    (lambda ()
