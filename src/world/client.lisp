@@ -51,11 +51,16 @@ Without ATTACH-EXPECTED-P no terminal is about to attach, as for autolith start.
 A server that holds the world without answering, as during a checkpoint, is
 waited for rather than doubled. Cancellation is checked between attempts.
 If two clients start a server each, the launch that loses the world's lease
-fails, and its client then waits for the winner like any other."
+fails, and its client then waits for the winner like any other.
+A server of another installation is never joined. It is replaced if it hosts
+no channel. Otherwise, signal world-server-installation-error."
   (loop
-    (let ((entry (world-client-entry configuration)))
+    (let* ((entry  (world-client-entry configuration))
+           (status (and entry (world-client--status entry))))
       (world-terminal-client-check-cancellation)
       (cond
+        ((and status (world-client--foreign-server-p configuration status))
+         (world-client--retire-foreign-server entry status))
         (entry
          (return entry))
         ((not (world-server-running-p configuration))
@@ -71,6 +76,61 @@ fails, and its client then waits for the winner like any other."
                (error condition)))))
         (t
          (sleep 0.25))))))
+
+(-> world-client--status (cons) (option cons))
+(defun world-client--status (entry)
+  "Return the status of the world server at ENTRY, or NIL if it does not answer."
+  (handler-case
+      (getf (rest (world-terminal-query-record entry ':status)) :status)
+    (world-terminal-error ()
+      nil)))
+
+(-> world-client--foreign-server-p (configuration cons) boolean)
+(defun world-client--foreign-server-p (configuration status)
+  "Return whether STATUS describes a world server of another Autolith installation.
+
+Another installation has another Autolith version or another source root than
+CONFIGURATION. A server that does not report its source root is compared by
+version only."
+  (let ((source-root (getf (rest status) :source-root)))
+    (not (and (equal (getf (rest status) :autolith-version) *autolith-version*)
+              (or (null source-root)
+                  (equal source-root (namestring (config :source-root configuration))))))))
+
+(-> world-client--retire-foreign-server (cons cons) null)
+(defun world-client--retire-foreign-server (entry status)
+  "Stop the world server of another installation that ENTRY and STATUS describe.
+
+Wait briefly if the server stops already or a channel starts in it. Stop the
+server and confirm that its process exited if it hosts no channel. Otherwise,
+signal world-server-installation-error."
+  (let ((version     (getf (rest status) :autolith-version))
+        (source-root (getf (rest status) :source-root))
+        (channels    (getf (rest status) :channels)))
+    (cond
+      ((or (getf (rest status) :stopping-p)
+           (some #'world-client--startup-pending-p (getf (rest status) :startups)))
+       (sleep 0.25))
+      (channels
+       (error 'world-server-installation-error
+              :operation        ':open
+              :autolith-version version
+              :source-root      source-root
+              :channel-count    (length channels)
+              :message
+              (format nil "The world server of Autolith ~A~@[ at ~A~] hosts ~D channel~:P. ~
+                           Run autolith stop, then start Autolith again."
+                      version source-root (length channels))))
+      (t
+       (channel-loading-report 1 (format nil "Stopping the world server of Autolith ~A" version))
+       (world-terminal-query-record entry ':stop)
+       (world-client--confirm-exit (getf (rest (rest entry)) :pid)))))
+  nil)
+
+(-> world-client--startup-pending-p (list) boolean)
+(defun world-client--startup-pending-p (startup)
+  "Return whether the channel STARTUP that a server status reports has not settled."
+  (not (member (getf startup :phase) '(:ready :failed))))
 
 (-> world-client-open
     (configuration &key (:directory (or null string pathname)) (:channel (option string))
@@ -309,8 +369,7 @@ Nothing is written while no server runs."
                :message  "start accepts no arguments."
               :operation ':arguments))
      (let ((configuration (world-terminal--client-configuration)))
-       (unless (world-client-entry configuration)
-         (world-client-start-server configuration :attach-expected-p nil))
+       (world-client--entry configuration :attach-expected-p nil)
        (world-client-print-server configuration *standard-output*)))))
 
 (-> world-client--tell-command () clingon:command)
@@ -364,29 +423,37 @@ and inspection failures yield :UNKNOWN, never confirmed exit."
           (return state))
         (sleep (min 0.05 remaining))))))
 
+(-> world-client--confirm-exit (t) null)
+(defun world-client--confirm-exit (pid)
+  "Wait until the world server process PID exits.
+
+Signal world-terminal-error if the exit cannot be confirmed."
+  (case (world-client--observe-exit pid)
+    (:dead
+     nil)
+    (:alive
+     (error 'world-terminal-error
+            :operation ':stop
+            :message   (format nil "Could not confirm world server exit: recorded PID ~D is still present (possibly reused)."
+                               pid)))
+    (otherwise
+     (error 'world-terminal-error
+            :operation ':stop
+            :message   (format nil "Could not confirm world server exit for recorded PID ~S."
+                               pid))))
+  nil)
+
 (-> world-client--stop-server (cons stream) null)
 (defun world-client--stop-server (entry stream)
   "Ask ENTRY to stop, report progress on STREAM, and confirm its process has exited."
-  (let ((pid (getf (rest (rest entry)) :pid)))
-    (world-terminal--print-response (world-terminal-query-record entry ':stop) stream)
-    (force-output stream)
-    (case (world-client--observe-exit pid)
-      (:dead
-       (world-terminal--write-styled-line
-        stream
-        (list (terminal-span ':success "· world server stopped"))
-        (world-terminal--status-output-styled-p stream))
-       (force-output stream))
-      (:alive
-       (error 'world-terminal-error
-              :operation ':stop
-              :message   (format nil "Could not confirm world server exit: recorded PID ~D is still present (possibly reused)."
-                                 pid)))
-      (otherwise
-       (error 'world-terminal-error
-              :operation ':stop
-              :message   (format nil "Could not confirm world server exit for recorded PID ~S."
-                                 pid)))))
+  (world-terminal--print-response (world-terminal-query-record entry ':stop) stream)
+  (force-output stream)
+  (world-client--confirm-exit (getf (rest (rest entry)) :pid))
+  (world-terminal--write-styled-line
+   stream
+   (list (terminal-span ':success "· world server stopped"))
+   (world-terminal--status-output-styled-p stream))
+  (force-output stream)
   nil)
 
 (-> world-client--stop-command () clingon:command)
@@ -406,3 +473,26 @@ and inspection failures yield :UNKNOWN, never confirmed exit."
        (if entry
             (world-client--stop-server entry *standard-output*)
            (world-client--print-absent *standard-output*))))))
+
+
+;;;; -- Conditions --
+
+(define-condition world-server-installation-error (world-terminal-error)
+  ((autolith-version
+    :initarg       :autolith-version
+    :reader        world-server-installation-error-autolith-version
+    :type          (option string)
+    :documentation "The Autolith version that the running world server reports.")
+   (source-root
+    :initarg       :source-root
+    :initform      nil
+    :reader        world-server-installation-error-source-root
+    :type          (option string)
+    :documentation "The source root that the running world server reports, or NIL if it reports none.")
+   (channel-count
+    :initarg       :channel-count
+    :reader        world-server-installation-error-channel-count
+    :type          (integer 1)
+    :documentation "The number of channels that the running world server hosts."))
+  (:documentation
+   "A world server of another Autolith installation hosts channels, so a client does not replace it."))

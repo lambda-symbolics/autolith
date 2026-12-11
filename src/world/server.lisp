@@ -922,11 +922,15 @@ If DEFER-STOP-P is true, return a successful stop action as a second value."
 
 (-> world-server-status (world-server) list)
 (defun world-server-status (server)
-  "Return SERVER's portable status: its process, version, channels and stop state."
+  "Return SERVER's portable status: its process, installation, channels and stop state.
+
+The installation is the Autolith version and the source root of the server."
   (let ((runtime (world-server-runtime server)))
     (list :world-status :version *world-server-status-version* :session-id
           *world-server-identifier* :pid (current-process-id) :autolith-version
-          *autolith-version* :created-at
+          *autolith-version*
+          :source-root (namestring (config :source-root (world-server-configuration server)))
+          :created-at
           (and runtime (image-daemon:daemon-runtime-created-at runtime))
           :stopping-p (not (null (world-server-stopping-p server))) :channels
           (mapcar #'world-host-channel (world-server--hosts server)) :startups
