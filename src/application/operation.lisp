@@ -132,13 +132,10 @@ local-user override."
                   'vault-contents))
   "The built-in local forms advertised beside registered commands and tools.")
 
-(defgeneric tool-user-callable-p (tool)
-  (:documentation "Return whether TOOL belongs to the local user's operation surface."))
-
-(defmethod tool-user-callable-p ((tool tool))
-  "Expose ordinary primary-session tools to explicit local user calls."
-  (declare (ignore tool))
-  t)
+(-> application-operation--local-find (string) (option application-local-operation))
+(defun application-operation--local-find (name)
+  "Return the local form named NAME, or NIL."
+  (find name *application-local-operations* :key #'application-operation-name :test #'string=))
 
 (defgeneric tool-active-turn-action (tool)
   (:documentation
@@ -204,61 +201,95 @@ local-user override."
                  :description (tool-description tool)
                  :backend     tool))
 
-(-> application-operation--tools (application) list)
-(defun application-operation--tools (application)
-  "Return the locally callable tools available to APPLICATION in registry order."
-  (let ((registry (and (slot-boundp application 'tool-registry)
-                       (application-tool-registry application)))
-        (provider (and (slot-boundp application 'provider)
-                       (application-provider application))))
-    (when (typep registry 'tool-registry)
-      (remove-if-not (lambda (tool)
-                       (and (tool-user-callable-p tool)
-                            (or (not (typep tool 'web-run-tool))
-                                (and provider (provider-standalone-web-search-endpoint provider)))))
-                     (tool-registry-tools registry)))))
+(-> application-operation--registry (application) (option tool-registry))
+(defun application-operation--registry (application)
+  "Return the tool registry attached to APPLICATION, if any."
+  (when (slot-boundp application 'tool-registry)
+    (application-tool-registry application)))
 
-(-> application-operation--validate-unique-names (list) list)
-(defun application-operation--validate-unique-names (operations)
-  "Return OPERATIONS after rejecting a duplicate canonical name."
-  (let ((seen (make-hash-table :test #'equal)))
-    (dolist (operation operations)
-      (let ((name (string-downcase (application-operation-name operation))))
-        (when (gethash name seen)
-          (error 'configuration-error
-                 :message
-                 (format nil
-                         "Registered user operations repeat canonical name ~S."
-                         name)))
-        (setf (gethash name seen) t)))
-    operations))
+(-> application-operation--tool-available-p (application tool) boolean)
+(defun application-operation--tool-available-p (application tool)
+  "Return true if TOOL is available as a local operation in APPLICATION."
+  (and (tool-user-callable-p tool)
+       (or (not (typep tool 'web-run-tool))
+           (and (slot-boundp application 'provider)
+                (when-let ((provider (application-provider application)))
+                  (not (null (provider-standalone-web-search-endpoint provider))))))))
+
+(-> application-operation--name-conflict (string) nil)
+(defun application-operation--name-conflict (name)
+  "Signal that NAME identifies more than one local operation."
+  (error 'configuration-error
+         :message (format nil "Registered user operations repeat canonical name ~S." name)))
+
+(-> application-operation--validate-registry (tool-registry hash-table) null)
+(defun application-operation--validate-registry (registry command-index)
+  "Reject names shared by callable tools in REGISTRY and other operations."
+  (loop for name being the hash-keys of (tool-registry--callable-tools registry)
+        when (or (gethash name command-index) (application-operation--local-find name))
+          do (application-operation--name-conflict name))
+  nil)
+
+(-> application-operation--validate-command-index (hash-table) null)
+(defun application-operation--validate-command-index (index)
+  "Reject effective command names or aliases shared by other operations."
+  (dolist (local *application-local-operations*)
+    (let ((name (application-operation-name local)))
+      (when (gethash name index)
+        (application-operation--name-conflict name))))
+  (loop for application being the hash-keys of *application-operation-applications*
+        for registry = (if (eq application (first *application-operation-registry-restore*))
+                           (second *application-operation-registry-restore*)
+                           (application-operation--registry application))
+        when registry do (application-operation--validate-registry registry index))
+  nil)
+
+(-> application-operation--validate-tool-registration (tool-registry string) null)
+(defun application-operation--validate-tool-registration (registry name)
+  "Reject callable NAME if it conflicts on an application that uses REGISTRY."
+  (when (and (or (gethash name *application-command-index*) (application-operation--local-find name))
+             (loop for application being the hash-keys of *application-operation-applications*
+                   thereis (eq registry (application-operation--registry application))))
+    (application-operation--name-conflict name))
+  nil)
+
+(defmethod (setf application-tool-registry) :around
+    ((registry tool-registry) (application application))
+  "Replace the registry of APPLICATION after checking local operation names."
+  (with-extension-registry-transaction
+    (application-operation--validate-registry registry *application-command-index*)
+    (prog1 (call-next-method)
+      (setf (gethash application *application-operation-applications*) t))))
 
 (-> application-operation-list (application &key (:include-aliases-p boolean)) list)
 (defun application-operation-list (application &key include-aliases-p)
-  "Return APPLICATION's operations, optionally including registered command aliases."
-  (application-operation--validate-unique-names
-   (append (loop for command in (application-command-list)
-                 collect (application-operation--from-command command)
-                 when include-aliases-p
-                   append (loop for alias in (application-command-aliases command)
-                                when (eq command (application-command-find alias))
-                                  collect (application-operation--from-command
-                                           command :name alias)))
-           *application-local-operations*
-           (mapcar #'application-operation--from-tool
-                   (application-operation--tools application)))))
+  "Return the operations of APPLICATION and, if requested, command aliases."
+  (with-extension-registry-transaction
+    (append (loop for command in (application-command-list)
+                  collect (application-operation--from-command command)
+                  when include-aliases-p
+                    append (loop for alias in (application-command-aliases command)
+                                 collect (application-operation--from-command command :name alias)))
+            *application-local-operations*
+            (when-let ((registry (application-operation--registry application)))
+              (loop for tool in (tool-registry-tools registry)
+                    when (application-operation--tool-available-p application tool)
+                      collect (application-operation--from-tool tool))))))
 
 (-> application-operation-find
     (application (or string symbol))
     (option application-operation))
 (defun application-operation-find (application identifier)
-  "Return APPLICATION's operation named by case-insensitive IDENTIFIER."
-  (let ((name (string-downcase (string identifier))))
-    (find name
-          (application-operation-list application :include-aliases-p t)
-          :test #'string=
-          :key  (lambda (operation)
-                  (string-downcase (application-operation-name operation))))))
+  "Return the operation named by case-insensitive IDENTIFIER in APPLICATION."
+  (with-extension-registry-transaction
+    (let ((name (string-downcase (string identifier))))
+      (or (when-let ((command (gethash name *application-command-index*)))
+            (application-operation--from-command command :name name))
+          (application-operation--local-find name)
+          (when-let ((registry (application-operation--registry application)))
+            (when-let ((tool (gethash name (tool-registry--callable-tools registry))))
+              (when (application-operation--tool-available-p application tool)
+                (application-operation--from-tool tool))))))))
 
 
 ;;;; -- Completion and Slash Compatibility --
@@ -524,6 +555,10 @@ never returned. Refresh an unchanged query after two seconds without blocking in
 
 (defmethod initialize-instance :after ((application application) &key)
   "Connect a newly initialized APPLICATION to operation completion, transcript clicks and status."
+  (with-extension-registry-transaction
+    (when-let ((registry (application-operation--registry application)))
+      (application-operation--validate-registry registry *application-command-index*))
+    (setf (gethash application *application-operation-applications*) t))
   (application-operation-connect-ui application)
   (application-presentation-connect application)
   (application-connect-transcript-actions application)

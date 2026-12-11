@@ -188,6 +188,14 @@
   "Return TOOL's dotted dispatch identity."
   (format nil "~A.~A" (tool-namespace tool) (tool-name tool)))
 
+(defgeneric tool-user-callable-p (tool)
+  (:documentation "Return true if TOOL is callable from local Lisp."))
+
+(defmethod tool-user-callable-p ((tool tool))
+  "Expose ordinary tools to local Lisp."
+  (declare (ignore tool))
+  t)
+
 (defgeneric tool-display-namespace (tool)
   (:documentation "Return TOOL's namespace label for user interfaces."))
 
@@ -1014,6 +1022,11 @@ so direct adapter calls never accumulate notes in the global value.")
     :type     ordered-map
     :documentation
     "Canonical dotted tool names mapped to tools in presentation order.")
+   (callable-tools
+    :initform      (make-hash-table :test #'equal)
+    :reader        tool-registry--callable-tools
+    :type          hash-table
+    :documentation "Lowercase canonical names of tools callable from local Lisp.")
    (namespace-descriptions
     :initform (make-hash-table :test #'equal)
     :reader   tool-registry-namespace-descriptions
@@ -1212,22 +1225,44 @@ RETAIN lists runtime identities another registry shares and still owns."
 (-> tool-registry-register (tool-registry tool) tool)
 (defun tool-registry-register (registry tool)
   "Register TOOL, preserving an existing name's presentation position."
-  (prog1 (ordered-map-set (tool-registry-tool-map registry)
-                          (tool-canonical-name tool)
-                          tool)
-      (extension-registry--advance-generation)))
+  (with-extension-registry-transaction
+    (let* ((name       (tool-canonical-name tool))
+           (key        (string-downcase name))
+           (callable-p (tool-user-callable-p tool))
+           (map        (tool-registry-tool-map registry))
+           (index      (tool-registry--callable-tools registry))
+           (previous   (ordered-map-get map name))
+           (existing   (gethash key index)))
+      (when callable-p
+        (when (and existing (not (eq existing previous)))
+          (error 'configuration-error
+                 :message (format nil "Registered user operations repeat canonical name ~S." key)))
+        (when (fboundp 'application-operation--validate-tool-registration)
+          (application-operation--validate-tool-registration registry key)))
+      (prog1 (ordered-map-set map name tool)
+        (cond
+          (callable-p
+           (setf (gethash key index) tool))
+          ((eq existing previous)
+           (remhash key index)))
+        (extension-registry--advance-generation)))))
 
 (-> tool-registry-delete-if (tool-registry function) tool-registry)
 (defun tool-registry-delete-if (registry predicate)
   "Delete every tool satisfying PREDICATE from REGISTRY and return REGISTRY."
   (with-extension-registry-transaction
-    (unwind-protect
-         (ordered-map-delete-if
-          (lambda (canonical-name tool)
-            (declare (ignore canonical-name))
-            (funcall predicate tool))
-          (tool-registry-tool-map registry))
-      (extension-registry--advance-generation)))
+    (let ((map   (tool-registry-tool-map registry))
+          (index (tool-registry--callable-tools registry)))
+      (unwind-protect
+           (ordered-map-map
+            (lambda (name tool)
+              (when (funcall predicate tool)
+                (let* ((removed (ordered-map-delete map name))
+                       (key     (string-downcase name)))
+                  (when (and removed (eq removed (gethash key index)))
+                    (remhash key index)))))
+            map)
+        (extension-registry--advance-generation))))
   registry)
 
 (-> tool-registry-restrict (tool-registry function &key (:retain list)) tool-registry)

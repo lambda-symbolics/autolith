@@ -627,6 +627,8 @@ The maximum is NIL for &REST or &KEY."
   "Validate and publish REGISTRATIONS while the registry lock is held."
   (multiple-value-bind (effective index)
       (application-command--effective-projections registrations)
+    (when (fboundp 'application-operation--validate-command-index)
+      (application-operation--validate-command-index index))
     (setf *application-command-registrations* registrations
           *application-command-effective* effective
           *application-command-index* index))

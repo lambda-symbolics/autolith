@@ -1424,7 +1424,7 @@
                 #:priority-queue-push
                 #:make-ordered-map
                 #:ordered-map
-                #:ordered-map-delete-if
+                #:ordered-map-delete
                 #:ordered-map-get
                 #:ordered-map-map
                 #:ordered-map-set

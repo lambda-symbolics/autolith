@@ -1810,6 +1810,8 @@
 
 (define-test-suite application-operation
   run-application-operation-tests
+  test-application-operation-indexed-tool-lookup
+  test-application-operation-registration-conflicts
   test-application-operation-argument-keys
   test-application-tool-call-invocation
   test-compact-operation

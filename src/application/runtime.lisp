@@ -25,6 +25,13 @@ Clicking the rendered call's header inserts it into the composer.")
 
 ;;;; -- Active Application --
 
+(defvar *application-operation-applications*
+  (make-hash-table :test #'eq :weakness ':key)
+  "Applications whose current tool registries participate in operation name validation.")
+
+(defvar *application-operation-registry-restore* nil
+  "The application and tool registry to validate together with a restored command snapshot.")
+
 (defclass application ()
   ((configuration
     :initarg       :configuration
@@ -713,12 +720,18 @@ The second value lists unpooled shared runtimes that the caller must retain."
         :command  (application-command--registry-snapshot)
         :provider (provider--registry-snapshot)))
 
-(-> application--extension-registry-restore (list) null)
-(defun application--extension-registry-restore (snapshot)
-  "Restore exact extension registrations from SNAPSHOT."
+(-> application--extension-registry-restore
+    (list &key (:application (option application)) (:tool-registry (option tool-registry)))
+    null)
+(defun application--extension-registry-restore (snapshot &key application tool-registry)
+  "Restore SNAPSHOT, validating TOOL-REGISTRY in place of APPLICATION's current registry.
+
+Supply both when rolling back an application registry swap under the extension lock."
   (mcp--registry-restore (getf snapshot :mcp))
   (context--registry-restore (getf snapshot :context))
-  (application-command--registry-restore (getf snapshot :command))
+  (let ((*application-operation-registry-restore*
+          (when application (list application tool-registry))))
+    (application-command--registry-restore (getf snapshot :command)))
   (provider--registry-restore (getf snapshot :provider))
   nil)
 
@@ -741,6 +754,8 @@ The second value lists unpooled shared runtimes that the caller must retain."
   "Best-effort close partial resources and return every serious cleanup failure."
   (let ((failures nil))
     (when application
+      (with-extension-registry-transaction
+        (remhash application *application-operation-applications*))
       (handler-case
           (application-disconnect-task-presentation application)
         (serious-condition (condition)
@@ -917,14 +932,14 @@ the conversation. A warning follows if the previous runtime was not fully restor
                 (application-disconnect-task-presentation application)
               (serious-condition (condition)
                 (push condition rollback-failures))))
+          (application--extension-registry-restore
+           extension-registry-snapshot :application application :tool-registry old-registry)
           (when application-swapped-p
             (setf (application-configuration application) old-configuration
                   (application-provider application) old-provider
                   (application-tool-registry application) old-registry
                   (application-agent application) old-agent)
             (application-refresh-context-meter application))
-          (application--extension-registry-restore
-           extension-registry-snapshot)
           (when new-registry
             (handler-case
                 (tool-registry-close-runtime-state new-registry)
@@ -1439,6 +1454,7 @@ MCP servers. Release acquired resources if construction fails."
                           (lambda () (telemetry-attach
                                       (application-configuration new-application))))
                          (setf completed-p t)
+                         (remhash application *application-operation-applications*)
                          (when (and retained-conversation-lease
                                     (not
                                      (eq retained-conversation-lease
@@ -1453,6 +1469,8 @@ MCP servers. Release acquired resources if construction fails."
                               (application-worker application))))
                          new-application))
                  (unless completed-p
+                    (when new-application
+                      (remhash new-application *application-operation-applications*))
                    (application--extension-registry-restore
                     extension-registry-snapshot))))
           (unless completed-p
@@ -1837,16 +1855,19 @@ commitment; later failures do not roll back the move."
                    (error condition)
                    (setf failure condition))))
         (unless committed-p
-          (handler-case
-              (application--extension-registry-restore
-               extension-registry-snapshot)
-            (serious-condition (condition)
-              (push condition rollback-failures)))
           (when application-swapped-p
             (handler-case
                 (application-disconnect-task-presentation application)
               (serious-condition (condition)
-                (push condition rollback-failures)))
+                (push condition rollback-failures))))
+          (handler-case
+              (application--extension-registry-restore
+               extension-registry-snapshot
+               :application   application
+               :tool-registry previous-registry)
+            (serious-condition (condition)
+              (push condition rollback-failures)))
+          (when application-swapped-p
             (setf (application-configuration application)
                   previous-configuration
                   (application-conversation application)

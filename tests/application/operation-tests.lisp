@@ -423,6 +423,113 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
+(-> test-application-operation-indexed-tool-lookup () null)
+(defun test-application-operation-indexed-tool-lookup ()
+  "Resolve current tool backends without folding the provider dispatch identity."
+  (let* ((registry    (make-instance 'tool-registry))
+         (application (make-instance 'application :tool-registry registry))
+         (parameters  (tool-object-schema (json-object) nil))
+         (original    (make-instance 'tool :namespace "Index" :name "Probe"
+                                     :description "Original probe." :parameters parameters))
+         (replacement (make-instance 'tool :namespace "Index" :name "Probe"
+                                     :description "Replacement probe." :parameters parameters))
+         (other-case  (make-instance 'tool :namespace "index" :name "probe"
+                                     :description "Other spelling." :parameters parameters))
+         (web         (make-instance 'web-run-tool :namespace "web" :name "run"
+                                     :description "Provider-backed search.")))
+    (tool-registry-register registry original)
+    (test-assert
+     (handler-case (progn (tool-registry-register registry other-case) nil)
+       (configuration-error () t))
+     "distinct exact names cannot share a local operation identity")
+    (tool-registry-register registry replacement)
+    (tool-registry-register registry web)
+    (let ((operation (application-operation-find application "iNdEx.pRoBe")))
+      (test-assert (and (eq (application-operation-backend operation) replacement)
+                        (string= (application-operation-name operation) "Index.Probe")
+                        (eq (tool-registry-resolve registry "Index.Probe") replacement)
+                        (null (tool-registry-resolve registry "index.probe")))
+                   "local lookup folds case but selects the exact replacement backend"))
+    (test-assert (and (eq (tool-registry-find registry "web" "run") web)
+                      (null (application-operation-find application "WEB.RUN")))
+                 "a registered web tool is unavailable locally without a provider")
+    (tool-registry-delete-if
+     registry
+     (lambda (tool)
+       (when (eq tool web)
+         (test-assert (null (application-operation-find application "INDEX.PROBE"))
+                      "later deletion callbacks see earlier removals"))
+       (eq tool replacement)))
+    (tool-registry-register registry other-case)
+    (test-assert (eq (application-operation-backend
+                      (application-operation-find application "Index.Probe"))
+                     other-case)
+                 "deletion releases the folded name for a new exact spelling"))
+  nil)
+
+(-> test-application-operation-registration-conflicts () null)
+(defun test-application-operation-registration-conflicts ()
+  "Validate operation name collisions when changing command layers or attaching tools."
+  (let* ((registry    (make-instance 'tool-registry))
+         (detached    (make-instance 'tool-registry))
+         (application (make-instance 'application :tool-registry registry))
+         (probe       (make-instance 'tool :namespace "Operation-Index" :name "Probe"
+                                     :description "A tool sharing a command alias."
+                                     :parameters  (tool-object-schema (json-object) nil)))
+         (command     (application-command-tests--command
+                       :definition-name 'application-operation-tests--index-command
+                       :name "operation-index-command" :aliases '("operation-index.probe")))
+         (shadow      (application-command-tests--command
+                       :definition-name 'application-operation-tests--index-shadow
+                       :name            "operation-index-command"))
+         (snapshot    (application-command--registry-snapshot)))
+    (unwind-protect
+         (progn
+           (tool-registry-register registry probe)
+           (test-assert
+            (handler-case (progn (register-application-command command :source ':runtime) nil)
+              (configuration-error () t))
+            "registering a command alias over an attached tool fails")
+           (tool-registry-delete-if registry (lambda (tool) (eq tool probe)))
+           (register-application-command command :source ':runtime)
+           (let ((operation (application-operation-find application "OPERATION-INDEX.PROBE")))
+             (test-assert (and (eq (application-operation-backend operation) command)
+                               (string= (application-operation-name operation) "operation-index.probe"))
+                          "command alias lookup preserves its name and backend"))
+           (test-assert
+            (handler-case (progn (tool-registry-register registry probe) nil)
+              (configuration-error () t))
+            "registering a tool with an active command alias fails")
+           (tool-registry-register detached probe)
+           (test-assert
+            (and (handler-case (progn (make-instance 'application :tool-registry detached) nil)
+                   (configuration-error () t))
+                 (handler-case (progn (setf (application-tool-registry application) detached) nil)
+                   (configuration-error () t))
+                 (eq (application-tool-registry application) registry))
+            "both initial attachment and replacement reject a conflicting registry")
+           (let ((unshadowed (application-command--registry-snapshot)))
+             (register-application-command shadow :source ':user)
+             (setf (application-tool-registry application) detached)
+             (test-assert
+              (and (handler-case
+                       (progn (unregister-application-command
+                               'application-operation-tests--index-shadow :source ':user) nil)
+                     (configuration-error () t))
+                   (handler-case (progn (application-command--registry-restore unshadowed) nil)
+                     (configuration-error () t))
+                   (eq (application-command-find "operation-index-command") shadow)
+                   (eq (application-operation-backend
+                        (application-operation-find application "operation-index.probe"))
+                       probe))
+              "unregistering or restoring layers cannot expose an alias over an attached tool")
+             (setf (application-tool-registry application) registry)
+             (application-command--registry-restore unshadowed)
+             (test-assert (eq (application-command-find "operation-index.probe") command)
+                          "a previously attached registry cannot block command restoration")))
+      (application-command--registry-restore snapshot)))
+  nil)
+
 (-> run-application-operation-tests () boolean)
 (defun run-application-operation-tests ()
   "Run focused unified command and tool operation tests."
