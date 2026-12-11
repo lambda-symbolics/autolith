@@ -1023,6 +1023,21 @@ A yellow number counts messages received since this terminal last viewed the
 channel. =@= counts mentions, and =N pending= counts deliveries waiting for a
 channel that is not loaded.
 
+*** Repair repository groups for removed worktrees
+
+If an older channel appears under the path of a removed worktree, run this Lisp
+form from an open channel to recover the repository from saved task metadata:
+
+#+BEGIN_SRC lisp
+(world-repository-repair (application-configuration *active-application*))
+#+END_SRC
+
+The first value is the number of updated channels. If the second value is
+=:saturated=, the inventory exceeded 4,096 metadata files. If it is
+=:unavailable=, the inventory could not be read. You can run the repair again
+after addressing the inventory problem. A complete pass leaves channels under
+their workspace paths if the saved evidence is missing or ambiguous.
+
 *** Session endpoints
 
 Run =autolith status= to list live sessions or =autolith status --sexp= for use

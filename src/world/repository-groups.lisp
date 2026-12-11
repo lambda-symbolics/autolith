@@ -171,6 +171,8 @@ function never writes the world store or changes the supplied channel objects."
           (list :key (concatenate 'string "git:" (getf metadata :common)) :directory origin)))
     (error () nil)))
 
+;; Remove legacy recovery after the supported upgrade path starts at a release
+;; that stored repository identities on channel creation and relocation.
 (defparameter *world-repository-artifact-limit* 4096
   "Maximum task metadata files considered in one legacy attribution pass.")
 
@@ -180,33 +182,34 @@ function never writes the world store or changes the supplied channel objects."
 (defparameter *world-repository-recovery-depth* 16
   "Maximum exact historical source links followed for a removed checkout.")
 
-(-> world-repository--read-metadata (pathname) list)
-(defun world-repository--read-metadata (pathname)
-  "Read one bounded portable metadata form, rejecting trailing forms and reader evaluation."
+(-> world-repository--read-metadata (pathname (vector character)) list)
+(defun world-repository--read-metadata (pathname buffer)
+  "Read one bounded metadata form using a character BUFFER with a fill pointer."
   (handler-case
       (with-open-file (stream pathname :external-format ':utf-8)
-        (let* ((buffer (make-string (1+ *world-repository-artifact-characters*)))
-               (count  (read-sequence buffer stream)))
-          (when (<= count *world-repository-artifact-characters*)
+        (setf (fill-pointer buffer) (array-total-size buffer))
+        (let ((count (read-sequence buffer stream)))
+          (when (< count (length buffer))
+            (setf (fill-pointer buffer) count)
             (let* ((grammar (sexp-config:make-source-grammar
                              :label                        "repository metadata"
                              :line-comments-permitted-p    nil
                              ;; Readable snapshots may print base strings in array notation.
                              :readable-strings-permitted-p t
                              :whitespace-characters        '(#\Space #\Tab #\Newline #\Return)))
-                   (form    (sexp-config:read-source (subseq buffer 0 count) grammar)))
+                   (form    (sexp-config:read-source buffer grammar)))
               (when (sexp-store:plist-schema-p form
                                               :required-keys  '(:version :owner :path :source)
                                               :keyword-keys-p t)
                 form)))))
     (error () nil)))
 
-(-> world-repository--task-sources (configuration) hash-table)
+(-> world-repository--task-sources (configuration) (values hash-table keyword))
 (defun world-repository--task-sources (configuration)
-  "Index exact persisted task checkout/source pairs, without consulting task residency.
+  "Index exact task checkout/source pairs. Mark conflicting pairs as ambiguous.
 
-Conflicting source records make a checkout ambiguous. A saturated scan supplies
-no evidence rather than assuming uniqueness from a truncated inventory."
+Return the index and :COMPLETE, :SATURATED, or :UNAVAILABLE. On saturation or
+an inventory error, return an empty index rather than using partial evidence."
   (let ((sources (make-hash-table :test #'equal)))
     (handler-case
         (let* ((root    (merge-pathnames "tasks/" (config :data-root configuration)))
@@ -214,9 +217,12 @@ no evidence rather than assuming uniqueness from a truncated inventory."
                          (make-pathname :directory '(:relative :wild :wild)
                                         :name "worktree" :type "sexp") root))
                (files   (directory pattern)))
-          (when (<= (length files) *world-repository-artifact-limit*)
+          (when (> (length files) *world-repository-artifact-limit*)
+            (return-from world-repository--task-sources (values sources ':saturated)))
+          (let ((buffer (make-array (1+ *world-repository-artifact-characters*)
+                                    :element-type 'character :fill-pointer 0)))
             (dolist (file files)
-              (let* ((metadata (world-repository--read-metadata file))
+              (let* ((metadata (world-repository--read-metadata file buffer))
                      (path     (getf metadata :path))
                      (source   (getf metadata :source)))
                 (when (and (eql (getf metadata :version) 1)
@@ -230,9 +236,11 @@ no evidence rather than assuming uniqueness from a truncated inventory."
                     (setf (gethash path sources)
                           (if (or (eq previous ':ambiguous)
                                   (and previous (not (equal previous source))))
-                              ':ambiguous source))))))))
-      (error () (clrhash sources)))
-    sources))
+                              ':ambiguous source)))))))
+          (values sources ':complete))
+      (error ()
+        (clrhash sources)
+        (values sources ':unavailable)))))
 
 (-> world-repository--recover (string hash-table list) list)
 (defun world-repository--recover (directory sources channels)
@@ -256,49 +264,66 @@ no evidence rather than assuming uniqueness from a truncated inventory."
                (when identities (return (first identities))))
              (setf directory source))))
 
+(-> world-repository--commit-observations (configuration list) (option hash-table))
+(defun world-repository--commit-observations (configuration observations)
+  "Save observed identities if the channel, workspace and previous identity still match.
+
+Return the replacements by channel identifier, or NIL if there are no observations."
+  (when observations
+    (world--transact
+     configuration
+     (lambda (world)
+       (let ((records      nil)
+             (replacements (make-hash-table :test #'equal)))
+         (dolist (observation observations)
+           (destructuring-bind (observed identity) observation
+             (let ((current (world-channel-find world (channel-identifier observed))))
+               (when (and current
+                          (equal (channel-workspace current) (channel-workspace observed))
+                          (equal (channel-repository-key current) (channel-repository-key observed))
+                          (equal (channel-repository-directory current) (channel-repository-directory observed)))
+                 (let ((updated (world--copy-channel
+                                 current :repository-key (getf identity :key)
+                                 :repository-directory   (getf identity :directory))))
+                   (push (world--channel-record updated) records)
+                   (setf (gethash (channel-identifier current) replacements) updated))))))
+         (values (nreverse records) replacements))))))
+
 (-> world-repository-remember (configuration list list) list)
 (defun world-repository-remember (configuration channels groups)
-  "Persist positive repository observations with workspace guards and return channel replacements.
-
-Discover Git and bounded legacy metadata outside the world transaction. Never
-resurrect a deleted channel or mutate objects shared by a read-only catalogue."
-  (let ((observations nil)
-        (sources      nil))
+  "Save verified Git identities from GROUPS and return channel replacements."
+  (let ((observations nil))
     (dolist (group groups)
-      (dolist (channel (world-repository-group-channels group))
-        (let* ((key (world-repository-group-key group))
-               (identity
-                  (cond
-                    ((and (uiop:string-prefix-p "git:" key)
-                          (world-repository-group-origin-observed-p group))
-                     (list :key key :directory (world-repository-group-directory group)))
-                    ((and (null (channel-repository-key channel))
-                          (not (uiop:directory-exists-p (platform-pathname (channel-workspace channel)))))
-                     (unless sources (setf sources (world-repository--task-sources configuration)))
-                     (world-repository--recover (channel-workspace channel) sources channels)))))
-          (when (and identity
-                     (not (and (equal (getf identity :key) (channel-repository-key channel))
-                               (equal (getf identity :directory) (channel-repository-directory channel)))))
-            (push (list channel identity) observations)))))
-    (if (null observations)
-        channels
-        (world--transact
-         configuration
-         (lambda (world)
-           (let ((records      nil)
-                 (replacements (make-hash-table :test #'equal)))
-             (dolist (observation observations)
-               (destructuring-bind (observed identity) observation
-                 (let ((current (world-channel-find world (channel-identifier observed))))
-                   (when (and current
-                              (equal (channel-workspace current) (channel-workspace observed))
-                              (equal (channel-repository-key current) (channel-repository-key observed))
-                              (equal (channel-repository-directory current) (channel-repository-directory observed)))
-                     (let ((updated (world--copy-channel
-                                     current :repository-key (getf identity :key)
-                                     :repository-directory   (getf identity :directory))))
-                       (push (world--channel-record updated) records)
-                       (setf (gethash (channel-identifier current) replacements) updated))))))
-             (values (nreverse records)
-                     (mapcar (lambda (channel)
-                               (or (gethash (channel-identifier channel) replacements) channel)) channels))))))))
+      (let ((key       (world-repository-group-key group))
+            (directory (world-repository-group-directory group)))
+        (when (and (uiop:string-prefix-p "git:" key) (world-repository-group-origin-observed-p group))
+          (dolist (channel (world-repository-group-channels group))
+            (unless (and (equal key (channel-repository-key channel))
+                         (equal directory (channel-repository-directory channel)))
+              (push (list channel (list :key key :directory directory)) observations))))))
+    (if-let ((replacements (world-repository--commit-observations configuration observations)))
+      (mapcar (lambda (channel)
+                (gethash (channel-identifier channel) replacements channel)) channels)
+      channels)))
+
+(-> world-repository-repair (configuration) (values (integer 0) keyword))
+(defun world-repository-repair (configuration)
+  "Recover repository identities for unattributed channels whose workspaces are missing.
+
+Return the number of updated channels and the metadata inventory status:
+:COMPLETE, :SATURATED, or :UNAVAILABLE."
+  (let* ((channels   (world-channels (world-load configuration)))
+         (candidates (remove-if (lambda (channel)
+                                 (or (channel-inbox-p channel)
+                                     (channel-repository-key channel)
+                                     (uiop:directory-exists-p (platform-pathname (channel-workspace channel)))))
+                               channels)))
+    (unless candidates
+      (return-from world-repository-repair (values 0 ':complete)))
+    (multiple-value-bind (sources status) (world-repository--task-sources configuration)
+      (let* ((observations
+               (loop for channel in candidates
+                     for identity = (world-repository--recover (channel-workspace channel) sources channels)
+                     when identity collect (list channel identity)))
+             (replacements (world-repository--commit-observations configuration observations)))
+        (values (if replacements (hash-table-count replacements) 0) status)))))
