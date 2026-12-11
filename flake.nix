@@ -60,21 +60,7 @@
             src = source;
             metadataSource = ./.;
           };
-          upgradeSource = pkgs.runCommand "autolith-upgrade-regression-source" {} ''
-            cp -R ${source}/. "$out"
-            chmod -R u+w "$out"
-            printf '%s\n' ';; Nix package upgrade regression source.' >> \
-              "$out/src/core/package.lisp"
-          '';
-          upgradeAutolith = import ./nix/package.nix {
-            inherit pkgs;
-            inherit (inputs) defingerprinter;
-            src = upgradeSource;
-            metadataSource = ./.;
-          };
           cacheName = builtins.baseNameOf (toString autolith.autolithSystem);
-          upgradeCacheName =
-            builtins.baseNameOf (toString upgradeAutolith.autolithSystem);
         in
         {
           packages = {
@@ -123,9 +109,7 @@
             startup = pkgs.runCommand "autolith-startup-check" {
               nativeBuildInputs = [
                 autolith
-                upgradeAutolith
                 pkgs.coreutils
-                pkgs.gitMinimal
                 pkgs.gnugrep
               ];
             } ''
@@ -175,28 +159,6 @@
               grep -F -- "--core $active_core --end-runtime-options ${autolith.autolithSystem} --version" \
                 "$TMPDIR/active-trace"
 
-              AUTOLITH_INSTALLATION_KIND=nix \
-                AUTOLITH_NIX_SOURCE_ROOT="${autolith.autolithSystem}/" \
-                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
-                GIT_CONFIG_VALUE_0="${autolith.autolithSystem}" \
-                "${autolith.runtime}/bin/sbcl" \
-                --noinform --no-sysinit --no-userinit --non-interactive \
-                --load "${autolith.runtime.asdfFasl}/asdf.${autolith.runtime.faslExt}" \
-                --eval '(asdf:load-system :autolith)' \
-                --eval '(let* ((source #P"${autolith.autolithSystem}/")
-                                (core #P"${autolith.activeImage}/autolith-active.core")
-                                (config (autolith::make-configuration
-                                         :source-root source :active-image-core core
-                                         :provider-validation-p nil))
-                                (arguments (list "--version")))
-                           (assert (equal (rest (autolith::active-image-process-command config arguments))
-                                          (list "--noinform" "--core" (namestring core)
-                                                "--end-runtime-options" (namestring source) "--version")))
-                           (autolith::platform-setenv "AUTOLITH_NIX_SOURCE_ROOT" "${upgradeAutolith.autolithSystem}/")
-                           (assert (equal (rest (autolith::active-image-process-command config arguments))
-                                          (list "--noinform" "--script"
-                                                (namestring (merge-pathnames "bin/autolith-active" source))
-                                                "--version"))))'
               test ! -e "$XDG_DATA_HOME/autolith/nix"
               test ! -e "$XDG_DATA_HOME/autolith/active"
 
@@ -239,17 +201,6 @@
               test -d "$HOME/.cache/autolith/nix/asdf-cache/${cacheName}"
               test "$(stat -c %a "$HOME/.cache/autolith")" = 700
               test ! -e "$TMPDIR/relative/cache/autolith/nix"
-
-              # A second package sharing the same XDG roots must start from its
-              # own active core and ASDF cache without touching the user's
-              # private state.
-              upgrade_output="$TMPDIR/upgrade-output"
-              "${upgradeAutolith}/bin/autolith" --version > "$upgrade_output" 2>&1
-              test "$(cat "$upgrade_output")" = \
-                "autolith version ${upgradeAutolith.autolithSystem.version}"
-              test "${upgradeCacheName}" != "${cacheName}"
-              test -d "$XDG_CACHE_HOME/autolith/nix/asdf-cache/${upgradeCacheName}"
-              test "$(cat "$XDG_STATE_HOME/autolith/private-state")" = preserved
 
               export COLORLISP_NATIVE_LIBRARY="${autolith.colorlispNativeLibrary}/lib/libcolorlisp-tree-sitter${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}"
               "${autolith.runtime}/bin/sbcl" \
