@@ -35,6 +35,16 @@ token bound. Bind an integer to override the estimate.")
   "Return the estimated input tokens charged for one image."
   (or *provider-image-token-estimate* *image-input-maximum-patches*))
 
+(defstruct (provider-context-input (:constructor provider-context-input-create (provider request)))
+  "The measured fingerprint and character counts for one encoded request."
+  (provider nil :read-only t)
+  (request  nil :read-only t)
+  (wire     nil)
+  (suffix   nil))
+
+(defparameter *provider-context-input* nil
+  "The input plan shared by stream admission and usage capture.")
+
 (defgeneric provider-request-input-token-estimate (provider request)
   (:documentation
    "Return REQUEST's estimated input tokens and whether non-text estimates were needed.
@@ -105,16 +115,23 @@ may use provider token counts when available; the default is not a tokenizer."))
     ;; Preallocate mutable fields to preserve the shared evidence plist head.
     (append (and header (provider-context--header-components provider tools))
      (list :provider provider :conversation conversation
-          :history         (and header (provider-context--history provider conversation))
-          :soft-header     header
-          :eligible-p      (and header (null (conversation-ephemeral-input-entries conversation)) t)
-          :encoder nil :projection nil :tools nil :wire-provider nil :wire nil
-          :wire-characters 0))))
+          :history     (and header (provider-context--history provider conversation))
+          :soft-header header
+          :eligible-p  (and header (null (conversation-ephemeral-input-entries conversation)) t)
+          :encoder nil :projection nil :tools nil :wire nil :wire-characters 0))))
 
 (-> provider-context--wire-plan (model-provider hash-table) list)
 (defun provider-context--wire-plan (provider request)
   "Fingerprint the encoder's measured-input projection."
   (provider-cache-wire-plan provider (provider-request-context-body provider request)))
+
+(-> provider-context--input-wire (provider-context-input) list)
+(defun provider-context--input-wire (input)
+  "Return the measured fingerprint of INPUT."
+  (or (provider-context-input-wire input)
+      (setf (provider-context-input-wire input)
+            (provider-context--wire-plan (provider-context-input-provider input)
+                                         (provider-context-input-request input)))))
 
 (-> provider-context--prefix-matches-p (list (integer 0) list) boolean)
 (defun provider-context--prefix-matches-p (fingerprint count entries)
@@ -214,22 +231,54 @@ that prefix. Count every new item and take no credit for removed reasoning."
   "Return the encoder's declared conversation sequence."
   (values (provider-request-history provider request)))
 
-(-> provider-context--input-tokens ((option model-provider) list t &key (:replaced-characters (integer 0))) (values (integer 0) boolean))
+(-> provider-context--add-input-tokens (list integer (integer 0)) (integer 0))
+(defun provider-context--add-input-tokens (sample characters replaced-characters)
+  "Return measured occupancy plus the token estimate for new CHARACTERS."
+  (max 0 (+ (getf sample :tokens 0) (ceiling (- characters replaced-characters) 4))))
+
+(-> provider-context--input-tokens ((option model-provider) list t &key (:replaced-characters (integer 0)))
+    (values (integer 0) boolean))
 (defun provider-context--input-tokens (provider sample additions &key (replaced-characters 0))
   "Retain measured occupancy, charge additions and replace measured temporary context."
   (multiple-value-bind (characters uncertain-p)
       (if additions (provider-context--request-characters provider additions) (values 0 nil))
-    (values (max 0 (+ (getf sample :tokens 0)
-                      (ceiling (- characters
-                                  (if (and sample (vectorp additions)
-                                           (not (stringp additions))) 2 0)
-                                  replaced-characters)
-                               4)))
+    (values (provider-context--add-input-tokens
+             sample (- characters (if (and sample (vectorp additions) (not (stringp additions))) 2 0))
+             replaced-characters)
             uncertain-p)))
 
-(-> provider-context--current-wire-p (list hash-table list) boolean)
-(defun provider-context--current-wire-p (context request sample)
-  "Reproduce current encoding while retaining measured transport-only fields."
+(-> provider-context--history-slice (vector (integer 0) (integer 0)) vector)
+(defun provider-context--history-slice (items start end)
+  "Return a view of ITEMS from START up to END, keeping the array root."
+  (make-array (- end start) :element-type           (array-element-type items)
+                            :displaced-to           items
+                            :displaced-index-offset start))
+
+(-> provider-context--matched-tail (provider-context-input list vector) (values (integer 0) boolean))
+(defun provider-context--matched-tail (input sample items)
+  "Charge the unmeasured tail of ITEMS and record the character weight in INPUT."
+  (let ((start    (getf sample :wire-count))
+        (provider (provider-context-input-provider input)))
+    (multiple-value-bind (characters uncertain-p)
+        (provider-context--request-characters provider (provider-context--history-slice items start (length items)))
+      (let ((weight (- characters 2)))
+        (setf (provider-context-input-suffix input) (cons start weight))
+        (values (provider-context--add-input-tokens sample weight (getf sample :temporary-characters 0))
+                uncertain-p)))))
+
+(-> provider-context--input-characters (provider-context-input) (integer 0))
+(defun provider-context--input-characters (input)
+  "Return the character weight of the entire wire history of INPUT."
+  (let* ((provider (provider-context-input-provider input))
+         (items    (provider-context--request-items provider (provider-context-input-request input)))
+         (suffix   (provider-context-input-suffix input)))
+    (+ (or (rest suffix) 0)
+       (provider-context--request-characters
+        provider (if suffix (provider-context--history-slice items 0 (first suffix)) items)))))
+
+(-> provider-context--current-wire-p (list list list) boolean)
+(defun provider-context--current-wire-p (context current sample)
+  "Compare CURRENT to a fresh encoding plus measured transport fields."
   (let ((adapter    (getf context :encoder))
         (projection (getf context :projection))
         (tools      (getf context :tools)))
@@ -238,7 +287,6 @@ that prefix. Count every new item and take no credit for removed reasoning."
              (*provider-cache-prefix-function* nil)
              (encoded                          (provider-context--wire-plan
                                                 adapter (provider-request-object adapter projection tools)))
-             (current                          (provider-context--wire-plan (getf context :provider) request))
              (transport-fields
                (remove-if (lambda (field)
                             (equal field (assoc (first field) (getf sample :encoder-fields) :test #'equal)))
@@ -273,9 +321,9 @@ that prefix. Count every new item and take no credit for removed reasoning."
                         (cl-llm-provider-api:context-inserted-utf8-bytes old-prompt value)
                         (utf8-string-length (json-encode value))))))))
 
-(-> provider-context--switched-input (model-provider hash-table &key (:context list) (:sample list))
+(-> provider-context--switched-input (model-provider hash-table list &key (:context list) (:sample list))
     (values (integer 0) boolean boolean))
-(defun provider-context--switched-input (provider request &key context sample)
+(defun provider-context--switched-input (provider request current &key context sample)
   "Use measured occupancy only if the final request contains the verified history."
   (block nil
     (unless (and (typep provider 'codex-subscription-provider)
@@ -294,7 +342,7 @@ that prefix. Count every new item and take no credit for removed reasoning."
         (unless (and matched-p items
                      (provider-context--extends-p (mapcar #'provider-cache-prefix--entry history)
                                                   (map 'list #'provider-cache-prefix--entry items))
-                     (provider-context--current-wire-p context request sample))
+                     (provider-context--current-wire-p context current sample))
           (return (values 0 nil nil)))
         (values (+ (max (provider-context--header-charge sample context)
                         (provider-context--switched-field-charge provider request sample))
@@ -315,7 +363,12 @@ that prefix. Count every new item and take no credit for removed reasoning."
     (unless (and (eq provider (getf context :provider)) (getf context :eligible-p)
                  (conversation-context-usage-sample-p sample))
       (return-from provider-context--matched-input (values 0 nil nil)))
-    (let* ((current    (provider-context--wire-plan provider request))
+    (let* ((input      (if (and *provider-context-input*
+                               (eq provider (provider-context-input-provider *provider-context-input*))
+                               (eq request (provider-context-input-request *provider-context-input*)))
+                          *provider-context-input*
+                          (provider-context-input-create provider request)))
+           (current    (provider-context--input-wire input))
            (fields     (getf current :fields))
            (old-fields (getf sample :wire-fields)))
       ;; Header charges do not include request-local guidance outside input.
@@ -332,19 +385,16 @@ that prefix. Count every new item and take no credit for removed reasoning."
         (let ((items (provider-context--request-items provider request)))
           (when (and items
                      (if header-changed-p
-                         (provider-context--current-wire-p context request sample)
+                         (provider-context--current-wire-p context current sample)
                          (equal old-fields fields))
                      (provider-context--prefix-matches-p
                       (getf sample :wire-digest) (getf sample :wire-count) (getf current :items)))
-            (let ((count (getf sample :wire-count)))
-              (multiple-value-bind (tokens uncertain-p)
-                  (provider-context--input-tokens
-                   provider sample (unless (= count (length items)) (subseq items count))
-                   :replaced-characters (getf sample :temporary-characters 0))
-                (return-from provider-context--matched-input
-                  (values (+ tokens (if header-changed-p (provider-context--header-charge sample context) 0))
-                          t (or header-changed-p uncertain-p)))))))))
-    (provider-context--switched-input provider request :context context :sample sample)))
+            (multiple-value-bind (tokens uncertain-p)
+                (provider-context--matched-tail input sample items)
+              (return-from provider-context--matched-input
+                (values (+ tokens (if header-changed-p (provider-context--header-charge sample context) 0))
+                        t (or header-changed-p uncertain-p)))))))
+      (provider-context--switched-input provider request current :context context :sample sample))))
 
 (-> provider-context--response-entries-p (list list) boolean)
 (defun provider-context--response-entries-p (entries output)
@@ -489,12 +539,13 @@ allowance."
     ((provider model-provider) (request hash-table) &key credentials conversation)
   "Admit the fully encoded streaming request after provider-specific modifications."
   (declare (ignore credentials))
-  (provider-context--admit-request provider request)
-  (when (and conversation *provider-context-request*
-             (eq conversation (getf *provider-context-request* :conversation)))
-    (setf (getf *provider-context-request* :wire-provider) provider
-          (getf *provider-context-request* :wire) (provider-context--wire-plan provider request)          (getf *provider-context-request* :wire-characters)
-          (provider-context--request-characters provider (provider-context--request-items provider request))))
+  ;; Preparation, mission ceilings and cache observation use their own projections.
+  (let ((*provider-context-input* (provider-context-input-create provider request)))
+    (provider-context--admit-request provider request)
+    (when (and conversation *provider-context-request*
+               (eq conversation (getf *provider-context-request* :conversation)))
+      (setf (getf *provider-context-request* :wire)            (provider-context--input-wire *provider-context-input*)
+            (getf *provider-context-request* :wire-characters) (provider-context--input-characters *provider-context-input*))))
   (when *provider-context-admission-state*
     (setf (first *provider-context-admission-state*) :entered
           (rest *provider-context-admission-state*) nil)))
