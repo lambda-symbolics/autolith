@@ -668,14 +668,9 @@
         (remf (rest missing) indicator)
         (test-assert (not (world-delivery--record-p missing))
                      "every required delivery property must be present, including NIL mentions")))
-    (let ((old (copy-tree record)))
-      (remf (rest old) :sender-kind)
-      (test-assert (and (world-delivery--record-p old)
-                        (null (world-delivery-sender-kind (world-delivery--record->delivery old))))
-                   "pre-kind copies decode with no sender kind until 0.68.0")
-      (setf (getf (rest old) :sender-kind) nil
-            (getf (rest old) :mentions) nil)
-      (test-assert (world-delivery--record-p old) "explicit NIL kind and mentions are valid"))
+    (let ((unmentioned (copy-tree record)))
+      (setf (getf (rest unmentioned) :mentions) nil)
+      (test-assert (world-delivery--record-p unmentioned) "explicit NIL mentions are valid"))
     (let ((empty (copy-tree record)))
       (setf (getf (rest empty) :text) "" (getf (rest empty) :images) nil)
       (test-assert (not (world-delivery--record-p empty)) "a delivery requires text or an image"))
@@ -716,6 +711,7 @@
                               :time        1
                               :sender      (participant-identifier human)
                               :sender-name "user"
+                              :sender-kind ':human
                               :source      "bfirst1"
                               :target      target
                               :text        identifier

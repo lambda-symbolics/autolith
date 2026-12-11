@@ -346,7 +346,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
             (and (knowledge--scope-valid-p (getf properties :scope)
                                            (getf properties :workspace))
                  (rule-p (getf properties :rule))
-                 ;; Untagged definitions retain legacy replay semantics until 0.69.0.
+                 ;; Keep untagged definitions until the next applicable journal format migration.
                  (member (getf properties :activation) '(nil :automatic))
                  (typep (getf properties :time) 'timestamp))))
          ((:rule-admitted :rule-retired)
@@ -995,7 +995,6 @@ Use :LEGACY to collect tool evidence that has no recorded shell-log provenance."
   "Return CONFIGURATION's folded knowledge base, reading only what was appended.
 
 The returned base is shared; callers must not modify it."
-  (fact-store-upgrade configuration)
   (values (knowledge--translate-store-errors
            (lambda () (knowledge--read-current configuration)))))
 
@@ -1005,7 +1004,6 @@ The returned base is shared; callers must not modify it."
 
 The image mutex precedes the process lock. Retention takes these locks before
 shell-log locks and holds them through its final evidence check and deletion."
-  (fact-store-upgrade configuration)
   (knowledge--translate-store-errors
    (lambda ()
      (with-recursive-lock-held (*knowledge-lock*)
@@ -1020,7 +1018,6 @@ shell-log locks and holds them through its final evidence check and deletion."
 
 UPDATE plans RECORDS, RESULT, and WRITE-P from the shared base without mutating
 it. The knowledge locks exclude pruning until the reference checks and append finish."
-  (fact-store-upgrade configuration)
   (let ((pathname (configuration-fact-path configuration)))
     (knowledge--translate-store-errors
      (lambda ()

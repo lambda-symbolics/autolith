@@ -626,6 +626,7 @@
                                                     :time        3000
                                                     :sender      "bsecnd2"
                                                     :sender-name "autolith"
+                                                    :sender-kind ':agent
                                                     :source      "bsecnd2"
                                                     :target      "bfirst1"
                                                     :text        "waiting"
@@ -644,6 +645,7 @@
                                                       :time        3000
                                                       :sender      "bsecnd2"
                                                       :sender-name "autolith"
+                                                      :sender-kind ':agent
                                                       :source      "bsecnd2"
                                                       :target      "bsecnd2"
                                                       :text        "@user look"

@@ -328,7 +328,6 @@ earlier form."
 (-> plan--call-with-lock (configuration function) t)
 (defun plan--call-with-lock (configuration function)
   "Call FUNCTION under the process-local and shared plan publication locks."
-  (fact-store-upgrade configuration)
   (with-recursive-lock-held (*plan-lock*)
     (call-with-file-lock (merge-pathnames "plans.lock" (config :state-root configuration))
                          function)))

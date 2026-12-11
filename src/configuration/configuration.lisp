@@ -678,13 +678,10 @@ then its default. A durable value that no longer validates is dropped rather
 than applied. DEFER-PROVIDER-VALIDATION-P leaves model checks to
 CONFIGURATION-VALIDATE-DEFERRED once executable user initialization has
 registered providers. DURABLE-P NIL skips the preferences file."
-  (let ((configuration
-          (setinka:configuration-load
-           :overrides             (configuration--overrides overrides '(:defer-provider-validation-p :durable-p))
-           :validation-deferred-p defer-provider-validation-p
-           :durable-p             durable-p)))
-    (fact-store-upgrade configuration)
-    configuration))
+  (setinka:configuration-load
+   :overrides             (configuration--overrides overrides '(:defer-provider-validation-p :durable-p))
+   :validation-deferred-p defer-provider-validation-p
+   :durable-p             durable-p))
 
 (-> configuration--overrides (list list &optional (option configuration)) list)
 (defun configuration--overrides (arguments options &optional configuration)

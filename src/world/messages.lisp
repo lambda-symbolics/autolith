@@ -54,10 +54,9 @@ The world server sets it while it runs, so a message wakes the agent it is for."
     :documentation "The sending participant's name when the message was sent.")
    (sender-kind
     :initarg       :sender-kind
-    :initform      nil
     :reader        world-delivery-sender-kind
-    :type          (option participant-kind)
-    :documentation "Whether the sender is the person or an agent, or NIL in a copy an unreleased build wrote before deliveries recorded it; that allowance goes at 0.68.0.")
+    :type          participant-kind
+    :documentation "Whether the sender is the person or an agent.")
    (source
     :initarg       :source
     :reader        world-delivery-source
@@ -139,9 +138,8 @@ The world server sets it while it runs, so a message wakes the agent it is for."
      (field ':time 'world-delivery-time (lambda (value) (typep value 'timestamp)))
      (field ':sender 'world-delivery-sender 'non-empty-string-p :encode 'world-portable-string)
      (field ':sender-name 'world-delivery-sender-name 'world--name-p :encode 'world-portable-string)
-     ;; Missing sender kind is accepted for pre-kind copies until 0.68.0.
      (field ':sender-kind 'world-delivery-sender-kind
-            (lambda (value) (typep value '(option participant-kind))) :required nil)
+            (lambda (value) (typep value 'participant-kind)))
      (field ':source 'world-delivery-source 'non-empty-string-p :encode 'world-portable-string)
      (field ':target 'world-delivery-target 'non-empty-string-p :encode 'world-portable-string)
      (field ':text 'world-delivery-text

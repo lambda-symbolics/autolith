@@ -229,19 +229,10 @@
 (defun agenda--read (configuration &key lock-held-p)
   "Read fresh agenda state, optionally under a caller's coordinated store lock."
   (handler-case
-      (progn
-        (unless lock-held-p (fact-store-upgrade configuration))
-        (sexp-store:store-read (agenda--store configuration) :lock-held-p lock-held-p))
+      (sexp-store:store-read (agenda--store configuration) :lock-held-p lock-held-p)
     (sexp-store:store-error (cause)
       (if (equal (sexp-store:store-error-pathname cause) (configuration-agenda-path configuration))
           (agenda--store-error cause)
-          (error cause)))
-    (knowledge-error (cause)
-      (if (and (eq (knowledge-error-code cause) ':upgrade-corrupt)
-               (equal (knowledge-error-subject cause) (configuration-agenda-path configuration)))
-          (error 'agenda-error :message  (princ-to-string cause)
-                               :pathname (configuration-agenda-path configuration)
-                               :operation ':read :cause cause)
           (error cause)))))
 
 (-> agenda-load (configuration) agenda-state)
@@ -688,7 +679,6 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
 (-> agenda--call-with-transaction (configuration agenda-state function) t)
 (defun agenda--call-with-transaction (configuration state function)
   "Apply FUNCTION to private state and install it only after durable publication."
-  (fact-store-upgrade configuration)
   (with-recursive-lock-held (*agenda-lock*)
     (handler-case
         (sexp-store:store-transact

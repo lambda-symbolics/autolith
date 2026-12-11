@@ -289,9 +289,6 @@ receive separate namespaces even when identifiers coincide. Source locks and
 source-invalidation revisions use DATA paths so old and new writers share the
 same locks and revision counters.
 
-The temporary reader for channel deliveries without a =:sender-kind= is due
-for removal by 0.68.0.
-
 | State         | Components                                               |
 |---------------+----------------------------------------------------------|
 | Conversations | headers, messages, provider items, model choices         |
@@ -311,11 +308,6 @@ for removal by 0.68.0.
   Untagged legacy definitions are inactive. Rule versions are selected from
   historical admission records. Remove those rule compatibility readers at the
   next applicable journal format migration.
-- The former =memories.sexp= prose journal and =knowledge.sexp= symbolic journal
-  now share one =fact= entity and store. Before ordinary access, the upgrade
-  automatically migrates the journals and structured agenda and plan links,
-  keeping byte-exact =.pre-facts.<digest>.bak= backups of changed files. The
-  temporary upgrade reader and its hooks are scheduled for removal in 0.74.0.
 - Procedures are =lambda= forms stored as source in the fact store.
   =procedure.run= evaluates one in the active image. Tool functions in the
   procedure call tools with the tool context of the caller.

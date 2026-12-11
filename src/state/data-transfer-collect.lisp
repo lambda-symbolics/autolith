@@ -5,7 +5,6 @@
 (-> data-transfer--call-with-locks (configuration function) t)
 (defun data-transfer--call-with-locks (configuration function)
   "Run FUNCTION under the existing durable collection locks in a fixed order."
-  (fact-store-upgrade configuration)
   (with-recursive-lock-held (*data-transfer-lock*)
     (with-recursive-lock-held (*agenda-lock*)
       (with-recursive-lock-held (*knowledge-lock*)

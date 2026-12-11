@@ -540,7 +540,6 @@
 
 (define-test-suite fact
   test-fact-persistence
-  test-fact-upgrade
   test-fact-context-notices)
 
 (define-test-suite fact-source
