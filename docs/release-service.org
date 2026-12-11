@@ -12,14 +12,14 @@ command, use its canonical parenthesized Common Lisp form, such as
 The release service has three independent long-running processes:
 
 - =server/run serve= runs the Common Lisp HTTP server on loopback. It serves
-  the installer, health check, latest-release redirect, archives, and checksum
-  records. Caddy supplies public TLS.
-- =server/run build= polls immutable semantic Git tags and their GitHub Release
-  assets. When a tag's Linux archive appears on GitHub, it validates each
-  checksum and publishes every available platform archive by one atomic
-  directory rename. Later polls add new platform files into that published
-  directory. Existing files stay immutable.
-- =server/run update= polls those tags for release-host implementation updates.
+  the installers and the latest complete local release. Exact older release
+  URLs use GitHub; archives and checksums stream through the server without a
+  local copy. Caddy supplies public TLS.
+- =server/run build= checks the latest public GitHub release. It verifies the
+  archive checksums, publishes the complete release by one directory rename,
+  then removes superseded local publications. Later polls add platform pairs
+  only to the current release.
+- =server/run update= polls Git tags for release-host implementation updates.
   It prepares the newest tag as a versioned deployment, atomically selects it,
   verifies the restarted services, and rolls back to the preceding deployment
   if activation fails.
@@ -63,9 +63,10 @@ update therefore waits for an in-flight publication to finish before changing
 the selected source or restarting the builder. The builder cannot begin another
 publication until promotion or rollback releases that lock.
 
-A release is complete, and therefore visible as =latest=, only when its Linux
-x86-64 archive and checksum are published. Other platform archives may arrive
-later.
+=/releases/latest= redirects to the latest complete local release. During a new
+release's upload and verification, the previous complete release is current.
+A first publication requires the Linux x86-64 archive and checksum. Other
+platforms may arrive later.
 
 * Filesystem layout
 
@@ -74,15 +75,14 @@ later.
 /srv/autolith-release-server/previous                last known-good symlink
 /srv/autolith-release-server/deployments/TAG/        root-owned exact tag
 /srv/autolith-release-server/source/                 first-update bootstrap only
-/srv/autolith-release-server/public/                 published archives
+/srv/autolith-release-server/public/                 latest local archives
 /var/lib/autolith-release-server/home/               service runtime and cache
-/var/lib/autolith-release-server/builder/            builder cache and shared lock
+/var/lib/autolith-release-server/builder/            temporary staging and shared lock
 /var/lib/autolith-release-server/updater/            private update transaction
 #+END_SRC
 
-The builder fetches only missing GitHub assets. A failed fetch remains private
-under the builder state root. The server considers a release visible only when
-both its Linux archive and checksum exist in the final release directory.
+Private staging is removed after each publication attempt. Historical release
+requests do not write archives to disk.
 
 The updater retains the current and previous deployments. A failed activation
 is also retained for diagnosis. After a later successful activation it prunes
@@ -242,10 +242,11 @@ curl -fsSIL https://sh.lambda-symbolics.com/releases/latest
 curl -fsSL https://sh.lambda-symbolics.com/autolith | sh -n
 #+END_SRC
 
-If the publication root is empty, the builder publishes only the newest remote
-tag, and only after that tag's Linux archive is available on GitHub. After the
-first successful publication, the builder processes every newer missed tag in
-order and merges later platform files into already-published tags.
+The builder follows GitHub's latest public release. It does not walk missed
+versions. If the latest release is incomplete or fails verification, the
+previous complete publication continues to serve. On successful rollover,
+old version pages and downloads use their exact GitHub release. A missing
+GitHub release or asset returns 404; an upstream failure returns 502.
 
 The updater independently chooses the newest release-host tag. It clones into a
 same-filesystem incoming path, verifies the exact direct tag and commit, renames

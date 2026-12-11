@@ -240,27 +240,17 @@ Lightweight tags only publish one line and keep that commit identity."
     (release-builder-configuration list)
     list)
 (defun release-builder-pending-tags (configuration remote-tags)
-  "Return REMOTE-TAGS newer than publication state and needing a build.
-
-An empty publication root starts at the newest remote tag instead of rebuilding
-historical releases. Once one release exists, every newer tag is built in
-semantic order so a temporary builder outage cannot skip a version."
+  "Return at most the newest candidate, including the current tag for late assets."
   (let* ((server-configuration
            (release-server-configuration-create
             :source-root (release-builder-configuration-source-root configuration)
             :public-root (release-builder-configuration-public-root configuration)))
-         (published (release-server-published-tags server-configuration))
-         (latest    (lastcar published)))
-    (if latest
-        (remove-if-not
-         (lambda (source-tag)
-           (and (release-tag< latest (release-source-tag-name source-tag))
-                (not
-                 (release-server--release-complete-p
-                  server-configuration
-                  (release-source-tag-name source-tag)))))
-         remote-tags)
-        (last remote-tags))))
+         (current (release-server-latest-tag server-configuration))
+         (newest  (last remote-tags)))
+    (when (and newest
+               (or (null current)
+                   (not (release-tag< (release-source-tag-name (first newest)) current))))
+      newest)))
 
 
 ;;;; -- Source Checkout --
@@ -539,22 +529,11 @@ otherwise be reused for a different release tag."
     :public-root (release-builder-configuration-public-root configuration))
    tag))
 
-(-> release-builder--published-source-tags
-    (release-builder-configuration list)
-    list)
-(defun release-builder--published-source-tags (configuration remote-tags)
-  "Return REMOTE-TAGS that already have a complete Linux publication."
-  (remove-if-not
-   (lambda (source-tag)
-     (release-builder--published-p configuration
-                                   (release-source-tag-name source-tag)))
-   remote-tags))
-
 (-> release-builder--fetch-github-assets
-    (release-builder-configuration release-source-tag)
+    (release-builder-configuration release-source-tag &key (:assets (option hash-table)))
     pathname)
-(defun release-builder--fetch-github-assets (configuration source-tag)
-  "Download TAG's available GitHub archives and checksums into a staging directory."
+(defun release-builder--fetch-github-assets (configuration source-tag &key assets)
+  "Stage missing TAG pairs listed in ASSETS, or try all platforms if ASSETS is NIL."
   (let* ((tag     (release-source-tag-name source-tag))
          (staging (release-builder--staging-path configuration source-tag))
          (target
@@ -576,8 +555,9 @@ otherwise be reused for a different release tag."
                (checksum-name (format nil "~A.sha256" archive-name))
                (archive       (merge-pathnames archive-name staging))
                (checksum      (merge-pathnames checksum-name staging)))
-          (when (or (not (uiop:file-exists-p (merge-pathnames archive-name target)))
-                    (not (uiop:file-exists-p (merge-pathnames checksum-name target))))
+          (when (and (or (null assets) (and (gethash archive-name assets) (gethash checksum-name assets)))
+                     (or (not (uiop:file-exists-p (merge-pathnames archive-name target)))
+                         (not (uiop:file-exists-p (merge-pathnames checksum-name target)))))
             (when (and (release-builder--try-download
                         (release-builder--github-asset-url owner repo :tag  tag
                                                                       :name archive-name)
@@ -758,28 +738,31 @@ otherwise be reused for a different release tag."
 ;;;; -- Builder Loop --
 
 (-> release-builder-build
-    (release-builder-configuration release-source-tag)
+    (release-builder-configuration release-source-tag &key (:assets (option hash-table)))
     (option pathname))
-(defun release-builder-build (configuration source-tag)
-  "Fetch GitHub assets for SOURCE-TAG and publish or merge them."
-  (let* ((tag         (release-source-tag-name source-tag))
-         (staging     (release-builder--fetch-github-assets configuration source-tag))
-         (published-p (release-builder--published-p configuration tag)))
-    (cond
-      ((release-builder--linux-artifacts-present-p staging tag)
-       (release-builder-publish configuration staging tag))
-      (published-p
-       (if (release-builder--staging-files staging tag)
-           (release-builder-publish configuration staging tag)
-           (release-server--release-directory
-            (release-server-configuration-create
-             :source-root (release-builder-configuration-source-root configuration)
-             :public-root (release-builder-configuration-public-root configuration))
-            tag)))
-      (t
-       (format t "~&Waiting for the GitHub Linux archive of Autolith ~A.~%" tag)
-       (finish-output)
-       nil))))
+(defun release-builder-build (configuration source-tag &key assets)
+  "Fetch and publish assets for SOURCE-TAG, then discard private staging."
+  (let ((tag     (release-source-tag-name source-tag))
+        (staging (release-builder--staging-path configuration source-tag)))
+    (unwind-protect
+         (progn
+           (release-builder--fetch-github-assets configuration source-tag :assets assets)
+           (cond
+             ((release-builder--linux-artifacts-present-p staging tag)
+              (release-builder-publish configuration staging tag))
+             ((release-builder--published-p configuration tag)
+              (if (release-builder--staging-files staging tag)
+                  (release-builder-publish configuration staging tag)
+                  (release-server--release-directory
+                   (release-server-configuration-create
+                    :source-root (release-builder-configuration-source-root configuration)
+                    :public-root (release-builder-configuration-public-root configuration))
+                   tag)))
+             (t
+              (format t "~&Waiting for the GitHub Linux archive of Autolith ~A.~%" tag)
+              (finish-output)
+              nil)))
+      (platform-delete-directory-tree *platform* staging :validate t :if-does-not-exist ':ignore))))
 
 (-> release-builder--floor-filtered-tags (list) list)
 (defun release-builder--floor-filtered-tags (remote-tags)
@@ -795,25 +778,52 @@ releases that were pruned from the public archive."
                    remote-tags)
         remote-tags)))
 
+(-> release-builder--prune-old-publications (release-builder-configuration string) null)
+(defun release-builder--prune-old-publications (configuration tag)
+  "Remove older managed public directories after TAG is completely published."
+  (let* ((server-configuration
+           (release-server-configuration-create
+            :source-root (release-builder-configuration-source-root configuration)
+            :public-root (release-builder-configuration-public-root configuration)))
+         (root (platform-truename *platform*
+                                  (merge-pathnames "releases/"
+                                                   (release-builder-configuration-public-root configuration)))))
+    (dolist (old-tag (release-server-published-tags server-configuration))
+      (when (release-tag< old-tag tag)
+        (let ((directory (merge-pathnames (format nil "~A/" old-tag) root)))
+          (when (and (equal directory (platform-truename *platform* directory))
+                     (null (uiop:subdirectories directory))
+                     (every (lambda (path)
+                              (release-server--artifact-name-p old-tag (file-namestring path)))
+                            (uiop:directory-files directory)))
+            (setf (platform-file-permissions *platform* directory) #o755)
+            (platform-delete-directory-tree *platform* directory :validate t :if-does-not-exist ':ignore))))))
+  nil)
+
 (-> release-builder-build-pending (release-builder-configuration) list)
 (defun release-builder-build-pending (configuration)
-  "Mirror newly tagged and already published GitHub releases."
+  "Mirror only the latest eligible GitHub release and prune older publications."
   (release-host--call-with-lock
    (release-builder-configuration-state-root configuration)
    (lambda ()
-     (let ((remote-tags (release-builder--floor-filtered-tags
-                         (release-builder-remote-tags configuration))))
-       (loop for source-tag in
-             (append (release-builder-pending-tags configuration remote-tags)
-                     (release-builder--published-source-tags
-                      configuration remote-tags))
-             for published = (release-builder-build configuration source-tag)
-             when published
-               collect published)))))
+     (let* ((metadata (release-proxy-latest))
+            (tag      (and metadata (release-proxy-metadata-tag metadata)))
+            (archive  (and tag (release-server--archive-name tag)))
+            (assets   (and metadata (release-proxy-metadata-assets metadata))))
+       (when (and assets (gethash archive assets)
+                  (gethash (concatenate 'string archive ".sha256") assets))
+         (let* ((remote-tags (release-builder--floor-filtered-tags
+                              (release-builder-remote-tags configuration)))
+                (latest      (find tag remote-tags :key #'release-source-tag-name :test #'string=))
+                (candidate   (first (release-builder-pending-tags configuration (and latest (list latest)))))
+                (published   (and candidate (release-builder-build configuration candidate :assets assets))))
+           (when published
+             (release-builder--prune-old-publications configuration tag)
+             (list published))))))))
 
 (-> release-builder-run (release-builder-configuration) null)
 (defun release-builder-run (configuration)
-  "Poll forever, building and publishing newly tagged releases."
+  "Poll GitHub for the latest release to mirror."
   (format t "~&Autolith release builder polling ~A every ~D seconds.~%"
           (release-builder-configuration-repository configuration)
           (release-builder-configuration-poll-seconds configuration))

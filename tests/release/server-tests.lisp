@@ -372,7 +372,8 @@
              (test-assert
               (string= (release-server-response-content-type response)
                        "text/plain; charset=utf-8")
-              "checksum responses use the plain-text media type"))
+              "checksum responses use the plain-text media type")
+             (release-proxy--close (release-server-response-body response)))
            (let* ((tag "v0.10.1")
                   (directory
                     (release-server--release-directory configuration tag)))
@@ -391,7 +392,7 @@
                  (dolist (name (list archive (format nil "~A.sha256" archive)))
                    (let ((response
                            (release-server-route
-                            configuration "GET"
+                            configuration "HEAD"
                             (format nil "/releases/~A/~A" tag name))))
                      (test-assert
                       (= (release-server-response-status response) 200)
@@ -424,6 +425,76 @@
                 (release-server-route configuration "POST" "/autolith"))
                405)
             "release routes reject mutating HTTP methods")
+           (let* ((octets    (make-array 3 :element-type '(unsigned-byte 8) :initial-contents '(0 128 255)))
+                  (delimiter #(13 10 13 10))
+                  (upstream  nil)
+                  (method    nil)
+                  (mode      ':success)
+                  (path      (format nil "/releases/v0.9.12/~A" (release-server--archive-name "v0.9.12"))))
+             (test-call-with-function-replacements
+              (list
+               (list 'release-proxy--request
+                     (lambda (url request-method accept)
+                       (declare (ignore accept))
+                       (let ((headers (make-hash-table :test #'equal)))
+                         (cond
+                           ((and (stringp url) (search "/releases/tag/" url))
+                            (values nil 200 headers))
+                           ((stringp url)
+                            (setf (gethash "location" headers)
+                                  (if (eq mode ':bad-redirect)
+                                      "https://example.invalid/asset"
+                                      "https://release-assets.githubusercontent.com/asset"))
+                            (values nil 302 headers))
+                           ((eq mode ':missing)
+                            (values nil 404 headers))
+                           (t
+                            (setf method request-method
+                                  (gethash "content-length" headers) "3"
+                                  upstream (unless (eq method ':head)
+                                             (flexi-streams:make-in-memory-input-stream
+                                              octets :end (if (eq mode ':truncated) 2 3))))
+                            (values upstream 200 headers)))))))
+              (lambda ()
+                (test-assert
+                 (= 200 (release-server-response-status
+                         (release-server-route configuration "GET" "/releases/v0.9.12")))
+                 "a historical version endpoint succeeds through GitHub")
+                (dolist (head-p '(nil t))
+                  (let ((output   (flexi-streams:make-in-memory-output-stream))
+                        (response (release-server-route configuration (if head-p "HEAD" "GET") path)))
+                    (release-server--write-response output response head-p)
+                    (let* ((bytes    (flexi-streams:get-output-stream-sequence output))
+                           (boundary (search delimiter bytes)))
+                      (test-assert
+                       (and (= 200 (release-server-response-status response))
+                            (eql method (if head-p ':head ':get))
+                            (= 3 (release-server-response-body-length response))
+                            boundary
+                            (if head-p
+                                (and (null upstream) (= (+ boundary 4) (length bytes)))
+                                (and (equalp octets (subseq bytes (+ boundary 4)))
+                                     (not (open-stream-p upstream)))))
+                       "historical assets stream exact octets and HEAD sends no body"))))
+                (dolist (case '((:missing . 404) (:bad-redirect . 502)))
+                  (setf mode (first case))
+                  (test-assert
+                   (= (rest case) (release-server-response-status
+                                   (release-server-route configuration "GET" path)))
+                   "historical upstream misses and rejected redirects have distinct statuses"))
+                (setf mode ':truncated)
+                (let ((output   (flexi-streams:make-in-memory-output-stream))
+                      (response (release-server-route configuration "GET" path))
+                      (started  nil))
+                  (test-assert
+                   (and (handler-case
+                            (progn
+                              (release-server--write-response output response nil
+                                                               :on-start (lambda () (setf started t)))
+                              nil)
+                          (release-proxy-upstream-error () t))
+                        started (not (open-stream-p upstream)))
+                   "a truncated committed transfer fails and closes its upstream")))))
            (multiple-value-bind (method target)
                (release-server--parse-request-head
                 (format nil "GET /health HTTP/1.1~C~CHost: localhost~C~C~C~C"
@@ -577,11 +648,44 @@
              (test-write-text
               (merge-pathnames (format nil "~A.sha256" archive) directory)
               "checksum"))
-           (test-assert
-            (equal (mapcar #'release-source-tag-name
-                           (release-builder-pending-tags builder tags))
-                   '("v0.11.1" "v0.12.0"))
-            "a builder catches up every tag newer than its latest publication"))
+           (let* ((tag       "v0.12.0")
+                  (archive   (release-server--archive-name tag))
+                  (checksum  (concatenate 'string archive ".sha256"))
+                  (assets    (make-hash-table :test #'equal))
+                  (metadata  (make-instance 'release-proxy-metadata :tag tag :assets assets))
+                  (server    (release-server-configuration-create :source-root source-root
+                                                                  :public-root public-root))
+                  (attempted nil)
+                  (bad-p     t))
+             (setf (gethash archive assets) 3 (gethash checksum assets) 100)
+             (test-call-with-function-replacements
+              (list (list 'release-proxy-latest (lambda () metadata))
+                    (list 'release-builder-remote-tags
+                          (lambda (configuration) (declare (ignore configuration)) tags))
+                    (list 'release-builder--fetch-github-assets
+                          (lambda (configuration source-tag &key assets)
+                            (declare (ignore assets))
+                            (let ((stage (release-builder--staging-path configuration source-tag))
+                                  (name  (release-source-tag-name source-tag)))
+                              (push name attempted)
+                              (release-server-tests--write-artifact stage name "x86_64-linux" :content "new")
+                              (when bad-p
+                                (test-write-text (merge-pathnames checksum stage) "invalid"))
+                              stage))))
+              (lambda ()
+                (test-assert
+                 (and (handler-case (progn (release-builder-build-pending builder) nil)
+                        (release-builder-error () t))
+                      (equal (release-server-published-tags server) '("v0.11.0")))
+                 "a failed candidate leaves the previous complete publication in place")
+                (setf bad-p nil)
+                (test-assert
+                 (and (release-builder-build-pending builder)
+                      (equal attempted '("v0.12.0" "v0.12.0"))
+                      (equal (release-server-published-tags server) '("v0.12.0"))
+                      (not (uiop:directory-exists-p (release-server--release-directory server "v0.11.0")))
+                      (not (uiop:directory-exists-p (release-builder--staging-path builder (third tags)))))
+                 "rollover skips missed tags and removes the old publication and staging")))))
         (release-server-tests--delete-tree root)))
   (dolist (case '(("https://github.com/lambda-symbolics/autolith.git"
                    "lambda-symbolics" "autolith")

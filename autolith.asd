@@ -445,7 +445,8 @@
   :serial                  t
   :components              ((:module     "server"
                              :serial     t
-                             :components ((:file "release-server")
+                             :components ((:file "release-proxy")
+                                          (:file "release-server")
                                           (:file "release-builder")
                                           (:file "release-updater")
                                           (:file "release-archive")

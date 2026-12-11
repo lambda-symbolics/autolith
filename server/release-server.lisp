@@ -66,8 +66,14 @@
    (body
     :initarg       :body
     :reader        release-server-response-body
-    :type          (or null string pathname)
-    :documentation "The in-memory text or file backing the response body."))
+    :type          (or null string pathname stream)
+    :documentation "The response text, local file, or owned upstream stream.")
+   (body-length
+    :initarg       :body-length
+    :initform      nil
+    :reader        release-server-response-body-length
+    :type          (option (integer 0))
+    :documentation "The declared byte length for an upstream GET or HEAD."))
   (:documentation "One trusted HTTP response produced by release routing."))
 
 (define-condition release-server-request-error (error)
@@ -254,79 +260,124 @@
 ;;;; -- HTTP Routing --
 
 (-> release-server--response
-    (integer string (or null string pathname) &key (:headers list))
+    (integer string (or null string pathname stream)
+     &key (:headers list) (:body-length (option (integer 0))))
     release-server-response)
-(defun release-server--response (status content-type body &key headers)
+(defun release-server--response (status content-type body &key headers body-length)
   "Create one trusted release server response."
   (make-instance 'release-server-response
                  :status       status
                  :content-type content-type
                  :headers      headers
-                 :body         body))
+                 :body         body
+                 :body-length  body-length))
 
 (-> release-server--not-found () release-server-response)
 (defun release-server--not-found ()
   "Return the plain-text missing-resource response."
   (release-server--response 404 "text/plain; charset=utf-8"
-                            (format nil "not found~%")))
+                            (format nil "not found~%")
+                            :headers '(("Cache-Control" . "no-store"))))
+
+(-> release-server--asset-content-type (string) string)
+(defun release-server--asset-content-type (name)
+  "Return the public content type for an archive or its checksum."
+  (cond
+    ((uiop:string-suffix-p name ".sha256")
+     "text/plain; charset=utf-8")
+    ((uiop:string-suffix-p name ".zip")
+     "application/zip")
+    (t
+     "application/gzip")))
+
+(-> release-server--asset-response (string (option stream) (integer 0)) release-server-response)
+(defun release-server--asset-response (name body length)
+  "Hand BODY to the response writer, closing it if construction fails."
+  (unwind-protect
+       (prog1
+           (release-server--response
+            200 (release-server--asset-content-type name) body
+            :body-length length
+            :headers     '(("Cache-Control" . "no-store")))
+         (setf body nil))
+    (release-proxy--close body)))
+
+(-> release-server--local-asset
+    (pathname string &key (:head-p boolean)) (option release-server-response))
+(defun release-server--local-asset (directory name &key head-p)
+  "Open a local asset before publishing the response, or return NIL if absent."
+  (let ((body (cl:open (merge-pathnames name directory)
+                       :direction         ':input
+                       :element-type      '(unsigned-byte 8)
+                       :if-does-not-exist nil)))
+    (when body
+      (unwind-protect
+           (let ((length (file-length body)))
+             (release-server--asset-response name (unless head-p
+                                                    (prog1 body (setf body nil)))
+                                             length))
+        (release-proxy--close body)))))
+
+(-> release-server--version-response (string) release-server-response)
+(defun release-server--version-response (tag)
+  "Serve the tag at its existing plain-text version endpoint."
+  (release-server--response 200 "text/plain; charset=utf-8" (format nil "~A~%" tag)
+                            :headers '(("Cache-Control" . "no-store"))))
+
+(-> release-server--historical-release
+    (string (option string) &key (:head-p boolean)) release-server-response)
+(defun release-server--historical-release (tag asset &key head-p)
+  "Serve an exact GitHub release or asset without storing it locally."
+  (handler-case
+      (cond
+        (asset
+         (multiple-value-bind (body length) (release-proxy-open-asset tag asset :head-p head-p)
+           (if length
+               (release-server--asset-response asset body length)
+               (release-server--not-found))))
+        ((release-proxy-release-present-p tag)
+         (release-server--version-response tag))
+        (t
+         (release-server--not-found)))
+    (release-proxy-upstream-error ()
+      (release-server--response 502 "text/plain; charset=utf-8"
+                                (format nil "GitHub release unavailable~%")
+                                :headers '(("Cache-Control" . "no-store"))))))
 
 (-> release-server--release-route
-    (release-server-configuration string)
-    release-server-response)
-(defun release-server--release-route (configuration path)
-  "Route one normalized PATH below /releases/."
-  (let ((remainder (subseq path (length "/releases/"))))
-    (cond
-      ((string= remainder "latest")
-       (if-let ((tag (release-server-latest-tag configuration)))
-           (release-server--response
-            302
-            "text/plain; charset=utf-8"
-            (format nil "~A~%" tag)
-            :headers (list (cons "Location" (format nil "/releases/~A" tag))
-                           (cons "Cache-Control" "no-store")))
-           (release-server--response
-            503
-            "text/plain; charset=utf-8"
-            (format nil "no release is available~%"))))
-      ((or (zerop (length remainder))
-           (find #\/ remainder)
-           (not (release-tag-valid-p remainder)))
-       (let* ((separator (position #\/ remainder))
-              (tag       (and separator (subseq remainder 0 separator)))
-              (name      (and separator (subseq remainder (1+ separator)))))
-           (if (and tag
-                    name
-                    (release-server--release-complete-p configuration tag)
-                    (release-server--artifact-name-p tag name)
-                    (uiop:file-exists-p
-                     (merge-pathnames
-                      name
-                      (release-server--release-directory configuration tag))))
-              (release-server--response
-               200
-               (cond
-                 ((uiop:string-suffix-p name ".sha256")
-                  "text/plain; charset=utf-8")
-                 ((uiop:string-suffix-p name ".zip")
-                  "application/zip")
-                 (t
-                  "application/gzip"))
-               (merge-pathnames
-                name
-                (release-server--release-directory configuration tag))
-               :headers
-               (list (cons "Cache-Control"
-                           "public, max-age=31536000, immutable")))
-             (release-server--not-found))))
-      ((release-server--release-complete-p configuration remainder)
-       (release-server--response
-        200
-        "text/plain; charset=utf-8"
-        (format nil "~A~%" remainder)
-        :headers (list (cons "Cache-Control" "public, max-age=60"))))
-      (t
-       (release-server--not-found)))))
+    (release-server-configuration string &key (:head-p boolean)) release-server-response)
+(defun release-server--release-route (configuration path &key head-p)
+  "Serve the complete local release or proxy an exact GitHub release."
+  (let* ((remainder (subseq path (length "/releases/")))
+         (latest-p  (string= remainder "latest"))
+         (separator (position #\/ remainder))
+         (tag       (subseq remainder 0 separator))
+         (asset     (and separator (subseq remainder (1+ separator)))))
+    (unless (or latest-p
+                (and (release-tag-valid-p tag)
+                     (or (null asset) (release-server--artifact-name-p tag asset))))
+      (return-from release-server--release-route (release-server--not-found)))
+    (let ((local-tag (release-server-latest-tag configuration)))
+      (cond
+        (latest-p
+         (if local-tag
+             (release-server--response
+              302 "text/plain; charset=utf-8" (format nil "~A~%" local-tag)
+              :headers (list (cons "Location" (format nil "/releases/~A" local-tag))
+                             (cons "Cache-Control" "no-store")))
+             (release-server--response 503 "text/plain; charset=utf-8"
+                                       (format nil "no release is available~%")
+                                       :headers '(("Cache-Control" . "no-store")))))
+        ((and local-tag (string= tag local-tag))
+         (if asset
+             (or (release-server--local-asset (release-server--release-directory configuration tag)
+                                              asset :head-p head-p)
+                 (if (equal tag (release-server-latest-tag configuration))
+                     (release-server--not-found)
+                     (release-server--historical-release tag asset :head-p head-p)))
+             (release-server--version-response tag)))
+        (t
+         (release-server--historical-release tag asset :head-p head-p))))))
 
 (-> release-server-route
     (release-server-configuration string string)
@@ -385,7 +436,7 @@
               :headers (list (cons "Cache-Control" "no-cache")))
              (release-server--not-found))))
       ((uiop:string-prefix-p "/releases/" path)
-       (release-server--release-route configuration path))
+       (release-server--release-route configuration path :head-p (string= method "HEAD")))
       (t
        (release-server--not-found)))))
 
@@ -408,6 +459,8 @@
      "Method Not Allowed")
     (500
      "Internal Server Error")
+    (502
+     "Bad Gateway")
     (503
      "Service Unavailable")
     (t
@@ -433,51 +486,66 @@
                   stream)
   nil)
 
+(-> release-server--write-asset (stream stream integer) null)
+(defun release-server--write-asset (source destination length)
+  "Copy exactly LENGTH encoded bytes from SOURCE to DESTINATION."
+  (let ((buffer (make-array 65536 :element-type '(unsigned-byte 8))))
+    (loop with remaining = length
+          while (plusp remaining)
+          do (let ((count (min remaining (length buffer))))
+               (unless (= count (read-sequence buffer source :end count))
+                 (error 'release-proxy-upstream-error :operation ':truncated-asset))
+               (write-sequence buffer destination :end count)
+               (decf remaining count))))
+  nil)
+
 (-> release-server--write-response
-    (stream release-server-response boolean)
+    (stream release-server-response boolean &key (:on-start (option function)))
     null)
-(defun release-server--write-response (stream response head-p)
-  "Write RESPONSE to binary STREAM, omitting its body when HEAD-P is true."
-  (let* ((body   (release-server-response-body response))
-         (status (release-server-response-status response))
-         (length (release-server--body-length body)))
-    (release-server--write-octets
-     stream
-     (format nil
-             (concatenate
-              'string
-              "HTTP/1.1 ~D ~A~C~C"
-              "Content-Type: ~A~C~C"
-              "Content-Length: ~D~C~C"
-              "Connection: close~C~C"
-              "X-Content-Type-Options: nosniff~C~C")
-             status
-             (release-server--status-reason status)
-             #\Return #\Newline
-             (release-server-response-content-type response)
-             #\Return #\Newline
-             length #\Return #\Newline
-             #\Return #\Newline
-             #\Return #\Newline))
-    (dolist (header (release-server-response-headers response))
-      (release-server--write-octets
-       stream
-       (format nil "~A: ~A~C~C"
-               (first header) (rest header) #\Return #\Newline)))
-    (release-server--write-octets stream (format nil "~C~C" #\Return #\Newline))
-    (unless head-p
-      (etypecase body
-        (null)
-        (string
-         (release-server--write-octets stream body))
-        (pathname
-         (with-open-file (file body :direction    ':input
-                                    :element-type '(unsigned-byte 8))
-           (let ((buffer (make-array 65536 :element-type '(unsigned-byte 8))))
-             (loop for count = (read-sequence buffer file)
-                   while (plusp count)
-                   do (write-sequence buffer stream :end count)))))))
-    (finish-output stream))
+(defun release-server--write-response (stream response head-p &key on-start)
+  "Write RESPONSE, omitting its body for HEAD-P and closing any upstream stream."
+  (let ((body (release-server-response-body response)))
+    (unwind-protect
+         (let ((status (release-server-response-status response))
+               (length (or (release-server-response-body-length response)
+                           (release-server--body-length body))))
+           (when on-start (funcall on-start))
+           (release-server--write-octets
+            stream
+            (format nil
+                    (concatenate
+                     'string
+                     "HTTP/1.1 ~D ~A~C~C"
+                     "Content-Type: ~A~C~C"
+                     "Content-Length: ~D~C~C"
+                     "Connection: close~C~C"
+                     "X-Content-Type-Options: nosniff~C~C")
+                    status
+                    (release-server--status-reason status)
+                    #\Return #\Newline
+                    (release-server-response-content-type response)
+                    #\Return #\Newline
+                    length #\Return #\Newline
+                    #\Return #\Newline
+                    #\Return #\Newline))
+           (dolist (header (release-server-response-headers response))
+             (release-server--write-octets
+              stream
+              (format nil "~A: ~A~C~C" (first header) (rest header) #\Return #\Newline)))
+           (release-server--write-octets stream (format nil "~C~C" #\Return #\Newline))
+           (unless head-p
+             (etypecase body
+               (null)
+               (string
+                (release-server--write-octets stream body))
+               (pathname
+                (with-open-file (file body :direction    ':input
+                                           :element-type '(unsigned-byte 8))
+                  (release-server--write-asset file stream length)))
+               (stream
+                (release-server--write-asset body stream length))))
+           (finish-output stream))
+      (release-proxy--close body)))
   nil)
 
 (-> release-server--read-request-head (stream) string)
@@ -528,7 +596,9 @@
     null)
 (defun release-server--handle-connection (configuration socket)
   "Read, route, and close one HTTP connection SOCKET."
-  (let ((stream nil))
+  (let ((stream    nil)
+        (head-p    nil)
+        (started-p nil))
     (unwind-protect
          (handler-case
              (progn
@@ -542,35 +612,32 @@
                (multiple-value-bind (method target)
                    (release-server--parse-request-head
                     (release-server--read-request-head stream))
+                 (setf head-p (string= method "HEAD"))
                  (release-server--write-response
-                  stream
-                  (release-server-route configuration method target)
-                  (string= method "HEAD"))))
-           (release-server-request-error (condition)
-             (declare (ignore condition))
-             (when stream
+                  stream (release-server-route configuration method target) head-p
+                  :on-start (lambda () (setf started-p t)))))
+           (release-server-request-error ()
+             (when (and stream (not started-p))
                ;; mallet:suppress no-ignore-errors -- the client may already be gone
                (ignore-errors
                  (release-server--write-response
                   stream
-                  (release-server--response
-                   400 "text/plain; charset=utf-8"
-                   (format nil "bad request~%"))
-                  nil))))
+                  (release-server--response 400 "text/plain; charset=utf-8"
+                                            (format nil "bad request~%"))
+                  head-p))))
            (error (condition)
-             (format *error-output* "~&Release request failed: ~A~%" condition)
-             (when stream
+             (format *error-output* "~&Release request failed: ~A~%" (type-of condition))
+             (when (and stream (not started-p))
                ;; mallet:suppress no-ignore-errors -- the client may already be gone
                (ignore-errors
                  (release-server--write-response
                   stream
-                  (release-server--response
-                   500 "text/plain; charset=utf-8"
-                   (format nil "internal error~%"))
-                  nil)))))
+                  (release-server--response 500 "text/plain; charset=utf-8"
+                                            (format nil "internal error~%"))
+                  head-p)))))
       ;; mallet:suppress no-ignore-errors -- closing a finished connection is best effort
       (if stream
-          (ignore-errors (close stream))
+          (ignore-errors (close stream :abort t))
           (ignore-errors (sb-bsd-sockets:socket-close socket)))))
   nil)
 
