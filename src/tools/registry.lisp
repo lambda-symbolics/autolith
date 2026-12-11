@@ -418,20 +418,13 @@
     :reader        tool-result-native-present-p
     :type          boolean
     :documentation "Whether NATIVE-VALUE is an intentional delivered value.")
-   (image-attachments
-    :initarg  :image-attachments
-    :initform nil
-    :reader   tool-result-image-attachments
-    :type     list
-    :documentation
-    "Provider-visible local images returned by a successful tool operation.")
    (content-blocks
     :initarg  :content-blocks
     :initform nil
     :reader   tool-result-content-blocks
     :type     list
     :documentation
-    "Ordered provider-visible strings and image attachments, when multimodal.")
+    "The ordered list of provider text and image blocks, if supplied.")
    (success-p
     :initarg       :success-p
     :reader        tool-result-success-p
@@ -472,6 +465,12 @@
   (:method ((result tool-result))
     (slot-value result 'details)))
 
+(defgeneric tool-result-image-attachments (result)
+  (:documentation "Return the image attachments from the content blocks of RESULT in order.")
+  (:method ((result tool-result))
+    (loop for block in (tool-result-content-blocks result)
+          when (typep block 'image-attachment) collect block)))
+
 (-> tool-result--normalize-content-blocks (list) list)
 (defun tool-result--normalize-content-blocks (blocks)
   "Validate BLOCKS and bound their aggregate model-visible text."
@@ -502,7 +501,9 @@ is unavailable. Without a URI, the result's tail is discarded.")
     tool-result)
 (defun tool-success (content &key image-attachments content-blocks details
                                   native-value native-present-p)
-  "Return a successful bounded tool result with optional native delivered data."
+  "Return a successful bounded tool result with optional native data.
+
+Convert legacy IMAGE-ATTACHMENTS to ordered blocks after the text of CONTENT."
   (when (and image-attachments content-blocks)
     (error 'tool-error
            :message
@@ -517,13 +518,10 @@ is unavailable. Without a URI, the result's tail is discarded.")
   (let* ((raw-blocks
            (or content-blocks
                (when image-attachments
-                 (append
-                  (when (non-empty-string-p (format nil "~A" content))
-                    (list (format nil "~A" content)))
-                  image-attachments))))
+                 (let ((text (format nil "~A" content)))
+                   (append (when (non-empty-string-p text) (list text))
+                           image-attachments)))))
          (blocks (tool-result--normalize-content-blocks raw-blocks))
-         (attachments
-           (remove-if-not (lambda (block) (typep block 'image-attachment)) blocks))
          (bounded-content
            (bounded-string content
                            :overflow-uri-function *tool-result-overflow-function*))
@@ -539,14 +537,13 @@ is unavailable. Without a URI, the result's tail is discarded.")
                     (string= (json-encode (rest native-copy)) bounded-content)
                   (error () nil)))))
     (make-instance 'tool-result
-                   :content           bounded-content
-                   :image-attachments attachments
-                   :content-blocks    blocks
-                   :details           details
-                   :native-value      (and native-valid-p (rest native-copy))
-                   :native-present-p  native-valid-p
-                   :success-p         t
-                   :category          ':success)))
+                   :content          bounded-content
+                   :content-blocks   blocks
+                   :details          details
+                   :native-value     (and native-valid-p (rest native-copy))
+                   :native-present-p native-valid-p
+                   :success-p        t
+                   :category         ':success)))
 
 (defgeneric agent-record-overflow-context (agent digest)
   (:documentation "Record an emitted context DIGEST on AGENT's durable producer record."))

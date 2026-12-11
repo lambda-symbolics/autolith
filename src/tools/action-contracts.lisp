@@ -88,30 +88,30 @@
 
 Retain image order and subtype metadata. If the text is shortened, retain the
 original metadata as provenance and adjust section ranges to the retained prefix."
-  (let* ((rich-p     (or (tool-result-content-blocks result) (tool-result-details result)))
+  (let* ((blocks     (tool-result-content-blocks result))
+         (rich-p     (or blocks (tool-result-details result)))
          (diagnostic (tool-contract--recording-diagnostic
                       result errors :include-output-p (not rich-p) :limit (if rich-p 2000 8000)))
          (annotation (concatenate 'string (string #\Newline) diagnostic))
          (content    (tool-result-content result))
-         (images     (tool-result-image-attachments result))
-         (prefix     (if images (length content) (min (length content) (- 8000 (length annotation))))))
+         (image      (find-if (lambda (block) (typep block 'image-attachment)) blocks))
+         (prefix     (if image (length content) (min (length content) (- 8000 (length annotation))))))
     (make-instance 'contract-recording-result
                    :original result :diagnostic diagnostic :prefix-length (max 0 prefix)
-                   :content           (cond
-                                        ((not rich-p)
-                                         diagnostic)
-                                        (images
-                                         content)
-                                        (t
-                                         (concatenate 'string (subseq content 0 prefix) annotation)))
-                   :content-blocks    (when rich-p
-                                        (tool-contract--annotated-blocks
-                                         (or (tool-result-content-blocks result) (list content)) annotation))
-                   :image-attachments images
-                   :success-p         (tool-result-success-p result)
-                   :category          (tool-result-category result)
-                   :error-code        (tool-result-error-code result)
-                   :denied-p          (tool-result-denied-p result))))
+                   :content        (cond
+                                     ((not rich-p)
+                                      diagnostic)
+                                     (image
+                                      content)
+                                     (t
+                                      (concatenate 'string (subseq content 0 prefix) annotation)))
+                   :content-blocks (when rich-p
+                                     (tool-contract--annotated-blocks (or blocks (list content))
+                                                                      annotation))
+                   :success-p      (tool-result-success-p result)
+                   :category       (tool-result-category result)
+                   :error-code     (tool-result-error-code result)
+                   :denied-p       (tool-result-denied-p result))))
 
 (-> tool-contracts-for-call
     (configuration tool json-object &key (:registry (option tool-registry))) list)

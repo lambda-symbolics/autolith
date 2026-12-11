@@ -211,14 +211,14 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
          (attachment
            (image-input-prepare
             path
-            (conversation-image-artifact-root conversation))))
-    (tool-success
-     (format nil "Viewed ~A (~Dx~D, ~A)."
-             (image-attachment-source-name attachment)
-             (image-attachment-width attachment)
-             (image-attachment-height attachment)
-             (image-attachment-mime-type attachment))
-     :image-attachments (list attachment))))
+            (conversation-image-artifact-root conversation)))
+         (summary
+           (format nil "Viewed ~A (~Dx~D, ~A)."
+                   (image-attachment-source-name attachment)
+                   (image-attachment-width attachment)
+                   (image-attachment-height attachment)
+                   (image-attachment-mime-type attachment))))
+    (tool-success summary :content-blocks (list summary attachment))))
 
 (defmethod tool-execute ((tool shell-run-tool)
                          (context tool-context)

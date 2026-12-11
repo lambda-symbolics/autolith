@@ -120,8 +120,7 @@ Return the tool names and whether callbacks were explicitly enabled."
         :details   (tool-result-details result)
         :content-blocks
         (mapcar #'conversation--tool-content-block-record
-                (or (tool-result-content-blocks result)
-                    (tool-result-image-attachments result)))))
+                (tool-result-content-blocks result))))
 
 (-> worker-host--reentrant-p (string hash-table &key (:repl string)) boolean)
 (defun worker-host--reentrant-p (name arguments &key repl)
