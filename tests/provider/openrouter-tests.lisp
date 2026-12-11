@@ -462,17 +462,24 @@
 
 (-> test-openrouter-ephemeral-reasoning () null)
 (defun test-openrouter-ephemeral-reasoning ()
-  "Preserve thinking and parallel-call grouping across a volatile cache boundary."
+  "Test that OpenRouter reasoning survives reload and replay across a volatile cache boundary."
   (with-test-environment (("AUTOLITH_OPENROUTER_PROVIDER_ROUTING" nil))
     (with-test-configuration (configuration)
       (setf (configuration-validation-deferred-p configuration) t
             (config :model-provider configuration) "openrouter"
             (config :model configuration) (openrouter--model-name "anthropic/claude-haiku-4.5"))
       (dolist (durable-call-p '(nil t))
-        (let ((conversation (conversation-create configuration)))
+        (let* ((conversation (conversation-create configuration))
+               (provider     (openrouter-provider-create configuration))
+               (encrypted    (json-object "type" "reasoning.encrypted" "id" "repeat" "index" 0 "data" "opaque"))
+               (extension    (json-object "id" "repeat" "index" 0 "extension" (json-array (json-object "v" 1))))
+               (details      (vector encrypted extension encrypted))
+               (encoded      (json-encode details)))
           (conversation-append-user-message conversation "Plan the calls.")
           (conversation-append-provider-item
-           conversation (json-object "type" "reasoning_content" "content" "Think through this exchange."))
+           conversation
+           (json-object "type" "reasoning_content" "content" "Think through this exchange."
+                        "reasoning_details" details))
           (when durable-call-p
             (conversation-append-provider-item
              conversation (json-object "type" "function_call" "namespace" "skill" "name" "load"
@@ -486,12 +493,12 @@
                                              :output "Loaded." :success-p t))
           (conversation-append-tool-result conversation "blocked" :tool-name "shell.run"
                                            :output "Blocked." :success-p nil :persistence ':next-response)
-          (let* ((request  (provider-request-object (openrouter-provider-create configuration)
-                                                    conversation #()))
+          (let* ((request  (provider-request-object provider conversation #()))
                  (messages (json-get request "messages"))
                  (answer   (aref messages 2))
                  (calls    (json-get answer "tool_calls")))
             (test-assert (and (equal "Think through this exchange." (json-get answer "reasoning_content"))
+                              (equal encoded (json-encode (json-get answer "reasoning_details")))
                               (= (length calls) (if durable-call-p 2 1))
                               (equal "blocked" (json-get (aref calls (1- (length calls))) "id")))
                          "Captured thinking and every same-response call share one assistant message")
@@ -505,5 +512,23 @@
                    for content = (json-get message "content")
                    always (or (null content) (stringp content)
                               (notany (lambda (part) (json-get part "cache_control")) content)))
-             "No part of the mixed assistant exchange receives a cache breakpoint"))))))
+             "No part of the mixed assistant exchange receives a cache breakpoint"))
+          (when durable-call-p
+            (let* ((loaded   (conversation-load (conversation-pathname conversation)))
+                   (history  (provider-history-items provider loaded))
+                   (thinking (second history))
+                   (foreign  (conversation-input-items-for-family loaded ':openai))
+                   (request  (provider-request-object provider loaded #()))
+                   (messages (json-get request "messages"))
+                   (answer   (aref messages 2)))
+              (test-assert (and (chat-reasoning-item-p thinking)
+                                (equal encoded (json-encode (json-get thinking "reasoning_details")))
+                                (equal "barrier" (json-get (third history) "call_id"))
+                                (notany #'chat-reasoning-item-p foreign)
+                                (equal "barrier" (json-get (second foreign) "call_id")))
+                           "Reload preserves ordered reasoning beside the durable call for OpenRouter alone")
+              (test-assert (and (equal encoded (json-encode (json-get answer "reasoning_details")))
+                                (equal "barrier" (json-get (aref (json-get answer "tool_calls") 0) "id"))
+                                (equal "barrier" (json-get (aref messages 3) "tool_call_id")))
+                           "The reloaded request pairs the complete reasoning sequence with the original call and output")))))))
   nil)
