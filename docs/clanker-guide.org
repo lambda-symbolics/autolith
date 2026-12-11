@@ -1795,7 +1795,8 @@ on =localhost:1455= or =localhost:1457= by default. Use
 browser authorization URL is always printed for manual use. Grok and Nous
 Research use browser device flows.
 Use an API key for Anthropic, OpenCode, OpenRouter, Mistral, OpenAI API and
-custom OpenAI-compatible providers.
+custom OpenAI-compatible providers. If no model is selected after sign-in,
+=(auth)= offers the models of the provider.
 
 The direct Anthropic catalog includes =claude-fable-5-2=, =claude-opus-5-5=,
 =claude-sonnet-5-5= and =claude-haiku-5-5= with one-million-token context windows.
