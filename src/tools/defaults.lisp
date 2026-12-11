@@ -77,94 +77,6 @@
              "The pristine or saved worker image; defaults to pristine.")))
     (tool-object-schema properties nil)))
 
-(-> default-tools--resource-operation-schema (&key (:knowledge-p boolean)) json-object)
-(defun default-tools--resource-operation-schema (&key (knowledge-p t))
-  "Return the closed resource.edit operation schema for KNOWLEDGE-P."
-  (labels ((line-property ()
-             "Return the schema of a positive original line number."
-             (json-object "type" "integer" "minimum" 1))
-
-           (anchor-property ()
-             "Return the schema of a four-digit hexadecimal anchor."
-             (json-object "type" "string" "pattern" "^[0-9A-Fa-f]{4}$"))
-
-           (string-property ()
-             "Return the schema of a string."
-             (json-object "type" "string"))
-
-           (enum-property (values)
-             "Return the schema of a string in VALUES."
-             (json-object "type" "string" "enum" (coerce values 'vector)))
-
-           (array-property (items &optional maximum)
-             "Return the array schema for ITEMS and optional MAXIMUM."
-             (let ((schema (json-object "type" "array" "items" items)))
-               (when maximum
-                 (setf (gethash "maxItems" schema) maximum))
-               schema)))
-    (let ((bases      '("observation" "user-assertion" "assumption" "model-proposal"))
-          (properties
-            (json-object
-             "op" (enum-property
-                   (append '("replace-lines" "delete-lines" "insert-before" "insert-after" "replace-empty"
-                             "scratchpad-delete" "agenda-add" "agenda-update" "agenda-remove"
-                             "fact-assert" "fact-replace" "fact-retract" "papercut-assess" "papercut-close")
-                           (when knowledge-p
-                             '("predicate-define" "predicate-retire" "rule-define" "contract-define"
-                               "contract-retire" "diagnosis-retire"))))
-             "start-line" (line-property)
-             "end-line" (line-property)
-             "line" (line-property)
-             "start-anchor" (anchor-property)
-             "end-anchor" (anchor-property)
-             "anchor" (anchor-property)
-             "content" (string-property)
-             "id" (string-property)
-             "text" (string-property)
-             "status" (enum-property '("todo" "doing" "blocked" "done" "note"))
-             "fact-ids" (array-property (string-property) *agenda-item-fact-limit*)
-             "title" (string-property)
-             "tags" (array-property
-                     (json-object "type" "string" "minLength" 1 "maxLength" *fact-tag-limit*)
-                     *fact-tag-count-limit*)
-             "scope" (enum-property '("personal" "global" "workspace"))
-             "sources" (array-property
-                        (tool-object-schema
-                         (json-object "file" (string-property) "url" (string-property)
-                                      "user" (string-property) "quote" (string-property))
-                         nil)
-                        *fact-source-count-limit*)
-             "premises" (if knowledge-p
-                            (array-property (json-object))
-                            (array-property (string-property) *fact-premise-count-limit*))
-             "reason" (string-property)
-             "verdict" (enum-property '("improved" "worse" "unchanged" "too-early"))
-             "note" (string-property)
-             "diagnostic" (default-tools--diagnostic-property)
-             "resolution" (string-property))))
-      (when knowledge-p
-        (setf (gethash "predicate" properties) (string-property)
-              (gethash "arguments" properties) (array-property (json-object))
-              (gethash "key" properties) (array-property (string-property))
-              (gethash "template" properties) (string-property)
-              (gethash "description" properties) (string-property)
-              (gethash "guards" properties) (array-property (json-object))
-              (gethash "bindings" properties) (array-property (json-object))
-              (gethash "conclusion" properties) (array-property (json-object))
-              (gethash "predicates" properties) (array-property (json-object "type" "object"))
-              (gethash "tool" properties) (string-property)
-              (gethash "when" properties) (json-object "type" "object")
-              (gethash "requires" properties) (array-property (json-object))
-              (gethash "effects" properties) (array-property (json-object))
-              (gethash "observes" properties) (array-property (json-object))
-              (gethash "accepts" properties) (array-property (enum-property bases))
-              (gethash "negated" properties) (json-object "type" "boolean")
-              (gethash "basis" properties) (enum-property bases)
-              (gethash "valid-from" properties) (string-property)
-              (gethash "valid-until" properties) (string-property)
-              (gethash "support" properties) (string-property)))
-      (tool-object-schema properties '("op")))))
-
 (-> default-tools--register-workspace (tool-registry &key (:knowledge-p boolean)) tool-registry)
 (defun default-tools--register-workspace (registry &key (knowledge-p t))
   "Register the default resource and image-inspection tools in REGISTRY.
@@ -204,60 +116,53 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
     (resource-registry-register
      resource-registry
      (make-instance 'shell-log-resolver :scheme "shell-log"))
-    (dolist
-        (specification
-         (list
-          (list
-           'resource-read-tool
-           "resource" "read"
-            "Read a resource. See docs/agent-reference/tools.org under the source root."
-           (tool-object-schema
-            (json-object
-             "uri" (tool-string-property
-                     "Use a resource URI or a relative or absolute file path.")
-             "start-line" (tool-integer-property
-                            "The first line of the window, starting at 1.")
-             "line-count" (tool-integer-property
-                            "The number of lines. Defaults to 400, up to 1000.")
-             "byte-offset" (tool-integer-property
-                             "The zero-based shell-log byte offset. Defaults to 0.")
-             "byte-count" (tool-integer-property
-                            "The shell-log byte count. Defaults to 4096, the maximum.")
-             "start-sequence" (tool-integer-property
-                                 "The first channel record sequence. Omit for the latest window.")
-             "record-count" (tool-integer-property
-                               "The number of channel records. Defaults to 20, up to 200.")
-             "query" (tool-string-property
-                           "Search facts, catalogs, channel history or literal log text.")
-              "max-results" (tool-integer-property
-                               "The search result limit, up to 50."))
-            '("uri"))
-           :resource-registry resource-registry)
-          (list
-           'resource-edit-tool
-           "resource" "edit"
-            "Edit a resource. Read docs/agent-reference/tools.org under the source root for operation signatures."
-            (tool-object-schema
-             (json-object
-              "uri" (json-object "type" "string")
-              "base-revision" (tool-string-property "Use the revision from resource.read. Omit for writable fact collections.")
-              "operations" (json-object
-                            "type" "array"
-                            "minItems" 1
-                            "items" (default-tools--resource-operation-schema
-                                     :knowledge-p knowledge-p)))
-             '("uri" "operations"))
-           :resource-registry resource-registry)
-          (list
-           'fs-view-image-tool
-           "fs" "view-image"
-           "View one local PNG, JPEG, GIF, or WebP image when visual inspection is needed; the image is returned directly to the model. Read source, text, HTML, PDF, and other files through resource.read instead. Paths outside the workspace and source roots require full-access approval. Save screenshots and renders into the workspace to avoid that approval."
-           (tool-object-schema
-            (json-object
-             "path" (tool-string-property
-                     "The image path, absolute or workspace-relative. Paths outside the workspace and source roots require full-access approval."))
-            '("path")))))
-      (default-tools--register registry specification)))
+    (default-tools--register
+     registry
+     (list
+      'resource-read-tool
+      "resource" "read"
+      "Read a resource. See docs/agent-reference/tools.org under the source root."
+      (tool-object-schema
+       (json-object
+        "uri" (tool-string-property
+               "Use a resource URI or a relative or absolute file path.")
+        "start-line" (tool-integer-property
+                      "The first line of the window, starting at 1.")
+        "line-count" (tool-integer-property
+                      "The number of lines. Defaults to 400, up to 1000.")
+        "byte-offset" (tool-integer-property
+                       "The zero-based shell-log byte offset. Defaults to 0.")
+        "byte-count" (tool-integer-property
+                      "The shell-log byte count. Defaults to 4096, the maximum.")
+        "start-sequence" (tool-integer-property
+                          "The first channel record sequence. Omit for the latest window.")
+        "record-count" (tool-integer-property
+                        "The number of channel records. Defaults to 20, up to 200.")
+        "query" (tool-string-property
+                 "Search facts, catalogs, channel history or literal log text.")
+        "max-results" (tool-integer-property
+                       "The search result limit, up to 50."))
+       '("uri"))
+      :resource-registry resource-registry))
+    (tool-registry-register
+     registry
+     (make-instance 'resource-edit-tool
+                    :namespace             "resource"
+                    :name                  "edit"
+                    :description           "Edit a resource. Read docs/agent-reference/tools.org under the source root for operation signatures."
+                    :correction-metadata-p t
+                    :resource-registry     resource-registry)))
+  (default-tools--register
+   registry
+   (list
+    'fs-view-image-tool
+    "fs" "view-image"
+    "View one local PNG, JPEG, GIF, or WebP image when visual inspection is needed; the image is returned directly to the model. Read source, text, HTML, PDF, and other files through resource.read instead. Paths outside the workspace and source roots require full-access approval. Save screenshots and renders into the workspace to avoid that approval."
+    (tool-object-schema
+     (json-object
+      "path" (tool-string-property
+              "The image path, absolute or workspace-relative. Paths outside the workspace and source roots require full-access approval."))
+     '("path"))))
   registry)
 
 (-> default-tools--register-shell (tool-registry) tool-registry)
@@ -420,7 +325,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
                 "A concise description of the problem, at most 200 characters.")
       "content" (tool-string-property
                   "The complete private local report for the user, at most 8000 characters.")
-      "diagnostic" (default-tools--diagnostic-property)
+      "diagnostic" (papercut-diagnostic-property)
       "issue-kind" (cl-llm-provider-api:provider-enum-schema
                     '("broken_tool" "misleading_success" "authorization" "performance" "other")
                     "Explicit issue category; omit when unknown.")
@@ -741,19 +646,13 @@ them."
       (default-tools--register registry specification)))
   registry)
 
-(-> default-tools--diagnostic-property () hash-table)
-(defun default-tools--diagnostic-property ()
-  "Describe an explicit explanation intended for optional redacted telemetry."
-  (json-object "type" "string" "minLength" 1 "maxLength" *telemetry-diagnostic-limit*
-               "description" "For redacted export. Follow the papercut rules."))
-
 (-> default-tools--self-repair-schema (list) list)
 (defun default-tools--self-repair-schema (specification)
   "Add optional explicit repair metadata to self mutation and exercise schemas."
   (let* ((class      (first specification))
          (properties (json-get (fifth specification) "properties")))
     (when (subtypep class 'mutable-self-tool)
-      (setf (gethash "diagnostic" properties) (default-tools--diagnostic-property)))
+      (setf (gethash "diagnostic" properties) (papercut-diagnostic-property)))
     (when (member class '(self-eval-tool self-define-tool self-set-tool
                           self-exercise-tool))
       (setf (gethash "incident" properties)

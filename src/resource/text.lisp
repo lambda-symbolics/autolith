@@ -342,6 +342,18 @@ An edit may produce an overlong line; its successful publication is still report
          (count      (clamp (+ (- last-line start) 6) 1 120)))
     (values (if (zerop total-lines) 1 (min start total-lines)) count)))
 
+(-> text-resource-edit-schema () (values list list &optional))
+(defun text-resource-edit-schema ()
+  "Return the operation names and properties for edits to original lines."
+  (values '("replace-lines" "delete-lines" "insert-before" "insert-after" "replace-empty")
+          (load-time-value
+           (let ((line   (json-object "type" "integer" "minimum" 1))
+                 (anchor (json-object "type" "string" "pattern" "^[0-9A-Fa-f]{4}$")))
+             (list "start-line" line "end-line" line "line" line
+                   "start-anchor" anchor "end-anchor" anchor "anchor" anchor
+                   "content" (json-object "type" "string")))
+           t)))
+
 (-> text-resource--json-operation (json-object) list)
 (defun text-resource--json-operation (operation)
   "Translate JSON operation fields into cl-hashline keyword data."

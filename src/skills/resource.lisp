@@ -69,6 +69,11 @@
   (declare (ignore resolver))
   "skill-source:NAME accepts original-line operations and replace-empty for a missing source. Autolith validates the complete result before publishing it.")
 
+(defmethod resource-resolver-edit-schema ((resolver skill-source-resolver))
+  "Return the operations and properties for skill source edits."
+  (declare (ignore resolver))
+  (text-resource-edit-schema))
+
 (-> skill-source--check-entry (pathname symbol) null)
 (defun skill-source--check-entry (pathname kind)
   "Require a missing entry or an entry of KIND, without following a final link."

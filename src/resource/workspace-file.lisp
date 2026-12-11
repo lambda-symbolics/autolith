@@ -124,6 +124,11 @@
   (declare (ignore resolver))
   "For workspace: files, use original lines: replace-lines(start-line, end-line, content), delete-lines(start-line, end-line), insert-before/after(line, content), replace-empty(content).")
 
+(defmethod resource-resolver-edit-schema ((resolver workspace-file-resolver))
+  "Return the operations and properties for workspace text edits."
+  (declare (ignore resolver))
+  (text-resource-edit-schema))
+
 (defmethod resource-resolver-resolve
     ((resolver workspace-file-resolver) identifier context)
   "Resolve IDENTIFIER without granting authority to the resulting workspace path."

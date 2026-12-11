@@ -37,6 +37,11 @@
     :documentation "The exact authority context received by the last resolution."))
   (:documentation "A resolver recording explicit context for protocol tests."))
 
+(defmethod resource-resolver-edit-schema ((resolver test-resource-resolver))
+  "Return the operation used by the resource dispatch fixture."
+  (declare (ignore resolver))
+  (values '("fixture") nil))
+
 (defmethod resource-resolver-resolve
     ((resolver test-resource-resolver) identifier context)
   "Resolve IDENTIFIER while retaining the exact test authority CONTEXT."
@@ -165,7 +170,7 @@
 
 (-> test-resource-tool-descriptions-follow-registry () null)
 (defun test-resource-tool-descriptions-follow-registry ()
-  "Resource tool descriptions document exactly the schemes their registry resolves."
+  "Test that resolver registration updates the resource tool descriptions and edit schema."
   (let* ((registry (make-resource-registry))
          (schema   (tool-object-schema (json-object) '()))
          (read     (make-instance 'resource-read-tool
@@ -178,7 +183,6 @@
                                   :namespace         "resource"
                                   :name              "edit"
                                   :description       "Edit a model-addressable resource."
-                                  :parameters        schema
                                   :resource-registry registry)))
     (resource-registry-register
      registry (make-instance 'workspace-file-resolver :scheme "workspace"))
@@ -192,9 +196,30 @@
     (test-assert (and (search "replace-lines(start-line, end-line, content)" (tool-description edit))
                       (not (search "channel:" (tool-description edit))))
                  "the edit description documents only editable schemes")
-    (resource-registry-register
-     registry (make-instance 'agenda-resolver :scheme "agenda"))
-    (test-assert (and (search "agenda:current" (tool-description read))
-                      (search "agenda-add(text)" (tool-description edit)))
-                 "a scheme registered later joins both descriptions"))
+    (flet ((operation-properties ()
+             "Return the properties of one operation in the current edit schema."
+             (let* ((parameters (json-get (tool-provider-schema edit) "parameters"))
+                    (operations (json-get (json-get parameters "properties") "operations")))
+               (json-get (json-get operations "items") "properties"))))
+      (resource-registry-register
+       registry (make-instance 'agenda-resolver :scheme "agenda"))
+      (test-assert (and (search "agenda:current" (tool-description read))
+                        (search "agenda-add(text)" (tool-description edit)))
+                   "a scheme registered later joins both descriptions")
+      (let ((properties (operation-properties)))
+        (test-assert (and (find "agenda-update" (json-get (json-get properties "op") "enum") :test #'equal)
+                          (= (json-get (json-get properties "fact-ids") "maxItems") *agenda-item-fact-limit*))
+                     "the provider schema publishes the new agenda operation and its fact limit"))
+      (resource-registry-register
+       registry (make-instance 'fact-resolver :scheme "fact" :knowledge-p nil))
+      (let ((premises (json-get (operation-properties) "premises")))
+        (test-assert (and (equal (json-get (json-get premises "items") "type") "string")
+                          (= (json-get premises "maxItems") *fact-premise-count-limit*))
+                     "the plain fact resolver publishes a bounded list of premise IDs"))
+      (resource-registry-register
+       registry (make-instance 'fact-resolver :scheme "fact" :knowledge-p t))
+      (let ((properties (operation-properties)))
+        (test-assert (and (find "rule-define" (json-get (json-get properties "op") "enum") :test #'equal)
+                          (json-value-equal-p (json-get (json-get properties "premises") "items") (json-object)))
+                     "replacing the fact resolver publishes rule operations and structured premises"))))
   nil)

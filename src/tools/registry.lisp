@@ -848,6 +848,22 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
           (resource-registry-documentation (resource-tool-resource-registry tool)
                                            #'resource-resolver-edit-documentation)))
 
+(defmethod tool-parameters ((tool resource-edit-tool))
+  "Return the closed resource.edit parameters for the current resolver registry."
+  (let ((properties
+          (json-object
+           "uri" (load-time-value (json-object "type" "string") t)
+           "base-revision" (load-time-value
+                            (tool-string-property "Use the revision from resource.read. Omit for writable fact collections.")
+                            t)
+           "operations" (json-object "type" "array" "minItems" 1
+                                     "items" (resource-registry-edit-operation-schema
+                                              (resource-tool-resource-registry tool))))))
+    (when (tool-correction-metadata-p tool)
+      (setf (gethash "corrects_previous" properties)
+            (load-time-value (tool-boolean-property "Set true if correcting the preceding tool call.") t)))
+    (tool-object-schema properties '("uri" "operations"))))
+
 (defgeneric resource-tool-read (resource tool context arguments)
   (:documentation
    "Read RESOURCE for the model through TOOL under CONTEXT and ARGUMENTS."))

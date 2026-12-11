@@ -153,6 +153,48 @@ registration regardless of parentage."
     (format nil "Use fact-assert on writable fact collections~:[ with content~; with content, predicate and arguments, or both~]. On exact fact:id/ URIs, send one fact-replace or fact-retract.~:[~; Use fact:relevant for definitions and retirements.~]"
             knowledge-p knowledge-p)))
 
+(defmethod resource-resolver-edit-schema ((resolver fact-resolver))
+  "Return the fact operations and properties for the knowledge mode of RESOLVER."
+  (let ((operations '("fact-assert" "fact-replace" "fact-retract"))
+        (properties
+          (load-time-value
+           (let ((string (json-object "type" "string")))
+             (list "content" string "id" string "title" string "reason" string
+                   "tags" (json-object "type" "array" "maxItems" *fact-tag-count-limit*
+                                       "items" (json-object "type" "string" "minLength" 1 "maxLength" *fact-tag-limit*))
+                   "scope" (cl-llm-provider-api:provider-enum-schema '("personal" "global" "workspace"))
+                   "sources" (json-object "type" "array" "maxItems" *fact-source-count-limit*
+                                          "items" (tool-object-schema
+                                                   (json-object "file" string "url" string "user" string "quote" string)
+                                                   nil))))
+           t)))
+    (if (fact-resolver-knowledge-p resolver)
+        (values (append operations '("predicate-define" "predicate-retire" "rule-define" "contract-define"
+                                     "contract-retire" "diagnosis-retire"))
+                (append properties
+                        (load-time-value
+                         (let* ((string (json-object "type" "string"))
+                                (array  (json-object "type" "array" "items" (json-object)))
+                                (basis  (cl-llm-provider-api:provider-enum-schema
+                                          '("observation" "user-assertion" "assumption" "model-proposal"))))
+                           (list "premises" array "predicate" string "arguments" array
+                                 "key" (json-object "type" "array" "items" string)
+                                 "template" string "description" string "guards" array "bindings" array
+                                 "conclusion" array
+                                 "predicates" (json-object "type" "array" "items" (json-object "type" "object"))
+                                 "tool" string "when" (json-object "type" "object")
+                                 "requires" array "effects" array "observes" array
+                                 "accepts" (json-object "type" "array" "items" basis)
+                                 "negated" (json-object "type" "boolean")
+                                 "basis" basis "valid-from" string "valid-until" string "support" string))
+                         t)))
+        (values operations
+                (append properties
+                        (load-time-value
+                         (list "premises" (json-object "type" "array" "items" (json-object "type" "string")
+                                                       "maxItems" *fact-premise-count-limit*))
+                         t))))))
+
 (defmethod resource-resolver-resolve
     ((resolver fact-resolver) identifier (context tool-context))
   "Resolve scoped collections, exact case-sensitive IDs, and knowledge views."

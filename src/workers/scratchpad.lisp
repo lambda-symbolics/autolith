@@ -132,6 +132,12 @@
   (declare (ignore resolver))
   "For scratchpad files, use the workspace operations. For deletion, send scratchpad-delete alone.")
 
+(defmethod resource-resolver-edit-schema ((resolver scratchpad-resolver))
+  "Return the text operations and the scratchpad deletion operation."
+  (declare (ignore resolver))
+  (multiple-value-bind (operations properties) (text-resource-edit-schema)
+    (values (cons "scratchpad-delete" operations) properties)))
+
 (defmethod resource-resolver-resolve
     ((resolver scratchpad-resolver) identifier (context tool-context))
   "Resolve IDENTIFIER beneath CONTEXT's conversation scratchpad."

@@ -141,6 +141,23 @@
   (declare (ignore resolver))
   "For papercut:id/<encoded-id>, send papercut-assess(verdict, note) or papercut-close(resolution). Use papercut.report for new reports.")
 
+(-> papercut-diagnostic-property () json-object)
+(defun papercut-diagnostic-property ()
+  "Describe an explicit explanation intended for optional redacted telemetry."
+  (json-object "type" "string" "minLength" 1 "maxLength" *telemetry-diagnostic-limit*
+               "description" "For redacted export. Follow the papercut rules."))
+
+(defmethod resource-resolver-edit-schema ((resolver papercut-resolver))
+  "Return the operations and properties for papercut edits."
+  (declare (ignore resolver))
+  (values '("papercut-assess" "papercut-close")
+          (load-time-value
+           (list "verdict" (cl-llm-provider-api:provider-enum-schema '("improved" "worse" "unchanged" "too-early"))
+                 "note" (json-object "type" "string")
+                 "diagnostic" (papercut-diagnostic-property)
+                 "resolution" (json-object "type" "string"))
+           t)))
+
 (defmethod resource-resolver-resolve
     ((resolver papercut-resolver) identifier (context tool-context))
   "Resolve CURRENT or one canonical exact active-report identifier."

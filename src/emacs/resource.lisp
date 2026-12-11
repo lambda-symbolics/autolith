@@ -168,6 +168,11 @@ evaluates without interleaving the person's commands.")
   (declare (ignore resolver))
   "Edit live emacs:buffer/ buffers with the same original-line operations as workspace: files. Changes are unsaved and undoable in Emacs. An edit fails as stale if the buffer has changed since your read.")
 
+(defmethod resource-resolver-edit-schema ((resolver emacs-resolver))
+  "Return the operations and properties for Emacs buffer edits."
+  (declare (ignore resolver))
+  (text-resource-edit-schema))
+
 (defmethod resource-resolver-resolve
     ((resolver emacs-resolver) identifier (context tool-context))
   "Resolve emacs:current or emacs:buffer/<percent-encoded-buffer-name>."

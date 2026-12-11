@@ -227,6 +227,46 @@ consumer in errors."))
   (declare (ignore resolver))
   nil)
 
+(defgeneric resource-resolver-edit-schema (resolver)
+  (:documentation
+   "Return the operation names and a property list of names and JSON schemas as two values.
+The contributions are read-only. Return NIL for both values for a read-only scheme."))
+
+(defmethod resource-resolver-edit-schema ((resolver resource-resolver))
+  "Return no edit operations or properties."
+  (declare (ignore resolver))
+  (values nil nil))
+
+(-> resource-registry-edit-operation-schema (resource-registry) json-object)
+(defun resource-registry-edit-operation-schema (registry)
+  "Return one closed operation schema from the resolvers in REGISTRY."
+  (let ((seen-names (make-hash-table :test #'equal))
+        (names      nil)
+        (properties (json-object "op" nil)))
+    (dolist (scheme (cl-resources:resource-registry-schemes registry))
+      (let ((resolver (cl-resources:resource-registry-find registry scheme)))
+        (when resolver
+          (multiple-value-bind (operations fields) (resource-resolver-edit-schema resolver)
+            (dolist (name operations)
+              (unless (gethash name seen-names)
+                (setf (gethash name seen-names) t)
+                (push name names)))
+            (loop for (name schema) on fields by (alexandria:curry #'nthcdr 2)
+                  do (multiple-value-bind (previous present-p) (gethash name properties)
+                       (if present-p
+                           (unless (and (not (string= name "op"))
+                                        (json-value-equal-p previous schema))
+                             (error 'tool-error
+                                    :tool-name "resource.edit"
+                                    :message   (format nil "Conflicting resource.edit property ~S from scheme ~S."
+                                                       name scheme)))
+                           (setf (gethash name properties) schema))))))))
+    (setf (gethash "op" properties)
+          (if names
+              (cl-llm-provider-api:provider-enum-schema (nreverse names))
+              (json-object "type" "string")))
+    (tool-object-schema properties '("op"))))
+
 (-> resource-registry-documentation (resource-registry function) string)
 (defun resource-registry-documentation (registry documentation-function)
   "Compose resource tool descriptions by joining DOCUMENTATION-FUNCTION's sentences

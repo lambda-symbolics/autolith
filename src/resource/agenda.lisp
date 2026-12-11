@@ -101,6 +101,18 @@
   (declare (ignore resolver))
   "For agenda:current, send one operation: agenda-add(text), agenda-update(id plus text, status, or fact-ids), or agenda-remove(id).")
 
+(defmethod resource-resolver-edit-schema ((resolver agenda-resolver))
+  "Return the operations and properties for agenda edits."
+  (declare (ignore resolver))
+  (values '("agenda-add" "agenda-update" "agenda-remove")
+          (load-time-value
+           (list "id" (json-object "type" "string")
+                 "text" (json-object "type" "string")
+                 "status" (cl-llm-provider-api:provider-enum-schema '("todo" "doing" "blocked" "done" "note"))
+                 "fact-ids" (json-object "type" "array" "items" (json-object "type" "string")
+                                         "maxItems" *agenda-item-fact-limit*))
+           t)))
+
 (defmethod resource-resolver-resolve
     ((resolver agenda-resolver) identifier (context tool-context))
   "Resolve only CURRENT without granting access to another workspace agenda."
