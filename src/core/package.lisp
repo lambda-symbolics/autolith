@@ -439,7 +439,6 @@
                 #:provider-registry-find
                 #:provider-registry-for-model
                 #:provider-registry-load-model-cache
-                #:provider-registry-model
                 #:provider-registry-model-identifiers
                 #:provider-registry-refresh-models
                 #:provider-registry-register

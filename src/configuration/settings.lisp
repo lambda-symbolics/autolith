@@ -220,15 +220,6 @@
   '("none" "low" "medium" "high" "xhigh" "max" "ultra")
   "Reasoning effort names accepted by Autolith configuration.")
 
-;; DEFVAR, deliberately: the provider registry rewrites this table at
-;; runtime with every registered model, so a self-reload through
-;; ql:quickload must not reset it to the built-in list and invalidate
-;; the very model the image is running on.
-(defvar *supported-models*
-  '("gpt-6.1-sol" "gpt-6.1-terra" "gpt-6-sol" "gpt-6-luna" "gpt-6-astra"
-    "gpt-5.6-sol" "gpt-5.6-luna" "gpt-5.6-terra" "grok-4.5")
-  "The model identifiers offered by the interactive model picker.")
-
 ;; Fast capability metadata from https://github.com/openai/codex
 ;; codex-rs/models-manager/models.json at
 ;; 444da310e108da16aaeb18fd790b0ac464f08aca: every GPT-6.1, GPT-6, and GPT-5.6
@@ -250,24 +241,6 @@ rendering earlier reasoning at each new user message, including automatic ones."
   "Codex model identifiers for which Autolith offers the Fast service tier.
 
 gpt-6.1-terra is assumed to support it, like gpt-5.6-terra, until upstream lists it.")
-
-;; GPT window sizes read from the live Codex model catalog on 2026-07-19 and
-;; confirmed in Codex reference commit 444da310e108da16aaeb18fd790b0ac464f08aca.
-;; The Grok window comes from default_models.json in grok-build reference
-;; commit 47348d13.
-;; DEFVAR for the same reason as *SUPPORTED-MODELS*: the provider
-;; registry rewrites this table at runtime.
-(defvar *model-context-windows*
-  '(("gpt-6.1-sol"   . 272000)
-    ("gpt-6.1-terra" . 272000)
-    ("gpt-6-sol"     . 272000)
-    ("gpt-6-luna"    . 272000)
-    ("gpt-6-astra"   . 272000)
-    ("gpt-5.6-sol"   . 272000)
-    ("gpt-5.6-luna"  . 272000)
-    ("gpt-5.6-terra" . 272000)
-    ("grok-4.5"      . 500000))
-  "Provider context window sizes in tokens for known models.")
 
 (-> configuration-model-selected-p (configuration) boolean)
 (defun configuration-model-selected-p (configuration)
@@ -298,15 +271,6 @@ Return NIL if MODEL is NIL or empty."
             model :provider (and (non-empty-string-p provider) provider)))
       (copy-list *supported-reasoning-efforts*)))
 
-(-> configuration--model-supported-p ((option string)) boolean)
-(defun configuration--model-supported-p (model)
-  "Return true when an effective provider registration serves MODEL."
-  (unless (non-empty-string-p model)
-    (return-from configuration--model-supported-p nil))
-  (if (fboundp 'provider-registration-for-model)
-      (not (null (provider-registration-for-model model)))
-      (not (null (member model *supported-models* :test #'string=)))))
-
 (-> configuration--model-provider-problem (string t) (option string))
 (defun configuration--model-provider-problem (provider configuration)
   "Return why PROVIDER is unavailable after executable initialization."
@@ -318,17 +282,15 @@ Return NIL if MODEL is NIL or empty."
 (-> configuration--model-problem ((option non-empty-string) t) (option string))
 (defun configuration--model-problem (model configuration)
   "Return why MODEL is unavailable in CONFIGURATION's selected provider."
-  (unless (non-empty-string-p model)
-    (return-from configuration--model-problem nil))
-  (handler-case
-      (let ((provider (config :model-provider configuration)))
-        (unless (if (and (non-empty-string-p provider) (fboundp 'provider-resolve-model))
-                    (nth-value 1 (provider-resolve-model model :provider provider))
-                    (configuration--model-supported-p model))
-          (format nil "Unsupported model ~S. The choices are ~{~A~^, ~}."
-                  model *supported-models*)))
-    (model-selection-error (condition)
-      (autolith-error-message condition))))
+  (when (and (non-empty-string-p model) (fboundp 'provider-resolve-model))
+    (handler-case
+        (let ((provider (config :model-provider configuration)))
+          (unless (nth-value 1 (provider-resolve-model
+                                model :provider (and (non-empty-string-p provider) provider)))
+            (format nil "Unsupported model ~S. The choices are ~{~A~^, ~}."
+                    model (provider-model-identifiers))))
+      (model-selection-error (condition)
+        (autolith-error-message condition)))))
 
 (-> configuration--purpose-model-problem (string t) (option string))
 (defun configuration--purpose-model-problem (model configuration)
@@ -547,9 +509,8 @@ To override an endpoint, set the environment variable for the provider family:
   "Return the context window in tokens for MODEL.
 
 Use AUTOLITH_CONTEXT_WINDOW if set to a positive integer. Otherwise, use the
-Codex window for built-in ChatGPT models if enabled in CONFIGURATION. Next,
-check the registry and the built-in context window table. Use the default
-window if MODEL is NIL or empty or if no window is known for MODEL."
+Codex window for built-in ChatGPT models if enabled in CONFIGURATION, or the
+selected provider's registry window. Use the default if no window is known."
   (unless (non-empty-string-p model)
     (return-from configuration--context-window-for
       (environment-positive-integer "AUTOLITH_CONTEXT_WINDOW" *default-context-window*)))
@@ -564,7 +525,6 @@ window if MODEL is NIL or empty or if no window is known for MODEL."
      (or codex-window
          (and (fboundp 'provider-model-context-window-for)
               (provider-model-context-window-for model :provider provider))
-         (rest (assoc model *model-context-windows* :test #'string=))
          *default-context-window*))))
 
 (-> configuration--compaction-threshold () integer)

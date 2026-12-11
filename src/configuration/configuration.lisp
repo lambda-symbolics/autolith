@@ -248,7 +248,8 @@ exist yet, and is only put in directory form."
   :deferrable-p        t
   :options             (lambda (configuration)
                          (declare (ignore configuration))
-                         (copy-list *supported-models*))
+                         (when (fboundp 'provider-model-identifiers)
+                           (provider-model-identifiers)))
   :validator           'configuration--model-problem
   :default             (lambda (configuration)
                          (declare (ignore configuration))

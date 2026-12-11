@@ -111,10 +111,6 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
                         (provider-catalog--models
                          catalog source :allowed-models (when (equal name "grok")
                                                           (mapcar #'provider-model-name current))))))
-      (when (member *provider-cache-selection-hint-model*
-                    (provider-registration-discovered-models registration) :test #'eq)
-        (unregister-provider (provider-registration-name registration) :source ':builtin)
-        (setf *provider-cache-selection-hint-model* nil))
       (register-provider
        (provider-registration-name registration)
        :description              (provider-registration-description registration)

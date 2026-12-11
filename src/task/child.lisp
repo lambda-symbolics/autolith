@@ -56,8 +56,7 @@
 (-> task-child-configuration (configuration list) configuration)
 (defun task-child-configuration (parent-configuration item)
   "Copy PARENT-CONFIGURATION with the model and effort selected by ITEM."
-  (let ((model  (or (find-if (lambda (candidate)
-                               (member candidate *supported-models* :test #'string=))
+  (let ((model  (or (find-if (partial #'provider-registry-for-model *provider-registry*)
                              (getf item :models))
                     (config :model parent-configuration)))
         (effort (or (getf item :reasoning-effort) *task-default-reasoning-effort*)))
