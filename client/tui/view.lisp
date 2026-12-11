@@ -1552,30 +1552,34 @@ until it returns a result or the user leaves the dialog. Remote dialogs take pri
     ((or channel-subscription-unavailable world-mux-interrupted) ()
       ':disconnected)))
 
-(-> channel-view-pick-model (channel-view &key (:provider (option string)) (:effort-p boolean)) keyword)
-(defun channel-view-pick-model (view &key provider effort-p)
+(-> channel-view-pick-model (channel-view &key (:provider (option string)) (:effort-p boolean)
+                                               (:only-if-unselected-p boolean)) keyword)
+(defun channel-view-pick-model (view &key provider effort-p only-if-unselected-p)
   "Select and apply a model on VIEW, optionally restricted to PROVIDER.
+If ONLY-IF-UNSELECTED-P is true, return :RESULT without a picker if a model is set.
 If EFFORT-P is true, offer the supported efforts after applying the model.
 Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selected model."
   (handler-case
-      (let* ((catalog (channel-subscription-call view ':models))
-             (choices (channel-view--model-choices catalog provider))
-             (current (find-if (lambda (item) (getf item :current-p)) choices)))
-        (unless choices
-          (terminal-ui-append-finalized (channel-view-ui view) (list ':view-notice (make-identifier))
-                                        (terminal-notice-line "No registered provider models exist."))
-          (return-from channel-view-pick-model ':cancelled))
-        (multiple-value-bind (status id)
-            (channel-view-pick view (list :kind ':picker :title "pick the model"
-                                          :content (list :choices choices :visible-count 15 :search-p t
-                                                         :default-id (getf current :id))))
-          (when (eq status ':result)
-            (let ((choice (find id choices :test #'equal :key (lambda (item) (getf item :id)))))
-              (channel-subscription-call view ':invoke :operation "model"
-                                         :arguments               (list (getf choice :model) ':provider (getf choice :provider))))
-            (when (and effort-p (eq (channel-view-pick-effort view) ':disconnected))
-              (return-from channel-view-pick-model ':disconnected)))
-          status))
+      (let ((catalog (channel-subscription-call view ':models)))
+        (when (and only-if-unselected-p (non-empty-string-p (getf catalog :model)))
+          (return-from channel-view-pick-model ':result))
+        (let* ((choices (channel-view--model-choices catalog provider))
+               (current (find-if (lambda (item) (getf item :current-p)) choices)))
+          (unless choices
+            (terminal-ui-append-finalized (channel-view-ui view) (list ':view-notice (make-identifier))
+                                          (terminal-notice-line "No registered provider models exist."))
+            (return-from channel-view-pick-model ':cancelled))
+          (multiple-value-bind (status id)
+              (channel-view-pick view (list :kind ':picker :title "pick the model"
+                                            :content (list :choices choices :visible-count 15 :search-p t
+                                                           :default-id (getf current :id))))
+            (when (eq status ':result)
+              (let ((choice (find id choices :test #'equal :key (lambda (item) (getf item :id)))))
+                (channel-subscription-call view ':invoke :operation "model"
+                                           :arguments               (list (getf choice :model) ':provider (getf choice :provider))))
+              (when (and effort-p (eq (channel-view-pick-effort view) ':disconnected))
+                (return-from channel-view-pick-model ':disconnected)))
+            status)))
     ((or channel-subscription-unavailable world-mux-interrupted) ()
       ':disconnected)))
 

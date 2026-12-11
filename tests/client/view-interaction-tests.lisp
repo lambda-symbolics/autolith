@@ -92,6 +92,60 @@
                      "Private input is masked and wiped after every local dialog outcome."))))
   nil)
 
+(-> test-channel-view-sign-in-model-offer () null)
+(defun test-channel-view-sign-in-model-offer ()
+  "Test that sign-in uses the current model selection to decide whether to offer a picker."
+  (dolist (scenario '((t nil nil nil :authenticated :submit 1 ("fixture-model" :provider "fixture") :result)
+                      (t nil nil nil :authenticated :escape 1 nil :result)
+                      (t nil "existing-model" nil :authenticated nil 1 nil :result)
+                      (t nil "automatic-model" "automatic-model" :authenticated nil 0 nil :result)
+                      (nil nil nil nil :authenticated nil 0 nil :result)
+                      (t t "existing-model" nil :authenticated :submit 1 ("fixture-model" :provider "fixture") :result)
+                      (t nil nil nil :cancelled nil 0 nil :cancelled)))
+    (destructuring-bind (interactive-p onboarding-p current reply-model auth-status event catalog-count selection outcome) scenario
+      (let* ((terminal (make-instance 'recording-terminal :columns 80 :rows 24))
+             (ui       (terminal-ui-create :terminal terminal :editor (line-editor-create)))
+             (view     (make-instance 'channel-view :connection (make-world-mux-connection)
+                                                    :identifier "sign-in" :topics nil :read-only-p nil))
+             (catalogs 0)
+             (invoked  nil))
+        (setf (terminal-interactive-p terminal) interactive-p
+              (channel-view-ui view) ui
+              (channel-view-interactions view) (channel-view-interactions-create ui #'error))
+        (test-call-with-function-replacements
+         (list (list 'channel-view--physical-id (constantly "fixture-connection"))
+               (list 'channel-view--physical-call
+                     (lambda (target method &key connection-id fields)
+                       (declare (ignore target connection-id fields))
+                       (ecase method
+                         (:auth-providers
+                          '(:items ((:name "fixture" :methods (:browser)))))
+                         (:auth-start
+                          (list :status auth-status :model reply-model :provider "fixture")))))
+               (list 'channel-subscription-call
+                     (lambda (target method &rest fields)
+                       (declare (ignore target))
+                       (ecase method
+                         (:models
+                          (incf catalogs)
+                          (list :model current :provider "other"
+                                :items '((:id "other-model" :provider "other" :selection-id "other/other-model")
+                                         (:id "fixture-model" :provider "fixture" :selection-id "fixture/fixture-model"))))
+                         (:invoke
+                          (push fields invoked)))))
+               (list 'channel-view--step
+                     (lambda (target)
+                       (assert event)
+                       (channel-view--pick-event target (shiftf event nil)))))
+         (lambda ()
+           (test-assert (eq outcome (channel-view-sign-in view :provider "fixture" :onboarding-p onboarding-p))
+                        "Sign-in reports its outcome after any model picker interaction.")))
+        (test-assert (and (null event)
+                          (= catalogs catalog-count)
+                          (equal invoked (when selection (list (list :operation "model" :arguments selection)))))
+                     "Only an offered and accepted picker submits a model from the signed-in provider."))))
+  nil)
+
 (-> test-channel-view-interaction-lifecycle () null)
 (defun test-channel-view-interaction-lifecycle ()
   "Test that native dialogs and restart argument input preserve drafts across revisions."

@@ -766,6 +766,7 @@
 (define-test-suite channel-view-interaction
   test-channel-view-interaction-lifecycle
   test-channel-view-interaction-form
+  test-channel-view-sign-in-model-offer
   test-channel-view-interaction-onboarding)
 
 (define-test-suite client-ledger

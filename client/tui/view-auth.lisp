@@ -76,15 +76,15 @@
         (unless done
           (funcall call ':auth-cancel fields))))))
 
-(-> channel-view--offer-model (channel-view (option string)) keyword)
-(defun channel-view--offer-model (view provider)
-  "Finish the sign-in lesson even if the user declines to change models."
-  (let ((status (channel-view-pick-model view :provider provider)))
+(-> channel-view--offer-model (channel-view (option string) &key (:only-if-unselected-p boolean)) keyword)
+(defun channel-view--offer-model (view provider &key only-if-unselected-p)
+  "Return a successful sign-in result even if the user declines to change models."
+  (let ((status (channel-view-pick-model view :provider provider :only-if-unselected-p only-if-unselected-p)))
     (if (eq status ':cancelled) ':result status)))
 
 (-> channel-view--sign-in-result (channel-view list boolean) keyword)
 (defun channel-view--sign-in-result (view reply onboarding-p)
-  "Show the public outcome of REPLY and offer model selection during onboarding."
+  "Show the outcome of REPLY and offer model selection in an interactive sign-in."
   (flet ((present (line)
            (terminal-ui-append-finalized (channel-view-ui view) (list ':view-notice (make-identifier)) line)))
     (case (getf reply :status)
@@ -92,7 +92,13 @@
        (present (application-success-line "Provider authentication succeeded."))
        (when-let ((model (getf reply :model)))
          (present (format nil "Active provider: ~A. Model: ~A." (getf reply :provider) model)))
-       (if onboarding-p (channel-view--offer-model view (getf reply :provider)) ':result))
+       (cond
+         (onboarding-p
+          (channel-view--offer-model view (getf reply :provider)))
+         ((and (not (getf reply :model)) (terminal-interactive-p (terminal-ui-terminal (channel-view-ui view))))
+          (channel-view--offer-model view (getf reply :provider) :only-if-unselected-p t))
+         (t
+          ':result)))
       ((:cancelled :disconnected)
        (getf reply :status))
       (otherwise
