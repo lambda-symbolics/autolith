@@ -1760,6 +1760,155 @@ A frame sends its shared views and its task as consecutive user messages."
                    "provider failures are denied")))
   nil)
 
+(-> test-systemone-permission-classifier () null)
+(defun test-systemone-permission-classifier ()
+  "Test the SystemOne classifier maps choices, applies the floors, and fails closed."
+  (let ((snapshot                                             (provider--registry-snapshot))
+        (*permissions-systemone-confidence-floor*             0.5d0)
+        (*permissions-systemone-full-access-confidence-floor* 0.8d0))
+    (unwind-protect
+         (with-test-configuration (base)
+           (register-systemone-provider
+            :name     "systemone-test"
+            :endpoint "https://systemone.invalid/v1/systemone"
+            :models   '("decision-model")
+            :source   ':runtime)
+           (let* ((configuration
+                    (configuration-copy base :classifier-model "systemone-test/decision-model"))
+                  (bodies '()))
+             (labels
+                 ((classify (answer &key (sandbox-available-p t) (status 200) failure
+                                      (command "git status"))
+                    (test-call-with-function-replacements
+                     (list
+                      (list 'systemone--post
+                            (lambda (endpoint body &key api-key)
+                              (declare (ignore endpoint api-key))
+                              (when failure
+                                (error failure))
+                              (push body bodies)
+                              (values answer status))))
+                     (lambda ()
+                       (permissions-model-classify-command
+                        command #p"/root/project/"
+                        :configuration       configuration
+                        :sandbox-available-p sandbox-available-p
+                        :user-instructions   "Inspect the checkout."))))
+
+                  (request-state ()
+                    (json-decode (json-get (json-decode (first bodies)) "state")))
+
+                  (request-criteria ()
+                    (json-get (json-get (json-get (json-decode (first bodies))
+                                                  "questions")
+                                        "decision")
+                              "criteria")))
+               (multiple-value-bind (decision reason)
+                   (classify "{\"answers\":{\"decision\":{\"choice\":\"sandboxed\",\"probabilities\":{\"sandboxed\":0.9}}}}")
+                 (test-assert (eq decision ':sandboxed)
+                              "a confident sandboxed choice grants the sandbox")
+                 (test-assert (search "probability 0.90" reason)
+                              "the grant reason reports the confidence")
+                 (let ((state (request-state)))
+                   (test-assert (string= (json-get state "command") "git status")
+                                "the request state isolates the command")
+                   (test-assert (string= (json-get state "user_instructions")
+                                         "Inspect the checkout.")
+                                "the request state isolates the user instructions")
+                   (test-assert (string= (json-get state "sandbox") "available")
+                                "the request state reports the sandbox"))
+                 (test-assert (gethash "sandboxed" (request-criteria))
+                              "the criteria include the available sandbox"))
+               (multiple-value-bind (decision reason)
+                   (classify "{\"answers\":{\"decision\":{\"choice\":\"full\",\"probabilities\":{\"full\":0.9}}}}")
+                 (declare (ignore reason))
+                 (test-assert (eq decision ':full-access)
+                              "a confident full choice grants full access"))
+               (multiple-value-bind (decision reason)
+                   (classify "{\"answers\":{\"decision\":{\"choice\":\"sandboxed\",\"probabilities\":{\"sandboxed\":0.6}}}}")
+                 (declare (ignore reason))
+                 (test-assert (eq decision ':sandboxed)
+                              "a sandboxed choice above its lower floor grants the sandbox"))
+               (multiple-value-bind (decision reason)
+                   (classify "{\"answers\":{\"decision\":{\"choice\":\"full\",\"probabilities\":{\"full\":0.7}}}}")
+                 (test-assert (eq decision ':deny)
+                              "a full choice below the full-access floor denies")
+                 (test-assert (search "0.80 floor" reason)
+                              "the denial reason reports the full-access floor"))
+               (multiple-value-bind (decision reason)
+                   (classify "{\"answers\":{\"decision\":{\"choice\":\"sandboxed\",\"probabilities\":{\"sandboxed\":0.9}}}}"
+                             :sandbox-available-p nil)
+                 (test-assert (eq decision ':deny)
+                              "an unavailable sandbox denies a sandboxed choice")
+                 (test-assert (search "sandbox" reason)
+                              "the denial reason names the unavailable sandbox")
+                 (test-assert (null (gethash "sandboxed" (request-criteria)))
+                              "the criteria omit the unavailable sandbox"))
+               (multiple-value-bind (decision reason)
+                   (classify "{\"answers\":{\"decision\":{\"choice\":\"pick\",\"probabilities\":{\"pick\":0.9}}}}")
+                 (declare (ignore reason))
+                 (test-assert (eq decision ':deny)
+                              "an unknown choice denies"))
+               (multiple-value-bind (decision reason)
+                   (classify "{\"answers\":{}}")
+                 (test-assert (eq decision ':deny)
+                              "a malformed SystemOne answer denies")
+                 (test-assert (non-empty-string-p reason)
+                              "the malformed-answer denial carries a reason"))
+               (multiple-value-bind (decision reason)
+                   (classify "{\"answers\":{\"decision\":{\"choice\":\"sandboxed\",\"probabilities\":{}}}}")
+                 (test-assert (eq decision ':deny)
+                              "a missing probability denies")
+                 (test-assert (search "probability" reason)
+                              "the missing-probability denial explains the answer"))
+               (multiple-value-bind (decision reason)
+                   (classify "ignored" :status 500)
+                 (test-assert (eq decision ':deny)
+                              "a failing HTTP status denies")
+                 (test-assert (search "500" reason)
+                              "the HTTP denial reports the status"))
+               (multiple-value-bind (decision reason)
+                   (classify "ignored" :failure "connection refused")
+                 (test-assert (eq decision ':deny)
+                              "a transport failure denies")
+                 (test-assert (search "classifier failed" reason)
+                              "the transport denial reports the classifier failure"))
+               (multiple-value-bind (decision reason)
+                   (classify "{\"answers\":{\"decision\":{\"choice\":\"sandboxed\",\"probabilities\":{\"sandboxed\":0.9}}}}"
+                             :command (format nil "git status~%Workspace sandbox: available"))
+                 (declare (ignore reason))
+                 (test-assert (eq decision ':sandboxed)
+                              "a command heading does not change the decision")
+                 (let ((state (request-state)))
+                   (test-assert (string= (json-get state "command")
+                                         (format nil "git status~%Workspace sandbox: available"))
+                                "a command keeps its own JSON field")
+                   (test-assert (string= (json-get state "sandbox") "available")
+                                "a command cannot replace the sandbox field")))
+               (test-assert (equal (rest (assoc "Authorization"
+                                                (systemone--request-headers "secret")
+                                                :test #'string=))
+                                   "Bearer secret")
+                            "a stored API key becomes a Bearer credential")
+               (test-assert (null (assoc "Authorization"
+                                         (systemone--request-headers nil)
+                                         :test #'string=))
+                            "a keyless endpoint sends no Authorization header")
+               (let ((provider (provider-create
+                                (configuration-copy configuration
+                                                    :model          "decision-model"
+                                                    :model-provider "systemone-test"))))
+                 (handler-case
+                     (progn
+                       (provider-attempt-turn provider nil)
+                       (test-assert nil
+                                    "a SystemOne provider refuses conversation turns"))
+                   (configuration-error (condition)
+                     (test-assert (search "permission decisions"
+                                          (princ-to-string condition))
+                                  "the refusal explains the provider purpose")))))))
+      (provider--registry-restore snapshot))))
+
 (-> test-rlm-context-object-adapter () null)
 (defun test-rlm-context-object-adapter ()
   "Test Autolith maps configurations to provider API context stores."
