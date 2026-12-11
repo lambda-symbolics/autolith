@@ -5,9 +5,6 @@
 (defvar *shell-log-evidence-pins* nil
   "Protected artifact directories, or :ALL when legacy dependencies are unresolved.")
 
-(defvar *shell-log-legacy-evidence-references* nil
-  "Exact old-format evidence references prepared outside retention locks.")
-
 (-> shell-log--reference-parts (t) (option list))
 (defun shell-log--reference-parts (reference)
   "Parse only the canonical opaque stream identity, without accessing storage."
@@ -159,112 +156,57 @@ existing regular capture in the exact manifest, never another artifact's URI."
 
 (-> shell-log-validate-evidence-records (configuration knowledge-base list) null)
 (defun shell-log-validate-evidence-records (configuration base records)
-  "Validate planned raw dependencies while knowledge locks exclude pruning.
-Request old evidence attribution outside these locks before retrying a cold write."
-  (let ((evidence (make-hash-table :test #'equal))
-        (items    nil)
-        (legacy   nil))
+  "Validate raw dependencies of planned observations and supports before appending."
+  (let ((checked (make-hash-table :test #'equal)))
     (dolist (record records)
-      (when (eq (first record) ':evidence)
-        (setf (gethash (getf (rest record) :id) evidence) (rest record))))
-    (dolist (record records)
-      (let* ((properties (rest record))
-             (identifier (case (first record)
-                           (:evidence
-                            (getf properties :id))
-                           (:evidence-renewed
-                            (getf properties :id))
-                           (:claim-asserted
-                            (getf properties :evidence))))
-             (item       (and identifier (or (gethash identifier evidence)
-                                             (knowledge-base-evidence-record base identifier)))))
-        (when item (pushnew item items :key (lambda (item) (getf item :id)) :test #'equal))))
-    (dolist (item items)
-      (shell-log--evidence-references configuration item :require-present-p t)
-      (let ((source (getf item :source)))
-        (when (and (eq (first source) :tool)
-                   (not (get-properties (rest source) '(:shell-logs))))
-          (unless (knowledge-base-evidence-record base (getf item :id))
-            (knowledge--fail ':unresolved-legacy-shell-evidence (getf item :id)
-                             "A new tool observation must declare its raw dependencies."))
-          (push item legacy))))
-    (dolist (item legacy)
-      (multiple-value-bind (references warmed-map)
-          (handler-case (shell-log-legacy-evidence-cached-references configuration base item)
-            (knowledge-error ()
-              (error 'knowledge-evidence-warm-required :base base :evidence legacy)))
-        (unless (shell-log-legacy-evidence-cache-valid-p configuration base warmed-map)
-          (error 'knowledge-evidence-warm-required :base base :evidence legacy))
-        (dolist (reference references)
-          (shell-log--validated-reference configuration reference)))))
+      (let* ((properties  (rest record))
+             (identifiers (case (first record)
+                            ((:evidence :evidence-renewed)
+                             (list (getf properties :id)))
+                            (:claim-asserted
+                             (knowledge-support-evidence-identifiers properties)))))
+        (dolist (identifier identifiers)
+          (unless (gethash identifier checked)
+            (setf (gethash identifier checked) t)
+            (let ((item (knowledge-base-evidence-record base identifier)))
+              (when (knowledge--legacy-tool-evidence-p item)
+                (knowledge--fail ':unresolved-legacy-shell-evidence identifier
+                                 "Run SHELL-LOG-MIGRATE-EVIDENCE before reusing this tool observation."))
+              (shell-log--evidence-references configuration item :require-present-p t)))))))
   nil)
 
-(-> shell-log-evidence-pins (configuration knowledge-base hash-table) hash-table)
-(defun shell-log-evidence-pins (configuration base legacy-references)
-  "Fold exact containing-artifact pins from every nonexpired, unretracted support.
-
-All workspaces and future-valid supports participate. A copied excerpt or an
-uncited resident evidence record does not establish a raw dependency."
+(-> shell-log-evidence-pins (configuration knowledge-base) (or hash-table (eql :all)))
+(defun shell-log-evidence-pins (configuration base)
+  "Return the artifact pins of nonexpired, unretracted supports, or :ALL if unresolved."
   (let ((pins (make-hash-table :test #'equal))
         (seen (make-hash-table :test #'equal))
         (now  (knowledge-now)))
     (maphash
      (lambda (identifier support)
        (declare (ignore identifier))
-       (let* ((evidence-id (getf support :evidence))
-              (evidence    (and evidence-id
-                                (knowledge-base-evidence-record base evidence-id))))
-         (when (and evidence (not (gethash evidence-id seen))
-                    (null (getf support :retracted-at))
-                    (or (null (getf support :valid-until))
-                        (<= now (getf support :valid-until)))
-                    (or (null (getf evidence :valid-until))
-                        (<= now (getf evidence :valid-until))))
-           (setf (gethash evidence-id seen) t)
-           (dolist (reference (append (shell-log--evidence-references configuration evidence)
-                                     (gethash evidence-id legacy-references)))
-             (setf (gethash (namestring (shell-log--validated-reference
-                                         configuration reference :require-present-p nil)) pins)
-                   t)))))
+       (when (and (null (getf support :retracted-at))
+                  (or (null (getf support :valid-until)) (<= now (getf support :valid-until))))
+         (dolist (id (knowledge-support-evidence-identifiers support))
+           (unless (gethash id seen)
+             (setf (gethash id seen) t)
+             (let* ((evidence (knowledge-base-evidence-record base id))
+                    (expires  (getf evidence :valid-until)))
+               (when (and evidence (or (null expires) (<= now expires)))
+                 (when (knowledge--legacy-tool-evidence-p evidence)
+                   (return-from shell-log-evidence-pins ':all))
+                 (dolist (reference (shell-log--evidence-references configuration evidence))
+                   (setf (gethash (namestring (shell-log--validated-reference
+                                               configuration reference :require-present-p nil)) pins)
+                         t))))))))
      (knowledge-base-supports base))
     pins))
 
 (-> shell-log-call-with-retention-lock (configuration function) t)
 (defun shell-log-call-with-retention-lock (configuration function)
-  "Call FUNCTION under knowledge-before-shell locks with authoritative evidence pins.
-
-Legacy transcript reads occur only in the warm phase. Unresolved legacy proof
-protects every capture without blocking unrelated allocation. Evidence reuse
-still requires exact proof. A changed base or source stamp retries outside locks."
-  (loop
-    (let* ((snapshot (knowledge-base-read configuration))
-           (legacy   (handler-case
-                         (shell-log-legacy-evidence-references configuration snapshot)
-                       (knowledge-error (condition)
-                         (unless (eq (knowledge-error-code condition)
-                                     ':unresolved-legacy-shell-evidence)
-                           (error condition))
-                         ':all)))
-           (retry-p  nil)
-           (result
-             (knowledge-call-with-locked-base
-              configuration
-              (lambda (base)
-                (if (and (or (eq base snapshot)
-                             ;; A missing knowledge log yields a fresh empty base on each read.
-                             (and (zerop (knowledge-base-revision base))
-                                  (zerop (knowledge-base-revision snapshot))
-                                  (equal (knowledge-base-pathname base)
-                                         (knowledge-base-pathname snapshot))))
-                         (or (eq legacy ':all)
-                             (shell-log-legacy-evidence-cache-valid-p configuration snapshot legacy)))
-                    (with-shell-log-lock (configuration)
-                      (let ((*shell-log-evidence-pins*
-                              (if (eq legacy ':all)
-                                  ':all
-                                  (shell-log-evidence-pins configuration base legacy)))
-                            (*shell-log-legacy-evidence-references*
-                              (unless (eq legacy ':all) legacy)))
-                        (funcall function)))
-                    (setf retry-p t))))))
-      (unless retry-p (return result)))))
+  "Call FUNCTION under knowledge-before-shell locks with pins from the folded base."
+  (knowledge-call-with-locked-base
+   configuration
+   (lambda (base)
+     (with-shell-log-lock (configuration)
+       (let ((*shell-log-evidence-pins* (shell-log-evidence-pins configuration base)))
+         (funcall function))))))

@@ -294,11 +294,8 @@
   test-shell-log-managed-file-write-validation)
 
 (define-test-suite shell-log-legacy-evidence
-  test-shell-log-legacy-exact-provenance
-  test-shell-log-legacy-refusals
-  test-shell-log-legacy-cache-invalidation
-  test-shell-log-legacy-active-supports
-  test-shell-log-legacy-explicit-reuse)
+  test-shell-log-migrate-evidence
+  test-shell-log-migrate-evidence-ambiguity)
 
 (define-test-suite shell-log-job
   test-shell-log-job-results

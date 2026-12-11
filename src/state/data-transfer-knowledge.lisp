@@ -107,7 +107,7 @@
                    (setf (gethash id retained) t))))
               (:fact-forgotten
                (gethash (data-transfer--record-fact-id record) retained))
-             ((:evidence :evidence-renewed)
+             ((:evidence :evidence-renewed :evidence-shell-logs-recorded)
               (gethash (getf properties :id) evidence))
              (:support-retracted
               (gethash (getf properties :support) supports))
@@ -138,6 +138,8 @@
     (case (first record)
       (:evidence
        (list ':evidence (getf properties :id)))
+      (:evidence-shell-logs-recorded
+       (list ':evidence-shell-logs-recorded (getf properties :id)))
       (:claim-asserted
        (list ':support (getf properties :support)))
       (:support-retracted
@@ -174,6 +176,10 @@
                    (setf (gethash key events) record))
                  (when (and (>= index local) (member (first record) '(:contract-retired :schema-retired)))
                    (data-transfer--check-retirement base record pathname :reason reason))
+                 (when (eq (first record) ':evidence-shell-logs-recorded)
+                   (let ((id (getf (rest record) :id)))
+                     (unless (knowledge-base-evidence-record base id)
+                       (data-transfer--fail pathname reason (format nil "Shell-log provenance names unknown evidence ~A." id)))))
                  (knowledge--reduce pathname base record)
               finally (return base)))
     (knowledge-error (condition)
@@ -255,7 +261,7 @@
             (case (first record)
               ((:fact-updated :fact-forgotten)
                (setf (getf (rest record) :id) (mapped (getf properties :id) facts)))
-              (:evidence-renewed
+              ((:evidence-renewed :evidence-shell-logs-recorded)
                (setf (getf (rest record) :id) (mapped (getf properties :id) evidence)))
               (:claim-asserted
                (let* ((id           (getf properties :support))

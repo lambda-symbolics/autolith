@@ -2397,6 +2397,26 @@ Adjust =*shell-log-capture-byte-limit*=, =*shell-log-retention-byte-limit*=
 and =*shell-log-retention-age*= in trusted configuration. Session export
 collects task metadata independently of local log storage.
 
+** Migrate old shell-log evidence
+
+If you upgraded or imported a store with tool evidence that predates recorded
+shell-log references, run this from the Lisp REPL:
+
+#+begin_src lisp
+(shell-log-migrate-evidence (application-configuration *active-application*))
+#+end_src
+
+The function returns the number of evidence records updated and the IDs it
+could not resolve. It appends provenance without changing evidence IDs or
+rewriting the original observations. You can run it again after closing a busy
+owner conversation or restoring its original history. It does not repeat
+updates already recorded.
+
+If a nonexpired support cites unresolved evidence, retention protects all
+captures. The migration leaves evidence unresolved if the original result is
+missing or matches more than one capture set. To replace a support that cannot
+be recovered, record a fresh observation and retract the old support.
+
 * Goals and verified missions
 
 Use a *goal* for work that can continue between messages without a turn, token,

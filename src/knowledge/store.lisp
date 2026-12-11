@@ -216,6 +216,20 @@ Without a configuration, as in standalone tool registries, knowledge is active."
               nil))))
        t))
 
+(-> knowledge--legacy-tool-evidence-p (list) boolean)
+(defun knowledge--legacy-tool-evidence-p (evidence)
+  "Return true if tool EVIDENCE does not declare its shell-log references."
+  (let ((source (getf evidence :source)))
+    (and (eq (first source) ':tool)
+         (not (get-properties (rest source) '(:shell-logs))))))
+
+(-> knowledge--evidence-with-shell-logs (list list) list)
+(defun knowledge--evidence-with-shell-logs (evidence references)
+  "Add REFERENCES to the source of a detached copy of EVIDENCE."
+  (let ((copy (copy-list evidence)))
+    (setf (getf copy :source) (append (getf evidence :source) (list :shell-logs references)))
+    copy))
+
 (-> knowledge--evidence-record-p (list) boolean)
 (defun knowledge--evidence-record-p (record)
   "Return true when RECORD is a complete evidence record."
@@ -312,6 +326,11 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                  (typep (getf properties :observed-at) 'timestamp)
                  (or (null (getf properties :valid-until))
                      (typep (getf properties :valid-until) 'timestamp)))))
+         (:evidence-shell-logs-recorded
+          (let ((properties (rest record)))
+            (and (non-empty-string-p (getf properties :id))
+                 (get-properties properties '(:shell-logs))
+                 (shell-log-evidence-references-p (getf properties :shell-logs)))))
          (:claim-asserted
           (knowledge--support-record-p record))
          (:support-retracted
@@ -489,6 +508,15 @@ by a newer generation stays readable after a rollback."
            (setf (getf evidence :observed-at) (getf properties :observed-at)
                  (getf evidence :valid-until) (getf properties :valid-until)
                  (gethash (getf properties :id) (knowledge-base-evidence base)) evidence)))
+        (:evidence-shell-logs-recorded
+         (let* ((identifier (getf properties :id))
+                (evidence   (knowledge-base-evidence-record base identifier)))
+           ;; Archived evidence is projected from the journal when requested.
+           (when evidence
+             (unless (knowledge--legacy-tool-evidence-p evidence)
+               (fail (format nil "Shell-log provenance names nonlegacy evidence ~A." identifier)))
+             (setf (gethash identifier (knowledge-base-evidence base))
+                   (knowledge--evidence-with-shell-logs evidence (getf properties :shell-logs))))))
         (:claim-asserted
          (let* ((claim    (getf properties :claim))
                 (support  (getf properties :support))
@@ -842,24 +870,33 @@ folding. A missing log has no records. NIL reads all complete records."
   nil)
 
 (-> knowledge--log-evidence
-    ((option pathname) list &key (:revision (option integer))) hash-table)
+    ((option pathname) (or list (eql :legacy)) &key (:revision (option integer))) hash-table)
 (defun knowledge--log-evidence (pathname identifiers &key revision)
-  "Return evidence in IDENTIFIERS at REVISION, indexed by identifier."
+  "Return evidence in IDENTIFIERS at REVISION, indexed by identifier.
+
+Use :LEGACY to collect tool evidence that has no recorded shell-log provenance."
   (let ((evidence (make-hash-table :test #'equal)))
     (knowledge--map-log-records
      pathname
      (lambda (record)
        (let* ((properties (rest record))
               (identifier (getf properties :id)))
-         (when (member identifier identifiers :test #'equal)
+         (when (or (eq identifiers ':legacy) (member identifier identifiers :test #'equal))
            (case (first record)
              (:evidence
-              (setf (gethash identifier evidence) (copy-list properties)))
+              (if (and (eq identifiers ':legacy) (not (knowledge--legacy-tool-evidence-p properties)))
+                  (remhash identifier evidence)
+                  (setf (gethash identifier evidence) (copy-list properties))))
              (:evidence-renewed
-              (when-let ((renewed (copy-list (gethash identifier evidence))))
+              (when-let ((renewed (gethash identifier evidence)))
                 (setf (getf renewed :observed-at) (getf properties :observed-at)
-                      (getf renewed :valid-until) (getf properties :valid-until)
-                       (gethash identifier evidence) renewed)))))))
+                      (getf renewed :valid-until) (getf properties :valid-until))))
+             (:evidence-shell-logs-recorded
+              (if (eq identifiers ':legacy)
+                  (remhash identifier evidence)
+                  (when-let ((item (gethash identifier evidence)))
+                    (setf (gethash identifier evidence)
+                          (knowledge--evidence-with-shell-logs item (getf properties :shell-logs))))))))))
      :revision revision)
     evidence))
 
@@ -977,33 +1014,13 @@ shell-log locks and holds them through its final evidence check and deletion."
         (lambda ()
           (funcall function (knowledge--read-current configuration))))))))
 
-(define-condition knowledge-evidence-warm-required (knowledge-error)
-  ((base :initarg :base :reader knowledge-evidence-warm-required-base
-         :documentation "Immutable locked snapshot needing legacy attribution.")
-   (evidence :initarg :evidence :reader knowledge-evidence-warm-required-evidence
-             :documentation "Complete old-format evidence set required by the planned write."))
-  (:default-initargs          :code ':legacy-evidence-cache-cold
-                     :message "Legacy evidence attribution must be refreshed outside storage locks.")
-  (:documentation "Internal request to release write locks before bounded legacy attribution."))
-
 (-> knowledge-transact (configuration function) t)
 (defun knowledge-transact (configuration update)
   "Apply UPDATE and append validated records atomically, returning its result.
 
 UPDATE plans RECORDS, RESULT, and WRITE-P from the shared base without mutating
-it. Replan after warming old evidence outside storage locks. Every final raw
-reference check and append excludes pruning through the knowledge locks."
+it. The knowledge locks exclude pruning until the reference checks and append finish."
   (fact-store-upgrade configuration)
-  (loop
-    (handler-case (return (knowledge--transact-locked configuration update))
-      (knowledge-evidence-warm-required (condition)
-        (shell-log-legacy-evidence-references
-         configuration (knowledge-evidence-warm-required-base condition)
-         :include-evidence (knowledge-evidence-warm-required-evidence condition))))))
-
-(-> knowledge--transact-locked (configuration function) t)
-(defun knowledge--transact-locked (configuration update)
-  "Plan, validate and append one write attempt while excluding retention."
   (let ((pathname (configuration-fact-path configuration)))
     (knowledge--translate-store-errors
      (lambda ()
@@ -1023,8 +1040,8 @@ reference check and append excludes pruning through the knowledge locks."
                                   (first records))))
                     (unless (knowledge--record-valid-p form)
                       (knowledge--fail ':invalid form "A knowledge record is malformed."))
-                    (knowledge--reduce pathname (knowledge--copy-base base) form)
-                    (shell-log-validate-evidence-records configuration base records)
+                    (let ((planned (knowledge--reduce pathname (knowledge--copy-base base) form)))
+                      (shell-log-validate-evidence-records configuration planned records))
                     (sexp-store:log-append pathname form
                                            :initial-forms (list (knowledge--header))
                                            :repair-tail-p nil)))
