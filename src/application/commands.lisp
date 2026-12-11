@@ -300,34 +300,36 @@ Persisted usage describes an earlier session, not a cache expectation for this o
 
 (-> application-note-prompt-cache-request-completed (application list) null)
 (defun application-note-prompt-cache-request-completed (application details)
-  "Report a prompt-cache miss for the request completing with DETAILS.
+  "Update the prompt-cache baseline and seal the idle cache opportunity for DETAILS.
 
-The completed request's usage becomes the next baseline whether or not the
-notice preference is on, so enabling it mid-session takes effect immediately."
-  (application-idle-compaction-note-completed application (getf details :usage))
-  (let* ((usage    (getf details :usage))
-         (prefix   (getf details :cache-prefix))
-         (model    (application-prompt-cache-request-model application))
-         (miss     (prompt-cache-miss-detect
-                    (application-prompt-cache-baseline application)
-                    usage
-                    :started-at
-                    (application-prompt-cache-request-started-at application)
-                    :model model :prefix prefix))
-         (baseline (prompt-cache-baseline-advance
-                    (application-prompt-cache-baseline application)
-                    usage
-                    :completed-at (get-universal-time)
-                    :model        model
-                    :prefix       prefix
-                    :reported-p   (not (null miss)))))
-    (when baseline
-      (setf (application-prompt-cache-baseline application) baseline))
-    (when (and miss (application-cache-miss-notices-p application))
-      (with-recursive-lock-held ((application-render-lock application))
-        (application-render-records application)
-        (application-side-status-present
-         application "prompt-cache" (application--prompt-cache-miss-notice miss)))))
+Report a prompt-cache miss if notices are enabled. The baseline is updated even
+if notices are disabled."
+  (let ((usage (getf details :usage)))
+    (unwind-protect
+         (let* ((prefix   (getf details :cache-prefix))
+                (model    (application-prompt-cache-request-model application))
+                (miss     (prompt-cache-miss-detect
+                           (application-prompt-cache-baseline application)
+                           usage
+                           :started-at
+                           (application-prompt-cache-request-started-at application)
+                           :model model :prefix prefix))
+                (baseline (prompt-cache-baseline-advance
+                           (application-prompt-cache-baseline application)
+                           usage
+                           :completed-at (get-universal-time)
+                           :model        model
+                           :prefix       prefix
+                           :reported-p   (not (null miss)))))
+           (when baseline
+             (setf (application-prompt-cache-baseline application) baseline))
+           (when (and miss (application-cache-miss-notices-p application))
+             (with-recursive-lock-held ((application-render-lock application))
+               (application-render-records application)
+               (application-side-status-present
+                application "prompt-cache" (application--prompt-cache-miss-notice miss)))))
+      ;; Include any cache-miss notice in the journal sequence at completion.
+      (application-idle-compaction-note-completed application usage)))
   nil)
 
 (-> application--window-label ((option integer) string) string)

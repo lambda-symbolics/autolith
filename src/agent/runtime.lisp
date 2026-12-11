@@ -2524,12 +2524,14 @@ compaction before the user message."
                                              :request-number request-number :mcp-candidates mcp-candidates)))
             (agent--note-persisted-assistant-response
              observer result request-number)
-            (agent-observer-status observer :provider-request-completed
-                                   (list* :verified-model verified-model completion-details))
-            (knowledge-usage-capture conversation
-                                     :calls          calls
-                                     :request-number request-number
-                                     :usage          (provider-result-usage result))
+            ;; Seal the idle episode after the journal write for knowledge usage.
+            (unwind-protect
+                 (knowledge-usage-capture conversation
+                                          :calls          calls
+                                          :request-number request-number
+                                          :usage          (provider-result-usage result))
+              (agent-observer-status observer :provider-request-completed
+                                     (list* :verified-model verified-model completion-details)))
             (when (or submission-p
                       (agent-turn-complete-p agent result)
                       (and (null calls) (mission-agent-terminal-p agent)))
