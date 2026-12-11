@@ -792,6 +792,8 @@
             :documentation "Response data encoded into real completed SSE streams.")
    (input-snapshots :initform nil :accessor compaction-owner-input-snapshots
                     :documentation "Input identities seen only at admitted opening I/O.")
+   (summary-inputs :initform nil :accessor compaction-owner-summary-inputs
+                   :documentation "Encoded input arrays from admitted summary requests.")
    (compaction-flags :initform nil :accessor compaction-owner-compaction-flags
                      :documentation "Summary role observed at admitted opening I/O.")
    (after-summary :initform nil :accessor compaction-owner-test-after-summary
@@ -842,12 +844,15 @@
 (defmethod provider-open-response-stream
     ((provider compaction-owner-test-provider) (request hash-table) &key credentials conversation)
   "Return inert SSE I/O after production projection, attempt, encoder and final admission."
-  (declare (ignore request credentials))
+  (declare (ignore credentials))
   (let* ((summary-p (eq *telemetry-request-role* :compaction))
          (result    (pop (compaction-owner-results provider)))
          (callback  (and summary-p (shiftf (compaction-owner-test-after-summary provider) nil))))
     (assert result)
     (push (conversation-input-items conversation) (compaction-owner-input-snapshots provider))
+    (when summary-p
+      (push (map 'list #'json-encode (json-get request "input"))
+            (compaction-owner-summary-inputs provider)))
     (push summary-p (compaction-owner-compaction-flags provider))
     (format t "~&EXPANDED-STREAM role=~S sequence=~D~%" (if summary-p :summary :answer)
             (length (compaction-owner-input-snapshots provider)))
@@ -921,6 +926,48 @@
           (terminal-ui-stop (application-ui application))))))
   nil)
 
+(-> compaction-owner-test--append-exchange (conversation string string) (values json-object json-object))
+(defun compaction-owner-test--append-exchange (conversation call-id output)
+  "Append a call and its result to CONVERSATION. Return both items in that order."
+  (let* ((call   (conversation-append-provider-item
+                  conversation (json-object "type" "function_call" "call_id" call-id
+                                            "name" "t_4_test__inspect" "arguments" "{}")))
+         (result (conversation-append-tool-result
+                  conversation call-id :tool-name "test.inspect" :success-p t :output output)))
+    (values call result)))
+
+(-> compaction-owner-test--prefix-fixture (function &key (:owned-p boolean)) null)
+(defun compaction-owner-test--prefix-fixture (function &key owned-p)
+  "Test that FUNCTION sends the captured prefix and publishes the retained tail."
+  (compaction-owner-test--fixture
+   (lambda (application provider)
+     (let* ((conversation (application-conversation application))
+            (start        (conversation-input-items-for-request conversation :include-ephemeral-p nil))
+            (private      (json-object "type" "reasoning" "summary" #())))
+       (conversation-append-provider-item conversation private)
+       (setf (gethash private (conversation-input-item-families conversation)) ':other-family)
+       (let* ((displaced
+                (multiple-value-list
+                 (compaction-owner-test--append-exchange
+                  conversation "displaced"
+                  (make-string (1+ *conversation-compaction-tail-characters*) :initial-element #\x))))
+              (retained
+                (multiple-value-list
+                 (compaction-owner-test--append-exchange conversation "retained" "Newest result.")))
+              (expected-prefix (mapcar #'json-encode (append start displaced)))
+              (expected-tail   (mapcar #'json-encode (cons (lastcar start) retained))))
+         (funcall function application provider)
+         ;; Codex puts the system prompt in a separate field and the summary instructions last.
+         (test-assert (equal expected-prefix (butlast (lastcar (compaction-owner-summary-inputs provider))))
+                      "The encoded summary input contains the full compatible prefix in order.")
+         (let ((summary (find :summary (conversation-records-newest conversation 30) :key #'first)))
+           (test-assert (equal expected-tail
+                               (mapcar (lambda (row) (getf row :wire-json))
+                                       (getf (rest summary) :carry-forward)))
+                        "The checkpoint carries the original user and the newest exchange in order.")))))
+   :owned-p owned-p :large-p t)
+  nil)
+
 (-> compaction-owner-test--call-with-credentials (application function) null)
 (defun compaction-owner-test--call-with-credentials (application function)
   "Call FUNCTION with the fixture's Codex credentials."
@@ -935,9 +982,9 @@
 
 (-> test-compaction-owner-proactive () null)
 (defun test-compaction-owner-proactive ()
-  "Compact a real large text-only conversation ahead of a proactive turn, then answer."
+  "Test that proactive compaction uses the captured prefix before resuming the turn."
   (dolist (owned-p '(nil t))
-    (compaction-owner-test--fixture
+    (compaction-owner-test--prefix-fixture
      (lambda (application provider)
        (let* ((agent        (application-agent application))
               (conversation (application-conversation application))
@@ -969,7 +1016,7 @@
              (test-assert (zerop (getf ledger :unknown-usage 0)) "No usage is quarantined.")
              (test-assert (zerop (getf ledger :requests-outstanding 0)) "No request remains outstanding.")
              (test-assert (zerop (getf ledger :tokens-reserved 0)) "No allocation remains reserved.")))))
-     :owned-p owned-p :large-p t))
+     :owned-p owned-p))
   nil)
 
 
@@ -998,7 +1045,7 @@
 (defun test-compaction-owner-manual ()
   "Use manual application compaction with and without a mission owner."
   (dolist (owned-p '(nil t))
-    (compaction-owner-test--fixture
+    (compaction-owner-test--prefix-fixture
      (lambda (application provider)
        (let ((failure nil))
          (compaction-owner-test--call-with-credentials
@@ -1011,7 +1058,7 @@
          (test-assert (equal '(t) (compaction-owner-compaction-flags provider)) "Manual compaction admits one paid summary.")
          (compaction-owner-test--checkpoint application)
          (when owned-p (compaction-owner-test--settled application 150))))
-     :owned-p owned-p :large-p t))
+     :owned-p owned-p))
   nil)
 
 (defclass compaction-owner-output-observer (agent-observer)
@@ -1097,7 +1144,7 @@
 (defun test-compaction-owner-terminal-idle ()
   "Run due terminal episodes with and without mission ownership, then accept later input."
   (dolist (owned-p '(nil t))
-    (compaction-owner-test--fixture
+    (compaction-owner-test--prefix-fixture
      (lambda (application provider)
        (let* ((controller                       (make-instance 'application-input-controller :application application :main-thread (current-thread)))
               (*idle-compaction-clock-function* (lambda () 1180)))
@@ -1121,7 +1168,7 @@
            (test-assert (equal '(nil t) (compaction-owner-compaction-flags provider)) "Later input gets its ordinary answer.")
            (when owned-p (compaction-owner-test--settled application 180)))
          (setf (application-input-controller application) nil)))
-     :owned-p owned-p :large-p t))
+     :owned-p owned-p))
   nil)
 
 (-> test-compaction-owner-acp-idle () null)

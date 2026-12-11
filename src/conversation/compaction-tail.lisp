@@ -18,14 +18,15 @@ even when larger. Request admission checks the resulting projection before I/O."
   (not (null (gethash item (clinker-transcript:projection-metadata-table
                             projection ':checkpoint-summary)))))
 
-(-> conversation-compaction-portable-capture (conversation-compaction) conversation-compaction)
+(-> conversation-compaction-portable-capture
+    (conversation-compaction) (values conversation-compaction conversation))
 (defun conversation-compaction-portable-capture (capture)
-  "Checkpoint older history while retaining a verbatim, protocol-valid recent tail.
+  "Return a portable compaction capture and a detached view for the request.
 
-Keep the latest actual user message even when the ordinary tail starts later in
-its turn. The transcript plan expands the cut for correlated calls and private
-reasoning. Original item identities, fixed durable cutoff and arrival precedence
-are unchanged; this operation neither publishes nor executes anything."
+The capture contains the items selected for summarization and the plan for
+retaining recent history. The request view contains the original prefix through
+the last selected item, or no items if none were selected. The prefix includes
+the retained user message if it precedes that boundary."
   (let* ((source     (conversation-compaction--source-items capture))
          (view       (conversation-compaction-view capture))
          (raw-view   (conversation-compaction-summary-view view source))
@@ -44,10 +45,17 @@ are unchanged; this operation neither publishes nor executes anything."
                                     (not (conversation-compaction--checkpoint-summary-p projection item))))
          :repaired-output-p  #'conversation-compaction--repaired-output-p)
       (declare (ignore tail-projection))
-      (make-instance
-       'conversation-compaction
-       :conversation    (conversation-compaction--conversation capture)
-       :view            (conversation-compaction-summary-view view summary-items)
-       :source-items    source
-       :plan            plan
-       :cutoff-sequence (conversation-compaction-cutoff-sequence capture)))))
+      (let* ((last-summary-item (lastcar summary-items))
+             (prefix-end
+               (when last-summary-item
+                 (1+ (position last-summary-item source :test #'eq :from-end t)))))
+        (values
+         (make-instance
+          'conversation-compaction
+          :conversation    (conversation-compaction--conversation capture)
+          :view            (conversation-compaction-summary-view view summary-items)
+          :source-items    source
+          :plan            plan
+          :cutoff-sequence (conversation-compaction-cutoff-sequence capture))
+         (conversation-compaction-summary-view
+          raw-view (when prefix-end (subseq source 0 prefix-end))))))))

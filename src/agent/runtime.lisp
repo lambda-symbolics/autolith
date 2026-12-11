@@ -1850,12 +1850,10 @@ that maximum. A refusal and a terminal failure are signaled."
      &key view tool-namespaces recovery request-context unfinished-work request-number experience-p)
   "Return the checkpoint for COMPACTION and the number of requests it took.
 
-The model writes the checkpoint from VIEW, the history before the retained
-tail. It may cite the captured user messages and tool results, plan steps,
-mission gates, the jobs of UNFINISHED-WORK and what the previous checkpoint
-cited. The catalog lines of the tail's records are all it learns of the tail
-beside the latest user message. When it submits none, the checkpoint keeps the
-previous one's notes and names the records of VIEW as unsummarized."
+The model writes the checkpoint from VIEW, the captured prefix through the last
+item selected for summarization. It can cite the records listed in the catalog.
+If the model does not submit a checkpoint, retain the previous notes and mark
+new evidence from the selected items as unsummarized."
   (let ((prior    (conversation-continuation (agent-conversation agent)))
         (evidence (conversation-compaction-evidence compaction)))
     (multiple-value-bind (submitted requests)
@@ -2062,9 +2060,13 @@ Return issued request count and optional next-request details."
    (lambda (report)
      (agent--prepare-provider-request agent observer)
      (let* ((conversation                 (agent-conversation agent))
-            (compaction                   (conversation-compaction-portable-capture
-                                           (conversation-compaction-capture conversation)))
-            (captured-view                (conversation-compaction-view compaction))
+            (request-prefix               nil)
+            (compaction
+              (multiple-value-bind (capture prefix)
+                  (conversation-compaction-portable-capture
+                   (conversation-compaction-capture conversation))
+                (setf request-prefix prefix)
+                capture))
             (request-context              (mission-request-view-context conversation))
             (recovery
               (make-compaction-recovery
@@ -2087,9 +2089,9 @@ Return issued request count and optional next-request details."
              (agent--compaction-checkpoint
               agent observer compaction
               :view            (conversation-compaction-summary-view
-                                captured-view
+                                request-prefix
                                 (conversation-input-items-for-family
-                                 captured-view family :include-ephemeral-p nil)
+                                 request-prefix family :include-ephemeral-p nil)
                                 family)
               :tool-namespaces (agent--tool-namespaces agent
                                                        :tools-p            tools-p
