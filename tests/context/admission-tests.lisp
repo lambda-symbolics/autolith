@@ -111,8 +111,8 @@
                      (lambda (configuration &key hurry-up-p)
                        (declare (ignore configuration hurry-up-p)) ""))
                (list 'tool-registry-provider-schemas
-                     (lambda (registry &key canonical-names)
-                       (declare (ignore registry canonical-names)) #())))
+                     (lambda (registry &key canonical-names tools)
+                       (declare (ignore registry canonical-names tools)) #())))
          (lambda ()
            (setf (conversation-last-total-tokens conversation) 100000)
            (test-assert (not (agent-should-compact-p agent))
@@ -1159,8 +1159,8 @@ admission."
                          (declare (ignore configuration web-run-p hosted-web-search-p))
                          prompt))
                 (list 'tool-registry-provider-schemas
-                      (lambda (registry &key canonical-names)
-                        (declare (ignore registry canonical-names)) tools)))
+                      (lambda (registry &key canonical-names ((:tools selected-tools)))
+                        (declare (ignore registry canonical-names selected-tools)) tools)))
           (lambda ()
             (let* ((charge   7)
                    (expected (+ 1500 charge)))

@@ -145,24 +145,27 @@
   "Execute the MCP server-policy refusal through an actual agent turn."
   (test-telemetry--call
    (lambda (configuration)
-     (let* ((registry (make-instance 'tool-registry))
-            (manager  (test-mcp--manager configuration))
-            (runtime  (first (mcp-manager-runtimes manager))))
+     (let ((registry (make-instance 'tool-registry))
+           (manager  (test-mcp--manager configuration :approval ':deny)))
        (unwind-protect
             (progn
-              (tool-registry-register
-               registry (make-instance 'mcp-provider-tool :namespace "mcp" :name "refused"
-                                       :manager manager :runtime runtime
-                                       :raw-tool    (first (mcp-server-runtime-tools runtime))
-                                       :description "Server-denied tool."
-                                       :parameters  (tool-object-schema (json-object) nil)
-                                       :approval-policy ':deny :trusted-read-only-p nil))
-              (multiple-value-bind (spans outputs)
-                  (test-telemetry-hooks--tool-attempts
-                   configuration (list (agent-test-call :call-id "mcp-deny" :namespace "mcp" :name "refused" :arguments "{}"))
-                   :registry registry)
-                (test-assert (search "denied by its server policy" (first outputs)) "The real MCP refusal is invoked.")
-                (test-telemetry-hooks--assert-failure (first spans) "permission_denied" "permission-denied")))
+              (mcp-tool-registry-register-manager registry manager)
+              (let* ((target
+                       (find "mutate" (mcp-tool-registry-discovered-tools registry)
+                             :test #'string=
+                             :key  (lambda (tool) (mcp-tool-name (mcp-provider-tool-raw-tool tool)))))
+                     (search-call
+                       (agent-test-call :call-id "mcp-search" :namespace "mcp" :name "search"
+                                        :arguments "{\"query\":\"mutate\"}"))
+                     (denied-call
+                       (agent-test-call :call-id "mcp-deny" :namespace "mcp" :name "call"
+                                        :arguments
+                                        (json-encode (json-object "name" (tool-canonical-name target) "arguments" "{}")))))
+                (multiple-value-bind (spans outputs)
+                    (test-telemetry-hooks--tool-attempts configuration (list search-call denied-call) :registry registry)
+                  (test-assert (= (length spans) 2) "Discovery and the denied call each produce a tool span.")
+                  (test-assert (search "denied by its server policy" (second outputs)) "The real MCP refusal is invoked.")
+                  (test-telemetry-hooks--assert-failure (second spans) "permission_denied" "permission-denied"))))
          (mcp-manager-close manager)))))
   nil)
 

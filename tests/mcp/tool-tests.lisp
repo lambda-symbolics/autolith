@@ -330,17 +330,17 @@
        (error "Unexpected scripted MCP method ~S." method)))))
 
 (-> test-mcp--manager
-    (configuration)
+    (configuration &key (:approval keyword))
     (values mcp-manager test-mcp-transport))
-(defun test-mcp--manager (configuration)
+(defun test-mcp--manager (configuration &key (approval ':read-only))
   "Return a ready scripted MCP manager and its transport."
   (let* ((server-configuration
            (mcp-server-configuration-create
             :name                    "Test Server"
             :transport
             '(:type :stdio :command "/bin/true")
-            :approval                ':read-only
-            :trusted-read-only-tools '("read file")))
+            :approval                approval
+            :trusted-read-only-tools (when (eq approval ':read-only) '("read file"))))
          (transport
            (make-instance
             'test-mcp-transport
@@ -4373,7 +4373,9 @@
                                              :provider      provider
                                              :conversation  conversation
                                              :tool-registry registry :worker ':unused)))
-               (agent-run-user-turn agent "read the scripted file")
+               (agent-run-user-turn agent "read the scripted file"
+                                    :tool-restriction-p t
+                                    :tool-allowlist     (list (tool-canonical-name tool)))
                (mcp-manager-close manager)
                (setf (application-tool-registry application) (make-instance 'tool-registry))
                (let* ((loaded        (conversation-load (conversation-pathname conversation)))
