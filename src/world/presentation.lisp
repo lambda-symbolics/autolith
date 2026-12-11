@@ -750,42 +750,35 @@ compose."
                             (channel-presentation--forget-cell ui evicted)))))))
   nil)
 
-(-> channel-presentation--log
-    (channel-presentation list &key (:presentations list) (:retention-group t)) cons)
-(defun channel-presentation--log (ui event &key presentations retention-group)
-  "Keep transcript EVENT for a client that attaches later and return its log cell.
+(-> channel-presentation--retain-cell (channel-presentation cons) cons)
+(defun channel-presentation--retain-cell (ui cell)
+  "Stamp CELL with the current durable record boundary and keep it for replay.
 
-  A cell holds (EVENT CHARACTERS PRESENTATIONS RETENTION-GROUP SUPERSEDED-P BOUNDARY).
-  BOUNDARY identifies the durable record preceding this publication. Source
-  presentations permit layout at another width. Cells of one logical publication
-  share RETENTION-GROUP and leave the log together."
-  (let ((cell (list event
-                    (if presentations
-                        (channel-presentation--record-weight event presentations)
-                        (presentation--weight event))
-                    presentations retention-group nil
-                    (when (channel-presentation-record-boundary-function ui)
-                      (funcall (channel-presentation-record-boundary-function ui)))))
-        (log  (channel-presentation-transcript-log ui)))
-    (deque-push-back log cell)
-    (incf (channel-presentation-log-characters ui) (second cell))
-    (channel-presentation--trim-log ui)
-    cell))
+A cell holds (EVENT CHARACTERS PRESENTATIONS RETENTION-GROUP SUPERSEDED-P BOUNDARY).
+Source presentations permit layout at another width. Cells of one logical
+publication share RETENTION-GROUP and leave the log together."
+  (setf (sixth cell)
+        (when (channel-presentation-record-boundary-function ui)
+          (funcall (channel-presentation-record-boundary-function ui))))
+  (deque-push-back (channel-presentation-transcript-log ui) cell)
+  (incf (channel-presentation-log-characters ui) (second cell))
+  (channel-presentation--trim-log ui)
+  cell)
 
-(-> channel-presentation--publish
-    (channel-presentation keyword list &key (:log-p boolean) (:presentations list)
-                                           (:retention-group t)) null)
-(defun channel-presentation--publish (ui operation fields &key log-p presentations retention-group)
-  "Tell UI's clients of OPERATION with FIELDS, keeping a transcript operation when LOG-P.
+(-> channel-presentation--log (channel-presentation list) cons)
+(defun channel-presentation--log (ui event)
+  "Keep a transient transcript EVENT and return its log cell."
+  (channel-presentation--retain-cell ui (list event (presentation--weight event) nil nil nil nil)))
 
-PRESENTATIONS are the records a logged :RECORDS operation was made from."
+(-> channel-presentation--publish (channel-presentation keyword list &key (:log-p boolean)) null)
+(defun channel-presentation--publish (ui operation fields &key log-p)
+  "Tell UI's clients of OPERATION with FIELDS and keep the event for replay if LOG-P."
   ;; Whatever changed, the clients first hear whether the channel still works.
   (unless (eq operation ':turn)
     (channel-presentation--publish-state ui ':turn))
   (let ((event (list* :ui :operation operation fields)))
     (when log-p
-      (channel-presentation--log ui event :presentations  presentations
-                                         :retention-group retention-group))
+      (channel-presentation--log ui event))
     (channel-presentation--send ui event))
   nil)
 
@@ -1121,11 +1114,10 @@ event, as a terminal tells it, so it lays itself out again."
             (push presentation pending))))
       (setf pending (nreverse pending))
       (dolist (cell (channel-presentation--record-cells ui pending))
-        (let ((batch (third cell)))
-          (channel-presentation--publish
-           ui ':records (list :presentations (getf (rest (first cell)) :presentations))
-           :log-p t :presentations batch :retention-group (fourth cell))
-          (terminal-ui--remember-finalized ui (mapcar #'first batch))))
+        (channel-presentation--publish-state ui ':turn)
+        (channel-presentation--retain-cell ui cell)
+        (channel-presentation--send ui (first cell))
+        (terminal-ui--remember-finalized ui (mapcar #'first (third cell))))
       (length pending))))
 
 (-> channel-presentation--records-fields
@@ -1224,42 +1216,37 @@ with a notice. Keep its source presentation for later layout and history."
                       :presentations))
         (group   (or retention-group (list nil))))
     (presentation--validate-transport-shape records)
-    (labels ((partition (records presentations)
+    (labels ((check-packet (event)
+               "Check that EVENT fits in a packet with the maximum sequence numbers."
+               (image-daemon:daemon-packet-string
+                (append event (list :sequence        most-positive-fixnum
+                                    :record-sequence most-positive-fixnum)))
+               nil)
+
+             (partition (records presentations)
                "Return bounded cells for matching wire RECORDS and PRESENTATIONS."
-               (let* ((event (list :ui :operation ':records :presentations records))
-                      (split-p
-                        (handler-case
-                            (progn
-                                (image-daemon:daemon-packet-string
-                                 (append event (list :sequence          most-positive-fixnum
-                                                       :record-sequence most-positive-fixnum)))
-                              nil)
-                          (image-daemon:daemon-error (condition)
-                            (if (eq (image-daemon:daemon-error-operation condition) ':write-packet)
-                                t
-                                (error condition))))))
-                (cond
-                  ((and split-p (null (rest records)))
-                   (let ((notice (presentation--overflow-record (first records))))
-                      (image-daemon:daemon-packet-string
-                       (list :ui :operation ':records :presentations (list notice)
-                             :sequence        most-positive-fixnum
-                             :record-sequence most-positive-fixnum))
-                     (let ((event (list :ui :operation ':records :presentations (list notice))))
-                       (list (list event (channel-presentation--record-weight event presentations)
-                                   presentations group)))))
-                  (split-p
-                   (let ((middle (floor (length records) 2)))
-                     (nconc (partition (subseq records 0 middle)
-                                       (subseq presentations 0 middle))
-                            (partition (nthcdr middle records)
-                                       (nthcdr middle presentations)))))
-                  (t
-                   (list (list event
-                               (channel-presentation--record-weight event presentations)
-                               presentations group)))))))
+               (let* ((event   (list :ui :operation ':records :presentations records))
+                      (split-p (handler-case (check-packet event)
+                                 (image-daemon:daemon-error (condition)
+                                   (if (eq (image-daemon:daemon-error-operation condition) ':write-packet)
+                                       t
+                                       (error condition))))))
+                 (cond
+                   ((and split-p (rest records))
+                    (let ((middle (floor (length records) 2)))
+                      (nconc (partition (subseq records 0 middle)
+                                        (subseq presentations 0 middle))
+                             (partition (nthcdr middle records)
+                                        (nthcdr middle presentations)))))
+                   (t
+                    (when split-p
+                      (setf (getf (rest event) :presentations)
+                            (list (presentation--overflow-record (first records))))
+                      (check-packet event))
+                    (list (list event (channel-presentation--record-weight event presentations)
+                                presentations group nil nil)))))))
       (when records
-          (partition records presentations)))))
+        (partition records presentations)))))
 
 (-> channel-presentation--lay-out-log (channel-presentation) null)
 (defun channel-presentation--lay-out-log (ui)
@@ -1269,7 +1256,9 @@ with a notice. Keep its source presentation for later layout and history."
            (loop for cell in (deque->list log)
                  append (if (third cell)
                             (mapcar (lambda (replacement)
-                                      (append replacement (list (fifth cell) (sixth cell))))
+                                      (setf (fifth replacement) (fifth cell)
+                                            (sixth replacement) (sixth cell))
+                                      replacement)
                                     (channel-presentation--record-cells
                                      ui (third cell) :lay-out-p t
                                      :retention-group           (channel-presentation--cell-group cell)))
