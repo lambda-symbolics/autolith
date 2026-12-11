@@ -162,9 +162,8 @@
         (test-assert (null (prompt-cache-miss-detect baseline declined :prefix grown))
                      "a small decline stays quiet")
         (setf baseline (prompt-cache-baseline-advance baseline declined :prefix grown))
-        (test-assert (eq ':stalled
-                         (getf (prompt-cache-miss-detect baseline declined :prefix grown) :kind))
-                     "the shared history growth is enough to detect a genuine plateau")
+        (test-assert (null (prompt-cache-miss-detect baseline declined :prefix grown))
+                     "shared history growth without a mapped cache ending cannot establish a stall")
         (test-assert (null (prompt-cache-miss-detect baseline recovery :prefix grown))
                      (format nil "~A after a small decline is not a stall" description))
         (setf baseline (prompt-cache-baseline-advance baseline recovery :prefix grown))
@@ -208,32 +207,62 @@
 (defun test-prompt-cache-prefix-progression ()
   "Exercise shared prefix measurements through request projection and application notices."
   (with-test-configuration (configuration)
-    (let* ((conversation (conversation-create configuration :identifier "cache-prefix"))
-           (provider     (provider-create configuration))
-           (terminal     (make-instance 'recording-terminal :columns 100))
-           (ui           (terminal-ui-create :terminal terminal))
-           (application  (make-instance 'application :configuration configuration
-                                                    :conversation conversation :ui ui))
-           (observer     (application-agent-observer application))
-           (status       (callback-agent-observer-status-callback observer)))
+    (let* ((configuration                   (configuration-copy configuration :model                 "gpt-6.2-sol"
+                                                                              :model-provider        "openai-api"
+                                                                              :provider-validation-p nil
+                                                                              :idle-compaction-p     nil))
+           (conversation                    (conversation-create configuration :identifier "cache-prefix"))
+           (provider                        (openai-api-provider-create configuration))
+           (credentials                     (make-instance 'oauth-credentials :access-token "public-cache-fixture"))
+           (other-key                       (make-instance 'oauth-credentials :access-token "other-cache-fixture"))
+           (terminal                        (make-instance 'recording-terminal :columns 100))
+           (ui                              (terminal-ui-create :terminal terminal))
+           (application                     (make-instance 'application :configuration configuration
+                                                                         :conversation conversation :ui ui))
+           (observer                        (application-agent-observer application))
+           (status                          (callback-agent-observer-status-callback observer))
+           (*context-contributors*          nil)
+           (*context-request-contributions* nil))
+      (setf (model-provider-registration provider) (provider-registration-find "openai-api"))
       (unwind-protect
-           (labels ((project (tail)
-                      "Capture the prefix of the actual Responses request with temporary TAIL."
-                      (let* ((prefix nil)
-                             (*provider-cache-prefix-function*
-                               (lambda (value) (setf prefix value))))
-                        (provider-cache-prefix-observe provider (provider-request-object provider conversation #() :goal-context tail))                        prefix))
+           (labels ((project (tail &key (key credentials) change)
+                      "Observe the final request without opening a connection."
+                      (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "128000"))
+                        (let* ((prefix                              nil)
+                               (*provider-cache-request-prefix*     nil)
+                               (*provider-cache-prefix-function*    (lambda (value) (setf prefix value)))
+                               (*provider-context-request*          (provider-context-request-create provider conversation #()))
+                               (*provider-maximum-output-tokens*    nil)
+                               (*provider-mission-output-allowance* 512)
+                               (request                             (provider-request-object provider conversation #()
+                                                                                           :goal-context tail)))
+                          (test-call-with-function-replacements
+                           (list (list 'provider-prepare-stream-request
+                                       (lambda (adapter request key)
+                                         (declare (ignore adapter key))
+                                         (when change (funcall change request))
+                                         request))
+                                 (list 'provider-post-event-stream
+                                       (lambda (endpoint body &key headers)
+                                         (declare (ignore endpoint body headers))
+                                         (values (make-string-input-stream "") 200 nil))))
+                           (lambda ()
+                             (with-open-stream
+                                 (stream (provider-open-response-stream provider request :credentials  key
+                                                                                         :conversation conversation))
+                               nil)))
+                          prefix)))
 
-                    (exchange (number)
-                      "Append an ordinary durable tool exchange."
-                      (let ((identifier (format nil "call-~D" number)))
-                        (conversation-append-provider-item
-                         conversation (json-object "type" "function_call" "call_id" identifier
-                                                   "name" "inspect" "arguments" "{}"))
-                        (conversation-append-provider-item
-                         conversation (json-object "type" "function_call_output"
-                                                   "call_id" identifier
-                                                   "output" (make-string 11200 :initial-element #\x)))))
+                    (exchange (identifier &key (persistence ':durable))
+                      "Append a call and its text output with the requested lifetime."
+                      (conversation-append-provider-item
+                       conversation (json-object "type" "function_call" "call_id" identifier
+                                                 "name" "inspect" "arguments" "{}")
+                       :persistence persistence)
+                      (conversation-append-provider-item
+                       conversation (json-object "type" "function_call_output" "call_id" identifier
+                                                 "output" (make-string 20000 :initial-element #\x))
+                       :persistence persistence))
 
                     (complete (input cached prefix)
                       "Complete a request carrying its usage and measured PREFIX."
@@ -250,56 +279,100 @@
                                        (search "cache stalled" output)))))))
              (terminal-ui-start ui)
              (setf (application-cache-miss-notices-p application) t)
-             (conversation-append-user-message
-              conversation (make-string 180000 :initial-element #\h))
-             (let ((first (project (make-string 88000 :initial-element #\a))))
-               (complete 67000 45000 first)
-               (exchange 1)
-               (let ((second (project (make-string 88000 :initial-element #\b))))
-                 (test-assert
-                  (provider-cache-prefix-extends-p first second)
-                  "changing temporary context preserves the measured history prefix")
-                 (complete 69800 45000 second)
-                 (test-assert (not (noticed-p))
-                              "45K cached history plus a new 2.8K exchange and 22K tail is healthy")
-                 (test-assert
-                  (equal second (prompt-cache-baseline-prefix
-                                 (application-prompt-cache-baseline application)))
-                  "the completion observer carries the projected prefix into the baseline")))
-             (exchange 2)
-             (complete 72600 45000 (project "temporary context changed again"))
-             (test-assert (not (noticed-p)) "small shared growth stays below the stall heuristic")
-             (exchange 3)
-             (let* ((prefix   (project "short tail"))
-                    (baseline (application-prompt-cache-baseline application))
-                    (usage    (prompt-cache-tests--usage 75400 45000))
-                    (miss     (prompt-cache-miss-detect baseline usage :prefix prefix)))
+             (conversation-append-user-message conversation (make-string 8000 :initial-element #\h))
+             (let* ((first (project "first temporary tail"))
+                    (usage (prompt-cache-tests--usage 12000 1024)))
+               (complete 12000 1024 first)
                (test-assert
-                (and (eq (getf miss :kind) ':stalled)
-                     (null (getf miss :lost-tokens))
-                     (>= (getf miss :history-growth-characters)
-                         *prompt-cache-stall-minimum-characters*))
-                "a sustained plateau reports measured shared growth, not invented lost tokens")
-               (test-assert
-                (null (prompt-cache-miss-detect
-                       baseline usage :prefix (list :header "changed tools" :items (getf prefix :items))))
-                "a changed request header cannot establish reusable prefix growth")
-               (test-assert
-                (null (prompt-cache-miss-detect baseline (prompt-cache-tests--usage 75400 45028)
-                                                :prefix prefix))
-                "actual cache-read growth is progress")
-               (complete 75400 45000 prefix)
-               (test-assert (noticed-p) "sustained shared-history growth reaches the ledger")
-               (let ((counts (remove-if-not
-                              (lambda (span) (eq ':code (terminal-span-style span)))
-                              (application--prompt-cache-miss-notice miss))))
-                 (test-assert
-                  (equal (mapcar #'terminal-span-text counts)
-                         (mapcar #'application--token-count-description '(45000 75400)))
-                  "stall notices present only measured cache and input token quantities")))
-             (complete 100000 45000 (project (make-string 180000 :initial-element #\z)))
-             (test-assert (not (noticed-p))
-                          "a larger temporary tail cannot create another shared-growth notice"))
+                (equal (rest (assoc "max_output_tokens" (getf (getf first :wire) :fields) :test #'equal))
+                       (provider-cache-prefix--entry 512))
+                "the cache observer sees the output limit added by mission headroom")
+               (exchange "durable")
+               (let ((second (project "second temporary tail")))
+                 (complete 12000 1024 second)
+                 (test-assert (not (noticed-p)) "newly offered history is not shared growth")
+                 (let* ((baseline (application-prompt-cache-baseline application))
+                        (current  (project "third temporary tail"))
+                        (growth   (- (provider-cache-prefix-characters second)
+                                     (provider-cache-prefix-characters first)))
+                        (miss     (prompt-cache-miss-detect baseline usage :prefix current)))
+                   (test-assert (and (eq (getf miss :kind) ':stalled)
+                                     (null (getf miss :lost-tokens))
+                                     (eql growth (getf miss :history-growth-characters)))
+                                "flat eligible reads report exactly the shared durable exchange")
+                   (let ((*prompt-cache-stall-minimum-characters* growth))
+                     (test-assert (eq (getf (prompt-cache-miss-detect baseline usage :prefix current) :kind)
+                                      ':stalled)
+                                  "a qualified stall counts at the character threshold"))
+                   (let ((*prompt-cache-stall-ratio* (/ (1+ growth) (provider-cache-prefix-characters first))))
+                     (test-assert (null (prompt-cache-miss-detect baseline usage :prefix current))
+                                  "growth one character below the ratio threshold does not report"))
+                   (dolist (counts '((12000 0) (12000 1023) (1023 1024) (12000 nil) (nil 1024)))
+                     (destructuring-bind (input cached) counts
+                       (let* ((unwitnessed (prompt-cache-tests--usage input cached))
+                              (reference   (prompt-cache-baseline-create unwitnessed :prefix first))
+                              (next        (prompt-cache-baseline-advance reference unwitnessed :prefix second)))
+                         (test-assert (null (prompt-cache-miss-detect next unwitnessed :prefix current))
+                                      "unwitnessed, subminimum and inconsistent reads cannot qualify an ending"))))
+                   (let* ((unknown (prompt-cache-baseline-advance baseline nil :prefix current))
+                          (reseed  (prompt-cache-baseline-advance unknown usage :prefix current)))
+                     (test-assert
+                      (and (null (prompt-cache-miss-detect reseed usage :prefix current))
+                           (eql 128 (getf (prompt-cache-miss-detect
+                                           unknown (prompt-cache-tests--usage 12000 896) :prefix current)
+                                          :lost-tokens)))
+                      "missing usage clears stall credit without erasing measured loss"))
+                   (let* ((grown (prompt-cache-tests--usage 12000 1052))
+                          (next  (prompt-cache-baseline-advance baseline grown :prefix current)))
+                     (test-assert (and (null (prompt-cache-miss-detect baseline grown :prefix current))
+                                       (null (prompt-cache-miss-detect next grown :prefix current)))
+                                  "advancing reads reseed the stall reference"))
+                   (let ((different-key (project "third temporary tail" :key other-key)))
+                     (test-assert (and (eq (getf (getf different-key :stall) :state) ':mapped)
+                                       (null (prompt-cache-miss-detect baseline usage :prefix different-key)))
+                                  "the same mapped ending under another bearer key is not comparable"))
+                   (dolist (field '("prompt_cache_retention" "model" "tools"))
+                     (let ((changed (project "third temporary tail"
+                                             :change (lambda (request)
+                                                       (setf (gethash field request) "unsupported")))))
+                       (test-assert (null (getf changed :stall))
+                                    (format nil "unsupported final ~A makes the policy unknown" field))))
+                   (let* ((message
+                            (json-object "type" "message" "role" "assistant"
+                                         "content" (json-array (json-object "type" "output_text" "text" "Source"
+                                                                            "annotations" #("annotation")))))
+                          (annotated
+                            (project "third temporary tail"
+                                     :change (lambda (request)
+                                               (setf (gethash "input" request)
+                                                     (concatenate 'vector (json-get request "input") (vector message)))))))
+                     (test-assert (null (getf annotated :stall))
+                                  "annotations even after the selected ending make the policy unknown"))
+                   (let ((no-ending
+                           (project nil :change (lambda (request) (setf (gethash "input" request) #())))))
+                     (test-assert (eq (getf (getf no-ending :stall) :state) ':no-ending)
+                                  "understood input with no eligible ending differs from unknown"))
+                   (exchange "ephemeral" :persistence ':next-response)
+                   (let ((ephemeral (project "third temporary tail")))
+                     (test-assert (and (null (getf ephemeral :stall))
+                                       (null (prompt-cache-miss-detect baseline usage :prefix ephemeral)))
+                                  "an ephemeral exchange moves the ending beyond the durable mapping"))
+                   (conversation-clear-ephemeral-input-items conversation)
+                   (complete 12000 1024 current)
+                   (test-assert (noticed-p) "qualified shared growth reaches the notice ledger")
+                   (let ((counts (remove-if-not (lambda (span) (eq ':code (terminal-span-style span)))
+                                                (application--prompt-cache-miss-notice miss))))
+                     (test-assert
+                      (equal (mapcar #'terminal-span-text counts)
+                             (mapcar #'application--token-count-description '(1024 12000)))
+                      "stall notices present only measured cache and input token quantities"))
+                   (complete 15000 1024 (project "a different request-local tail"))
+                   (test-assert (not (noticed-p)) "reporting a stall resets its accumulated growth")
+                   (conversation-append-user-message conversation "New turn")
+                   (let ((later (project "late developer tail")))
+                     (test-assert (and (eq (getf (getf later :stall) :state) ':mapped)
+                                       (null (prompt-cache-miss-detect baseline usage :prefix later)))
+                                  "a former tool ending is not guaranteed after a new user ending"))))))
         (ignore-errors (terminal-ui-stop ui)))))
   nil)
 

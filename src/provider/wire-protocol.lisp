@@ -88,17 +88,36 @@ local retention estimate, which only schedules idle compaction."
             (provider-cache-prefix--volatile-history provider conversation))))
     (call-next-method)))
 
-(-> provider-cache-prefix-observe (model-provider json-object) null)
-(defun provider-cache-prefix-observe (provider request)
+(defgeneric provider-cache-stall-policy (provider)
+  (:documentation "Return the supported implicit cache policy for PROVIDER's route, or NIL."))
+
+(defmethod provider-cache-stall-policy ((provider model-provider))
+  "Leave unmodeled cache policies unknown."
+  (declare (ignore provider))
+  nil)
+
+(defgeneric provider-cache-stall-evidence (provider request wire &key conversation credentials)
+  (:documentation "Describe the final request's implicit ending and durable mapping, or return NIL if unknown."))
+
+(defmethod provider-cache-stall-evidence
+    ((provider model-provider) request wire &key conversation credentials)
+  "Leave unmodeled wire protocols unknown."
+  (declare (ignore provider request wire conversation credentials))
+  nil)
+
+(-> provider-cache-prefix-observe
+    (model-provider json-object &key (:conversation (option conversation)) (:credentials t))
+    null)
+(defun provider-cache-prefix-observe (provider request &key conversation credentials)
   "Report PROVIDER's final REQUEST alongside its reusable prefix fingerprints."
   (when (and *provider-cache-prefix-function* *provider-cache-request-prefix*)
-    (funcall *provider-cache-prefix-function*
-             (append *provider-cache-request-prefix*
-                     (list :wire
-                           (provider-cache-wire-plan
-                            provider request
-                            :volatile-items
-                            (getf *provider-cache-request-prefix* :volatile-items 0))))))
+    (let ((wire (provider-cache-wire-plan
+                 provider request :volatile-items (getf *provider-cache-request-prefix* :volatile-items 0))))
+      (funcall *provider-cache-prefix-function*
+               (append *provider-cache-request-prefix*
+                       (list :wire  wire
+                             :stall (provider-cache-stall-evidence
+                                     provider request wire :conversation conversation :credentials credentials))))))
   nil)
 
 (defmethod provider-request-object :around
@@ -147,7 +166,8 @@ Methods must preserve REQUEST, copying any fields they change."))
   (provider-call-with-mission-output-allowance
    provider (provider-prepare-stream-request provider request credentials)
    (lambda (final-request)
-     (provider-cache-prefix-observe provider final-request)
+     (provider-cache-prefix-observe provider final-request :conversation conversation
+                                                          :credentials   credentials)
      (call-next-method provider final-request :credentials credentials
                                             :conversation  conversation))))
 
@@ -233,7 +253,8 @@ adjacent source items into one message. Do not move items in the sent request."
         0
         (let* ((options                          (copy-list options))
                (count                            (min (length shared) (length durable)))
-               (*provider-cache-prefix-function* nil))
+               (*provider-cache-prefix-function* nil)
+               (*provider-context-request*       nil))
           (setf (getf options :shared-items) (subseq durable 0 count)
                 (getf options :ephemeral-items) nil)
           (let* ((projection
@@ -672,6 +693,12 @@ NIL leaves the service default in place."))
                             :description *codex-tool-search-description*)))
         projected)))
 
+(-> provider-responses--replay-history (list &key (:keep-mcp-p boolean) (:web-run-p boolean)) list)
+(defun provider-responses--replay-history (history &key keep-mcp-p web-run-p)
+  "Apply the Responses replay filters to HISTORY."
+  (let ((replay (if keep-mcp-p history (provider-history--without-mcp-expansions history))))
+    (if web-run-p replay (provider-history--without-discovered-web-run replay))))
+
 (defmethod provider-request-object
     ((provider responses-api-provider) (conversation conversation)
      (tool-namespaces vector)
@@ -703,50 +730,58 @@ the compaction instructions."
            (unless compaction-p
              (context-resolve-request configuration conversation request-namespaces
                                       :goal-context goal-context)))
-         (history
-           (provider-history-items provider conversation :include-ephemeral-p (not compaction-p)))
-         (replay
-           (if (and deferred-p *provider-hosted-tools-enabled-p*)
-               history
-               (provider-history--without-mcp-expansions history))))
-    (multiple-value-bind (turn-context request-context)
-        (context-delivery-suffix delivery)
-      (let* ((suffix (if compaction-p
-                         (list *compaction-instructions*)
-                         (append (list goal-context) turn-context (list request-context))))
-             (projection
-               (make-instance
-                'cl-llm-provider-api:wire-request
-                :model  (config :model configuration)
-                :items  (if web-run-p replay (provider-history--without-discovered-web-run replay))
-                :prefix (list (system-prompt configuration :web-run-p           web-run-p
-                                                           :hosted-web-search-p hosted-web-search-p))
-                :suffix suffix
-                :options
-                (list :tool-choice             *provider-tool-choice*
-                      :deferred-tool-loading-p deferred-p
-                      :responses-instructions-placement
-                      (when (provider--responses-suffix-field-p provider configuration)
-                        ':input-prefix-and-top-level-suffix)
-                      ;; Share the eager compaction prefix with ordinary requests.
-                      :always-eager-namespaces
-                      (and (typep provider 'codex-subscription-provider)
-                           (list (first *continuation-submit-tool*)))
-                      :tool-search-description *codex-tool-search-description*
-                      :reasoning-effort
-                      (provider-responses-wire-effort provider configuration)
-                      :reasoning-summary
-                      (and (not compaction-p)
-                           (provider-responses-reasoning-summary provider configuration))
-                      :reasoning-context
-                      (provider-responses-reasoning-context provider configuration)
-                      :maximum-output-tokens
-                      (and (provider-output-ceiling-p provider)
-                           *provider-maximum-output-tokens*)
-                      :fields
-                      (provider-responses-request-fields provider conversation
-                                                         :compaction-p compaction-p)))))
-        (values
-         (provider-request-object provider projection effective-namespaces
-                                  :compaction-p compaction-p)
-         (and (not compaction-p) delivery))))))
+         (keep-mcp-p          (and deferred-p *provider-hosted-tools-enabled-p*)))
+    (multiple-value-bind (history durable)
+        (with-recursive-lock-held ((conversation-append-lock conversation))
+          ;; Select both histories from the same append snapshot. An empty durable
+          ;; history is still a snapshot, so wrap it in a list.
+          (values (provider-history-items provider conversation :include-ephemeral-p (not compaction-p))
+                  (when (and (not compaction-p) *provider-cache-prefix-function* *provider-context-request*
+                             (eq conversation (getf *provider-context-request* :conversation))
+                             (provider-cache-stall-policy provider))
+                    (list (provider-history-items provider conversation :include-ephemeral-p nil)))))
+      (multiple-value-bind (turn-context request-context) (context-delivery-suffix delivery)
+        (let* ((suffix (if compaction-p
+                           (list *compaction-instructions*)
+                           (append (list goal-context) turn-context (list request-context))))
+               (projection
+                 (make-instance
+                  'cl-llm-provider-api:wire-request
+                  :model  (config :model configuration)
+                  :items  (provider-responses--replay-history history :keep-mcp-p keep-mcp-p
+                                                                     :web-run-p   web-run-p)
+                  :prefix (list (system-prompt configuration :web-run-p           web-run-p
+                                                             :hosted-web-search-p hosted-web-search-p))
+                  :suffix suffix
+                  :options
+                  (list :tool-choice             *provider-tool-choice*
+                        :deferred-tool-loading-p deferred-p
+                        :stall-durable-history
+                        (when durable
+                          (list (provider-responses--replay-history (first durable) :keep-mcp-p keep-mcp-p
+                                                                                   :web-run-p   web-run-p)))
+                        :responses-instructions-placement
+                        (when (provider--responses-suffix-field-p provider configuration)
+                          ':input-prefix-and-top-level-suffix)
+                        ;; Share the eager compaction prefix with ordinary requests.
+                        :always-eager-namespaces
+                        (and (typep provider 'codex-subscription-provider)
+                             (list (first *continuation-submit-tool*)))
+                        :tool-search-description *codex-tool-search-description*
+                        :reasoning-effort
+                        (provider-responses-wire-effort provider configuration)
+                        :reasoning-summary
+                        (and (not compaction-p)
+                             (provider-responses-reasoning-summary provider configuration))
+                        :reasoning-context
+                        (provider-responses-reasoning-context provider configuration)
+                        :maximum-output-tokens
+                        (and (provider-output-ceiling-p provider)
+                             *provider-maximum-output-tokens*)
+                        :fields
+                        (provider-responses-request-fields provider conversation
+                                                           :compaction-p compaction-p)))))
+          (values
+           (provider-request-object provider projection effective-namespaces
+                                    :compaction-p compaction-p)
+           (and (not compaction-p) delivery)))))))
