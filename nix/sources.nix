@@ -51,8 +51,8 @@
   "cl-llm-provider-api" = {
     owner = "lambda-symbolics";
     repo = "cl-llm-provider-api";
-    rev = "7ce3ae0c445d647018598f74ab1b5e3d25bae250";
-    hash = "sha256-HgomXHuDPQ0h0heGsCENIfUEA6uPld7m0T2uSkuSA48=";
+    rev = "2e4f05358d0daed651aa165f4c920890216329e0";
+    hash = "sha256-OxDWzukh6uQI67Oj2fzwxBgeMZgQnQucbnek6i0PKeM=";
   };
   "cl-lsp" = {
     owner = "lambda-symbolics";

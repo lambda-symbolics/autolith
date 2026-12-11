@@ -310,31 +310,41 @@ that prefix. Count every new item and take no credit for removed reasoning."
   (let* ((context          *provider-context-request*)
          (conversation     (getf context :conversation))
          (sample           (and conversation (conversation-context-usage-sample conversation)))
-         (header-changed-p (not (equal (getf sample :soft-header) (getf context :soft-header)))))
-    (when (and (eq provider (getf context :provider)) (getf context :eligible-p)
-               (provider-context--sample-eligible-p sample (getf context :soft-header) context)
-               (provider-context--source-prefix-matches-p
-                (getf sample :history-digest) (getf sample :history-count)
-                (provider-history-items provider conversation :include-ephemeral-p nil)))
-      (let* ((current    (provider-context--wire-plan provider request))
-             (items      (provider-context--request-items provider request))
-             (fields     (getf current :fields))
-             (old-fields (getf sample :wire-fields)))
-        (when (and items
-                   (if header-changed-p
-                       (provider-context--current-wire-p context request sample)
-                       (equal old-fields fields))
-                   (provider-context--prefix-matches-p
-                    (getf sample :wire-digest) (getf sample :wire-count) (getf current :items)))
-          (let ((count (getf sample :wire-count)))
-            (multiple-value-bind (tokens uncertain-p)
-                (provider-context--input-tokens provider sample (unless (= count (length items)) (subseq items count)) :replaced-characters (getf sample :temporary-characters 0))              (return-from provider-context--matched-input
-                                                                                                                                                                                                 (values (+ tokens (if header-changed-p
-                                                                                                                                                                                                                       (provider-context--header-charge sample context) 0))
-                                                                                                                                                                                                         t (or header-changed-p uncertain-p))))))))
-    (if (and (eq provider (getf context :provider)) (getf context :eligible-p))
-        (provider-context--switched-input provider request :context context :sample sample)
-        (values 0 nil nil))))
+         (header-changed-p (not (equal (getf sample :soft-header) (getf context :soft-header))))
+         (projection       (getf context :projection)))
+    (unless (and (eq provider (getf context :provider)) (getf context :eligible-p)
+                 (conversation-context-usage-sample-p sample))
+      (return-from provider-context--matched-input (values 0 nil nil)))
+    (let* ((current    (provider-context--wire-plan provider request))
+           (fields     (getf current :fields))
+           (old-fields (getf sample :wire-fields)))
+      ;; Header charges do not include request-local guidance outside input.
+      (when (and projection
+                 (eq (getf (cl-llm-provider-api:wire-request-options projection) :responses-instructions-placement)
+                     ':input-prefix-and-top-level-suffix)
+                 (not (equal (assoc "instructions" old-fields :test #'equal)
+                             (assoc "instructions" fields :test #'equal))))
+        (return-from provider-context--matched-input (values 0 nil nil)))
+      (when (and (provider-context--sample-eligible-p sample (getf context :soft-header) context)
+                 (provider-context--source-prefix-matches-p
+                  (getf sample :history-digest) (getf sample :history-count)
+                  (provider-history-items provider conversation :include-ephemeral-p nil)))
+        (let ((items (provider-context--request-items provider request)))
+          (when (and items
+                     (if header-changed-p
+                         (provider-context--current-wire-p context request sample)
+                         (equal old-fields fields))
+                     (provider-context--prefix-matches-p
+                      (getf sample :wire-digest) (getf sample :wire-count) (getf current :items)))
+            (let ((count (getf sample :wire-count)))
+              (multiple-value-bind (tokens uncertain-p)
+                  (provider-context--input-tokens
+                   provider sample (unless (= count (length items)) (subseq items count))
+                   :replaced-characters (getf sample :temporary-characters 0))
+                (return-from provider-context--matched-input
+                  (values (+ tokens (if header-changed-p (provider-context--header-charge sample context) 0))
+                          t (or header-changed-p uncertain-p)))))))))
+    (provider-context--switched-input provider request :context context :sample sample)))
 
 (-> provider-context--response-entries-p (list list) boolean)
 (defun provider-context--response-entries-p (entries output)

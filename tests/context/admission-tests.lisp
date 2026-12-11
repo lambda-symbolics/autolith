@@ -829,16 +829,22 @@ admission."
 
 ;;;; -- Measured Ordinary Context --
 
-(-> context-admission-test--with-measured-context (function &key (:provider-class symbol)) t)
-(defun context-admission-test--with-measured-context (function &key (provider-class 'context-admission-test-provider))
-  "Run FUNCTION with real request encoding, small policy and an inert transport."
+(-> context-admission-test--with-measured-context
+    (function &key (:provider-class symbol) (:model (option string))) t)
+(defun context-admission-test--with-measured-context
+    (function &key (provider-class 'context-admission-test-provider) model)
+  "Run FUNCTION with real request encoding and an inert transport."
   (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "5000")
                           ("AUTOLITH_CONTEXT_OUTPUT_RESERVE" "256"))
     (with-test-configuration (configuration)
-      (let* ((conversation (conversation-create configuration))
-             (provider     (make-instance provider-class :configuration configuration))
-             (agent        (agent-create :configuration configuration :conversation conversation
-                                         :provider provider :tool-registry (make-instance 'tool-registry))))
+      (let* ((configuration (if model (configuration-copy configuration :model model) configuration))
+             (conversation  (conversation-create configuration))
+             (provider      (make-instance provider-class :configuration configuration))
+             (agent         (agent-create :configuration configuration :conversation conversation
+                                          :provider provider :tool-registry (make-instance 'tool-registry))))
+        (when model
+          (setf (model-provider-registration provider)
+                (configuration-model-registration configuration)))
         (test-call-with-function-replacements
          (list (list 'system-prompt
                      (lambda (configuration &key web-run-p hosted-web-search-p)
@@ -954,7 +960,7 @@ admission."
 
 (-> test-context-admission-measured-request-tails () null)
 (defun test-context-admission-measured-request-tails ()
-  "Include new temporary context, locally expanded input and image allowances."
+  "Test that admission counts temporary context, new input and image allowances."
   (context-admission-test--with-measured-context
    (lambda (agent)
      (let* ((conversation (agent-conversation agent))
@@ -1007,6 +1013,33 @@ admission."
                                     (provider-request-input-token-estimate provider request)
                                     1200)
                            "admission replaces measured guidance after reload"))))))))
+  (with-test-environment (("AUTOLITH_PROVIDER_ENDPOINT" "https://chatgpt.com/backend-api/codex/responses"))
+    (context-admission-test--with-measured-context
+     (lambda (agent)
+       (let* ((conversation (agent-conversation agent))
+              (provider     (agent-provider agent))
+              (tools        (vector (json-object "type" "function" "name" "lookup"
+                                                "description" "Look up a value."
+                                                "parameters" (json-object "type" "object")))))
+         (conversation-append-user-message conversation "Question")
+         (context-admission-test--measure agent :envelope-length 64)
+         (let* ((*provider-context-request* (provider-context-request-create provider conversation tools))
+                (request                    (provider-request-object provider conversation tools))
+                (tokens                     (provider-request-input-token-estimate provider request)))
+           (test-assert (< 1200 tokens 5000)
+                        "admission adds the new tool header to measured occupancy"))
+         (let* ((*provider-context-request* (provider-context-request-create provider conversation tools))
+                (goal                       (make-string 20000 :initial-element #\g))
+                (request                    (provider-request-object provider conversation tools :goal-context goal)))
+           (test-assert
+            (and (equal goal (json-get request "instructions"))
+                 (handler-case (progn (provider-open-response-stream provider request :conversation conversation) nil)
+                   (provider-context-budget-error (condition)
+                     (> (provider-context-budget-error-estimated-input-tokens condition) 5000))))
+            "admission counts new top-level instructions even if the tool header also changes")
+           (test-assert (= 1 (context-admission-test-provider-network-calls provider))
+                        "only the measured request reached transport"))))
+     :model "gpt-6.2-sol"))
   nil)
 
 (-> test-context-admission-measured-invalidation () null)

@@ -3019,16 +3019,20 @@ a Responses function-call output has."
 
 (-> test-codex-catalog-context-suffix () null)
 (defun test-codex-catalog-context-suffix ()
-  "Change and expire catalog context after the same durable history."
-  (with-test-configuration (configuration)
+  "Test that catalog changes affect only the temporary instructions sent by Codex."
+  (with-test-configuration (base-configuration)
     (let* ((*context-contributors*        nil)
            (*context-resolver*            (cl-llm-provider-api:make-context-resolver))
            (*context-last-deliveries*     (make-hash-table :test #'equal))
            (*context-last-delivery-order* nil)
-           (row                           "FIRST-CATALOG-ROW")
-           (legacy-p                      t)
+           (configuration                 (configuration-copy base-configuration :model "gpt-6.2-sol"))
            (conversation                  (conversation-create configuration))
-           (provider                      (provider-create configuration)))
+           (tools                         (continuation-tool-namespaces))
+           (direct-url                    "https://chatgpt.com/backend-api/codex/responses")
+           (row                           "FIRST-CATALOG-ROW λ")
+           (request-instruction           "REQUEST-INSTRUCTION")
+           (goal                          "CURRENT-GOAL")
+           (sent                          nil))
       (register-context-contributor
        "codex-catalog-test"
        (lambda (context)
@@ -3039,35 +3043,86 @@ a Responses function-call output has."
                    :identifier "procedure-catalog" :introduction "Procedures"
                    :rows (list (knowledge-catalog--row row nil)) :resource "fact:procedures"
                    :description-limit 0)))
-          (when legacy-p
-            (list (change-class
-                   (make-context-contribution :identifier "legacy" :instruction "LEGACY-BLOCK")
-                   'anchored-context-contribution))))))
-      (dotimes (index 60)
-        (conversation-append-user-message conversation (format nil "History item ~D" index)))
-      (flet ((input ()
-               "Return the final Responses input."
-               (json-get (provider-request-object provider conversation #() :goal-context "goal")
-                         "input")))
-        (let* ((first   (input))
-               (count   60)
-               (history (json-encode (subseq first 0 count))))
-          (test-assert (and (search "History item 59" (json-encode (aref first (1- count))))
-                            (search "FIRST-CATALOG-ROW" (json-encode (subseq first count)))
-                            (search "LEGACY-BLOCK" (json-encode (subseq first count))))
-                       "catalog and legacy contributions follow the last durable item")
-          (setf row "SECOND-CATALOG-ROW" legacy-p nil)
-          (let ((changed (input)))
-            (test-assert (and (string= history (json-encode (subseq changed 0 count)))
-                              (search row (json-encode (subseq changed count)))
-                              (not (test-object-contains-string-p changed "FIRST-CATALOG-ROW"))
-                              (not (test-object-contains-string-p changed "LEGACY-BLOCK")))
-                         "only current context follows byte-identical history"))
-          (setf row nil)
-          (let ((expired (input)))
-            (test-assert (and (string= history (json-encode (subseq expired 0 count)))
-                              (equalp (subseq expired count) (vector (responses-developer-message "goal"))))
-                         "after catalog removal only the goal follows the same history"))))))
+          (when request-instruction
+            (list (make-context-contribution :identifier  "request-context"
+                                             :instruction request-instruction
+                                             :lifetime    ':next-request))))))
+      (conversation-append-user-message conversation "Question")
+      (conversation-append-provider-item
+       conversation (json-object "type" "reasoning" "summary" #() "encrypted_content" "opaque-sol-envelope"))
+      (conversation-append-provider-item
+       conversation (json-object "type" "message" "role" "assistant"
+                                 "content" (vector (json-object "type" "output_text" "text" "I will look it up."))))
+      (conversation-append-provider-item
+       conversation (json-object "type" "function_call" "call_id" "a" "arguments" "{}"
+                                 "namespace" "resource" "name" "read"
+                                 "responses_wire_name" (json-object "family" "CODEX" "name" "old_flat_read")))
+      (conversation-append-tool-result conversation "a" :tool-name "resource.read" :output "Lookup result" :success-p t)
+      (setf conversation (conversation-load (conversation-pathname conversation)))
+      (flet ((send (url &key compaction-p)
+               "Return the decoded request posted to URL by the Codex transport."
+               (with-test-environment (("AUTOLITH_PROVIDER_ENDPOINT" url))
+                 (let* ((provider (provider-create (configuration-copy configuration)))
+                        (request  (provider-request-object provider conversation tools
+                                                           :goal-context goal :compaction-p compaction-p)))
+                   (close (provider-open-response-stream provider request :conversation conversation
+                                                         :credentials                   (provider-tests--credentials configuration)))
+                   (test-assert (equal url (first sent)) "Codex posts to the configured endpoint")
+                   (second sent)))))
+        (test-call-with-function-replacements
+         (list (list 'provider-post-event-stream
+                     (lambda (url content &key headers keep-alive-p)
+                       (declare (ignore headers keep-alive-p))
+                       (setf sent (list url (json-decode (utf8-octets-to-string content))))
+                       (values (make-string-input-stream "") 200 nil))))
+         (lambda ()
+           (let* ((legacy        (send "https://example.invalid/codex/responses"))
+                  (legacy-input  (json-get legacy "input"))
+                  (history-count 5)
+                  (base          (json-get legacy "instructions"))
+                  (stable-input  (concatenate 'vector (vector (responses-developer-message base))
+                                              (subseq legacy-input 0 history-count)))
+                  (first         (send direct-url))
+                  (compact       (send direct-url :compaction-p t))
+                  (instructions  (json-get first "instructions")))
+             (test-assert
+              (and (= (+ history-count 3) (length legacy-input))
+                   (search goal (json-encode (aref legacy-input history-count)))
+                   (search row (json-encode (aref legacy-input (1+ history-count))))
+                   (search request-instruction (json-encode (aref legacy-input (+ 2 history-count)))))
+              "the override route puts the goal, catalog and one-request context after history")
+             (test-assert
+              (and (string= (json-encode stable-input) (json-encode (json-get first "input")))
+                   (equal "opaque-sol-envelope" (json-get (aref stable-input 2) "encrypted_content"))
+                   (equal "old_flat_read" (json-get (aref stable-input 4) "name"))
+                   (equal "Lookup result" (json-get (aref stable-input 5) "output")))
+              "the direct route prepends the base and replays the saved exchange")
+             (let ((row-position     (search row instructions))
+                   (request-position (search request-instruction instructions)))
+               (test-assert
+                (and (eql 0 (search goal instructions))
+                     row-position request-position (< (length goal) row-position request-position))
+                "the direct route orders the goal, catalog and one-request context in instructions"))
+             (setf row "SECOND-CATALOG-ROW" request-instruction nil)
+             (let ((changed (send direct-url)))
+               (test-assert
+                (and (search row (json-get changed "instructions"))
+                     (not (search "FIRST-CATALOG-ROW" (json-get changed "instructions")))
+                     (not (search "REQUEST-INSTRUCTION" (json-get changed "instructions"))))
+                "the direct route sends the edited catalog and omits the expired request context")
+               (setf row nil goal nil)
+               (let ((expired (send direct-url)))
+                 (test-assert (and (string= (json-encode stable-input) (json-encode (json-get expired "input")))
+                                   (not (nth-value 1 (gethash "instructions" expired))))
+                              "after temporary context expires the request includes only the base and history")
+                 (test-assert (equal *compaction-instructions* (json-get compact "instructions"))
+                              "compaction puts the checkpoint instructions in the field instead of ordinary context")
+                 (dolist (request (list first changed expired compact))
+                   (test-assert
+                    (and (string= (json-encode stable-input) (json-encode (json-get request "input")))
+                         (equal (json-get legacy "prompt_cache_key") (json-get request "prompt_cache_key"))
+                         (string= (json-encode (json-get legacy "tools")) (json-encode (json-get request "tools"))))
+                    "the serialized input, cache key and tools are shared by all direct requests"))))))))))
   nil)
 
 (defclass test-error-body-character-stream (test-character-input-stream)

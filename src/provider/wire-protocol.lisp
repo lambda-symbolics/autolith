@@ -607,6 +607,17 @@ NIL leaves the service default in place."))
   (declare (ignore provider))
   ':top-level)
 
+(-> provider--responses-suffix-field-p (responses-api-provider configuration) boolean)
+(defun provider--responses-suffix-field-p (provider configuration)
+  "Return true for GPT-6.2 Sol on the built-in ChatGPT Codex Responses route."
+  (let ((registration (model-provider-registration provider)))
+    (and (typep provider 'codex-subscription-provider)
+         registration
+         (eq (provider-registration-source registration) ':builtin)
+         (equal (provider-registration-name registration) "chatgpt")
+         (equal (config :model configuration) "gpt-6.2-sol")
+         (equal (config :provider-endpoint configuration) "https://chatgpt.com/backend-api/codex/responses"))))
+
 (defmethod provider-responses-request-fields
     ((provider codex-subscription-provider)
      (conversation conversation)
@@ -670,9 +681,10 @@ NIL leaves the service default in place."))
      &key goal-context compaction-p)
   "Project product history, prompt policy, and context into a Responses request.
 
-Ordinary requests put the goal and context after the history and return the
-context delivery as a second value. Compaction requests put the compaction
-instructions after the durable history."
+Return the ordinary context delivery as a second value. Put the request-local
+suffix after history by default, or in the instructions field for the built-in
+ChatGPT Codex route on GPT-6.2 Sol. For compaction, the suffix contains only
+the compaction instructions."
   (let* ((configuration       (provider-configuration provider))
          (hosted-tools        (provider-request-hosted-tools provider))
          (hosted-web-search-p (provider-hosted-web-search-tools-p hosted-tools))
@@ -714,13 +726,16 @@ instructions after the durable history."
                                                            :hosted-web-search-p hosted-web-search-p))
                 :suffix suffix
                 :options
-                (list :tool-choice               *provider-tool-choice*
-                        :deferred-tool-loading-p deferred-p
+                (list :tool-choice             *provider-tool-choice*
+                      :deferred-tool-loading-p deferred-p
+                      :responses-instructions-placement
+                      (when (provider--responses-suffix-field-p provider configuration)
+                        ':input-prefix-and-top-level-suffix)
                       ;; Share the eager compaction prefix with ordinary requests.
                       :always-eager-namespaces
                       (and (typep provider 'codex-subscription-provider)
                            (list (first *continuation-submit-tool*)))
-                      :tool-search-description   *codex-tool-search-description*
+                      :tool-search-description *codex-tool-search-description*
                       :reasoning-effort
                       (provider-responses-wire-effort provider configuration)
                       :reasoning-summary
