@@ -1002,11 +1002,15 @@
                 #:mcp-client-server-capabilities
                 #:mcp-client-server-info
                 #:mcp-client-transport
+                #:mcp-discovery-snapshot
+                #:mcp-discovery-snapshot-generation
                 #:mcp-http-transport-exchange-scope-function
                 #:mcp-http-transport-listener-failure
                 #:mcp-http-transport-pending-session-identifier
                 #:mcp-http-transport-session-identifier
                 #:mcp-session-expired
+                #:mcp-stale-tool-discovery
+                #:mcp-stale-tool-discovery-reason
                 #:mcp-stdio-transport
                 #:mcp-stdio-transport-ingress-projector
                 #:mcp-stdio-transport-stderr-text
@@ -1059,7 +1063,10 @@
                 #:mcp-server-runtime-tools-discovered-version
                 #:mcp-server-runtime-tools-revision
                 #:mcp-manager-runtimes
-                #:mcp-manager-lock)
+                #:mcp-manager-lock
+                ;; The scripted MCP transport follows the internal guarded-send protocol.
+                #:mcp-transport--capture-binding
+                #:mcp-transport--check-binding)
   (:import-from #:bordeaux-threads
                 #:condition-notify
                 #:condition-wait

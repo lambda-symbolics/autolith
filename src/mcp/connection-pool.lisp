@@ -22,6 +22,7 @@
   (lock (make-lock "MCP discovery operation"))
   snapshot
   instructions
+  client
   (schema-bytes 0 :type (integer 0))
   (pending-p nil :type (member nil t :running)))
 
@@ -33,13 +34,15 @@
 
 (-> mcp-manager--discovery-observations (mcp-manager) list)
 (defun mcp-manager--discovery-observations (manager)
-  "Copy published (RUNTIME SNAPSHOT INSTRUCTIONS) tuples without waiting for I/O."
+  "Copy published (RUNTIME SNAPSHOT INSTRUCTIONS CLIENT) tuples without waiting for I/O."
   (let ((discovery (mcp-manager-discovery manager)))
     (with-lock-held ((mcp-discovery-lock discovery))
       (loop for entry in (mcp-discovery-entries discovery)
-            collect (list (mcp-discovery-entry-runtime entry)
-                          (mcp-discovery-entry-snapshot entry)
-                          (mcp-discovery-entry-instructions entry))))))
+            collect
+            (list (mcp-discovery-entry-runtime entry)
+                  (mcp-discovery-entry-snapshot entry)
+                  (mcp-discovery-entry-instructions entry)
+                  (mcp-discovery-entry-client entry))))))
 
 (-> mcp-discovery--entry (mcp-discovery mcp-server-runtime) mcp-discovery-entry)
 (defun mcp-discovery--entry (discovery runtime)
@@ -72,16 +75,17 @@
 (-> mcp-discovery--publish (mcp-discovery mcp-discovery-entry) null)
 (defun mcp-discovery--publish (discovery entry)
   "Publish one completed observation. The caller owns ENTRY's operation lock."
-  (let* ((runtime      (mcp-discovery-entry-runtime entry))
-         (snapshot     (mcparen:mcp-server-runtime-snapshot runtime))
-         (instructions (and (eq (mcparen:mcp-discovery-snapshot-state snapshot) ':ready)
-                            (mcp-client-instructions (mcp-server-runtime-client runtime)))))
-    (with-lock-held ((mcp-discovery-lock discovery))
-      (unless (mcp-discovery-stopped-p discovery)
-        (setf (mcp-discovery-entry-schema-bytes entry)
-              (mcparen:mcp-discovery-snapshot-schema-bytes snapshot)
-              (mcp-discovery-entry-snapshot entry) snapshot
-              (mcp-discovery-entry-instructions entry) instructions))))
+  (multiple-value-bind (snapshot client)
+      (mcp-tools--runtime-observation (mcp-discovery-entry-runtime entry))
+    (let ((instructions (and (eq (mcparen:mcp-discovery-snapshot-state snapshot) ':ready)
+                             (mcp-client-instructions client))))
+      (with-lock-held ((mcp-discovery-lock discovery))
+        (unless (mcp-discovery-stopped-p discovery)
+          (setf (mcp-discovery-entry-schema-bytes entry)
+                (mcparen:mcp-discovery-snapshot-schema-bytes snapshot)
+                (mcp-discovery-entry-snapshot entry) snapshot
+                (mcp-discovery-entry-instructions entry) instructions
+                (mcp-discovery-entry-client entry) client)))))
   nil)
 
 (-> mcp-discovery--connect (mcp-discovery mcp-discovery-entry &key (:signal-p boolean)) null)
@@ -180,6 +184,7 @@
           (setf (mcp-discovery-entry-pending-p entry) nil
                 (mcp-discovery-entry-snapshot entry) nil
                 (mcp-discovery-entry-instructions entry) nil
+                (mcp-discovery-entry-client entry) nil
                 (mcp-discovery-entry-schema-bytes entry) 0)))))
   nil)
 
@@ -406,8 +411,8 @@
     (unless (equal revisions (mcp-registry-binding-reconciled-revisions binding))
       (mcp-tool-registry--replace-dynamic-tools
        registry manager
-       (loop for (runtime snapshot) in observations
-             append (mcp-tools--runtime-tool-objects runtime manager :snapshot snapshot :binding binding)))
+       (loop for (runtime snapshot nil client) in observations
+             append (mcp-tools--project-runtime-tools runtime manager snapshot :client client :binding binding)))
       (setf (mcp-registry-binding-reconciled-revisions binding) revisions)
       t)))
 

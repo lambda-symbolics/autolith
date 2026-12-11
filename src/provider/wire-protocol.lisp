@@ -471,7 +471,7 @@ entry with supports_search_tool."
    (config :model (provider-configuration provider))))
 
 (defparameter *codex-tool-search-description*
-  (format nil "# Tool discovery~2%Searches the deferred tool namespaces by namespace name, tool name, and description, and exposes the matching tools for the next model call. Some tools are not provided upfront; find them here before calling them. A namespace name such as resource or shell loads that whole namespace. Loaded tools stay available for the rest of the conversation, so search for each namespace once.")
+  (format nil "# Tool discovery~2%Searches available tools by namespace name, tool name, and description. Use the results on the next model call. A namespace name such as resource or shell loads that namespace. MCP tools can become inactive after discovery or refresh. Search again if an MCP tool is no longer active.")
   "The model-visible description of Autolith's client-executed tool search.")
 
 (defgeneric provider-tool-search-namespaces (provider tool-namespaces)
@@ -510,6 +510,37 @@ entry with supports_search_tool."
                      (setf (gethash "defer_loading" schema) t)
                      schema))))))
     output))
+
+(-> provider-tool-search-output-tools (json-object function) vector)
+(defun provider-tool-search-output-tools (output include-tool-p)
+  "Return the namespaces in OUTPUT with the tools accepted by INCLUDE-TOOL-P."
+  (let ((entries (json-get output "tools")))
+    (if (provider-cache-wire--array-p entries)
+        (coerce
+         (loop for namespace across entries
+               for name = (json-get namespace "name")
+               for tools = (remove-if-not (lambda (tool) (funcall include-tool-p name (json-get tool "name")))
+                                          (json-get namespace "tools"))
+               unless (zerop (length tools))
+                 collect (json-object "type" "namespace" "name" name
+                                      "description" (json-get namespace "description") "tools" tools))
+         'vector)
+        #())))
+
+(-> provider-history--without-mcp-expansions (list) list)
+(defun provider-history--without-mcp-expansions (history)
+  "Remove MCP schemas from search outputs while preserving their call IDs."
+  (mapcar (lambda (item)
+            (if (and (json-object-p item) (json-string= (json-get item "type") "tool_search_output"))
+                (let ((copy (json-object-copy item)))
+                  (setf (gethash "tools" copy)
+                        (provider-tool-search-output-tools
+                         item (lambda (namespace name)
+                                (declare (ignore name))
+                                (not (and (stringp namespace) (uiop:string-prefix-p "mcp__" namespace))))))
+                  copy)
+                item))
+          history))
 
 (defmethod provider-wire-tool-name
     ((provider responses-function-name-mixin) (namespace string) (name string))
@@ -664,7 +695,11 @@ instructions after the durable history."
              (context-resolve-request configuration conversation request-namespaces
                                       :goal-context goal-context)))
          (history
-           (provider-history-items provider conversation :include-ephemeral-p (not compaction-p))))
+           (provider-history-items provider conversation :include-ephemeral-p (not compaction-p)))
+         (replay
+           (if (and deferred-p *provider-hosted-tools-enabled-p*)
+               history
+               (provider-history--without-mcp-expansions history))))
     (multiple-value-bind (turn-context request-context)
         (context-delivery-suffix delivery)
       (let* ((suffix (if compaction-p
@@ -674,7 +709,7 @@ instructions after the durable history."
                (make-instance
                 'cl-llm-provider-api:wire-request
                 :model  (config :model configuration)
-                :items  (if web-run-p history (provider-history--without-discovered-web-run history))
+                :items  (if web-run-p replay (provider-history--without-discovered-web-run replay))
                 :prefix (list (system-prompt configuration :web-run-p           web-run-p
                                                            :hosted-web-search-p hosted-web-search-p))
                 :suffix suffix

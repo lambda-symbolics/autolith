@@ -837,27 +837,50 @@ knowledge of which store invariant a response broke."
                :request-number  request-number)))))
 
 (-> agent--answer-tool-searches
-    (agent provider-result vector &key (:request-number integer))
+    (agent provider-result vector &key (:request-number integer) (:mcp-candidates list))
     null)
-(defun agent--answer-tool-searches (agent result tool-namespaces &key request-number)
-  "Answer RESULT's client tool searches from the TOOL-NAMESPACES this request offered.
-
-Each answer is appended as a durable provider item, so the expansion replays in
-every later request and the server keeps those tools loaded without another
-search. The search covers exactly the namespaces the request advertised, so a
-restricted turn cannot discover tools outside its allowlist."
-  (let ((conversation (agent-conversation agent))
-        (provider     (agent-provider agent)))
-    (dolist (call (provider-result-tool-search-calls result))
-      (unless (non-empty-string-p (json-get call "call_id"))
-        (error 'agent-loop-error
-               :message         "The provider returned a tool search without a call_id."
-               :conversation-id (conversation-identifier conversation)
-               :request-number  request-number))
-      (agent--append-provider-item
-       agent
-       (provider-answer-tool-search provider call tool-namespaces)
-       :request-number request-number)))
+(defun agent--answer-tool-searches (agent result tool-namespaces &key request-number mcp-candidates)
+  "Answer genuine client searches from the request's namespaces and MCP candidates."
+  (unless (provider-result-tool-search-calls result)
+    (return-from agent--answer-tool-searches nil))
+  (let* ((conversation (agent-conversation agent))
+         (provider     (agent-provider agent))
+         (registry     (agent-tool-registry agent))
+         (namespaces   (concatenate 'vector tool-namespaces
+                                    (tool-registry-provider-schemas registry :tools mcp-candidates)))
+         (answers      nil)
+         (matched      nil))
+    (flet ((candidate (namespace name)
+             (find-if (lambda (tool)
+                        (and (string= namespace (tool-namespace tool))
+                             (string= name (tool-name tool))))
+                      mcp-candidates)))
+      (dolist (call (provider-result-tool-search-calls result))
+        (unless (non-empty-string-p (json-get call "call_id"))
+          (error 'agent-loop-error
+                 :message         "The provider returned a tool search without a call_id."
+                 :conversation-id (conversation-identifier conversation)
+                 :request-number  request-number))
+        (let ((answer (provider-answer-tool-search provider call namespaces)))
+          (push answer answers)
+          (provider-tool-search-output-tools
+           answer (lambda (namespace name)
+                    (when-let ((tool (candidate namespace name)))
+                      (pushnew tool matched))
+                    t))))
+      (when matched
+        (mcp-tool-registry-activate-tools registry (nreverse matched)))
+      (dolist (answer (nreverse answers))
+        (setf (gethash "tools" answer)
+              (provider-tool-search-output-tools
+               answer
+               (lambda (namespace name)
+                 (if-let ((tool (candidate namespace name)))
+                   (when (mcp-tool-registry-active-p registry tool)
+                     (mcp-tool-registry-note-selection registry tool (json-get answer "call_id"))
+                     t)
+                   t))))
+        (agent--append-provider-item agent answer :request-number request-number))))
   nil)
 
 (-> agent--note-persisted-assistant-response
@@ -965,11 +988,54 @@ restricted turn cannot discover tools outside its allowlist."
                     (agent-tool-storm-state-consecutive-withholds state))))
     reason))
 
+(-> agent--mcp-request-targets (agent keyword &key (:tool-allowlist list)) list)
+(defun agent--mcp-request-targets (agent mode &key tool-allowlist)
+  "Capture the exact active MCP tools that this request can call."
+  (let ((registry (agent-tool-registry agent)))
+    (case mode
+      (:restricted
+       (remove-if-not (lambda (tool)
+                        (and (typep tool 'mcp-provider-tool)
+                             (mcp-tool-registry-active-p registry tool)
+                             (member (tool-canonical-name tool) tool-allowlist :test #'string=)))
+                      (tool-registry-tools registry)))
+      (:fallback
+       (loop for (tool . source) in (mcp-tool-registry-selections registry)
+             when (eq source ':fallback) collect tool))
+      (:native
+       (when-let ((selections (mcp-tool-registry-selections registry)))
+         (let ((calls   (make-hash-table :test #'equal))
+               (outputs (make-hash-table :test #'equal)))
+           (dolist (item (provider-history-items (agent-provider agent) (agent-conversation agent)))
+             (cond
+               ((cl-llm-provider-api:provider-tool-search-call-p item)
+                (setf (gethash (json-get item "call_id") calls) t))
+               ((and (json-string= (json-get item "type") "tool_search_output")
+                     (gethash (json-get item "call_id") calls))
+                (setf (gethash (json-get item "call_id") outputs) item))))
+           (loop for (tool . source) in selections
+                 for output = (and (stringp source) (gethash source outputs))
+                 when (and output
+                           (plusp
+                            (length
+                             (provider-tool-search-output-tools
+                              output (lambda (namespace name)
+                                       (and (string= namespace (tool-namespace tool))
+                                            (string= name (tool-name tool))))))))
+                   collect tool)))))))
+
+(-> agent--mcp-fallback-target (json-object list) (option mcp-provider-tool))
+(defun agent--mcp-fallback-target (call targets)
+  "Read the exact target of a fallback CALL from the request's TARGETS."
+  (let ((name (json-get (json-decode (json-get call "arguments")) "name")))
+    (when (stringp name)
+      (find name targets :key #'tool-canonical-name :test #'string=))))
+
 (-> agent--tool-call-plans
-    (agent list &key (:storm-state (option agent-tool-storm-state)))
+    (agent list &key (:storm-state (option agent-tool-storm-state)) (:mcp-mode (option keyword)) (:mcp-targets list))
     list)
-(defun agent--tool-call-plans (agent calls &key storm-state)
-  "Return CALLS annotated with tools, persistence, barriers, and storm guards."
+(defun agent--tool-call-plans (agent calls &key storm-state mcp-mode mcp-targets)
+  "Return CALLS annotated with tools, request authority, and execution guards."
   (let ((barrier-seen-p nil)
         (plans          nil)
         (registry       (agent-tool-registry agent)))
@@ -978,10 +1044,21 @@ restricted turn cannot discover tools outside its allowlist."
              (name      (json-get call "name"))
              (argument-error
                (agent--sanitize-tool-call-arguments call))
-             (tool
+             (exact-tool
                (and (non-empty-string-p namespace)
                     (non-empty-string-p name)
                     (tool-registry-find registry namespace name)))
+             (fallback-search-p
+               (and (eq mcp-mode ':fallback) (typep exact-tool 'mcp-search-tool)))
+             (fallback-target
+               (and (eq mcp-mode ':fallback) (typep exact-tool 'mcp-call-tool)
+                    (not argument-error) (agent--mcp-fallback-target call mcp-targets)))
+             (mcp-denied-p
+               (or (and (typep exact-tool 'mcp-provider-tool)
+                        (or (eq mcp-mode ':fallback) (not (member exact-tool mcp-targets))))
+                   (and (typep exact-tool '(or mcp-search-tool mcp-call-tool))
+                        (not (eq mcp-mode ':fallback)))))
+             (tool      (or fallback-target exact-tool))
              (blocked-p barrier-seen-p)
              (call-signature
                (and storm-state
@@ -1005,14 +1082,19 @@ restricted turn cannot discover tools outside its allowlist."
                    (if tool
                        (tool-conversation-persistence tool)
                        ':durable))))
-         (push (list :call            call
-                     :tool            tool
-                     :persistence     persistence
-                     :blocked-p       blocked-p
-                     :argument-error  argument-error
-                     :signature       call-signature
-                     :storm-state     storm-state
-                     :withheld-reason withheld-reason)
+        (push (list :call              call
+                    :tool              tool
+                    :mcp-direct        (and (typep exact-tool 'mcp-provider-tool) exact-tool)
+                    :mcp-mode          mcp-mode
+                    :mcp-denied-p      mcp-denied-p
+                    :fallback-search-p fallback-search-p
+                    :fallback-target   fallback-target
+                    :persistence       persistence
+                    :blocked-p         blocked-p
+                    :argument-error    argument-error
+                    :signature         call-signature
+                    :storm-state       storm-state
+                    :withheld-reason   withheld-reason)
               plans)
         (when (and tool
                    (null withheld-reason)
@@ -1126,6 +1208,30 @@ restricted turn cannot discover tools outside its allowlist."
              :output     message))))
   nil)
 
+(-> agent--mcp-plan-denied-p (tool-registry list) boolean)
+(defun agent--mcp-plan-denied-p (registry plan)
+  "Return true if PLAN cannot dispatch its MCP call through REGISTRY."
+  (let* ((call      (getf plan :call))
+         (namespace (json-get call "namespace"))
+         (name      (json-get call "name"))
+         (selected  (getf plan :mcp-direct)))
+    (cond
+      ((getf plan :mcp-denied-p)
+       t)
+      ((not (non-empty-string-p name))
+       nil)
+      ((not (non-empty-string-p namespace))
+       (some (lambda (tool)
+               (and (typep tool '(or mcp-provider-tool mcp-search-tool mcp-call-tool))
+                    (string= name (tool-name tool))))
+             (tool-registry-tools registry)))
+      (t
+       (let ((current (tool-registry-find registry namespace name)))
+         (or (and (or selected (typep current 'mcp-provider-tool))
+                  (not (eq selected current)))
+             (and selected (eq (getf plan :mcp-mode) ':native)
+                  (not (stringp (rest (assoc selected (mcp-tool-registry-selections registry))))))))))))
+
 (-> agent--execute-tool-plan
     (agent list &key (:observer agent-observer) (:tool-restriction-p boolean)
                      (:record-timings-p boolean))
@@ -1162,6 +1268,8 @@ restricted turn cannot discover tools outside its allowlist."
            (and tool-restriction-p '("workspace")))
          (*telemetry-tool-corrects-previous-p* nil)
          (*telemetry-tool-arguments*           nil)
+         (*mcp-fallback-search-p*              (getf plan :fallback-search-p))
+         (*mcp-fallback-target*                (getf plan :fallback-target))
          (*telemetry-tool-capture-p*           (not (null *telemetry-run*)))
          (*telemetry-tool-name*                (function-call-canonical-name call))
          (real-start                           (get-internal-real-time))
@@ -1179,6 +1287,9 @@ restricted turn cannot discover tools outside its allowlist."
                                    :code ':storm-withheld))
                   (argument-error
                    (tool-mechanics argument-error :code ':invalid-arguments))
+                  ((agent--mcp-plan-denied-p (agent-tool-registry agent) plan)
+                   (tool-failure "This request did not authorize that MCP tool. Discover it before calling it."
+                                 :denied-p t))
                   (t
                    (agent-observer-call-with-tool-execution
                     observer call-id
@@ -1906,6 +2017,28 @@ new evidence from the selected items as unsummarized."
   (let ((value (config :max-output-tokens (agent-configuration agent))))
     (and (integerp value) (plusp value) value)))
 
+(-> agent--mcp-provider-schemas (agent &key (:tool-restriction-p boolean) (:tool-allowlist list)) vector)
+(defun agent--mcp-provider-schemas (agent &key tool-restriction-p tool-allowlist)
+  "Return the registry declarations without MCP activation state on ordinary requests."
+  (let* ((registry (agent-tool-registry agent))
+         (native-p (provider-deferred-tool-loading-p (agent-provider agent)))
+         (tools    (remove-if (lambda (tool)
+                               (typecase tool
+                                 (mcp-provider-tool
+                                  (not (and tool-restriction-p (mcp-tool-registry-active-p registry tool))))
+                                 ((or mcp-search-tool mcp-call-tool)
+                                  (or native-p tool-restriction-p))))
+                             (tool-registry-tools registry))))
+    (if tool-restriction-p
+        (tool-registry-provider-schemas registry :tools tools :canonical-names tool-allowlist)
+        (tool-registry-provider-schemas registry :tools tools))))
+
+(-> agent--mcp-context-contributions (agent) list)
+(defun agent--mcp-context-contributions (agent)
+  "Return MCP guidance for the current model's discovery protocol."
+  (mcp-tool-registry-context-contributions
+   (agent-tool-registry agent) :native-p (provider-deferred-tool-loading-p (agent-provider agent))))
+
 (-> agent--tool-namespaces
     (agent &key (:tools-p boolean) (:tool-restriction-p boolean) (:tool-allowlist (option list))
                 (:compaction-p boolean) (:experience-p boolean))
@@ -1920,14 +2053,11 @@ never compacts in the ordinary course. A compaction request then repeats the
 declarations of the ordinary requests around it and only forces that call, so
 it reads the prompt prefix they cached instead of paying for the whole history
 again. A COMPACTION-P request declares compaction.submit in any case."
-  (let ((offered (cond
-                   ((not tools-p)
-                    #())
-                   (tool-restriction-p
-                    (tool-registry-provider-schemas (agent-tool-registry agent)
-                                                    :canonical-names tool-allowlist))
-                   (t
-                    (tool-registry-provider-schemas (agent-tool-registry agent))))))
+  (let ((offered (if tools-p
+                     (agent--mcp-provider-schemas agent
+                                                  :tool-restriction-p tool-restriction-p
+                                                  :tool-allowlist     tool-allowlist)
+                     #())))
     (if (or compaction-p
             (and (plusp (length offered)) (agent-compaction-tool-p agent)))
         (concatenate 'vector offered
@@ -1956,7 +2086,7 @@ again. A COMPACTION-P request declares compaction.submit in any case."
             (agent--request-tool-choice tools-p tool-restriction-p tool-rounds))
           (*context-request-contributions*
             (and tools-p (not tool-restriction-p)
-                 (mcp-tool-registry-context-contributions (agent-tool-registry agent)))))
+                 (agent--mcp-context-contributions agent))))
       (multiple-value-bind (request delivery)
           (provider-request-object provider candidate tool-namespaces
                                    :goal-context goal-context)
@@ -1998,7 +2128,7 @@ A provider without a request encoder gets the known-history estimate."
          :family        (provider-family provider))))
     (let* ((*provider-context-request*
              (provider-context-request-create
-              provider conversation (tool-registry-provider-schemas (agent-tool-registry agent))))
+               provider conversation (agent--mcp-provider-schemas agent)))
            (*request-context-participant*
              (participant-state-identity (agent-participant-state agent)))
            (*provider-hosted-tools-enabled-p* (not tool-restriction-p))
@@ -2012,7 +2142,7 @@ A provider without a request encoder gets the known-history estimate."
            (*request-context-hurry-up-p*      (agent-hurry-up-p agent))
            (*context-request-contributions*
              (and tools-p (not tool-restriction-p)
-                  (mcp-tool-registry-context-contributions (agent-tool-registry agent))))
+                  (agent--mcp-context-contributions agent)))
            (request
              (agent--with-captured-delivery
                (lambda ()
@@ -2221,6 +2351,9 @@ compaction before the user message."
                (cache-prefix    nil)
                (context-request nil)
                (verified-model  nil)
+               (mcp-mode        nil)
+               (mcp-candidates  nil)
+               (mcp-targets     nil)
                (result
                  (loop
                    (agent--prepare-provider-request agent observer)
@@ -2245,7 +2378,7 @@ compaction before the user message."
                                    (setf context-request
                                          (provider-context-request-create
                                           provider conversation
-                                          (tool-registry-provider-schemas (agent-tool-registry agent)))))
+                                            (agent--mcp-provider-schemas agent))))
                                  (*provider-context-request*       context-request)
                                  (*request-context-participant*
                                    (participant-state-identity (agent-participant-state agent)))
@@ -2261,8 +2394,23 @@ compaction before the user message."
                                  (*context-request-contributions*
                                    (and tools-p
                                         (not tool-restriction-p)
-                                        (mcp-tool-registry-context-contributions
-                                         (agent-tool-registry agent)))))
+                                        (agent--mcp-context-contributions agent))))
+                             (setf mcp-mode
+                                   (cond
+                                     ((not tool-calls-p)
+                                      nil)
+                                     (tool-restriction-p
+                                      ':restricted)
+                                     ((provider-deferred-tool-loading-p provider)
+                                      ':native)
+                                     (t
+                                      ':fallback))
+                                   mcp-candidates
+                                   (and (eq mcp-mode ':native)
+                                        (mcp-tool-registry-discovered-tools (agent-tool-registry agent)))
+                                   mcp-targets
+                                   (and mcp-mode
+                                        (agent--mcp-request-targets agent mcp-mode :tool-allowlist tool-allowlist)))
                             (setf verified-model
                                   (when registration
                                     (list (provider-registration-name registration)
@@ -2348,7 +2496,10 @@ compaction before the user message."
                                                               :request-number request-number)
                         ;; Preserve the original submission arguments for envelope validation.
                         (unless submission-p
-                          (setf call-plans (agent--tool-call-plans agent calls :storm-state storm-state)))
+                          (setf call-plans (agent--tool-call-plans agent calls
+                                                                  :storm-state storm-state
+                                                                  :mcp-mode    mcp-mode
+                                                                  :mcp-targets mcp-targets)))
                         (setf persistence-started-p t)
                         (agent--persist-provider-result agent result
                                                         :request-number request-number
@@ -2368,7 +2519,9 @@ compaction before the user message."
             (unless submission-p
               (let ((*provider-hosted-tools-enabled-p* (not tool-restriction-p))
                     (*provider-tool-choice*            (or final-tool tool-choice)))
-                (agent--answer-tool-searches agent result tool-namespaces :request-number request-number)))
+                (agent--answer-tool-searches agent result
+                                             (if tool-calls-p tool-namespaces #())
+                                             :request-number request-number :mcp-candidates mcp-candidates)))
             (agent--note-persisted-assistant-response
              observer result request-number)
             (agent-observer-status observer :provider-request-completed

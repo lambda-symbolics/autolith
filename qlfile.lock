@@ -196,8 +196,8 @@
   :version "git-3fb593974c1c58f56a62055088e768c91f32e5a3"))
 ("mcparen" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/mcparen.git" :ref "d6c7cf7db674dbf625e88b3a2560545b6c3d61e8")
-  :version "git-d6c7cf7db674dbf625e88b3a2560545b6c3d61e8"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/mcparen.git" :ref "044c777cfee7984959a2f0af2d0b3817ceec6804")
+  :version "git-044c777cfee7984959a2f0af2d0b3817ceec6804"))
 ("sbcl-generations" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/sbcl-generations.git" :ref "8007d504236d8968daa666a878ed73abfa750f93")

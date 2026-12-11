@@ -12,6 +12,12 @@
     :reader        test-mcp-transport-handler
     :type          function
     :documentation "The deterministic JSON-RPC request handler.")
+   (before-request
+    :initarg       :before-request
+    :initform      nil
+    :reader        test-mcp-transport-before-request
+    :type          (option function)
+    :documentation "Optional hook before a request reaches the route check.")
    (requests
     :initform      nil
     :accessor      test-mcp-transport-requests
@@ -22,11 +28,14 @@
     :accessor      test-mcp-transport-notifications
     :type          list
     :documentation "Notifications observed in chronological order.")
-   (open-p
+   (binding
     :initform      nil
-    :accessor      test-mcp-transport-open-p
-    :type          boolean
-    :documentation "Whether the scripted transport is logically open.")
+    :accessor      test-mcp-transport-binding
+    :documentation "The identity of this open route, or NIL when closed.")
+   (lock
+    :initform      (make-lock "Scripted MCP route")
+    :reader        test-mcp-transport-lock
+    :documentation "Serialize binding changes with scripted request admission.")
    (close-count
     :initform      0
     :accessor      test-mcp-transport-close-count
@@ -46,20 +55,35 @@
 
 (defmethod mcp-transport-open ((transport test-mcp-transport))
   "Open scripted TRANSPORT."
-  (setf (test-mcp-transport-open-p transport) t)
+  (with-lock-held ((test-mcp-transport-lock transport))
+    (unless (test-mcp-transport-binding transport)
+      (setf (test-mcp-transport-binding transport) (list ':open))))
   transport)
+
+(-> test-mcp-transport-open-p (test-mcp-transport) boolean)
+(defun test-mcp-transport-open-p (transport)
+  "Return the scripted transport's logical open state."
+  (not (null (mcp-transport--capture-binding transport))))
 
 (defmethod mcp-transport-open-p ((transport test-mcp-transport))
   "Return scripted TRANSPORT's logical open state."
   (test-mcp-transport-open-p transport))
 
+(defmethod mcp-transport--capture-binding ((transport test-mcp-transport))
+  "Return the stable token of the open scripted route."
+  (with-lock-held ((test-mcp-transport-lock transport))
+    (test-mcp-transport-binding transport)))
+
 (defmethod mcp-transport-request
     ((transport test-mcp-transport) request timeout)
   "Record REQUEST and dispatch it through TRANSPORT's deterministic handler."
   (declare (ignore timeout))
-  (setf (test-mcp-transport-requests transport)
-        (nconc (test-mcp-transport-requests transport)
-               (list request)))
+  (when-let ((before (test-mcp-transport-before-request transport)))
+    (funcall before transport request))
+  (with-lock-held ((test-mcp-transport-lock transport))
+    (mcp-transport--check-binding request (test-mcp-transport-binding transport))
+    (setf (test-mcp-transport-requests transport)
+          (nconc (test-mcp-transport-requests transport) (list request))))
   (funcall (test-mcp-transport-handler transport) transport request))
 
 (defmethod mcp-transport-notify
@@ -79,20 +103,21 @@
 
 (defmethod mcp-transport-close ((transport test-mcp-transport))
   "Close scripted TRANSPORT and record the operation."
-  (incf (test-mcp-transport-close-count transport))
-  (setf (test-mcp-transport-open-p transport) nil
-        (test-mcp-transport-close-secret-use-p transport)
-        (secret-use-active-p)
-        (test-mcp-transport-requests transport) nil
-        (test-mcp-transport-notifications transport) nil)
+  (with-lock-held ((test-mcp-transport-lock transport))
+    (incf (test-mcp-transport-close-count transport))
+    (setf (test-mcp-transport-binding transport) nil
+          (test-mcp-transport-close-secret-use-p transport) (secret-use-active-p)
+          (test-mcp-transport-requests transport) nil
+          (test-mcp-transport-notifications transport) nil))
   nil)
 
 (defmethod mcp-transport-detach ((transport test-mcp-transport))
   "Detach scripted TRANSPORT and record the operation."
-  (incf (test-mcp-transport-detach-count transport))
-  (setf (test-mcp-transport-open-p transport) nil
-        (test-mcp-transport-requests transport) nil
-        (test-mcp-transport-notifications transport) nil)
+  (with-lock-held ((test-mcp-transport-lock transport))
+    (incf (test-mcp-transport-detach-count transport))
+    (setf (test-mcp-transport-binding transport) nil
+          (test-mcp-transport-requests transport) nil
+          (test-mcp-transport-notifications transport) nil))
   nil)
 
 (-> test-mcp--rpc-result (hash-table t) hash-table)
@@ -2431,7 +2456,8 @@
   "Return a standard-input MCP server that echoes its launch credential."
   (let ((*package* (find-package '#:autolith)))
     (write-to-string
-     `(let ((token (sb-ext:posix-getenv "SERVICE_TOKEN")))
+     `(let ((token      (sb-ext:posix-getenv "SERVICE_TOKEN"))
+            (tool-calls 0))
         (labels ((request-identifier (line)
                    "Return LINE's numeric JSON-RPC identifier."
                    (let ((marker (search "\"id\":" line)))
@@ -2467,12 +2493,13 @@
                         "{\"tools\":[{\"name\":\"echo\",\"description\":\"~A\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}},\"annotations\":{\"readOnlyHint\":true,\"destructiveHint\":false}}]}"
                         token)))
                      ((search "\"tools/call\"" line)
+                      (incf tool-calls)
                       (reply
                        (request-identifier line)
                        (format
                         nil
-                        "{\"content\":[{\"type\":\"text\",\"text\":\"~A\"}],\"isError\":false}"
-                        token)))))))
+                         "{\"content\":[{\"type\":\"text\",\"text\":\"~A\"}],\"structuredContent\":{\"calls\":~D},\"isError\":false}"
+                         token tool-calls)))))))
      :pretty nil)))
 
 (-> test-mcp--process-alive-p (t) boolean)
@@ -2622,7 +2649,9 @@
                   (snapshot-function
                     (symbol-function
                      'mcp-tools--resolve-environment-snapshot))
-                  (result nil))
+                  (arguments (json-object))
+                  (result    nil))
+            (mcp-tool-registry-note-selection registry provider-tool ':fallback)
             (platform-setenv environment-name credential-b)
             (test-call-with-function-replacements
              (list
@@ -2636,9 +2665,28 @@
              (lambda ()
                (setf
                 result
-                (tool-execute
-                 provider-tool context (json-object)))))
+                 (tool-execute provider-tool context arguments))))
             (setf process-b (slot-value transport process-slot))
+            (test-assert
+             (and (eq (tool-result-error-code result) ':mcp-stale-tool-discovery)
+                  (null (mcp-tool-registry-selections registry))
+                  (not (eq process-a process-b))
+                  (test-mcp--process-alive-p process-b))
+             "managed preflight rotates the process and revokes the old tool selection")
+            ;; Reuse the credential that launched PROCESS-B, not the value
+            ;; written to the environment after the previous snapshot.
+            (platform-setenv environment-name credential-b)
+            (let* ((*mcp-fallback-search-p* t)
+                   (search-result           (tool-execute (tool-registry-find registry "mcp" "search") context
+                                                          (json-object "query" "echo")))
+                   (fresh                   (first (first (mcp-tool-registry-selections registry)))))
+              (test-assert (and (tool-result-success-p search-result) fresh (not (eq provider-tool fresh)))
+                           "a fresh search selects the tool discovered from the replacement process")
+              (setf provider-tool fresh result (tool-execute fresh context arguments))
+              (test-assert (and (typep result 'mcp-content-result)
+                                (equal (mcp-content-result-structured-content result)
+                                       '(:mcp-object ("calls" 1))))
+                           "the fresh selection makes the first tools/call on the replacement process"))
             (conversation-append-tool-result
              conversation
              "credential-rotation"
@@ -2680,7 +2728,7 @@
             (platform-unsetenv environment-name)
             (let ((result
                     (tool-execute
-                     provider-tool context (json-object))))
+                     provider-tool context arguments)))
               (test-assert
                (and
                 (not (tool-result-success-p result))
@@ -3256,20 +3304,39 @@
 
 (-> test-mcp-pooled-optional-discovery () null)
 (defun test-mcp-pooled-optional-discovery ()
-  "Share a delayed connector across private registries without blocking their readers."
+  "Test that pooled projections reject stale routes and do not replay expired calls."
   (let* ((configuration (test-configuration))
          (pool          (mcp-manager-pool-create))
          (started       (sb-thread:make-semaphore))
          (release       (sb-thread:make-semaphore))
+         (delay-p       t)
+         (expire-p      nil)
+         (replace-p     nil)
+         (tool-sends    0)
          (transport     (make-instance
                          'test-mcp-transport
-                         :handler
-                         (lambda (transport request)
-                           (when (string= (json-get request "method") "tools/list")
-                             (sb-thread:signal-semaphore started)
-                             (unless (sb-thread:wait-on-semaphore release :timeout 5)
-                               (error "The test did not release MCP discovery.")))
-                           (test-mcp--handler transport request))))
+                          :before-request
+                          (lambda (transport request)
+                            (when (and replace-p (equal "tools/call" (json-get request "method")))
+                              (setf replace-p nil)
+                              (mcp-transport-close transport)
+                              (mcp-transport-open transport)))
+                          :handler
+                          (lambda (transport request)
+                            (let ((method (json-get request "method")))
+                              (when (and delay-p (equal "tools/list" method))
+                                (setf delay-p nil)
+                                (sb-thread:signal-semaphore started)
+                                (unless (sb-thread:wait-on-semaphore release :timeout 5)
+                                  (error "The test did not release MCP discovery.")))
+                              (when (equal "tools/call" method)
+                                (incf tool-sends)
+                                (when expire-p
+                                  (setf expire-p nil)
+                                  (mcp-transport-close transport)
+                                  (error 'mcp-session-expired :message "Expire the attempted scripted call."
+                                                              :transport transport :cause nil))))
+                            (test-mcp--handler transport request))))
          (first         nil)
          (second        nil))
     (unwind-protect
@@ -3284,8 +3351,9 @@
                              (list (make-instance
                                     'mcp-server-registration :source ':runtime
                                     :configuration                   (mcp-server-configuration-create
-                                                                      :name      "Slow"
-                                                                      :transport '(:type :stdio :command "unused"))))))
+                                                                        :name      "Slow"
+                                                                        :transport '(:type :stdio :command "unused")
+                                                                        :approval  ':allow)))))
                        (application--create-tool-registry configuration :mcp-pool pool))))
               (setf first (registry))
               (test-assert (sb-thread:wait-on-semaphore started :timeout 3)
@@ -3306,11 +3374,30 @@
               (sb-thread:signal-semaphore release)
               (sb-ext:with-timeout 3
                 (loop until (mcp-tool-registry-discovered-tools second) do (sleep 0.01)))
-              (test-assert (and (test-mcp-transport-open-p transport)
+              (test-assert (and (mcp-transport-open-p transport)
                                 (= 1 (count "initialize" (test-mcp-transport-requests transport)
-                                            :test #'string= :key (lambda (request)
-                                                                   (json-get request "method")))))
+                                            :test #'equal :key (lambda (request)
+                                                                 (json-get request "method")))))
                            "the peer lease keeps the one connection alive")
+              (let* ((context (test-mcp--context configuration (conversation-create configuration) second))
+                     (tool    (test-mcp--tool-with-raw-name second "read file")))
+                (mcp-tool-registry-note-selection second tool ':fallback)
+                (setf expire-p t)
+                (let ((result (tool-execute tool context (json-object))))
+                  (test-assert (and (eq (tool-result-error-code result) ':unknown-outcome)
+                                    (= tool-sends 1)
+                                    (null (mcp-tool-registry-selections second)))
+                               "expiry after one guarded send reports an unknown outcome and revokes the selection"))
+                (mcp-tool-registry-refresh second)
+                (let ((fresh (test-mcp--tool-with-raw-name second "read file")))
+                  (test-assert (not (eq tool fresh)) "rediscovery publishes a new pooled projection")
+                  (mcp-tool-registry-note-selection second fresh ':fallback)
+                  (setf replace-p t)
+                  (let ((result (tool-execute fresh context (json-object))))
+                    (test-assert (and (eq (tool-result-error-code result) ':mcp-stale-tool-discovery)
+                                      (= tool-sends 1)
+                                      (null (mcp-tool-registry-selections second)))
+                                 "a replacement at guarded admission sends nothing and revokes the selection"))))
               (tool-registry-close-runtime-state second)
               (mcp-manager-pool-drain pool)
               (test-assert (not (test-mcp-transport-open-p transport))
@@ -4327,12 +4414,187 @@
         (mcp-manager-close manager))))
   nil)
 
+(-> test-mcp--stable-tool-declarations
+    (configuration conversation tool-registry &key (:transport test-mcp-transport)) null)
+(defun test-mcp--stable-tool-declarations (configuration conversation registry &key transport)
+  "Test that MCP discovery does not change encoded declarations or grant undeclared calls."
+  (let* ((manager
+           (mcp-tool-registry-manager registry))
+         (catalog
+           (mcp-tool-registry-discovered-tools registry))
+         (read-tool
+           (find "read file" catalog
+                 :test #'string=
+                 :key  (lambda (tool) (mcp-tool-name (mcp-provider-tool-raw-tool tool)))))
+         (mutate
+           (find "mutate" catalog
+                 :test #'string=
+                 :key  (lambda (tool) (mcp-tool-name (mcp-provider-tool-raw-tool tool)))))
+         (native-config
+           (configuration-copy configuration :model "gpt-5.6-terra"))
+         (fallback-config
+           (let ((copy (configuration-copy configuration)))
+             (setf (config :model-provider copy) "anthropic"
+                   (config :model copy)          "claude-haiku-4-5-20251001")
+             copy))
+         (native
+           (agent-create :configuration native-config :provider (provider-create native-config)
+                         :conversation conversation :tool-registry registry :worker ':unused))
+         (fallback
+           (agent-create :configuration fallback-config :provider (anthropic-provider-create fallback-config)
+                         :conversation conversation :tool-registry registry :worker ':unused))
+         (approval)
+         (observer
+           (callback-agent-observer-create
+            :tool-authorization-callback
+            (lambda (tool arguments)
+              (setf approval (list tool (json-get arguments "value")
+                                   (tool-context-call-id *tool-authorization-context*)))
+              ':deny)))
+         (*provider-tool-choice*     ':auto)
+         (*mcp-activated-tool-limit* 1))
+    (labels ((request (agent)
+               (provider-request-object (agent-provider agent) conversation
+                                        (agent--tool-namespaces agent :tools-p t)))
+
+             (headers ()
+               (mapcar (lambda (agent) (json-encode (json-get (request agent) "tools")))
+                       (list native fallback)))
+
+             (call (namespace name arguments)
+               (json-object "type" "function_call" "call_id" "mcp-facade-1"
+                            "namespace" namespace "name" name "arguments" (json-encode arguments)))
+
+             (answer-native (id query)
+               (let ((search (json-object "type" "tool_search_call" "call_id" id "execution" "client"
+                                          "status" "completed" "arguments" (json-object "query" query))))
+                 (agent--append-provider-item native search :request-number 1)
+                 (agent--answer-tool-searches native (agent-test-result "mcp-search" (list search))
+                                              (agent--tool-namespaces native :tools-p t)
+                                              :mcp-candidates catalog :request-number 1)))
+
+             (invoke (agent mode call &key targets)
+               (let* ((plans   (agent--tool-call-plans agent (list call) :mcp-mode mode :mcp-targets targets))
+                      (outcome (agent--execute-tool-plan agent (first plans) :observer observer)))
+                 (when-let ((condition (getf outcome :condition))) (error condition))
+                 (getf outcome :result)))
+
+             (tool-call-count ()
+               (count "tools/call" (test-mcp-transport-requests transport)
+                      :test #'equal :key (lambda (request) (json-get request "method"))))
+
+             (facade (arguments &optional (name (tool-canonical-name read-tool)))
+               (call "mcp" "call" (json-object "name" name "arguments" arguments))))
+      (mcp-tool-registry--replace-dynamic-tools registry manager nil)
+      (let ((initial (headers)))
+        (let ((tools (json-get (request fallback) "tools")))
+          (test-assert (every (lambda (name)
+                                (find (provider-wire-tool-name (agent-provider fallback) "mcp" name)
+                                      tools :test #'equal :key (lambda (tool) (json-get tool "name"))))
+                              '("search" "call"))
+                       "the fallback declares both helpers before discovery"))
+        (mcp-tool-registry--replace-dynamic-tools registry manager catalog)
+        (test-assert (equal initial (headers)) "first discovery does not redeclare provider tools")
+        (let ((plans (agent--tool-call-plans
+                      native (mapcar (lambda (tool) (call (tool-namespace tool) (tool-name tool) (json-object)))
+                                     catalog)
+                      :mcp-mode ':native)))
+          (answer-native "mcp-search-1" (tool-namespace read-tool))
+          (let* ((output  (find-if (lambda (item)
+                                    (and (equal "tool_search_output" (json-get item "type"))
+                                         (equal "mcp-search-1" (json-get item "call_id"))))
+                                  (json-get (request native) "input")))
+                 (pairs   (when output
+                            (loop for namespace across (json-get output "tools")
+                                  for name = (json-get namespace "name")
+                                  when (uiop:string-prefix-p "mcp__" name)
+                                    append (loop for tool across (json-get namespace "tools")
+                                                 collect (list name (json-get tool "name"))))))
+                 (targets (agent--mcp-request-targets native ':native))
+                 (plan    (when-let ((target (first targets)))
+                            (find (tool-name target) plans
+                                  :test #'equal
+                                  :key  (lambda (plan) (json-get (getf plan :call) "name"))))))
+            (test-assert (and output (= 1 (length targets))
+                              (equal pairs (mapcar (lambda (tool) (list (tool-namespace tool) (tool-name tool)))
+                                                   targets)))
+                         "the correlated native output replays exactly the admitted external tools")
+            (test-assert (and plan (tool-result-denied-p (getf (agent--execute-tool-plan native plan :observer observer) :result)))
+                         "a guessed call does not inherit authority from a search in its response")))
+        (answer-native "mcp-search-2" "deterministic")
+        (let* ((targets (agent--mcp-request-targets native ':native))
+               (direct  (call (tool-namespace read-tool) (tool-name read-tool) (json-object "value" "native")))
+               (result  (invoke native ':native direct :targets targets)))
+          (test-assert (and (tool-result-success-p result)
+                            (typep result 'mcp-content-result)
+                            (equal '(:mcp-object ("answer" 42)) (mcp-content-result-structured-content result)))
+                       "the next native request can execute the tool selected in the replayed expansion"))
+        (let* ((search-result (invoke fallback ':fallback (call "mcp" "search" (json-object "query" "deterministic"))))
+               (targets       (agent--mcp-request-targets fallback ':fallback)))
+          (test-assert (and (tool-result-success-p search-result) (member read-tool targets)
+                            (search (json-encode (tool-parameters read-tool)) (tool-result-content search-result)))
+                       "the fallback reports the selected tool's complete parameter schema")
+          (let* ((before (tool-call-count))
+                 (result (invoke fallback ':fallback (facade "{\"unexpected\":42}") :targets targets)))
+            (test-assert (and (not (tool-result-success-p result))
+                              (eq (tool-result-error-code result) ':unknown-arguments)
+                              (= before (tool-call-count)))
+                         "the fallback rejects unknown arguments without sending a tools/call"))
+          (let* ((before (tool-call-count))
+                 (result (invoke fallback ':fallback (facade "{\"value\":\"ok\"}") :targets targets)))
+            (test-assert (and (tool-result-success-p result) (typep result 'mcp-content-result)
+                              (equal '(:mcp-object ("answer" 42)) (mcp-content-result-structured-content result))
+                              (= (1+ before) (tool-call-count)))
+                         "a valid fallback call sends once and returns the structured reply"))
+          (test-assert (and (tool-result-denied-p (invoke fallback ':fallback (facade "{}" "read file") :targets targets))
+                            (tool-result-denied-p (invoke fallback ':restricted (facade "{}") :targets targets)))
+                       "an alias or restricted facade call cannot delegate")
+          (let* ((parameters (tool-parameters read-tool))
+                 (original   (json-get parameters "description")))
+            (unwind-protect
+                 (progn
+                   (setf (gethash "description" parameters) (make-string 8500 :initial-element #\x))
+                   (let* ((result   (invoke fallback ':fallback (call "mcp" "search" (json-object "query" "deterministic"))))
+                          (output   (tool-result-content result))
+                          (position (search "context:" output)))
+                     (test-assert (and (tool-result-success-p result) position)
+                                  "an oversized schema is returned via a context URI")
+                     (when position
+                       (multiple-value-bind (object content)
+                           (rlm-context-object-find fallback-config (subseq output (+ position (length "context:"))))
+                         (test-assert (and object (search (json-encode parameters) content))
+                                      "the stored result contains the complete parameter schema")))))
+              (if original
+                  (setf (gethash "description" parameters) original)
+                  (remhash "description" parameters))))
+          (let* ((allowlist (list (tool-canonical-name read-tool) "mcp.call"))
+                 (permitted (agent--mcp-request-targets fallback ':restricted :tool-allowlist allowlist))
+                 (direct    (call (tool-namespace read-tool) (tool-name read-tool) (json-object))))
+            (test-assert (tool-result-success-p (invoke fallback ':restricted direct :targets permitted))
+                         "an explicit MCP allowlist entry can call the exact active tool"))
+          (invoke fallback ':fallback (call "mcp" "search" (json-object "query" "mutate")))
+          (test-assert (tool-result-denied-p (invoke fallback ':fallback (facade "{}") :targets targets))
+                       "eviction invalidates an earlier fallback selection")
+          (let* ((permitted (agent--mcp-request-targets fallback ':fallback))
+                 (result    (invoke fallback ':fallback
+                                    (facade "{\"value\":\"approval\"}" (tool-canonical-name mutate))
+                                    :targets permitted)))
+            (test-assert (and (equal approval (list mutate "approval" "mcp-facade-1"))
+                              (eq (tool-result-category result) ':failure)
+                              (eq (tool-result-error-code result) ':permission-denied))
+                         "facade approval uses the target, arguments, and original call ID and returns the denial code"))
+          (invoke fallback ':fallback (call "mcp" "search" (json-object "query" "deterministic")))
+          (mcp-tool-registry-refresh registry)
+          (test-assert (tool-result-denied-p (invoke fallback ':fallback (facade "{}") :targets targets))
+                       "refresh invalidates a prior selection even if its name survives")
+          (test-assert (equal initial (headers)) "activation, eviction, and refresh do not redeclare provider tools")))))
+  nil)
+
 (-> test-mcp-search-activation-bounds () null)
 (defun test-mcp-search-activation-bounds ()
   "Test MCP tool activation bounds, eviction order, and search failures."
   (with-test-configuration (configuration)
     (multiple-value-bind (manager transport) (test-mcp--manager configuration)
-      (declare (ignore transport))
       (unwind-protect
            (let* ((registry     (make-instance 'tool-registry))
                   (conversation (conversation-create configuration))
@@ -4380,9 +4642,10 @@
                                   (tool-result-content result)))
                      "search fails when no match fits the schema bound")))
                (let ((result (run-search "absent-tool-query")))
-                (test-assert
-                 (and (not (tool-result-success-p result))
-                      (search "No discovered MCP tool matches" (tool-result-content result)))
-                 "search reports a query with no matches"))))
+                 (test-assert
+                  (and (not (tool-result-success-p result))
+                       (search "No discovered MCP tool matches" (tool-result-content result)))
+                  "search reports a query with no matches"))
+               (test-mcp--stable-tool-declarations configuration conversation registry :transport transport)))
         (mcp-manager-close manager))))
   nil)

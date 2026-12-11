@@ -1314,18 +1314,19 @@ nested workers and accepts only compact, content-free phase descriptions."))
   (funcall operation-function))
 
 (-> tool-registry-provider-schemas
-    (tool-registry &key (:canonical-names (option list)))
+    (tool-registry &key (:canonical-names (option list)) (:tools list))
     vector)
 (defun tool-registry-provider-schemas
-    (registry &key (canonical-names nil canonical-names-supplied-p))
-  "Return REGISTRY grouped into provider schemas, optionally filtered by name."
+    (registry &key (canonical-names nil canonical-names-supplied-p)
+                   (tools (tool-registry-tools registry)))
+  "Group TOOLS from REGISTRY into provider schemas, optionally filtered by name."
   (cl-llm-provider-api:provider-group-tool-schemas
    (if canonical-names-supplied-p
        (remove-if-not
         (lambda (tool)
           (member (tool-canonical-name tool) canonical-names :test #'string=))
-        (tool-registry-tools registry))
-       (tool-registry-tools registry))
+        tools)
+       tools)
    :namespace-function   #'tool-namespace
    :schema-function      #'tool-provider-schema
    :description-function (lambda (namespace)

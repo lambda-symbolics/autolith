@@ -213,8 +213,8 @@
   "mcparen" = {
     owner = "lambda-symbolics";
     repo = "mcparen";
-    rev = "d6c7cf7db674dbf625e88b3a2560545b6c3d61e8";
-    hash = "sha256-+tUxqK60YNqg6wYd+8T1hhU2tdG/IZh2oVhi7XTX9hs=";
+    rev = "044c777cfee7984959a2f0af2d0b3817ceec6804";
+    hash = "sha256-i0rx8IMI9tlmsyeVYoru1hvDxpuIAFP1bui6u7pmNOc=";
   };
   "org-templater" = {
     owner = "lambda-symbolics";
