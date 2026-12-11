@@ -269,6 +269,15 @@ jobs:
           test "v$(cat VERSION)" = "$AUTOLITH_RELEASE_TAG"
           GITHUB_REF_NAME="$AUTOLITH_RELEASE_TAG" ./script/ci-package-release dist/
 
+      - name: Smoke-test macOS release
+        run: |
+          release_root="$RUNNER_TEMP/release"
+          mkdir -p "$release_root"
+          tar -xzf dist/autolith-"$AUTOLITH_RELEASE_TAG"-arm64-darwin.tar.gz \
+            -C "$release_root" --strip-components=1
+          "$release_root/runtime/bin/sbcl" --noinform --no-userinit --no-sysinit \
+            --script script/release-smoke.lisp "$release_root/bin/autolith" "$RUNNER_TEMP/smoke"
+
       - name: Upload macOS release artifacts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -293,6 +302,15 @@ jobs:
 
       - name: Package macOS release
         run: ./script/ci-package-release dist/
+
+      - name: Smoke-test macOS release
+        run: |
+          release_root="$RUNNER_TEMP/release"
+          mkdir -p "$release_root"
+          tar -xzf dist/autolith-"$GITHUB_REF_NAME"-x86_64-darwin.tar.gz \
+            -C "$release_root" --strip-components=1
+          "$release_root/runtime/bin/sbcl" --noinform --no-userinit --no-sysinit \
+            --script script/release-smoke.lisp "$release_root/bin/autolith" "$RUNNER_TEMP/smoke"
 
       - name: Upload macOS release artifacts
         env:
