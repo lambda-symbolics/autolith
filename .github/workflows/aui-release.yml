@@ -12,6 +12,7 @@ on:
       - script/check-aui-release
       - script/ci-package-release
       - script/prepare-openbsd-release
+      - script/release-smoke.lisp
       - script/validate-linux-release-artifact
       - autolith.asd
       - qlfile*
@@ -27,6 +28,7 @@ on:
       - script/check-aui-release
       - script/ci-package-release
       - script/prepare-openbsd-release
+      - script/release-smoke.lisp
       - script/validate-linux-release-artifact
       - autolith.asd
       - qlfile*

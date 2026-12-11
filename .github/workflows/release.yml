@@ -286,6 +286,18 @@ jobs:
           test "v$(cat VERSION)" = "$AUTOLITH_RELEASE_TAG"
           GITHUB_REF_NAME="$AUTOLITH_RELEASE_TAG" ./script/ci-package-release dist/
 
+      - name: Smoke-test the packaged release
+        run: |
+          release_root="$RUNNER_TEMP/autolith-release"
+          mkdir -p "$release_root"
+          tar -xzf dist/autolith-"$AUTOLITH_RELEASE_TAG"-arm64-darwin.tar.gz \
+            -C "$release_root" --strip-components=1
+          SBCL_HOME="$release_root/runtime/lib/sbcl"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP" LANG="${LANG:-}" SBCL_HOME="$SBCL_HOME" \
+            "$release_root/runtime/bin/sbcl" --core "$SBCL_HOME/sbcl.core" \
+            --noinform --no-userinit --no-sysinit --script script/release-smoke.lisp \
+            "$release_root/bin/autolith" "$RUNNER_TEMP/release-smoke"
+
       - name: Upload macOS release artifacts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -344,6 +356,18 @@ jobs:
         run: |
           test "v$(cat VERSION)" = "$AUTOLITH_RELEASE_TAG"
           GITHUB_REF_NAME="$AUTOLITH_RELEASE_TAG" ./script/ci-package-release dist/
+
+      - name: Smoke-test the packaged release
+        run: |
+          release_root="$RUNNER_TEMP/autolith-release"
+          mkdir -p "$release_root"
+          tar -xzf dist/autolith-"$AUTOLITH_RELEASE_TAG"-x86_64-darwin.tar.gz \
+            -C "$release_root" --strip-components=1
+          SBCL_HOME="$release_root/runtime/lib/sbcl"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP" LANG="${LANG:-}" SBCL_HOME="$SBCL_HOME" \
+            "$release_root/runtime/bin/sbcl" --core "$SBCL_HOME/sbcl.core" \
+            --noinform --no-userinit --no-sysinit --script script/release-smoke.lisp \
+            "$release_root/bin/autolith" "$RUNNER_TEMP/release-smoke"
 
       - name: Upload macOS release artifacts
         env:

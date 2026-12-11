@@ -76,9 +76,12 @@ while IFS= read -r member; do
 done <<< "$archive_members"
 
 temporary_root=$(mktemp -d)
+keep_smoke_state=false
 cleanup()
 {
-  rm -rf -- "$temporary_root"
+  if [[ $keep_smoke_state == false ]]; then
+    rm -rf -- "$temporary_root"
+  fi
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -215,6 +218,16 @@ if [[ $static_release == true ]]; then
   env -u SBCL_HOME "$runtime" --noinform --no-userinit --no-sysinit \
     --script "$release_root/libexec/autolith/script/validate-static-release.lisp" \
     "$release_root/libexec/autolith"
+fi
+script_root=$(CDPATH= cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+SBCL_HOME=$release_root/runtime/lib/sbcl
+if ! env -i PATH="$PATH" HOME="$temporary_root" LANG="${LANG:-}" \
+  TMPDIR="${TMPDIR:-/tmp}" SBCL_HOME="$SBCL_HOME" \
+  "$runtime" --core "$SBCL_HOME/sbcl.core" --noinform --no-userinit --no-sysinit \
+  --script "$script_root/release-smoke.lisp" \
+  "$release_root/bin/autolith" "$temporary_root/smoke"; then
+  keep_smoke_state=true
+  fail "the release smoke check failed. See $temporary_root/smoke."
 fi
 printf 'Validated %s as %s (%s, %s).\n' \
   "$archive_name" "$expected_platform" "$expected_architecture" "$runtime_version"
