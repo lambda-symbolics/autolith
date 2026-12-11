@@ -276,6 +276,20 @@ that prefix. Count every new item and take no credit for removed reasoning."
        (provider-context--request-characters
         provider (if suffix (provider-context--history-slice items 0 (first suffix)) items)))))
 
+(-> provider-context--split-instructions-p ((option cl-llm-provider-api:wire-request)) boolean)
+(defun provider-context--split-instructions-p (projection)
+  "Return true if PROJECTION places request-local instructions outside input."
+  (and projection
+       (eq (getf (cl-llm-provider-api:wire-request-options projection) :responses-instructions-placement)
+           ':input-prefix-and-top-level-suffix)))
+
+(-> provider-context--split-history-sample-p (list) boolean)
+(defun provider-context--split-history-sample-p (sample)
+  "Return true if SAMPLE proves that one developer prompt precedes the retained Codex history."
+  (and (getf sample :wire-history-p)
+       (= (getf sample :wire-count) (1+ (getf sample :history-count)))
+       (not (assoc "instructions" (getf sample :encoder-fields) :test #'equal))))
+
 (-> provider-context--current-wire-p (list list list) boolean)
 (defun provider-context--current-wire-p (context current sample)
   "Compare CURRENT to a fresh encoding plus measured transport fields."
@@ -288,8 +302,10 @@ that prefix. Count every new item and take no credit for removed reasoning."
              (encoded                          (provider-context--wire-plan
                                                 adapter (provider-request-object adapter projection tools)))
              (transport-fields
-               (remove-if (lambda (field)
-                            (equal field (assoc (first field) (getf sample :encoder-fields) :test #'equal)))
+                 (remove-if (lambda (field)
+                              (or (and (equal (first field) "instructions")
+                                       (provider-context--split-history-sample-p sample))
+                                  (equal field (assoc (first field) (getf sample :encoder-fields) :test #'equal))))
                           (getf sample :wire-fields)))
              (expected-fields
                (append transport-fields
@@ -303,8 +319,8 @@ that prefix. Count every new item and take no credit for removed reasoning."
                     expected-fields)
              t)))))
 
-(-> provider-context--switched-field-charge (model-provider hash-table list) (integer 0))
-(defun provider-context--switched-field-charge (provider request sample)
+(-> provider-context--switched-field-charge (model-provider hash-table list &key (:context list)) (integer 0))
+(defun provider-context--switched-field-charge (provider request sample &key context)
   "Charge changed encoded fields that can contribute new context."
   (let ((body (provider-request-context-body provider request)))
     (multiple-value-bind (history history-field) (provider-request-history provider body)
@@ -312,6 +328,10 @@ that prefix. Count every new item and take no credit for removed reasoning."
       (loop for name being the hash-keys of (provider-request-body provider body) using (hash-value value)
             unless (or (equal name history-field)
                        (member name '("model" "reasoning") :test #'equal)
+                        ;; The header charge accounts for the developer prompt moved out of input.
+                       (and (equal name "instructions")
+                            (provider-context--split-history-sample-p sample)
+                            (equal value (first (getf context :header-text))))
                        (equal (provider-cache-prefix--entry value)
                               (rest (assoc name (getf sample :wire-fields) :test #'equal))))
               sum (let ((old-prompt (first (getf sample :header-text))))
@@ -336,19 +356,24 @@ that prefix. Count every new item and take no credit for removed reasoning."
       (return (values 0 nil nil)))
     (let* ((conversation (getf context :conversation))
            (history      (provider-history-items provider conversation :include-ephemeral-p nil))
-           (items        (provider-context--request-items provider request)))
+           (projection   (getf context :projection))
+           (items        (provider-context--request-items provider request))
+           (start        (if (and (provider-context--split-instructions-p projection)
+                                  (non-empty-string-p (first (cl-llm-provider-api:wire-request-prefix projection))))
+                             1
+                             0)))
       (multiple-value-bind (added matched-p)
           (provider-context--switch-history provider conversation :sample sample :current history)
-        (unless (and matched-p items
+        (unless (and matched-p items (<= start (length items))
                      (provider-context--extends-p (mapcar #'provider-cache-prefix--entry history)
-                                                  (map 'list #'provider-cache-prefix--entry items))
+                                                  (nthcdr start (getf current :items)))
                      (provider-context--current-wire-p context current sample))
           (return (values 0 nil nil)))
         (values (+ (max (provider-context--header-charge sample context)
-                        (provider-context--switched-field-charge provider request sample))
+                        (provider-context--switched-field-charge provider request sample :context context))
                    (provider-context--input-tokens
                     provider sample
-                    (concatenate 'vector added (subseq items (length history)))))
+                     (concatenate 'vector added (subseq items (+ start (length history))))))
                 t t)))))
 
 (-> provider-context--matched-input (model-provider hash-table)
@@ -372,9 +397,7 @@ that prefix. Count every new item and take no credit for removed reasoning."
            (fields     (getf current :fields))
            (old-fields (getf sample :wire-fields)))
       ;; Header charges do not include request-local guidance outside input.
-      (when (and projection
-                 (eq (getf (cl-llm-provider-api:wire-request-options projection) :responses-instructions-placement)
-                     ':input-prefix-and-top-level-suffix)
+      (when (and (provider-context--split-instructions-p projection)
                  (not (equal (assoc "instructions" old-fields :test #'equal)
                              (assoc "instructions" fields :test #'equal))))
         (return-from provider-context--matched-input (values 0 nil nil)))
@@ -481,10 +504,14 @@ messages that later change fail closed."
                               :tokens         (max (+ input output) (or total 0))
                               :temporary-characters
                               (max 0 (- (getf context :wire-characters) base-characters)))))
-                  (when (and (typep provider 'codex-subscription-provider)
-                             (provider-context--extends-p before (getf (getf context :wire) :items))
-                             (provider-context--extends-p entries (getf wire :items)))
-                    (setf (getf sample :wire-history-p) t))
+                 (when (typep provider 'codex-subscription-provider)
+                   (let* ((prompt (and (provider-context--split-instructions-p projection)
+                                       (first (cl-llm-provider-api:wire-request-prefix projection))))
+                          (prefix (when (non-empty-string-p prompt)
+                                    (list (provider-cache-prefix--entry (responses-developer-message prompt))))))
+                     (when (and (provider-context--extends-p (append prefix before) (getf (getf context :wire) :items))
+                                (equal (append prefix entries) (getf wire :items)))
+                       (setf (getf sample :wire-history-p) t))))
                  (let ((previous (conversation-context-usage-sample conversation)))
                    (unless (and (conversation-context-usage-sample-p previous)
                                 (getf previous :header-text)

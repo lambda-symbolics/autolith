@@ -1159,8 +1159,8 @@
                                   (equal "Bearer discovery-fixture-key"
                                          (rest (assoc "Authorization" headers :test #'string-equal))))
                              "model discovery uses the private key without account identity")
-                            (values "{\"data\":[{\"id\":\"gpt-4.1\"},{\"id\":\"gpt-6-astra\"},{\"id\":\"gpt-6.1-sol\"}]}"
-                                    200 nil))))
+                            (values "{\"data\":[{\"id\":\"gpt-4.1\"},{\"id\":\"gpt-6.3-astra\"},{\"id\":\"gpt-6-astra\"},{\"id\":\"gpt-6.1-sol\"}]}"
+                                   200 nil))))
               (lambda ()
                 (test-assert (null (provider-refresh-models configuration :provider-name "openai-api"))
                              "the public API catalog is discovered successfully")))
@@ -1219,7 +1219,8 @@
                          (eq (provider-credential-manager provider)
                              (provider-credential-manager reconfigured)))
                     "reconfiguration preserves the API session and private key manager"))))
-             (let* ((selected     (configuration-copy configuration :model "gpt-6-astra"))
+             (let* ((selected     (configuration-copy configuration :model           "gpt-6.3-astra"
+                                                                     :model-provider "openai-api"))
                     (provider     (provider-create selected))
                     (conversation (conversation-create selected))
                     (item         (json-object "type" "function_call" "id" "server-call"
@@ -1233,12 +1234,12 @@
                                    (test-sse-event-string
                                     (json-object "type" "response.completed"
                                                  "response" (json-object "id" "public-response")))))
-                    (requests     0))
+                    (requests     nil))
+               (conversation-append-user-message conversation "Public API question")
                (openai-compatible-provider-tests--save-key selected "openai-api" "public-fixture-key")
                (test-call-with-function-replacements
                 (list (list 'provider-post-event-stream
                             (lambda (endpoint content &key headers &allow-other-keys)
-                              (declare (ignore content))
                               (test-assert
                                (and (string= endpoint "https://api.openai.com/v1/responses")
                                     (equal "Bearer public-fixture-key"
@@ -1246,20 +1247,33 @@
                                     (not (assoc "ChatGPT-Account-Id" headers :test #'string-equal))
                                     (not (assoc "OpenAI-Beta" headers :test #'string-equal)))
                                "transport uses public bearer auth without subscription headers")
-                              (incf requests)
+                              (push (json-decode (utf8-octets-to-string content)) requests)
                               (values (make-string-input-stream source) 200 nil))))
                 (lambda ()
-                  (let* ((result (provider-attempt-turn
-                                  provider conversation
-                                  :tool-namespaces (tool-registry-provider-schemas registry)
-                                  :event-callback #'identity :force-refresh nil))
-                         (call   (first (provider-result-tool-calls result))))
-                    (test-assert
-                     (and (= requests 1)
-                          (string= "public-response" (provider-result-response-id result))
-                          (string= "search" (json-get call "namespace"))
-                          (string= "content" (json-get call "name")))
-                     "the shared authenticated stream returns decoded function calls"))))
+                  (dolist (goal '("First temporary goal" "Second temporary goal"))
+                    (let* ((result (provider-attempt-turn
+                                    provider conversation
+                                    :tool-namespaces (tool-registry-provider-schemas registry)
+                                    :goal-context    goal
+                                    :event-callback  #'identity
+                                    :force-refresh   nil))
+                           (call   (first (provider-result-tool-calls result))))
+                      (test-assert
+                       (and (string= "public-response" (provider-result-response-id result))
+                            (string= "search" (json-get call "namespace"))
+                            (string= "content" (json-get call "name")))
+                       "the authenticated stream returns decoded function calls")))))
+               (destructuring-bind (second first) requests
+                 (let ((input (json-get first "input")))
+                   (test-assert
+                    (and (= 2 (length input))
+                         (equal "developer" (json-get (aref input 0) "role"))
+                         (equal "user" (json-get (aref input 1) "role"))
+                         (string= (json-encode input) (json-encode (json-get second "input")))
+                         (equal (json-get first "prompt_cache_key") (json-get second "prompt_cache_key"))
+                         (search "First temporary goal" (json-get first "instructions"))
+                         (search "Second temporary goal" (json-get second "instructions")))
+                    "public GPT-6.3 Astra reuses the developer and user input with a different temporary goal")))
                (test-assert
                 (equal "public-fixture-key"
                        (oauth-credentials-access-token

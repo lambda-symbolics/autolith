@@ -136,7 +136,7 @@
     (and (getf old :eligible-reads) (getf new :eligible-reads)
          (eq (getf old :policy) (getf new :policy))
          (equal (getf old :account) (getf new :account))
-         (equal (getf old-wire :fields) (getf new-wire :fields))
+         (equal (getf old :fields) (getf new :fields))
          (<= (getf old :end) (getf new :end))
          (equal (subseq (getf old-wire :items) 0 (getf old :end))
                 (subseq (getf new-wire :items) 0 (getf old :end)))

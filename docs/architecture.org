@@ -398,8 +398,11 @@ are reported through =preferences-load-warning= during configuration creation.
   =cl-llm-provider-api= wire clients and request execution. Render semantic stream
   events in the terminal and record projected provider history in conversations.
 - =src/provider/wire-protocol.lisp= puts the current goal and context after the
-  history in Responses requests. Catalog edits and skill expiry therefore do
-  not alter the wire history. Compaction requests omit ordinary context.
+  history in Responses requests. On the built-in ChatGPT/Codex and public
+  OpenAI Responses endpoints, GPT-6.3 Astra, GPT-6.2 Astra and GPT-6.2 Sol get
+  the stable developer prompt first in =input= and request-local guidance in
+  =instructions=. OpenAI renders that field after =input= and does not cache it.
+  Compaction requests use the compaction instructions instead of ordinary context.
   The provider library encodes historical tool calls independently of the
   current forced choice. Changes to tool declarations can still invalidate
   the cached prefix.

@@ -45,6 +45,13 @@
   (declare (ignore provider configuration))
   nil)
 
+(defmethod provider-responses-instructions-placement ((provider openai-api-provider))
+  "Split stable and temporary instructions on supported built-in public Responses routes."
+  (if (and (eq (class-of provider) (find-class 'openai-api-provider))
+           (provider--responses-suffix-field-p provider "openai-api" "https://api.openai.com/v1/responses"))
+      ':input-prefix-and-top-level-suffix
+      (call-next-method)))
+
 (defmethod provider-responses-request-fields
     ((provider openai-api-provider) (conversation conversation) &key compaction-p)
   "Disable server-side response storage and allow parallel calls for public API requests.
@@ -225,12 +232,11 @@ implicit policy every possible lookup ending is at or before the selected end."
 (-> openai-api--cache-durable-request (openai-api-provider cl-llm-provider-api:wire-request vector)
     (values (option json-object) list))
 (defun openai-api--cache-durable-request (provider projection tools)
-  "Encode the complete durable history captured with PROJECTION, without its suffix."
+  "Encode durable input from PROJECTION and retain any top-level suffix for comparison."
   (let* ((options (cl-llm-provider-api:wire-request-options projection))
          (durable (getf options :stall-durable-history)))
     (if (and durable
              (not (getf options :deferred-tool-loading-p))
-             (not (eq (getf options :responses-instructions-placement) ':input-prefix-and-top-level-suffix))
              (loop for (name) on (getf options :fields) by (lambda (tail) (nthcdr 2 tail))
                    always (member name '("store" "parallel_tool_calls" "prompt_cache_key") :test #'equal)))
         (let* ((*provider-cache-prefix-function* nil)
@@ -240,6 +246,9 @@ implicit policy every possible lookup ending is at or before the selected end."
                  (make-instance 'cl-llm-provider-api:wire-request
                                 :model   (cl-llm-provider-api:wire-request-model projection)
                                 :prefix  (cl-llm-provider-api:wire-request-prefix projection)
+                                :suffix  (when (eq (getf options :responses-instructions-placement)
+                                                   ':input-prefix-and-top-level-suffix)
+                                            (cl-llm-provider-api:wire-request-suffix projection))
                                 :items   items
                                 :options options)))
           (values (provider-request-object provider sibling tools) items))
@@ -274,20 +283,25 @@ implicit policy every possible lookup ending is at or before the selected end."
           (:no-ending
            (list :state ':no-ending :policy policy))
           (:selected
-           (multiple-value-bind (durable items)
-               (openai-api--cache-durable-request provider (getf *provider-context-request* :projection)
-                                                  (getf *provider-context-request* :tools))
-             (when (and (<= end (length (getf wire :items)))
-                        durable (openai-api--cache-mapped-p durable request end))
-               (let ((history (mapcar #'provider-cache-prefix--entry items)))
-                 (list :state       ':mapped
-                       :policy      policy
-                       ;; Compare bearer scopes without retaining the key or its length.
-                       :account     (first (provider-cache-prefix--entry token))
-                       :end         end
-                       :initial-end initial
-                       :items       history
-                       :characters  (provider-cache-prefix-characters (list :items history))))))))))))
+             (let* ((projection (getf *provider-context-request* :projection))
+                    (options    (cl-llm-provider-api:wire-request-options projection)))
+               (multiple-value-bind (durable items)
+                   (openai-api--cache-durable-request provider projection (getf *provider-context-request* :tools))
+                 (when (and (<= end (length (getf wire :items)))
+                            durable (openai-api--cache-mapped-p durable request end))
+                   (let ((history (mapcar #'provider-cache-prefix--entry items)))
+                     (list :state       ':mapped
+                           :policy      policy
+                           ;; Compare bearer scopes without retaining the key or its length.
+                           :account     (first (provider-cache-prefix--entry token))
+                           :end         end
+                           :initial-end initial
+                           :fields      (if (eq (getf options :responses-instructions-placement)
+                                                ':input-prefix-and-top-level-suffix)
+                                            (remove "instructions" (getf wire :fields) :key #'first :test #'equal)
+                                            (getf wire :fields))
+                           :items       history
+                           :characters  (provider-cache-prefix-characters (list :items history)))))))))))))
 
 (-> openai-api--registration-factory
     (configuration &key (:reasoning-summaries-p boolean)) openai-api-provider)

@@ -619,22 +619,25 @@ NIL leaves the service default in place."))
   (when-let ((web-search-tool (provider-web-search-tool configuration)))
     (list web-search-tool)))
 
+(-> provider--responses-suffix-field-p (responses-api-provider string string) boolean)
+(defun provider--responses-suffix-field-p (provider name endpoint)
+  "Return true if PROVIDER uses split instructions on the named built-in Responses route."
+  (let ((registration (model-provider-registration provider)))
+    (and registration
+         (eq (provider-registration-source registration) ':builtin)
+         (equal (provider-registration-name registration) name)
+         (let ((configuration (provider-configuration provider)))
+           (and (equal (config :provider-endpoint configuration) endpoint)
+                (member (config :model configuration) '("gpt-6.3-astra" "gpt-6.2-astra" "gpt-6.2-sol")
+                        :test #'equal)
+                t)))))
+
 (defmethod provider-responses-instructions-placement
     ((provider codex-subscription-provider))
-  "Place Codex's stable system prompt in the top-level instructions field."
-  (declare (ignore provider))
-  ':top-level)
-
-(-> provider--responses-suffix-field-p (responses-api-provider configuration) boolean)
-(defun provider--responses-suffix-field-p (provider configuration)
-  "Return true for GPT-6.2 Sol on the built-in ChatGPT Codex Responses route."
-  (let ((registration (model-provider-registration provider)))
-    (and (typep provider 'codex-subscription-provider)
-         registration
-         (eq (provider-registration-source registration) ':builtin)
-         (equal (provider-registration-name registration) "chatgpt")
-         (equal (config :model configuration) "gpt-6.2-sol")
-         (equal (config :provider-endpoint configuration) "https://chatgpt.com/backend-api/codex/responses"))))
+  "Split stable and temporary instructions on supported built-in Codex routes."
+  (if (provider--responses-suffix-field-p provider "chatgpt" "https://chatgpt.com/backend-api/codex/responses")
+      ':input-prefix-and-top-level-suffix
+      ':top-level))
 
 (defmethod provider-responses-request-fields
     ((provider codex-subscription-provider)
@@ -705,10 +708,9 @@ NIL leaves the service default in place."))
      &key goal-context compaction-p)
   "Project product history, prompt policy, and context into a Responses request.
 
-Return the ordinary context delivery as a second value. Put the request-local
-suffix after history by default, or in the instructions field for the built-in
-ChatGPT Codex route on GPT-6.2 Sol. For compaction, the suffix contains only
-the compaction instructions."
+Return the ordinary context delivery as a second value. Put request-local
+context after history or in the top-level instructions field, according to the
+provider placement policy. Compaction uses the compaction instructions instead."
   (let* ((configuration       (provider-configuration provider))
          (hosted-tools        (provider-request-hosted-tools provider))
          (hosted-web-search-p (provider-hosted-web-search-tools-p hosted-tools))
@@ -761,8 +763,7 @@ the compaction instructions."
                           (list (provider-responses--replay-history (first durable) :keep-mcp-p keep-mcp-p
                                                                                    :web-run-p   web-run-p)))
                         :responses-instructions-placement
-                        (when (provider--responses-suffix-field-p provider configuration)
-                          ':input-prefix-and-top-level-suffix)
+                        (provider-responses-instructions-placement provider)
                         ;; Share the eager compaction prefix with ordinary requests.
                         :always-eager-namespaces
                         (and (typep provider 'codex-subscription-provider)

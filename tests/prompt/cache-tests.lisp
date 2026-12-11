@@ -287,6 +287,11 @@
                 (equal (rest (assoc "max_output_tokens" (getf (getf first :wire) :fields) :test #'equal))
                        (provider-cache-prefix--entry 512))
                 "the cache observer sees the output limit added by mission headroom")
+               (let ((stall (getf first :stall)))
+                 (test-assert (and (eq (getf stall :state) ':mapped)
+                                   (eql (getf stall :initial-end) 1)
+                                   (eql (getf stall :end) 2))
+                              "the initial developer prompt shifts both mapped Sol endings"))
                (exchange "durable")
                (let ((second (project "second temporary tail")))
                  (complete 12000 1024 second)
@@ -331,12 +336,12 @@
                      (test-assert (and (eq (getf (getf different-key :stall) :state) ':mapped)
                                        (null (prompt-cache-miss-detect baseline usage :prefix different-key)))
                                   "the same mapped ending under another bearer key is not comparable"))
-                   (dolist (field '("prompt_cache_retention" "model" "tools"))
-                     (let ((changed (project "third temporary tail"
-                                             :change (lambda (request)
-                                                       (setf (gethash field request) "unsupported")))))
-                       (test-assert (null (getf changed :stall))
-                                    (format nil "unsupported final ~A makes the policy unknown" field))))
+                   (dolist (field '("prompt_cache_retention" "model" "tools" "instructions"))
+                    (let ((changed (project "third temporary tail"
+                                            :change (lambda (request)
+                                                      (setf (gethash field request) "unsupported")))))
+                      (test-assert (null (getf changed :stall))
+                                   (format nil "changing the final ~A makes the mapping unknown" field))))
                    (let* ((message
                             (json-object "type" "message" "role" "assistant"
                                          "content" (json-array (json-object "type" "output_text" "text" "Source"
