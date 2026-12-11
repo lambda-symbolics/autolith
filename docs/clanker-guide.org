@@ -979,7 +979,8 @@ by default) if nothing is running or queued and no terminal shows it. Open it
 again or send its agent a message to serve it again. If you pipe a script into
 =autolith= or =autolith open ID=, submissions run in order and the transcript
 goes to standard output. A script cannot answer interactive approvals. The
-channel closes when input ends.
+channel closes when input ends. Unseen onboarding lessons remain for the next
+interactive session.
 
 *** Checkpoints and launch options
 

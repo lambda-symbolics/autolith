@@ -50,6 +50,7 @@ subsequent events after its bounded history snapshot."
                                :channel         identifier
                                :new-p           (null identifier)
                                :permission-mode (acp-service-permission-mode service)
+                               :presents-p      nil
                                :mcp-servers     (and servers (mapcar #'acp-extension--native-value servers)))
           (world-terminal-error (condition)
             (error 'agentcomms:acp-state-error :message (autolith-error-message condition))))

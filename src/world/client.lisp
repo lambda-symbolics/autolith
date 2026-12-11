@@ -77,7 +77,7 @@ fails, and its client then waits for the winner like any other."
                         (:permission-mode keyword) (:immutable-p boolean)
                         (:pick-channel-p boolean)
                         (:launch list) (:new-p boolean)
-                        (:mcp-servers list) (:switch-p boolean)
+                        (:mcp-servers list) (:switch-p boolean) (:presents-p boolean)
                         (:inbox-p boolean) (:latest-p boolean)
                         (:attach-expected-p boolean) (:endpoint-handoff-p boolean))
     (values string boolean (option cons)))
@@ -85,7 +85,7 @@ fails, and its client then waits for the winner like any other."
     (configuration &key directory channel (permission-mode ':ask) immutable-p
                         pick-channel-p launch new-p mcp-servers
                         inbox-p latest-p
-                        switch-p (attach-expected-p t) endpoint-handoff-p)
+                        switch-p (presents-p t) (attach-expected-p t) endpoint-handoff-p)
   "Open CHANNEL, or a channel for DIRECTORY, in CONFIGURATION's world server.
 
 INBOX-P opens the person's inbox. LATEST-P selects the latest durable
@@ -94,7 +94,9 @@ NEW-P opens a new channel for DIRECTORY instead of its latest one.
 MCP-SERVERS, an editor's server declarations in portable form, join
 the tools of a channel that starts for this open. SWITCH-P says a terminal
 moves here from another channel, so a channel that starts for it skips its
-startup presentation.
+startup presentation. Without PRESENTS-P, the client that opens the channel
+does not present it, so a channel that starts for it also skips its startup
+presentation.
 The first client starts the server; later ones find it running. Without
 ATTACH-EXPECTED-P, the client does not open a terminal afterward. LAUNCH is
 the plist of launch options this start stated explicitly; a new channel
@@ -135,6 +137,8 @@ for the first attachment, or NIL if the server did not supply a valid record."
                                   (list :mcp-servers (json-encode (coerce mcp-servers 'vector))))
                                 (when switch-p
                                   (list :switch-p t))
+                                (unless presents-p
+                                  (list :presents-p nil))
                                 (when (and attach-expected-p endpoint-handoff-p)
                                   (list :endpoint-handoff-p t))
                                 (list :progress-p      t
@@ -244,6 +248,7 @@ after it until the form closes or the input ends."
                                        :latest-p        latest-p
                                        :permission-mode permission-mode
                                        :immutable-p     immutable-p
+                                       :presents-p      nil
                                        :launch          launch)
     (let ((subscription (make-instance 'script-channel-subscription
                                        :identifier    channel

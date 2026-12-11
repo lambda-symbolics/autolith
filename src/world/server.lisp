@@ -1013,7 +1013,9 @@ If DEFER-STOP-P is true, return a successful stop action as a second value."
   "Open the channel ARGUMENTS select and answer with its session identifier.
 
 ARGUMENTS names a :CHANNEL or a :DIRECTORY and carries the client's
-:PERMISSION-MODE, :PICK-CHANNEL-P, :ROWS, :COLUMNS and :STYLED-P. The reply
+:PERMISSION-MODE, :PICK-CHANNEL-P, :ROWS, :COLUMNS and :STYLED-P. A channel
+that starts for an open with :SWITCH-P true or :PRESENTS-P false skips its
+startup presentation. The reply
 follows endpoint publication. If :ENDPOINT-HANDOFF-P is true, include the
 endpoint record for the first attachment. If a workspace channel fails to
 load, open another and report the failure there."
@@ -1719,7 +1721,8 @@ forgotten again when no thread could start."
                                 (and (getf arguments :pick-channel-p) "(open)")
                                 :adaptation-offer-p t
                                 :boot-screen-p
-                                (not (getf arguments :switch-p))))
+                                (not (or (getf arguments :switch-p)
+                                         (null (getf arguments :presents-p t))))))
      (serious-condition (condition)
             (unwind-protect
                 (application--discard-connection-resources application
