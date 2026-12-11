@@ -276,28 +276,26 @@
 
 (-> test-precompaction-retention-policy () null)
 (defun test-precompaction-retention-policy ()
-  "Use declared lifetimes for idle pruning; a scheduling estimate alone cannot expire history."
-  (dolist (case '((scripted-provider 0 10000 0)
-                  (codex-subscription-provider 0 1000 0)
-                  (codex-subscription-provider 1800 1000 0)
-                  (codex-subscription-provider 1800 2000 1)
-                  (scripted-provider 1800 2000 1)))
-    (destructuring-bind (provider-class override age expected) case
-      (with-test-configuration (configuration)
-        (setf (config :prompt-cache-retention-seconds configuration) override)
-        (let* ((conversation (conversation-create configuration :identifier "retention"))
-               (agent        (agent-create :configuration configuration
-                                           :provider      (make-instance provider-class)
-                                           :conversation  conversation
-                                           :tool-registry (agent-test-registry)
-                                           :worker        nil)))
-          (conversation-append-user-message conversation "start")
+  "Test that served output is unchanged after the configured retention estimate has elapsed."
+  (dolist (provider-class '(codex-subscription-provider scripted-provider))
+    (with-test-configuration (configuration)
+      (setf (config :prompt-cache-retention-seconds configuration) 1800)
+      (let* ((conversation (conversation-create configuration :identifier "retention"))
+             (agent        (agent-create :configuration configuration
+                                         :provider      (make-instance provider-class)
+                                         :conversation  conversation
+                                         :tool-registry (agent-test-registry)
+                                         :worker        nil)))
+        (conversation-append-user-message conversation "start")
+        (agent--prepare-provider-request agent)
+        (precompaction-tests--large-exchange conversation "failed" nil)
+        (conversation-append-user-message conversation "again")
+        (agent--prepare-provider-request agent)
+        (let ((items (mapcar #'json-encode (conversation-input-items conversation))))
+          (setf (conversation-prompt-processed-at conversation) (- (get-universal-time) 2000))
           (agent--prepare-provider-request agent)
-          (precompaction-tests--large-exchange conversation "failed" nil)
-          (conversation-append-user-message conversation "again")
-          (setf (conversation-prompt-processed-at conversation) (- (get-universal-time) age))
-          (test-assert (= expected (agent--prepare-provider-request agent))
-                       "idle pruning follows the effective retention policy")))))
+          (test-assert (equal items (mapcar #'json-encode (conversation-input-items conversation)))
+                       "the scheduling override does not shorten served output")))))
   nil)
 
 (-> precompaction-tests--large-exchange (conversation string boolean) null)
@@ -338,12 +336,11 @@
 
 (-> test-precompaction-known-lifetime-expiry () null)
 (defun test-precompaction-known-lifetime-expiry ()
-  "Expire declared lifetimes while keeping unknown routes stable through real agent preparation."
-  (dolist (case '((anthropic-api-key-provider "claude-sonnet-5" :5m 0 300)
-                  (anthropic-api-key-provider "claude-sonnet-5" :1h 0 3600)
-                  (openrouter-chat-completions-provider "openrouter/anthropic/claude-sonnet-4.5" :5m 0 300)
-                  (openrouter-chat-completions-provider "openrouter/anthropic/claude-sonnet-4.5" :1h 0 3600)
-                  (codex-subscription-provider "test" :5m 1800 1800)
+  "Test that precompaction uses declared lifetimes even if a different estimate is set."
+  (dolist (case '((anthropic-api-key-provider "claude-sonnet-5" :5m 120 300)
+                  (anthropic-api-key-provider "claude-sonnet-5" :1h 7200 3600)
+                  (openrouter-chat-completions-provider "openrouter/anthropic/claude-sonnet-4.5" :5m 7200 300)
+                  (openrouter-chat-completions-provider "openrouter/anthropic/claude-sonnet-4.5" :1h 120 3600)
                   (openrouter-chat-completions-provider "openrouter/openai/gpt-test" :5m 0 nil)
                   (scripted-provider "test" :5m 0 nil)))
     (destructuring-bind (class model ttl override lifetime) case
@@ -378,9 +375,9 @@
           (agent--prepare-provider-request agent)
           (let ((records (conversation--read-records (conversation-pathname conversation))))
             (setf (conversation-prompt-processed-at conversation)
-                  (- (get-universal-time) (if lifetime (1- lifetime) 10000)))
+                  (- (get-universal-time) (if lifetime (- lifetime 30) 10000)))
             (test-assert (zerop (agent--prepare-provider-request agent))
-                         "before declared expiry or without a lifetime the prefix is warm")
+                         "preparation preserves output before declared expiry or without a declaration")
             (when lifetime
               (setf (conversation-prompt-processed-at conversation)
                     (- (get-universal-time) (1+ lifetime)))

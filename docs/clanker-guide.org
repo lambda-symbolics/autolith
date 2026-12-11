@@ -1576,26 +1576,27 @@ input, drafts, active work and shutdown take priority. Each opportunity is used
 once, including after failure. Resumed sessions need a new completed request
 before scheduling one.
 
-Use =(settings :idle-compaction-p nil)= to disable it. The ChatGPT subscription
-route uses a conservative five-minute inactivity estimate. For Anthropic and
-OpenRouter Claude, the requested cache lifetime supplies the estimate. Other
-providers need an explicit estimate for idle compaction, for example
-=(settings :prompt-cache-retention-seconds 1800)= for thirty minutes. A positive
-value also declares a lifetime for precompaction; this is a user declaration,
-not evidence from the provider. Set it to zero to use the provider policy.
-Both settings persist across restarts. The ChatGPT estimate alone never
-permits idle precompaction; that route has no declared lifetime by default.
+Use =(settings :idle-compaction-p nil)= to disable idle compaction. The ChatGPT
+subscription route uses a five-minute inactivity estimate. For Anthropic and
+OpenRouter Claude, the estimate comes from the requested cache lifetime. To set
+the estimate to thirty minutes, use
+=(settings :prompt-cache-retention-seconds 1800)=. Set it to zero to use the
+provider estimate if available. Both settings persist across restarts.
+
+Autolith only uses the estimate to schedule idle compaction. If the provider
+and model are unchanged, Autolith can precompact served history after the
+declared cache lifetime has elapsed since the last response. The ChatGPT
+subscription route has no declared cache lifetime.
 
 =(settings :prompt-cache-ttl :1h)= asks the Anthropic API and OpenRouter
 Claude models to keep cache entries for one hour instead of five minutes. A
 one-hour cache write costs twice the base input price, against 1.25 times for
 five minutes. The longer lifetime can avoid rewrites after pauses of five
 minutes to an hour; whether it saves money depends on reuse. Other routes
-ignore the setting. The requested lifetime supplies both the declared lifetime
-for precompaction and the estimate for idle compaction. An explicit
-=:prompt-cache-retention-seconds= setting takes precedence for both local
-policies. OpenRouter requests carry the conversation's cache key as their
-session identifier for upstream routing affinity from the first request.
+ignore the setting. On the supported Claude routes, the requested lifetime is
+also used for precompaction. OpenRouter requests use the cache key of the
+conversation as the session identifier for upstream routing affinity from the
+first request.
 
 Use =(status)= to inspect this process's model-request costs. Autolith uses
 reported charges when available, as with OpenRouter. Otherwise it uses a

@@ -12,13 +12,10 @@ Unlike a scheduling estimate, this lifetime may permit rewriting served history.
   (declare (ignore provider))
   nil)
 
-(-> provider-prompt-cache-lifetime-seconds (model-provider configuration) (option real))
-(defun provider-prompt-cache-lifetime-seconds (provider configuration)
-  "Return CONFIGURATION's user-declared lifetime or PROVIDER's known lifetime."
-  (let ((override (config :prompt-cache-retention-seconds configuration)))
-    (if (plusp override)
-        override
-        (provider-prompt-cache-lifetime provider))))
+(-> provider-prompt-cache-lifetime-seconds (model-provider) (option real))
+(defun provider-prompt-cache-lifetime-seconds (provider)
+  "Return the declared cache lifetime of PROVIDER in seconds, or NIL if unknown."
+  (provider-prompt-cache-lifetime provider))
 
 (defgeneric provider-prompt-cache-retention-estimate (provider)
   (:documentation "Return PROVIDER's estimated inactive cache lifetime, or NIL when unknown.

@@ -1992,14 +1992,14 @@ new evidence from the selected items as unsummarized."
 
 (-> agent--prepare-provider-request (agent &optional (option agent-observer)) (integer 0))
 (defun agent--prepare-provider-request (agent &optional observer)
-  "Bound cold-cache history for AGENT; a retention estimate alone never rewrites it."
+  "Bound cold-cache tool output for AGENT."
   (let ((provider      (agent-provider agent))
         (configuration (agent-configuration agent)))
     (annealing-prepare configuration (agent-conversation agent) :observer observer)
     (conversation-prepare-provider-request
      (agent-conversation agent)
      :identity     (list (provider-family provider) (config :model configuration))
-     :idle-seconds (provider-prompt-cache-lifetime-seconds provider configuration))))
+     :idle-seconds (provider-prompt-cache-lifetime-seconds provider))))
 
 (-> agent--request-tool-choice (boolean boolean (integer 0)) (member :auto :none))
 (defun agent--request-tool-choice (tools-p tool-restriction-p tool-rounds)

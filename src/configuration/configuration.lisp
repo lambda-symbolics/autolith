@@ -465,7 +465,7 @@ exist yet, and is only put in directory form."
 (define-setting :prompt-cache-retention-seconds (integer-setting)
   :label                                        "Estimated cache retention"
   :group                                        :behavior
-  :documentation                                "Estimated prompt-cache retention in seconds; zero uses the provider estimate, when available."
+  :documentation                                "Estimated prompt-cache retention in seconds for scheduling idle compaction. Zero uses the provider estimate if available. The estimate does not set the lifetime used for precompaction."
   :scope                                        :durable
   :minimum                                      0
   :maximum                                      86400
