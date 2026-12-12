@@ -318,10 +318,12 @@ same token and the announced reconnect ID."
     (declare (ignore launcher-pid))
     (let ((configuration (world-server-configuration server)))
       (handler-case
-          (dolist (host (world-server--restart-reclaim-leases server leases :restart restart))
-            (format *error-output* "~&Channel ~A did not resume: its conversation is open elsewhere.~%"
-                    (conversation-identifier-display (world-host-channel host)))
-            (world-server--release-host server host))
+          (progn
+            (world-server--fresh-catalogue server)
+            (dolist (host (world-server--restart-reclaim-leases server leases :restart restart))
+              (format *error-output* "~&Channel ~A did not resume: its conversation is open elsewhere.~%"
+                      (conversation-identifier-display (world-host-channel host)))
+              (world-server--release-host server host)))
         (error (condition)
           (format *error-output* "~&Autolith could not resume the world server: ~A~%" condition)
           (return-from world-server-restart-resume 64)))

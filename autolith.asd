@@ -59,6 +59,7 @@
                             #:ls-compat/posix
                             #:clingon
                             #:colorlisp
+                            #:clockfree
                             #:colordiff
                             #:closer-mop
                             #:datalisp

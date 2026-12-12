@@ -23,6 +23,7 @@ git clinedi https://github.com/lambda-symbolics/clinedi.git :ref 3379d5c10d3799c
 git clermaid https://github.com/lambda-symbolics/clermaid.git :ref 8d106b0123dd6a6b04dc2a035880a762db126ec2
 git cl-jobpond https://github.com/lambda-symbolics/cl-jobpond.git :ref 6766f3ca1d35ef54d9abae14373e217f8329df1c
 git clinker-transcript https://github.com/lambda-symbolics/clinker-transcript.git :ref 17da56c365bf911087f462ddfab40b18a49ce192
+git clockfree https://github.com/lambda-symbolics/clockfree.git :ref 17d3f804a599baa483a3c17f94ab91c1c4de89b2
 git cl-rfc8252 https://github.com/lambda-symbolics/cl-rfc8252.git :ref 50066ec1997720e44185069c31900b65812922bd
 git cl-rfc8628 https://github.com/lambda-symbolics/cl-rfc8628.git :ref ca2148593c783176c3ced2ac2fa7f5dfe8e6985b
 git cl-llm-provider-api https://github.com/lambda-symbolics/cl-llm-provider-api.git :ref 20bd2c9e96f1102ae6c0cc4d93e6ede031a1eedd

@@ -114,6 +114,13 @@ Presentation order, labels and confirmation belong to each frontend.
 =conversation-pathnames-for-ids= resolves stable storage identities for a batch,
 including task history below its actual root rather than its immediate parent.
 
+The server publishes the last four catalogue revisions in a Clockfree snapshot
+cell. On systems without a supported backend, a mutex protects the reference
+to the same immutable list. Clients can continue reading a retained revision
+while the server gathers new status data. Requests for channel details use the
+build lock because the server caches file locations. After a checkpoint restart,
+the server rebuilds the catalogue at a higher revision.
+
 =src/world/removal.lisp= owns channel subtree planning, fresh-state validation,
 quiescence, all-channel leases and one batched world deletion. Every task root's
 delivery evidence and the durable cleanup intent precede publication. Exact

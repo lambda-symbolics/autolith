@@ -336,6 +336,15 @@ the process could fork, and a new thread serves the application again."))
     (setf *world-local-servers* (remove server *world-local-servers* :key #'rest :test #'eq)))
   nil)
 
+(-> world-server--fresh-catalogue (world-server) world-catalogue)
+(defun world-server--fresh-catalogue (server)
+  "Install an empty catalogue at the revision after the last requested revision."
+  (let ((previous (world-server-catalogue server)))
+    (setf (world-server-catalogue server)
+          (world-catalogue-create (world-server-configuration server)
+                                  :statuses-function (lambda () (world-server--channel-snapshots server))
+                                  :revision          (if previous (1+ (world-catalogue-revision previous)) 1)))))
+
 (-> world-server-create
     (configuration &key (:permission-mode (member :ask :auto :sandboxed :full-access))
                         (:token (option string)) (:created-at (option integer)))
@@ -368,10 +377,8 @@ images use their own endpoint namespace."
          (progn
            (setf (world-server-lease server) (world-server--lease-acquire bootstrapped))
            (application-client-upload-reap bootstrapped)
-           (setf (world-server-catalogue server)
-                 (world-catalogue-create bootstrapped :statuses-function
-                                         (lambda () (world-server--channel-snapshots server)))
-                 (world-server-change-registration server)
+           (world-server--fresh-catalogue server)
+           (setf (world-server-change-registration server)
                  (world-change-listen bootstrapped
                                       (lambda (domains) (world-server--publish server domains))))
            (world-compact-when-grown bootstrapped)

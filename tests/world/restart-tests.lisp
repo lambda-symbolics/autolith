@@ -783,6 +783,22 @@ The second value is the operation ID, even if the request lost its reply."
       (unless transferred-p
         (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))))
 
+(-> world-restart-tests--check-catalogue (t list string) null)
+(defun world-restart-tests--check-catalogue (connection before connection-id)
+  "Test that pre-restart continuations expire and new pages have higher revisions."
+  (let* ((old-revision (getf before :revision))
+         (stale        (world-mux-call connection ':catalogue :connection-id connection-id
+                                                              :fields        (list :revision          old-revision
+                                                                                   :topology-revision (getf before :topology-revision)
+                                                                                   :offset            (getf before :next-offset))))
+         (fresh        (world-mux-call connection ':catalogue :connection-id connection-id
+                                                              :fields        (list :revision old-revision :limit 1))))
+    (test-assert (and (getf stale :stale-p) (> (getf stale :revision) old-revision)
+                      (getf fresh :records) (> (getf fresh :revision) old-revision)
+                      (> (getf fresh :topology-revision) (getf before :topology-revision)))
+                 "The resumed server rejects the old continuation and serves a new first page."))
+  nil)
+
 (-> test-world-server-restart-checkpoint () null)
 (defun test-world-server-restart-checkpoint ()
   "Test that a launcher restarts the world from two saved heaps and that one route works after both restarts."
@@ -810,7 +826,9 @@ The second value is the operation ID, even if the request lost its reply."
                   (dotimes (index 2)
                     (let ((old-id    (with-lock-held (lock) (first ready)))
                           (old-cores (directory cores))
+                          (old-page  (world-mux-call connection ':catalogue :fields (list :limit 1)))
                           (renewed   nil))
+                      (assert (getf old-page :next-offset))
                       (multiple-value-bind (status operation-id)
                           (world-restart-tests--checkpoint configuration connection :channel-id channel
                                                                                    :process     (funcall launch-process))
@@ -834,6 +852,7 @@ The second value is the operation ID, even if the request lost its reply."
                           (test-assert (equal (getf rejoined :transition-id) (getf status :transition-id))
                                        "The logical connection rejoined the process that took over the world."))
                         (world-restart-tests--check-checkpoint-receipt connection channel operation-id)
+                        (world-restart-tests--check-catalogue connection old-page (first renewed))
                         (world-restart-tests--check-resumed-runtime
                          connection route :iteration (1+ index)
                                           :events    (lambda () (with-lock-held (lock) (copy-list events)))))))))

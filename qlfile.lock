@@ -98,6 +98,10 @@
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/clinker-transcript.git" :ref "17da56c365bf911087f462ddfab40b18a49ce192")
   :version "git-17da56c365bf911087f462ddfab40b18a49ce192"))
+("clockfree" .
+ (:class qlot/source/git:source-git
+  :initargs (:remote-url "https://github.com/lambda-symbolics/clockfree.git" :ref "17d3f804a599baa483a3c17f94ab91c1c4de89b2")
+  :version "git-17d3f804a599baa483a3c17f94ab91c1c4de89b2"))
 ("cl-rfc8252" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/cl-rfc8252.git" :ref "50066ec1997720e44185069c31900b65812922bd")

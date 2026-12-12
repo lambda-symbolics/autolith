@@ -19,12 +19,30 @@
 
 (defstruct world-catalogue-snapshot
   "A snapshot of the catalogue topology and live observations for paging."
-  (revision 0 :type (integer 0))
-  (topology-revision 0 :type (integer 0))
-  (world nil :type (option world))
-  (topology #() :type vector)
-  (statuses #() :type vector)
-  (hosted (make-hash-table :test #'equal) :type hash-table))
+  (revision 0 :type (integer 0) :read-only t)
+  (topology-revision 0 :type (integer 0) :read-only t)
+  (world nil :type (option world) :read-only t)
+  (topology #() :type vector :read-only t)
+  (statuses #() :type vector :read-only t)
+  (hosted (make-hash-table :test #'equal) :type hash-table :read-only t))
+
+(defstruct (world-catalogue-publication (:constructor world-catalogue--publication (read publish)))
+  "Access the immutable root, with a short root mutex on unsupported backends."
+  (read #'identity :type function :read-only t)
+  (publish #'identity :type function :read-only t))
+
+(-> world-catalogue--make-publication () world-catalogue-publication)
+(defun world-catalogue--make-publication ()
+  "Make an empty root. Use a mutex if the runtime has no Clockfree backend."
+  (handler-case
+      (let ((cell (clockfree:make-snapshot-cell nil)))
+        (world-catalogue--publication (lambda () (values (clockfree:snapshot-read cell)))
+                                      (lambda (snapshots) (clockfree:snapshot-publish cell snapshots))))
+    (clockfree:unsupported-backend ()
+      (let ((lock (make-lock "Autolith catalogue publication"))
+            (root nil))
+        (world-catalogue--publication (lambda () (with-lock-held (lock) root))
+                                      (lambda (snapshots) (with-lock-held (lock) (setf root snapshots))))))))
 
 (defclass world-catalogue ()
   ((configuration
@@ -46,11 +64,13 @@
     :reader        world-catalogue-build-lock
     :documentation "Serializes cache population. Invalidation does not acquire this lock.")
    (revision
+    :initarg       :revision
     :initform      1
     :accessor      world-catalogue-revision
     :type          (integer 0)
     :documentation "The latest requested snapshot revision.")
    (topology-revision
+    :initarg       :topology-revision
     :initform      1
     :accessor      world-catalogue-topology-revision
     :type          (integer 0)
@@ -65,11 +85,11 @@
     :accessor      world-catalogue-inbox-changes
     :type          list
     :documentation "Channel IDs with changed inboxes. A NIL member marks all inboxes.")
-   (snapshots
-    :initform      nil
-    :accessor      world-catalogue-snapshots
-    :type          list
-    :documentation "Recent immutable snapshots, newest first. BUILD-LOCK protects the list.")
+   (publication
+    :initform      (world-catalogue--make-publication)
+    :reader        world-catalogue-publication
+    :type          world-catalogue-publication
+    :documentation "Recent immutable snapshots, newest first. Only the builder publishes them.")
    (history
     :initform      (make-hash-table :test #'equal)
     :reader        world-catalogue-history
@@ -92,10 +112,18 @@
     :documentation "Locator results keyed by precedence and channel identifier."))
   (:documentation "The durable world projection shared by terminal clients of the server."))
 
-(-> world-catalogue-create (configuration &key (:statuses-function function)) world-catalogue)
-(defun world-catalogue-create (configuration &key (statuses-function (constantly nil)))
-  "Make a catalogue of the world described by CONFIGURATION and the channels hosted there."
-  (make-instance 'world-catalogue :configuration configuration :statuses-function statuses-function))
+(-> world-catalogue-create (configuration &key (:statuses-function function) (:revision (integer 1))) world-catalogue)
+(defun world-catalogue-create (configuration &key (statuses-function (constantly nil)) (revision 1))
+  "Make a catalogue with no retained pages, starting both revision counters at REVISION."
+  (make-instance 'world-catalogue :configuration    configuration
+                                 :statuses-function statuses-function
+                                 :revision          revision
+                                 :topology-revision revision))
+
+(-> world-catalogue--snapshots (world-catalogue) list)
+(defun world-catalogue--snapshots (catalogue)
+  "Read the published root independently of any in-progress build."
+  (funcall (world-catalogue-publication-read (world-catalogue-publication catalogue))))
 
 (-> world-catalogue-invalidate (world-catalogue list &key (:channel-id (option string))) null)
 (defun world-catalogue-invalidate (catalogue domains &key channel-id)
@@ -144,32 +172,53 @@ metadata to full pages if DETAILS-P is true."
                (typep status-only-p 'boolean)
                (typep details-p 'boolean))
     (error 'world-error :operation ':catalogue :message "Invalid catalogue paging arguments."))
-  (with-lock-held ((world-catalogue-build-lock catalogue))
-    (multiple-value-bind (current topology) (with-lock-held ((world-catalogue-lock catalogue))
-                                               (values (world-catalogue-revision catalogue)
-                                                       (world-catalogue-topology-revision catalogue)))
-      (let* ((continuation-p (plusp offset))
-             (snapshot       (cond (continuation-p
-                                    (find revision (world-catalogue-snapshots catalogue)
-                                          :key #'world-catalogue-snapshot-revision))
-                                   ((not (eql revision current))
-                                    (world-catalogue--snapshot catalogue))))
-             (page-revision  (if snapshot (world-catalogue-snapshot-revision snapshot) current))
-             (page-topology  (if snapshot (world-catalogue-snapshot-topology-revision snapshot) topology))
-             (status-p       (and status-only-p (eql page-topology topology-revision)))
-             (header         (list :kind (if status-p ':status ':full) :revision page-revision
-                                   :topology-revision page-topology :offset offset)))
-        (cond
-          ((and continuation-p (not snapshot))
-           (append header (list :stale-p t)))
-          ((not snapshot)
-           (append header (list :unchanged-p t)))
-          (t
-           (world-catalogue--page-records catalogue snapshot :header        header
-                                                             :offset        offset
-                                                             :limit         (min limit *world-catalogue-page-limit*)
-                                                             :status-only-p status-p
-                                                             :details-p     details-p)))))))
+  (let ((continuation-p (plusp offset)))
+    (flet ((reply (snapshot current topology)
+             "Format a page, a stale reply, or an unchanged reply."
+             (let* ((page-revision (if snapshot (world-catalogue-snapshot-revision snapshot) current))
+                    (page-topology (if snapshot (world-catalogue-snapshot-topology-revision snapshot) topology))
+                    (status-p      (and status-only-p (eql page-topology topology-revision)))
+                    (header        (list :kind (if status-p ':status ':full) :revision page-revision
+                                         :topology-revision page-topology :offset offset)))
+               (if snapshot
+                   (world-catalogue--page-records catalogue snapshot :header        header
+                                                                     :offset        offset
+                                                                     :limit         (min limit *world-catalogue-page-limit*)
+                                                                     :status-only-p status-p
+                                                                     :details-p     details-p)
+                   (append header (if continuation-p (list :stale-p t) (list :unchanged-p t))))))
+
+           (select-page (build-p)
+             "Return the snapshot and revision counters, or :BUILD if the build lock is needed."
+             (let* ((snapshots (world-catalogue--snapshots catalogue))
+                    (selected  (if continuation-p
+                                   (find revision snapshots :key #'world-catalogue-snapshot-revision)
+                                   (first snapshots))))
+               (when (and continuation-p selected)
+                 (return-from select-page (values selected nil nil)))
+               (multiple-value-bind (current topology)
+                   (with-lock-held ((world-catalogue-lock catalogue))
+                     (values (world-catalogue-revision catalogue) (world-catalogue-topology-revision catalogue)))
+                 (cond
+                   (continuation-p
+                    (values (unless build-p ':build) current topology))
+                   ((eql revision current)
+                    (values nil current topology))
+                   ((and selected (= current (world-catalogue-snapshot-revision selected)))
+                    (values selected current topology))
+                   (build-p
+                    (values (world-catalogue--snapshot catalogue) current topology))
+                   (t
+                    (values ':build current topology)))))))
+      (if details-p
+          (with-lock-held ((world-catalogue-build-lock catalogue))
+            (multiple-value-call #'reply (select-page t)))
+          (multiple-value-bind (snapshot current topology) (select-page nil)
+            (if (eq snapshot ':build)
+                (multiple-value-call #'reply
+                  (with-lock-held ((world-catalogue-build-lock catalogue))
+                    (select-page t)))
+                (reply snapshot current topology)))))))
 
 (-> world-catalogue-resolve (world-catalogue t &key (:channel-id t) (:participant-id t)) list)
 (defun world-catalogue-resolve (catalogue designator &key channel-id participant-id)
@@ -179,8 +228,7 @@ metadata to full pages if DETAILS-P is true."
                    (world-catalogue--designator-p designator))
                (or (null channel-id) (world-catalogue--designator-p channel-id)))
     (error 'world-error :operation ':resolve :message "Invalid channel designator or context."))
-  (let* ((world   (with-lock-held ((world-catalogue-build-lock catalogue))
-                    (world-catalogue-snapshot-world (world-catalogue--snapshot catalogue))))
+  (let* ((world   (world-catalogue--resolve-world catalogue))
          (channel (if participant-id
                       (let ((participant (world-participant-find world participant-id)))
                         (or (and participant (participant-residence participant)
@@ -189,7 +237,22 @@ metadata to full pages if DETAILS-P is true."
                       (let* ((residents (and channel-id (world-channel-residents world channel-id)))
                              (sender    (or (find ':agent residents :key #'participant-kind) (first residents))))
                         (world-channel-designated world designator :sender sender)))))
-    (list :channel-id (channel-identifier channel) :path (world-channel-path world channel))))
+    (list :channel-id (copy-seq (channel-identifier channel)) :path (world-channel-path world channel))))
+
+(-> world-catalogue--resolve-world (world-catalogue) world)
+(defun world-catalogue--resolve-world (catalogue)
+  "Read the current published topology without waiting for status-only builds."
+  (flet ((current-world ()
+           "Return the world if the published topology matches the requested revision."
+           (when-let ((snapshot (first (world-catalogue--snapshots catalogue))))
+             (with-lock-held ((world-catalogue-lock catalogue))
+               (when (= (world-catalogue-snapshot-topology-revision snapshot)
+                        (world-catalogue-topology-revision catalogue))
+                 (world-catalogue-snapshot-world snapshot))))))
+    (or (current-world)
+        (with-lock-held ((world-catalogue-build-lock catalogue))
+          (or (current-world)
+              (world-catalogue-snapshot-world (world-catalogue--snapshot catalogue)))))))
 
 (-> world-catalogue--designator-p (t) boolean)
 (defun world-catalogue--designator-p (value)
@@ -229,7 +292,7 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
                      (error 'world-error :operation ':catalogue :message "A catalogue record exceeds the page size."))
                    (return))
                  (incf bytes (1+ size))
-                 (push record records)
+                 (push (world-catalogue--copy-wire-value record) records)
                  (incf index))))
     (append header (list :next-offset (and (< index total) index) :records (nreverse records)))))
 
@@ -289,9 +352,21 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
   (let ((*world-frame-keywords* (or *world-frame-keywords* (world-mux--wire-table))))
     (length (utf8-string-to-octets (world-frame--render record)))))
 
+(-> world-catalogue--copy-wire-value (t) t)
+(defun world-catalogue--copy-wire-value (value)
+  "Detach the mutable lists and strings in a catalogue wire value."
+  (typecase value
+    (cons
+     (cons (world-catalogue--copy-wire-value (first value))
+           (world-catalogue--copy-wire-value (rest value))))
+    (string
+     (copy-seq value))
+    (t
+     value)))
+
 (-> world-catalogue--sized-records (list) vector)
 (defun world-catalogue--sized-records (records)
-  "Return a vector of RECORDS paired with the serialized size of each record."
+  "Pair each owned record with its serialized size."
   (let ((*world-frame-keywords* (or *world-frame-keywords* (world-mux--wire-table))))
     (map 'vector (lambda (record) (cons (world-catalogue--record-bytes record) record)) records)))
 
@@ -304,11 +379,12 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
                 (world-catalogue-topology-revision catalogue)
                 (shiftf (world-catalogue-history-changes catalogue) nil)
                 (shiftf (world-catalogue-inbox-changes catalogue) nil)))
-    (let ((previous (first (world-catalogue-snapshots catalogue))))
+    (let* ((snapshots (world-catalogue--snapshots catalogue))
+           (previous  (first snapshots)))
       (when (and previous (= revision (world-catalogue-snapshot-revision previous)))
         (return-from world-catalogue--snapshot previous))
       (handler-case
-          (let* ((hosted   (funcall (world-catalogue-statuses-function catalogue)))
+          (let* ((hosted   (world-catalogue--copy-wire-value (funcall (world-catalogue-statuses-function catalogue))))
                  (changed  (or (not previous) (/= topology (world-catalogue-snapshot-topology-revision previous))))
                  (world    (if changed
                                (world-channel--project (world-load (world-catalogue-configuration catalogue)) hosted)
@@ -320,9 +396,8 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
                             :hosted   (world-catalogue--hosted-details hosted)
                             :statuses (world-catalogue--statuses catalogue world hosted
                                                                  :histories histories :inboxes inboxes))))
-            (push snapshot (world-catalogue-snapshots catalogue))
-            (let ((last (nthcdr (1- *world-catalogue-retained-snapshots*) (world-catalogue-snapshots catalogue))))
-              (when last (setf (rest last) nil)))
+            (funcall (world-catalogue-publication-publish (world-catalogue-publication catalogue))
+                     (cons snapshot (subseq snapshots 0 (min (length snapshots) (1- *world-catalogue-retained-snapshots*)))))
             snapshot)
         (error (condition)
           (with-lock-held ((world-catalogue-lock catalogue))
