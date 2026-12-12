@@ -223,9 +223,9 @@
                    delivery)))
         (test-call-with-function-replacements
          (list (list 'application-present
-                     (lambda (application entry)
+                     (lambda (application entry &rest options)
                        (push entry notices)
-                       (funcall present application entry))))
+                       (apply present application entry options))))
          (lambda ()
            (unwind-protect
                 (progn
@@ -239,14 +239,14 @@
                            :time     (getf (rest record) :time))))
                   (agent-observer-status observer :provider-request-started nil)
                   (notify)
-                  (let* ((entry           (first notices))
+                  (let* ((summary         (first (first notices)))
                          (output          (recording-terminal-output terminal))
                          (input-position  (search "granite" output))
-                         (notice-position (search (terminal--spans-text entry) output)))
+                         (notice-position (search (terminal-span-text summary) output)))
                     (test-assert (and input-position notice-position
                                       (< input-position notice-position))
                                  "the fact notice is visible below the triggering input")
-                    (test-assert (eq (terminal-span-style (first entry)) ':dim)
+                    (test-assert (eq (terminal-span-style summary) ':dim)
                                  "the fact notice uses dim presentation"))
                   (agent-observer-status observer :provider-request-started nil)
                   (notify)
