@@ -532,40 +532,52 @@ Explicit failure/unknown keywords are never treated as successful execution."
          (eq (getf current :state) (getf wakeup :state))
          (equal (getf current :result) (getf wakeup :result)))))
 
-(-> mission-schedule--publish-notice (mission-schedule-service list keyword) null)
-(defun mission-schedule--publish-notice (service wakeup reason)
-  "Revalidate and append atomically with recovery; present outside the scheduler lock."
+(-> mission-schedule--notice-spans (keyword) list)
+(defun mission-schedule--notice-spans (reason)
+  "Describe the terminal outcome for REASON."
+  (let ((body (ecase reason
+                (:provider-failed
+                 "provider turn failed; not retried; effects may be partial")
+                (:runner-failed
+                 "scheduled work failed; not retried; effects may be partial")
+                (:admission-refused
+                 "scheduled work admission refused; not retried")
+                (:interrupted
+                 "scheduled work interrupted; outcome unknown; effects may be partial"))))
+    (terminal-failure-line (format nil "scheduled occurrence: ~A" body))))
+
+(-> mission-schedule--publish-notices (mission-schedule-service list) null)
+(defun mission-schedule--publish-notices (service pending)
+  "Check PENDING against history once, then revalidate missing notices before append."
   (let* ((application  (mission-schedule-application service))
          (conversation (mission-schedule-notice-conversation service))
-         (source       (format nil "mission-schedule occurrence ~A claim ~D ~A"
-                               (getf wakeup :id) (getf wakeup :token) (getf wakeup :state)))
-         (body         (ecase reason
-                         (:provider-failed
-                          "provider turn failed; not retried; effects may be partial")
-                         (:runner-failed
-                          "scheduled work failed; not retried; effects may be partial")
-                         (:admission-refused
-                          "scheduled work admission refused; not retried")
-                         (:interrupted
-                          "scheduled work interrupted; outcome unknown; effects may be partial")))
-         (spans        (terminal-failure-line (format nil "scheduled occurrence: ~A" body)))
-         (record       nil))
+         (missing      (make-hash-table :test #'equal))
+         (sources      (loop for entry in pending
+                             for wakeup = (first entry)
+                             for source = (format nil "mission-schedule occurrence ~A claim ~D ~A"
+                                                  (getf wakeup :id) (getf wakeup :token) (getf wakeup :state))
+                             do (setf (gethash source missing) entry)
+                             collect source)))
     (with-recursive-lock-held (*mission-schedule-notice-lock*)
-      (with-recursive-lock-held ((mission-schedule-lock service))
-        (when (mission-schedule--notice-current-p service wakeup)
-          (with-recursive-lock-held ((conversation-append-lock conversation))
-            (let ((found-p nil))
-              (conversation-map-records
-               conversation (lambda (entry)
-                              (when (and (eq (first entry) ':side-status)
-                                         (equal source (getf (rest entry) :source)))
-                                (setf found-p t))))
-              (unless found-p
-                (setf record (mission-schedule--append-notice service source spans)))))))
-      ;; Conversation replacement uses the notice lock, not the scheduler lock.
-      (when (and record (eq conversation (application-conversation application))
-                 (application-ui application))
-        (application--present-conversation-record application record))))
+      (conversation--map-record-window
+       conversation
+       (lambda (record)
+         (when (and (eq (first record) :side-status)
+                    (remhash (getf (rest record) :source) missing)
+                    (zerop (hash-table-count missing)))
+           (return-from mission-schedule--publish-notices nil))))
+      (dolist (source sources)
+        (when-let ((entry (gethash source missing)))
+          (remhash source missing)
+          (let ((record nil))
+            (with-recursive-lock-held ((mission-schedule-lock service))
+              (when (mission-schedule--notice-current-p service (first entry))
+                (with-recursive-lock-held ((conversation-append-lock conversation))
+                  (let ((spans (mission-schedule--notice-spans (rest entry))))
+                    (setf record (mission-schedule--append-notice service source spans))))))
+            (when (and record (eq conversation (application-conversation application))
+                       (application-ui application))
+              (application--present-conversation-record application record)))))))
   nil)
 
 (-> mission-schedule--announce (mission-schedule-service) null)
@@ -589,6 +601,6 @@ snapshots under the reservation lock; terminal presentation runs outside that lo
                                     ':admission-refused)
                                    (otherwise
                                     ':runner-failed))) pending)))))))
-    (dolist (entry (nreverse pending))
-      (mission-schedule--publish-notice service (first entry) (rest entry))))
+    (when pending
+      (mission-schedule--publish-notices service (nreverse pending))))
   nil)

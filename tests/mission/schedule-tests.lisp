@@ -963,7 +963,18 @@
      (application-mission-schedules-wake application)
      (let ((restored (mission-schedule-service-create application :path path :clock clock)))
        (mission-schedule--announce restored)
-       (mission-schedule--announce restored)
+       (let ((window (symbol-function 'conversation--map-record-window))
+             (scans  0)
+             (last   nil))
+         (test-call-with-function-replacements
+          (list (list 'conversation--map-record-window
+                      (lambda (conversation visit &rest options)
+                        (incf scans)
+                        (apply window conversation
+                               (lambda (record) (funcall visit (setf last record))) options))))
+          (lambda () (mission-schedule--announce restored)))
+         (test-assert (and (= scans 1) (equal last (first (mission-schedule-test--notices application))))
+                      "one reverse scan stops at the oldest pending notice"))
        (test-assert (= 3 (length (mission-schedule-test--notices application)))
                     "restored FAILED without result and CLAIMED-to-UNKNOWN each receive exactly one notice"))))
   nil)
@@ -971,7 +982,7 @@
 (-> test-mission-schedule-notice-conversation-switch () null)
 (defun test-mission-schedule-notice-conversation-switch ()
   "Switch at both publication boundaries and inspect both durable histories."
-  (dolist (boundary '(mission-schedule--publish-notice mission-schedule--append-notice))
+  (dolist (boundary '(mission-schedule--publish-notices mission-schedule--append-notice))
     (mission-schedule-tests--fixture
      (lambda (application service path clock commands executions)
        (declare (ignore path clock commands executions))
@@ -1020,7 +1031,7 @@
          (application-mission-schedule-add application :id "control" :content "Control" :at 100)
          (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
            (test-call-with-function-replacements
-            (list (list 'mission-schedule--publish-notice
+            (list (list 'mission-schedule--publish-notices
                         (lambda (&rest arguments)
                           (declare (ignore arguments))
                           (setf published-p t)
@@ -1070,7 +1081,7 @@
          (application-mission-schedule-add application :id "pending" :content "Exit" :at 100)
          (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
            (test-call-with-function-replacements
-            (list (list 'mission-schedule--publish-notice
+            (list (list 'mission-schedule--publish-notices
                         (lambda (&rest arguments)
                           (declare (ignore arguments))
                           (setf published-p t)
@@ -1142,7 +1153,7 @@
             (finished     (sb-thread:make-semaphore))
             (primary      sb-thread:*current-thread*)
             (timer-thread nil)
-            (publisher    (symbol-function 'mission-schedule--publish-notice))
+            (publisher    (symbol-function 'mission-schedule--publish-notices))
             (controller   (application-input-controller-create
                            application :load-pending-p nil :start-reader-p nil)))
        (unwind-protect
@@ -1160,14 +1171,14 @@
                                            (mission-schedule-scheduler service)) :wakeups)))))
                 (catch 'interrupted (application-mission-schedule-execute application ticket))
                 (test-call-with-function-replacements
-                 (list (list 'mission-schedule--publish-notice
-                             (lambda (owner wakeup reason)
-                               (when (eq reason ':interrupted)
+                 (list (list 'mission-schedule--publish-notices
+                             (lambda (owner pending)
+                               (when (find ':interrupted pending :key #'rest)
                                  (setf timer-thread sb-thread:*current-thread*)
                                  (sb-thread:signal-semaphore entered)
                                  (unless (sb-thread:wait-on-semaphore release :timeout 10)
                                    (error "Primary did not release scheduled publication.")))
-                               (unwind-protect (funcall publisher owner wakeup reason)
+                               (unwind-protect (funcall publisher owner pending)
                                  (sb-thread:signal-semaphore finished)))))
                  (lambda ()
                    (funcall clock (+ now 10))
