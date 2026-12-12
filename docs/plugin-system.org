@@ -292,7 +292,7 @@ restriction and snapshots.
 ** Source records
 
 One source-spec record serves declarations, dependency entries, fetchers,
-identities, locks and permissions. The record carries:
+identities and locks. The record carries:
 
 - system name
 - kind
@@ -321,18 +321,6 @@ the input to a reproducible boot.
 
 =src/lodes/lock.lisp= and =src/lodes/layers.lisp= are superseded. They predate
 the specifications and do not define behavior.
-
-** Permissions
-
-A permission record approves one source. Two forms exist:
-
-- A pinned permission approves one exact revision.
-- A live permission approves a source and follows its ref.
-
-A permission covers the capabilities it lists. The manager re-prompts when the
-resolved revision changes and when the activation requests a capability
-outside the approved set. The permission record names the source, the
-revision, the capabilities and the decision.
 
 * Boot and images
 
