@@ -1,0 +1,610 @@
+-- allium: 3
+
+-- Specification of the Autolith lode lifecycle: how lode systems
+-- are declared while executable initialization loads, verified and
+-- enabled, activated into the running image, deactivated again,
+-- and booted from the enabled set.
+--
+-- Scope: the lode lifecycle inside Autolith.
+-- Includes: lode declarations in executable initialization files
+-- (declare-lode), the enabled set, install verification, lode
+-- activation and deactivation, the installed tool and skill
+-- definitions, the lode store with its checkouts and the
+-- plugins.lock lock, boot of the enabled set (lode-boot), and the
+-- lode surfaces.
+-- Excludes:
+--   - the manifest schema and the definition records a lode
+--     creates at load (autolith-asdf/systems/asdf/module.allium)
+--   - activation runs, registration tracking, unwind, drain and
+--     cleanup (autolith-asdf/systems/manager/module.allium)
+--   - source resolution and permission records (the distribution
+--     client)
+--   - ASDF's own load mechanics
+
+------------------------------------------------------------
+-- Value Types
+------------------------------------------------------------
+
+-- The generic source specification a declaration names: a
+-- source-kind keyword, a nonempty location string, then a proper
+-- option plist with distinct keyword keys and portable data
+-- values. The source kinds include :git, :http and :file.
+
+value SourceSpecification {
+    kind: String
+    location: String
+    options: Any
+}
+
+-- The identity of one resolved lode source: the requested
+-- repository URL or local checkout path, and the exact commit the
+-- requested ref resolved to. A ref that resolves to another
+-- commit names another identity. One identity means one exact
+-- checkout of one source.
+
+value LodeIdentity {
+    source: String
+    commit: String
+}
+
+-- One requirement that constrained a resolved lode. A
+-- plugin-scope requirement names its requesting lode.
+
+value LockRequirer {
+    scope: RequirementScope
+    requester: String?
+    min_version: String?
+}
+
+-- One alternative that resolution rejected, with its reason.
+
+value LockRejection {
+    revision: String
+    version: String?
+    reason: String
+}
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+-- The precedence scopes a lode requirement can come from.
+
+enum RequirementScope { user | global | site | project | plugin }
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+-- One executable initialization file while Autolith loads it. The
+-- layers load in order: the optional site file, the trusted
+-- directory files from outermost to nearest, then the user file.
+-- The site layer binds the site registration source; the trusted
+-- directory and user files bind the user registration source.
+
+entity InitializationLoad {
+    pathname: String
+    registration: site | user
+    status: loading | done | failed
+
+    transitions status {
+        loading -> done
+        loading -> failed
+        terminal: done, failed
+    }
+}
+
+-- One lode declaration, recorded while an executable
+-- initialization file loads. A declaration names a system and its
+-- source. It does not choose between duplicates, resolve the
+-- source, load the system, or grant permission.
+
+entity LodeDeclaration {
+    -- The ASDF system name this declaration names.
+    system: String
+
+    -- The detached source specification.
+    source: SourceSpecification
+
+    -- The retained configuration hook: a function or an fbound
+    -- symbol, or null. Autolith retains it without calling it at
+    -- declaration time; boot calls it after a successful
+    -- activation.
+    config: Any?
+
+    -- The executable initialization load that recorded this
+    -- declaration. Declarations record in load order.
+    load: InitializationLoad
+
+    -- Whether the declaration carries a configuration hook.
+    has_config: config != null
+}
+
+-- One lode system name in the enabled set. lode.install writes
+-- the set; lode-boot reads it. The set persists as the file
+-- enabled.sexp under the lode store root, the plugins/ directory
+-- under the state root.
+
+entity EnabledLode {
+    system: String
+}
+
+-- One active lode: the definitions its activation installed into
+-- the calling registry. The tools are registered under the lode's
+-- system name as their namespace; the skills extend the skill
+-- catalog. The record survives the registry it first entered: a
+-- tool registry created later receives the same tools.
+
+entity LodeInstallation {
+    system: String
+}
+
+-- One materialized checkout of one lode source, under the
+-- checkouts/ directory of the lode store root. The checkout
+-- directory name joins a slug of the source and a slug of the
+-- commit.
+
+entity Checkout {
+    -- The detached source specification that created this
+    -- checkout.
+    specification: SourceSpecification
+
+    -- The exact identity this checkout materializes.
+    identity: LodeIdentity
+
+    -- The materialized directory.
+    directory: String
+}
+
+-- One resolved lode in the lock. The lock persists as the file
+-- plugins.lock under the state root, one record per resolved name.
+-- It is the input to a reproducible boot.
+
+entity LockRecord {
+    -- The resolved lode system name.
+    name: String
+
+    -- The source kind of the resolved lode.
+    kind: String
+
+    -- The source location of the resolved lode.
+    location: String
+
+    -- The exact revision that resolution selected.
+    revision: String
+
+    -- The selected version, when the source names one.
+    version: String?
+
+    -- The checkout path of a materialized revision. Null for a
+    -- live source.
+    checkout: String?
+
+    -- The requirements that constrained the choice.
+    requirers: List<LockRequirer>
+
+    -- The requirement strengths that the choice satisfies.
+    strengths: List<String>
+
+    -- The rejected alternatives, each with its reason.
+    rejected: List<LockRejection>
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+-- Autolith begins loading one executable initialization file.
+-- Loading replaces the declarations that earlier loads of the
+-- same registration source recorded.
+
+rule InitializationBegins {
+    when: AutolithLoadsInitialization(host, pathname, registration)
+    ensures:
+        for old in LodeDeclarations where load.registration = registration:
+            not exists old
+    ensures: InitializationLoad.created(
+        pathname: pathname,
+        registration: registration,
+        status: loading
+    )
+}
+
+-- The file finished loading.
+
+rule InitializationCompletes {
+    when: InitializationFinished(host, load)
+    requires: load.status = loading
+    ensures: load.status = done
+}
+
+-- The file failed to load.
+
+rule InitializationFails {
+    when: InitializationFailed(host, load)
+    requires: load.status = loading
+    ensures: load.status = failed
+    @guidance
+        -- A failing file restores every registration it replaced:
+        -- the declarations recorded before this load began return
+        -- unchanged. Arbitrary Lisp side effects do not roll
+        -- back.
+}
+
+-- One lode declaration records while an executable
+-- initialization file loads.
+
+rule DeclareLode {
+    when: DeclareLode(author, load, system, source, config)
+    requires: load.status = loading
+    requires: system != ""
+    requires: source.location != ""
+    ensures: LodeDeclaration.created(
+        load: load,
+        system: system,
+        source: source,
+        config: config
+    )
+    @guidance
+        -- A lode declaration is accepted only while an executable
+        -- initialization file loads; outside such a load it is
+        -- rejected. The call does not eliminate duplicates,
+        -- resolve the source, or load the system: two
+        -- declarations may name one system, and declarations
+        -- record in load order.
+}
+
+-- The distribution client fetched one lode source and
+-- materialized one checkout at the resolved identity.
+
+rule CheckoutMaterialized {
+    when: LodeSourceFetched(host, specification, identity, directory)
+    ensures: Checkout.created(
+        specification: specification,
+        identity: identity,
+        directory: directory
+    )
+    @guidance
+        -- The marker file .autolith-lode-checkout inside the
+        -- checkout directory records the source specification and
+        -- the exact commit. Reading a checkout validates the
+        -- marker: a directory whose marker records a different
+        -- source or a different commit is a read failure, never a
+        -- reuse.
+}
+
+-- Resolution selected one implementation for one system name
+-- and records the choice in the lock.
+
+rule RecordResolvedLode {
+    when: LodeResolved(host, name, kind, location, revision, version, checkout, requirers, strengths, rejected)
+    ensures: LockRecord.created(
+        name: name,
+        kind: kind,
+        location: location,
+        revision: revision,
+        version: version,
+        checkout: checkout,
+        requirers: requirers,
+        strengths: strengths,
+        rejected: rejected
+    )
+    @guidance
+        -- The lock is written atomically, and a missing lock file
+        -- reads as an empty lock. The lock must contain exactly
+        -- one complete form; an incomplete or invalid record is a
+        -- format error.
+}
+
+-- lode.install verifies one declared lode in a disposable
+-- worker and adds it to the enabled set.
+
+rule InstallLode {
+    when: InstallLode(model, name)
+    requires: (LodeDeclarations where system = name).count > 0
+    ensures:
+        if verify_lode(name):
+            EnabledLode.created(system: name)
+    @guidance
+        -- verify_lode fetches the declared source into the lode
+        -- store, materializes one checkout at the resolved
+        -- identity, and probes setup, installation, deactivation
+        -- and cleanup in a disposable worker. A blocking
+        -- verification fails the install: its steps are reported
+        -- and the lode stays out of the enabled set.
+}
+
+-- lode.activate activates one declared lode and installs its
+-- definitions into the calling registry.
+
+rule ActivateLode {
+    when: ActivateLode(model, name)
+    requires: (LodeDeclarations where system = name).count > 0
+    requires: (LodeInstallations where system = name).count = 0
+    ensures:
+        if activate_lode(name):
+            LodeInstallation.created(system: name)
+    @guidance
+        -- activate_lode loads the named system and the manager
+        -- starts one activation run for it. When ASDF does not
+        -- know the name, the declaration's source registers it
+        -- first: the source is fetched into the lode store and
+        -- each manifest in it is loaded. Loading a manifest
+        -- defines the system; the activation loads its code.
+        -- activate_lode is true when the run reached active: the
+        -- lode's recorded tool definitions are then registered
+        -- under its system name as their namespace and its
+        -- recorded skill definitions extend the skill catalog. A
+        -- failed run installs no definitions: the failure
+        -- reports the run status, the entry error, and the
+        -- cleanup failures, and the system stays loaded and
+        -- inactive.
+}
+
+-- lode.deactivate deactivates one active lode and removes its
+-- definitions.
+
+rule DeactivateLode {
+    when: DeactivateLode(model, name)
+    requires: (LodeInstallations where system = name).count = 1
+    ensures:
+        for installation in LodeInstallations where system = name:
+            not exists installation
+    @guidance
+        -- The manager stops new work, drains the run's
+        -- registrations in reverse position order applying each
+        -- drain policy, removes every installed definition, then
+        -- runs the cleanup handle. The tools leave the calling
+        -- registry and the skills leave the catalog. Cleanup
+        -- failures are collected and reported as one list; a
+        -- failing step does not stop the remaining steps.
+}
+
+-- Boot activates the enabled set.
+
+rule BootEnabledSet {
+    when: BootEnabledSet(host)
+    for enabled in EnabledLodes:
+        ensures:
+            if activate_lode(enabled.system):
+                LodeInstallation.created(system: enabled.system)
+    @guidance
+        -- Boot activates the enabled systems in
+        -- activation-dependency order: each system follows the
+        -- enabled systems named in its manifest's
+        -- activation_depends_on. Only enabled systems are
+        -- ordered; a dependency outside the enabled set is left
+        -- to the manager's active-run check.
+        --
+        -- Each activation starts one fresh run. A failed run or a
+        -- failed activation does not stop the remaining
+        -- activations; boot reports the active runs and the
+        -- failures. After one activation succeeds, boot calls the
+        -- configuration hook that the system's first declaration
+        -- in load order retained, when it has one, with no
+        -- arguments. A failed configuration hook does not stop
+        -- the remaining activations; the lode stays active and
+        -- the failure is reported.
+        --
+        -- An image holds the loaded lode systems and their
+        -- definitions. It holds no activation runs: boot creates
+        -- fresh runs.
+}
+
+-- An image rebuild reloads the image state, then boots the
+-- enabled set.
+
+rule RebuildImageLineage {
+    when: RebuildImageLineage(host)
+    ensures: BootEnabledSet(host)
+    @guidance
+        -- The reloaded image state holds the loaded lode systems
+        -- and their definitions, and no runs. A mutation that
+        -- needs a lode system the environment does not hold
+        -- fails the rebuild; the caller then boots the pristine
+        -- image.
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant OneEnabledEntryPerName {
+    for a in EnabledLodes:
+        for b in EnabledLodes:
+            a != b implies a.system != b.system
+}
+
+invariant OneInstallationPerSystem {
+    for a in LodeInstallations:
+        for b in LodeInstallations:
+            a != b implies a.system != b.system
+}
+
+invariant OneCheckoutPerIdentity {
+    for a in Checkouts:
+        for b in Checkouts:
+            a != b implies a.identity != b.identity
+}
+
+-- One checkout identity names one checkout directory: the same
+-- identity always materializes at the same directory. The directory
+-- name joins a slug of the source and a slug of the commit. A slug
+-- collapses each run of other characters into one hyphen, so two
+-- different source strings can produce the same directory name.
+
+invariant CheckoutDirectoryFollowsIdentity {
+    for a in Checkouts:
+        for b in Checkouts:
+            a.identity = b.identity implies a.directory = b.directory
+}
+
+invariant OneLockRecordPerName {
+    for a in LockRecords:
+        for b in LockRecords:
+            a != b implies a.name != b.name
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+-- The person who uses Autolith: they write the executable
+-- initialization files that declare lodes, and they run the
+-- prompt commands.
+
+actor Person {
+    @guidance
+        -- Writes the executable initialization files. A site
+        -- file serves one installation; the trusted directory
+        -- files serve one directory tree; the user file serves
+        -- the user.
+}
+
+-- The model that calls the lode tools.
+
+actor Model {
+    @guidance
+        -- Calls the lode tools. lode.list, lode.status and
+        -- lode.info are read-only; lode.install, lode.activate
+        -- and lode.deactivate change lode state. The lode.info
+        -- tool is model-only: the prompt's lode.info command
+        -- serves the person.
+}
+
+-- The Autolith application: the host that loads the executable
+-- initialization files and drives the lode lifecycle.
+
+actor Autolith {
+    @guidance
+        -- Loads the executable initialization files, fetches lode
+        -- sources through the distribution client, resolves lode
+        -- names into the lock, and can boot the enabled set and
+        -- rebuild the image lineage with the lode definitions
+        -- present.
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+-- The lode tools the model calls: lode.list, lode.status,
+-- lode.info, lode.install, lode.activate and lode.deactivate.
+
+surface LodeTools {
+    facing model: Model
+
+    exposes:
+        for declaration in LodeDeclarations:
+            declaration.system
+            declaration.source
+            declaration.load.pathname
+            declaration.has_config
+        for installation in LodeInstallations:
+            installation.system
+
+    provides:
+        ListLodes(model)
+        ReportLodeStatus(model, name)
+        ReportActiveLode(model, name)
+        InstallLode(model, name)
+        ActivateLode(model, name)
+        DeactivateLode(model, name)
+
+    @guarantee ListingJoinsLoadState
+        -- Each listed declaration is joined with the registered
+        -- ASDF load state of its system name: unregistered,
+        -- registered, or loaded. A registered system adds its
+        -- version. The listing states what was declared and what
+        -- ASDF already knows; it does not resolve a source or
+        -- approve activation.
+    @guarantee StatusRejectsUndeclared
+        -- lode.status rejects a system name that no lode
+        -- declaration names.
+    @guarantee InfoListsActiveDefinitions
+        -- lode.info lists the commands and skills of one active
+        -- lode: the tool and skill definitions its lode recorded
+        -- at load, in record order, each with a one-line summary
+        -- of its description. The commands appear under the
+        -- lode's system name as their namespace. lode.info
+        -- rejects a system name that no active lode names.
+    @guarantee InstallVerifiesBeforeEnablement
+        -- lode.install verifies one declared lode in a disposable
+        -- worker and adds it to the enabled set. A blocking
+        -- verification fails and leaves the lode disabled.
+    @guarantee ActivateRejectsUndeclaredAndActive
+        -- lode.activate rejects a system name that no lode
+        -- declaration names, and a lode that is already active.
+    @guarantee DeactivateRejectsInactive
+        -- lode.deactivate rejects a lode that is not active.
+}
+
+-- The prompt commands: lodes and lode.info.
+
+surface LodeCommands {
+    facing person: Person
+
+    exposes:
+        for declaration in LodeDeclarations:
+            declaration.system
+            declaration.source
+            declaration.load.pathname
+            declaration.has_config
+        for installation in LodeInstallations:
+            installation.system
+
+    provides:
+        ShowLodes(person)
+        ShowLodeInfo(person, name)
+
+    @guarantee LodesListsDeclarations
+        -- The lodes command takes no argument and shows the
+        -- declared lode systems joined with their registered
+        -- ASDF load state, the same listing as lode.list.
+    @guidance
+        -- The lode.info command takes one system name. Without a
+        -- system name it prints a usage line that points to the
+        -- lodes command. An unknown system name prints a
+        -- failure line. With an active lode it shows the same
+        -- commands-and-skills listing as the lode.info tool.
+}
+
+-- The executable initialization files while they load. A lode
+-- declaration is accepted only inside this surface.
+
+surface InitializationDeclarations {
+    facing author: Person
+
+    context load: InitializationLoad where status = loading
+
+    exposes:
+        load.pathname
+        load.registration
+
+    provides:
+        DeclareLode(author, load, system, source, config)
+}
+
+-- The host operations of the lode lifecycle.
+
+surface LifecycleOperations {
+    facing host: Autolith
+
+    provides:
+        AutolithLoadsInitialization(host, pathname, registration)
+        InitializationFinished(host, load)
+        InitializationFailed(host, load)
+        LodeSourceFetched(host, specification, identity, directory)
+        LodeResolved(host, name, kind, location, revision, version, checkout, requirers, strengths, rejected)
+        BootEnabledSet(host)
+        RebuildImageLineage(host)
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+-- No startup path calls lode-boot: the boot is public and
+-- tested, but nothing invokes it at startup.
+
+open question "Enabled set after restart - no startup path calls the boot, so the enabled lodes stay inactive after a restart. Should startup activate the enabled set?"
