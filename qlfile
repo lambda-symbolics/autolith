@@ -41,7 +41,7 @@ git colorlisp https://github.com/lambda-symbolics/colorlisp.git :ref 414b50d8a62
 git colordiff https://github.com/lambda-symbolics/colordiff.git :ref 549ac49ad1ca1e7867f8b99b056cc0f59428fd5a
 git parenchek https://github.com/lambda-symbolics/parenchek.git :ref 747c3f189bbc9fcaa22ab3f47d9ed5e6880a980b
 git org-templater https://github.com/lambda-symbolics/org-templater.git :ref e51a0a6f4ee8ee59a4b8294f0712622c10c50599
-git image-daemon https://github.com/lambda-symbolics/image-daemon.git :ref 69e2867ecca76a7baaaa1eb14a73f6f43fe1513d
+git image-daemon https://github.com/lambda-symbolics/image-daemon.git :ref 0f70d4c85c3bd914047853b8299e42490dac90c8
 git lisp-em https://github.com/lambda-symbolics/lisp-em.git :ref c949c9a25589b4b8bd09862a326c17e262399b44
 git lisp-layout https://github.com/lambda-symbolics/lisp-layout.git :ref 364870f7f59af0ca5f9958e6c586757e4d23cbfb
 git ls-compat https://github.com/lambda-symbolics/ls-compat.git :ref e21e2ead2dc8e7d839cb5e207680e564817d34f2
