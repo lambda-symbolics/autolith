@@ -212,8 +212,8 @@
   :version "git-e32f763ede30334b77426bdefc3351e5fd95a795"))
 ("sexp-store" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/sexp-store.git" :ref "a3477de4ae3ae08bd3c05ee241e910fa0ba8cd7f")
-  :version "git-a3477de4ae3ae08bd3c05ee241e910fa0ba8cd7f"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/sexp-store.git" :ref "8745812c9aa39f41bd938d16ce3debc4125cc6c8")
+  :version "git-8745812c9aa39f41bd938d16ce3debc4125cc6c8"))
 ("sophisticated-clipboard" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/sophisticated-clipboard.git" :ref "cd42130f481ffb6d9c555fabb731aa526107ea44")
