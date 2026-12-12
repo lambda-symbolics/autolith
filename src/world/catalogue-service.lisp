@@ -137,10 +137,10 @@ OFFSET, use the retained snapshot for REVISION or return :STALE-P if none exists
 Return a :STATUS page if STATUS-ONLY-P is true and TOPOLOGY-REVISION matches the
 revision of the snapshot topology. Otherwise, return a :FULL page. Add channel
 metadata to full pages if DETAILS-P is true."
-  (unless (and (typep offset '(integer 0 #.most-positive-fixnum))
-               (typep limit '(integer 1 #.most-positive-fixnum))
-               (or (null revision) (typep revision '(integer 1 #.most-positive-fixnum)))
-               (or (null topology-revision) (typep topology-revision '(integer 1 #.most-positive-fixnum)))
+  (unless (and (typep offset '(and fixnum (integer 0)))
+               (typep limit '(and fixnum (integer 1)))
+               (or (null revision) (typep revision '(and fixnum (integer 1))))
+               (or (null topology-revision) (typep topology-revision '(and fixnum (integer 1))))
                (typep status-only-p 'boolean)
                (typep details-p 'boolean))
     (error 'world-error :operation ':catalogue :message "Invalid catalogue paging arguments."))
