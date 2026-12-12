@@ -109,112 +109,21 @@
 
 ;;;; -- Active-Turn Cancellation Test Support --
 
-(defclass application-test-gated-tool (tool)
-  ((lock
-    :initform      (make-lock "Autolith gated tool")
-    :reader        application-test-gated-tool-lock
-    :type          t
-    :documentation "The lock protecting deterministic tool execution timing.")
-   (condition-variable
-    :initform      (make-condition-variable :name "Autolith gated tool")
-    :reader        application-test-gated-tool-condition-variable
-    :type          t
-    :documentation "The wait point for gated tool execution.")
-   (entered-p
-    :initform      nil
-    :accessor      application-test-gated-tool-entered-p
-    :type          boolean
-    :documentation "Whether the tool reached its cancellable execution point.")
-   (released-p
-    :initform      nil
-    :accessor      application-test-gated-tool-released-p
-    :type          boolean
-    :documentation "Whether a fallback cleanup may complete the tool.")
-   (completed-p
-    :initform      nil
-    :accessor      application-test-gated-tool--completed-p
-    :type          boolean
-    :documentation "Whether the tool reached its normal completion point."))
-  (:documentation "A deterministic tool that waits until cancelled or released."))
+(defclass application-test-interrupted-tool (tool)
+  ((on-execute
+    :initarg       :on-execute
+    :reader        application-test-interrupted-tool-on-execute
+    :type          function
+    :documentation "The function called before this tool can report success."))
+  (:documentation "A tool whose execution can be interrupted by a test."))
 
-(-> application-test-gated-tool-wait-until-entered
-    (application-test-gated-tool real)
-    boolean)
-(defun application-test-gated-tool-wait-until-entered (tool timeout)
-  "Wait up to TIMEOUT for TOOL execution to reach its cancellation gate."
-  (task-tests--wait-until
-   (lambda ()
-     (with-lock-held ((application-test-gated-tool-lock tool))
-       (application-test-gated-tool-entered-p tool)))
-   timeout))
-
-(-> application-test-gated-tool-release (application-test-gated-tool) null)
-(defun application-test-gated-tool-release (tool)
-  "Allow TOOL to complete when test cleanup needs to release its gate."
-  (with-lock-held ((application-test-gated-tool-lock tool))
-    (setf (application-test-gated-tool-released-p tool) t)
-    (condition-notify (application-test-gated-tool-condition-variable tool)))
-  nil)
-
-(-> application-test-gated-tool-completed-p (application-test-gated-tool) boolean)
-(defun application-test-gated-tool-completed-p (tool)
-  "Return whether TOOL reached normal completion."
-  (not
-   (null
-    (with-lock-held ((application-test-gated-tool-lock tool))
-      (application-test-gated-tool--completed-p tool)))))
-
-(defmethod tool-execute ((tool application-test-gated-tool)
+(defmethod tool-execute ((tool application-test-interrupted-tool)
                          (context tool-context)
                          (arguments hash-table))
-  "Wait at TOOL's gate, then report completion only after explicit release."
+  "Call the test function for TOOL before returning a successful result."
   (declare (ignore context arguments))
-  (with-lock-held ((application-test-gated-tool-lock tool))
-    (setf (application-test-gated-tool-entered-p tool) t)
-    (condition-notify (application-test-gated-tool-condition-variable tool))
-    (loop until (application-test-gated-tool-released-p tool)
-          do (condition-wait
-              (application-test-gated-tool-condition-variable tool)
-              (application-test-gated-tool-lock tool)))
-    (setf (application-test-gated-tool--completed-p tool) t))
-  (tool-success "gated tool completed"))
-
-(defclass application-test-counting-provider (scripted-provider)
-  ((lock
-    :initform      (make-lock "Autolith counting provider")
-    :reader        application-test-counting-provider-lock
-    :type          t
-    :documentation "The lock protecting the completed request count.")
-   (request-count
-    :initform      0
-    :accessor      application-test-counting-provider-request-count
-    :type          (integer 0)
-    :documentation "The number of provider requests that returned a result."))
-  (:documentation "A scripted provider exposing a synchronized request count."))
-
-(defmethod provider-stream-turn :around
-    ((provider application-test-counting-provider)
-     (conversation conversation)
-     &key tool-namespaces event-callback goal-context compaction-p)
-  "Count PROVIDER requests only after their scripted result is available."
-  (declare (ignore conversation tool-namespaces event-callback
-                   goal-context compaction-p))
-  (let ((result (call-next-method)))
-    (with-lock-held ((application-test-counting-provider-lock provider))
-      (incf (application-test-counting-provider-request-count provider)))
-    result))
-
-(-> application-test-counting-provider-wait-for-requests
-    (application-test-counting-provider (integer 0) real)
-    boolean)
-(defun application-test-counting-provider-wait-for-requests
-    (provider count timeout)
-  "Wait up to TIMEOUT for PROVIDER to return at least COUNT scripted results."
-  (task-tests--wait-until
-   (lambda ()
-     (with-lock-held ((application-test-counting-provider-lock provider))
-       (>= (application-test-counting-provider-request-count provider) count)))
-   timeout))
+  (funcall (application-test-interrupted-tool-on-execute tool))
+  (tool-success "tool completed"))
 
 (defclass responsive-scripted-terminal (scripted-terminal)
   ((provider
@@ -1419,159 +1328,98 @@
 
 (-> test-active-tool-stop-repairs-unknown-outcome () null)
 (defun test-active-tool-stop-repairs-unknown-outcome ()
-  "Test cancellation records an unknown tool outcome before the next turn."
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration)))
-    (unwind-protect
-         (let* ((conversation
-                  (conversation-create configuration :identifier "active-tool-stop"))
-                (provider
-                  (make-instance
-                   'application-test-counting-provider
-                   :results
-                   (list
-                    (agent-test-result
-                     "tool-call"
-                     (list
-                      (agent-test-call
-                       :call-id "interrupted-tool-call"
-                       :name    "gate")))
-                    (agent-test-result
-                     "recovered-turn"
-                     (list (agent-test-message "the next turn ran"))
-                     :turn-completion ':end))))
-                (registry                         (agent-test-registry))
-                (tool
-                  (make-instance
-                   'application-test-gated-tool
-                   :namespace   "test"
-                   :name        "gate"
-                   :description "Wait at the active-tool cancellation test gate."
-                   :parameters  (tool-object-schema (json-object) '())))
-                (terminal                         (make-instance 'queued-recording-terminal :columns 80))
-                (ui                               (terminal-ui-create :terminal terminal))
-                (agent                            (agent-create :configuration configuration
-                                                                :provider      provider
-                                                                :conversation  conversation
-                                                                :tool-registry registry
-                                                                :worker        nil))
-                (application
-                  (make-instance 'application
-                                 :configuration configuration
-                                 :conversation  conversation
-                                 :provider      provider
-                                 :tool-registry registry
-                                 :worker        nil
-                                 :agent         agent
-                                 :ui            ui))
-                (tool-entered-observed-p          nil)
-                (cancellation-finished-observed-p nil)
-                (next-turn-observed-p             nil)
-                (next-turn-finished-observed-p    nil)
-                (producer-condition               nil)
-                (producer                         nil))
-           (application-tool-call-entry tool application
-                                        (agent-test-call :name "gate"))
-           (tool-registry-register registry tool)
-           (queued-recording-terminal-enqueue
-            terminal '(:insert "run the gated tool"))
-           (queued-recording-terminal-enqueue terminal ':submit)
-           (setf producer
-                 (make-thread
-                  (lambda ()
-                    (unwind-protect
-                         (handler-case
-                             (progn
-                               (setf tool-entered-observed-p
-                                     (application-test-gated-tool-wait-until-entered
-                                      tool 2))
-                               (when tool-entered-observed-p
-                                 (queued-recording-terminal-enqueue terminal ':escape)
-                                 (setf cancellation-finished-observed-p
-                                       (task-tests--wait-until
-                                        (lambda ()
-                                          (let ((controller
-                                                  (application-input-controller
-                                                   application)))
-                                            (and controller
-                                                 (not
-                                                  (application-input-controller-turn-active-p
-                                                   controller))
-                                                 (not
-                                                  (application-input-controller--turn-cancellation-active-p
-                                                   controller)))))
-                                        2)))
-                               (unless cancellation-finished-observed-p
-                                 (application-test-gated-tool-release tool))
-                               (when cancellation-finished-observed-p
-                                 (queued-recording-terminal-enqueue
-                                  terminal '(:insert "continue after cancellation"))
-                                 (queued-recording-terminal-enqueue terminal ':submit)
-                                 (setf next-turn-observed-p
-                                       (application-test-counting-provider-wait-for-requests
-                                        provider 2 2))
-                                 (when next-turn-observed-p
-                                   (setf next-turn-finished-observed-p
-                                         (task-tests--wait-until
-                                          (lambda ()
-                                            (let ((controller
-                                                    (application-input-controller
-                                                     application)))
-                                              (and controller
-                                                   (not
-                                                    (application-input-controller-turn-active-p
-                                                     controller))
-                                                   (not
-                                                    (application-input-controller--turn-cancellation-active-p
-                                                     controller)))))
-                                          2)))))
-                           (error (condition)
-                             (setf producer-condition condition)))
-                      (queued-recording-terminal-enqueue terminal ':stream-end)))
-                  :name "Autolith active tool stop-key test"))
-           (unwind-protect
-               (application-tests--serve-host application)
-             (application-test-gated-tool-release tool)
-             (when producer
-               (join-thread producer)
-               (setf producer nil)))
-           (when producer-condition
-             (error producer-condition))
-           (test-assert tool-entered-observed-p
-                        "the tool reaches its cancellable execution point")
-           (test-assert cancellation-finished-observed-p
-                        "active-tool cancellation finishes before the next turn")
-           (test-assert next-turn-observed-p
-                        "the next queued message reaches the provider")
-           (test-assert next-turn-finished-observed-p
-                        "the repaired next turn finishes before test shutdown")
-           (test-assert (not (application-test-gated-tool-completed-p tool))
-                        "cancellation leaves the tool outcome unknown")
-           (let* ((snapshots
-                    (nreverse
-                     (copy-list
-                      (scripted-provider-input-snapshots provider))))
-                  (next-request (second snapshots))
-                  (output
-                    (find-if
-                     (lambda (item)
-                       (and (json-object-p item)
-                            (string=
-                             (or (json-get item "type") "")
-                             "function_call_output")))
-                     next-request)))
-             (test-assert (= (length snapshots) 2)
-                          "cancellation prevents a same-turn tool retry request")
-             (test-assert output
-                          "the next request includes an unknown-outcome tool result")
-             (test-assert
-              (string= (json-get output "call_id") "interrupted-tool-call")
-              "the repaired result retains its original tool call identifier")
-             (test-assert
-              (string= (json-get output "output")
-                       *conversation-interrupted-tool-output*)
-              "the repaired result explains that tool state is unknown")))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
+  "Test that cancellation records an unknown tool outcome before the next turn."
+  (with-test-configuration (configuration)
+    (let* ((conversation
+             (conversation-create configuration :identifier "active-tool-stop"))
+           (provider
+             (make-instance
+              'scripted-provider
+              :results
+              (list
+               (agent-test-result "tool-call"
+                                  (list (agent-test-call :call-id "interrupted-tool-call"
+                                                         :name    "gate")))
+               (agent-test-result "recovered-turn"
+                                  (list (agent-test-message "the next turn ran"))
+                                  :turn-completion ':end))))
+           (registry    (agent-test-registry))
+           (terminal    (make-instance 'queued-recording-terminal :columns 80))
+           (ui          (terminal-ui-create :terminal terminal))
+           (agent       (agent-create :configuration configuration
+                                      :provider      provider
+                                      :conversation  conversation
+                                      :tool-registry registry
+                                      :worker        nil))
+           (application (make-instance 'application
+                                       :configuration configuration
+                                       :conversation  conversation
+                                       :provider      provider
+                                       :tool-registry registry
+                                       :worker        nil
+                                       :agent         agent
+                                       :ui            ui))
+           (follow-up   "continue after cancellation")
+           (tool-state  nil)
+           (statuses    nil)
+           (finish-work #'application-input-controller--finish-work)
+           (tool
+             (make-instance
+              'application-test-interrupted-tool
+              :namespace   "test"
+              :name        "gate"
+              :description "Dispatch Escape before reporting completion."
+              :parameters  (tool-object-schema (json-object) '())
+              :on-execute  (lambda ()
+                             (let ((controller (application-input-controller application)))
+                               (setf tool-state ':entered)
+                               ;; Dispatch Escape on the host thread, then deliver the
+                               ;; cancellation requested by the controller on that thread.
+                               (application-input-controller--process-event controller ':escape)
+                               (application-input-controller--deliver-turn-cancellation controller)
+                               (setf tool-state ':completed))))))
+      (application-tool-call-entry tool application (agent-test-call :name "gate"))
+      (tool-registry-register registry tool)
+      (queued-recording-terminal-enqueue terminal '(:insert "run the gated tool"))
+      (queued-recording-terminal-enqueue terminal ':submit)
+      (test-call-with-function-replacements
+       (list
+        (list 'application-input-controller--finish-work
+              (lambda (controller)
+                (let ((message-p (and (eq (application-input-controller-application controller)
+                                          application)
+                                      (eq (application-input-controller-active-work-kind controller)
+                                          ':message)))
+                      (status    (application-input-controller-prompt-marker-status controller)))
+                  (funcall finish-work controller)
+                  (when message-p
+                    (push status statuses)
+                    (unless (and (equal statuses '(130))
+                                 (eq tool-state ':entered)
+                                 (application-input-controller-submit-primary-prompt controller follow-up))
+                      (application-input-controller--process-event controller ':stream-end)))))))
+       (lambda () (application-tests--serve-host application)))
+      (test-assert (eq tool-state ':entered)
+                   "Escape cancels the tool before it can return a result")
+      (test-assert (equal statuses '(0 130))
+                   "the first turn is cancelled and the follow-up completes")
+      (let* ((snapshots    (reverse (scripted-provider-input-snapshots provider)))
+             (next-request (second snapshots))
+             (output       (find-if (lambda (item)
+                                      (and (json-object-p item)
+                                           (equal (json-get item "type") "function_call_output")))
+                                    next-request)))
+        (test-assert (= (length snapshots) 2)
+                     "cancellation prevents a same-turn tool retry request")
+        (test-assert (some (lambda (item)
+                             (and (equal (json-get item "role") "user")
+                                  (equal (context--message-text item) follow-up)))
+                           next-request)
+                     "the next request includes the follow-up message")
+        (test-assert (and output (equal (json-get output "call_id") "interrupted-tool-call"))
+                     "the repaired result retains the original tool call identifier")
+        (test-assert (and output (equal (json-get output "output") *conversation-interrupted-tool-output*))
+                     "the repaired result explains that tool state is unknown"))))
   nil)
 
 (-> test-native-tool-result-presentation () null)
