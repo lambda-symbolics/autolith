@@ -188,6 +188,26 @@ Test that one blocked subscription does not delay delivery to another."
       (join-thread peer)))
   nil)
 
+(-> client-protocol-tests--pause-reply (world-mux-item function) t)
+(defun client-protocol-tests--pause-reply (reply function)
+  "Call FUNCTION and block the writer after the first byte of REPLY until FUNCTION returns."
+  (let ((flush   (symbol-function 'world-mux--flush-item))
+        (release (sb-thread:make-semaphore)))
+    (flet ((flush-item (stream item)
+             "Pause the writer after the first byte of REPLY reaches the socket."
+             (if (eq item reply)
+                 (let ((bytes (world-mux-item-payload item)))
+                   (write-byte (aref bytes 0) stream)
+                   (finish-output stream)
+                   (sb-thread:wait-on-semaphore release)
+                   (write-sequence bytes stream :start 1)
+                   (finish-output stream)
+                   nil)
+                 (funcall flush stream item))))
+      (unwind-protect
+           (test-call-with-function-replacements (list (list 'world-mux--flush-item #'flush-item)) function)
+        (sb-thread:signal-semaphore release)))))
+
 (-> client-protocol-tests--checkpoint-output (boolean) null)
 (defun client-protocol-tests--checkpoint-output (cutoff-p)
   "Quiesce a writer with one frame in flight and another queued."
@@ -199,30 +219,30 @@ Test that one blocked subscription does not delay delivery to another."
          (socket     nil))
     (unwind-protect
          (progn
-           (setf (sb-bsd-sockets:sockopt-receive-buffer peer) 65536)
            (sb-bsd-sockets:socket-connect peer #(127 0 0 1) port)
-           (setf socket (sb-bsd-sockets:socket-accept listener)
-                 (sb-bsd-sockets:sockopt-send-buffer socket) 4096)
+           (setf socket (sb-bsd-sockets:socket-accept listener))
            (with-open-stream (stream (world-mux--socket-stream peer))
              (let* ((*world-frame-keywords* (world-mux-connection-wire-table connection))
-                    (result                 (make-string (* 1024 1024) :initial-element #\x))
-                    (first                  (world-mux--output-item connection (list :reply :id 1 :result result)))
+                    (first                  (world-mux--output-item connection '(:reply :id 1 :result 1)))
                     (second                 (world-mux--output-item connection '(:reply :id 2 :result 2)))
                     (expected               (world-mux-item-payload first))
                     (received               (make-array (length expected) :element-type '(unsigned-byte 8))))
-               (with-lock-held ((world-mux-connection-lock connection))
-                 (world-mux--start-io connection socket)
-                 (world-mux--enqueue-output connection (list first second)))
-               (setf (gethash connection (world-mux-server-connections server)) t
-                     (aref received 0) (read-byte stream))
-               (world-mux-quiesce server :reconnect-id "transition")
-               (when cutoff-p
-                 (world-mux--finish-checkpoint-output connection))
+               (client-protocol-tests--pause-reply
+                first
+                (lambda ()
+                  (with-lock-held ((world-mux-connection-lock connection))
+                    (world-mux--start-io connection socket)
+                    (world-mux--enqueue-output connection (list first second)))
+                  (setf (gethash connection (world-mux-server-connections server)) t
+                        (aref received 0) (read-byte stream))
+                  (world-mux-quiesce server :reconnect-id "transition")
+                  (when cutoff-p
+                    (world-mux--finish-checkpoint-output connection))))
                (let ((end (read-sequence received stream :start 1)))
                  (test-assert (null (mismatch received expected :end1 end :end2 end))
                               "Do not splice terminal output into an in-flight reply.")
                  (if cutoff-p
-                     (test-assert (< end (length expected)) "Cut off the blocked writer before the peer reads.")
+                     (test-assert (= end 1) "Cut off the blocked writer after the first byte of the reply.")
                      (progn
                        (test-assert (= end (length expected)) "Flush the in-flight reply before GOAWAY.")
                        (test-assert (equal (world-frame-read stream) '(:reply :id 2 :result 2))
@@ -241,6 +261,6 @@ Test that one blocked subscription does not delay delivery to another."
 
 (-> test-client-protocol-checkpoint-output () null)
 (defun test-client-protocol-checkpoint-output ()
-  "Drain ordered checkpoint output or cut off a peer that is not reading."
+  "Test that checkpoint output drains in order or ends at the cutoff during a blocked write."
   (client-protocol-tests--checkpoint-output nil)
   (client-protocol-tests--checkpoint-output t))

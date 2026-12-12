@@ -710,10 +710,17 @@
     (defun main--interactive-input-p ()
       "Use the script continuation even when the test child's input is a console."
       nil)
+    (defun world-startup-connect
+        (configuration &key start-p permission-mode immutable-p capabilities)
+      "Return a connection without opening a socket or starting a world server."
+      (declare (ignore configuration permission-mode immutable-p capabilities))
+      (assert start-p)
+      (make-world-mux-connection))
     (defun world-client-run-script
-        (configuration &key input output conversation-id permission-mode immutable-p launch)
-      "Check authentication's continuation into the world server without starting one."
-      (declare (ignore configuration input output conversation-id permission-mode immutable-p launch))
+        (connection &key input output directory conversation-id permission-mode launch latest-p)
+      "Check that private replay is in effect when the script client runs."
+      (declare (ignore input output directory conversation-id permission-mode launch latest-p))
+      (assert (world-mux-connection-p connection))
       (assert (= *user-init-tests--replay-count* 1))
       (assert (equal *user-init-tests--replay-lineage*
                      *active-image-lineage-identifier*))
