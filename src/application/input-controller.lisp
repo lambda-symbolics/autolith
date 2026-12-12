@@ -282,8 +282,9 @@
          :step-function        (lambda ()
                                  (application-input-controller--reader-step controller))
          :startable-p-function (lambda ()
-                                 (not (application-input-controller-exit-requested-p
-                                       controller)))
+                                 (and (not (application-hosted-p
+                                            (application-input-controller-application controller)))
+                                      (not (application-input-controller-exit-requested-p controller))))
          :failure-function     (lambda (condition backtrace)
                                  (application-input-controller--record-failure
                                   controller condition backtrace))

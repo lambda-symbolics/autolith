@@ -70,29 +70,71 @@
                (getf fields :topic))
 
              (await-topic (topic &optional terminal-topic)
-               "Return the fields of TOPIC before the subscription closes or TERMINAL-TOPIC arrives."
+               "Return the fields of TOPIC before subscription closure or TERMINAL-TOPIC."
                (loop
-                 (when-let ((event (find topic events :key #'event-topic)))
+                 ;; Check wire order even if REQUEST received both events before its reply.
+                 (when-let ((event (find-if (lambda (fields)
+                                              (let ((kind (event-topic fields)))
+                                                (or (eq kind topic)
+                                                    (eq kind ':subscription-closed)
+                                                    (eq kind terminal-topic))))
+                                            events :from-end t)))
+                   (unless (eq (event-topic event) topic)
+                     (error "Event delivery ended before ~S." topic))
                    (return event))
-                 (when (or (find ':subscription-closed events :key #'event-topic)
-                           (and terminal-topic (find terminal-topic events :key #'event-topic)))
-                   (error "Event delivery ended before ~S." topic))
                  (unless (eq (first (receive)) ':event)
-                   (error "Expected an event for ~S." topic)))))
-      (let* ((hello       (request ':hello :token token :versions '(1) :capabilities '(:interactions)))
+                   (error "Expected an event for ~S." topic))))
+
+             (approve-command (id scope)
+               "Approve a shell call and read its completed result from channel history."
+               (setf events nil)
+               (let* ((admission  (request ':submit :channel-id id :subscription-id "1"
+                                                    :operation-id (format nil "~A:4" scope)
+                                                    :text         "Run the test command."))
+                      (descriptor (getf (await-topic ':interaction-opened ':work-finished) :data)))
+                 (test-assert (eq (getf descriptor :kind) ':approval) "The shell call asks for approval.")
+                 (let ((answer (request ':answer-interaction
+                                        :channel-id      id
+                                        :subscription-id "1"
+                                        :operation-id    (format nil "~A:5" scope)
+                                        :interaction-id  (getf descriptor :id)
+                                        :revision        (getf descriptor :revision)
+                                        :action          ':choose
+                                        :value           "once")))
+                   (test-assert (eq (getf answer :status) ':accepted) "The client can approve the shell call."))
+                 (let ((finished (getf (await-topic ':work-finished) :data)))
+                   (test-assert (and (equal (getf finished :submission-id) (getf admission :submission-id))
+                                     (eq (getf finished :outcome) ':done))
+                                "The approved turn finishes before the client detaches."))
+                 (let ((history (request ':history :channel-id id)))
+                   (test-assert
+                    (some (lambda (record)
+                            (let ((data (getf record :data)))
+                              (and (eq (getf record :kind) ':tool-result)
+                                   (equal (getf data :name) "shell.run")
+                                   (eq (getf data :status) ':ok)
+                                   (search "approved shell output" (getf data :text "")))))
+                          (getf history :records))
+                    "Channel history includes the approved shell output.")))))
+      (let* ((hello       (request ':hello :token token :versions '(1) :capabilities '(:interactions :approvals)))
              (scope       (getf hello :operation-scope))
              (id          (independent-client-tests--browse #'request channel))
              (opened      (request ':open :channel id :operation-id (format nil "~A:1" scope)))
              (incarnation (getf opened :incarnation))
-             (cut         (request ':subscribe :channel-id id :subscription-id "1" :incarnation incarnation
-                                               :topics '(:work-finished :interaction-opened
-                                                         :interaction-updated :interaction-settled)))
+             (cut         (request ':subscribe
+                                   :channel-id      id
+                                   :subscription-id "1"
+                                   :incarnation     incarnation
+                                   :approves-p      t
+                                   :topics          '(:work-finished :interaction-opened
+                                                      :interaction-updated :interaction-settled)))
              (ready       (await-topic ':subscription-ready))
              (settings    (request ':settings :channel-id id :subscription-id "1"))
              (operation   (format nil "~A:2" scope)))
         (test-assert (and (member ':interactions (getf hello :capabilities))
+                          (member ':approvals (getf hello :capabilities))
                           (member ':picker (getf hello :interaction-types)))
-                     "Hello admits semantic interactions and advertises the picker kind.")
+                     "Hello admits interactions and approvals and advertises the picker kind.")
         (test-assert (and (equal (getf opened :channel-id) id) (getf opened :started-p)
                           (non-empty-string-p incarnation))
                      "The unloaded channel was opened with a new incarnation on the same connection.")
@@ -131,9 +173,6 @@
                  (settlement (getf settled :data))
                  (finished   (await-topic ':work-finished))
                  (data       (getf finished :data)))
-            ;; The retirement event ends delivery on this subscription.
-            (request ':unsubscribe :subscription-id "1")
-            (await-topic ':subscription-closed)
             (test-assert (and (equal (getf answer :interaction-id) identity)
                               (eql (getf answer :revision) revision)
                               (eq (getf answer :status) ':accepted)
@@ -155,33 +194,53 @@
                               (eq (getf data :kind) ':lisp)
                               (eq (getf data :outcome) ':done)
                               (= 1 (count ':work-finished events :key #'event-topic)))
-                         "The local Lisp submission produced one correlated settlement before detachment."))))))
+                         "The local Lisp submission produced one correlated settlement before detachment.")))
+        (approve-command id scope)
+        (request ':unsubscribe :subscription-id "1")
+        (let ((closed (await-topic ':subscription-closed)))
+          (test-assert (eq (getf (getf closed :data) :reason) ':unsubscribed)
+                       "The subscription closes on unsubscribe.")))))
   nil)
 
 (-> test-independent-client-loopback () null)
 (defun test-independent-client-loopback ()
-  "Test that an independent client can read the history of an unloaded channel,
-attach to the channel and cancel a picker over the native wire protocol."
+  "Test that a TCP client can browse unloaded history, cancel a picker and approve a hosted shell call."
   (with-test-configuration (configuration root)
-    (let* ((configuration (configuration-copy configuration :working-directory root))
+    (let* ((configuration (configuration-copy configuration :working-directory root :session-title-generation-p nil))
            (channel       "independent-client")
-           (conversation  (world-tests--persisted-conversation configuration channel 1000)))
+           (conversation  (world-tests--persisted-conversation configuration channel 1000))
+           (call          (agent-test-call :call-id   "shell"
+                                           :namespace "shell"
+                                           :name      "run"
+                                           :arguments (json-encode (json-object "command" "echo 'approved shell output'"))))
+           (provider      (make-instance 'scripted-provider
+                                         :configuration configuration
+                                         :results       (list (agent-test-result "shell-call" (list call))
+                                                              (agent-test-result "done" (list (agent-test-message "Done.")))))))
       (conversation-append-user-message conversation "The second message.")
       (world-tests--persisted-conversation configuration "independent-target" 1001)
       (onboarding-state-record configuration (onboarding-pages configuration) ':completed)
-      (world-server-tests--call-with-server
-       configuration
-       (lambda (server)
-         (let ((locator (world-server-locator server))
-               (socket  (make-instance 'sb-bsd-sockets:inet-socket :type ':stream :protocol ':tcp)))
-           (unwind-protect
-                (progn
-                  (sb-bsd-sockets:socket-connect socket (sb-bsd-sockets:make-inet-address (getf locator :host))
-                                                        (getf locator :port))
-                  (independent-client-tests--exchange
-                   (sb-bsd-sockets:socket-make-stream socket :input t :output t
-                                                            :element-type '(unsigned-byte 8)
-                                                            :buffering    ':full)
-                   (getf locator :token) channel))
-             (sb-bsd-sockets:socket-close socket)))))))
+      (test-call-with-function-replacements
+       (list (list 'provider-create (lambda (&rest arguments)
+                                      (declare (ignore arguments))
+                                      provider)))
+       (lambda ()
+         (world-server-tests--call-with-server
+          configuration
+          (lambda (server)
+            (let ((locator (world-server-locator server))
+                  (socket  (make-instance 'sb-bsd-sockets:inet-socket :type ':stream :protocol ':tcp)))
+              (unwind-protect
+                   (progn
+                     (sb-bsd-sockets:socket-connect socket
+                                                    (sb-bsd-sockets:make-inet-address (getf locator :host))
+                                                    (getf locator :port))
+                     (independent-client-tests--exchange
+                      (sb-bsd-sockets:socket-make-stream socket :input        t
+                                                                :output       t
+                                                                :element-type '(unsigned-byte 8)
+                                                                :buffering    ':full)
+                      (getf locator :token) channel))
+                (sb-bsd-sockets:socket-close socket))))
+          :permission-mode ':ask)))))
   nil)
