@@ -2869,38 +2869,165 @@ A nonlocal callback exit leaves older segments unread. Return the active
 segment's incomplete-tail flag and the number of records visited."
   (conversation--map-storage-records-reverse (conversation-pathname conversation) function))
 
+
+;;;; -- Transcript Windows --
+
+(defvar *conversation-window-lock* (make-lock "Autolith transcript offsets")
+  "The lock for the list of recent cursors.")
+
+(defvar *conversation-window-cursors* nil
+  "The sixteen most recent segments, their file status and their physical offsets.")
+
+(-> conversation--window-cursor (pathname) sexp-store:log-reverse-cursor)
+(defun conversation--window-cursor (pathname)
+  "Return the offsets of the complete forms in PATHNAME under the source lock."
+  (let* ((status (platform-path-status *platform* pathname :follow-links-p t))
+         (entry  (with-lock-held (*conversation-window-lock*)
+                   (assoc pathname *conversation-window-cursors* :test #'equal)))
+         (prior  (second entry)))
+    (unless status
+      (error 'conversation-invariant-error :message  "A conversation segment is missing."
+                                           :pathname pathname :sequence nil))
+    ;; Writers append or replace the file. A repair can discard a torn tail.
+    (let* ((same   (and prior (platform-file-status-same-object-p status prior)))
+           (size   (platform-file-status-size status))
+           (cursor (cond
+                     ((and same (= size (platform-file-status-size prior))
+                           (= (platform-file-status-modification-time status) (platform-file-status-modification-time prior))
+                           (= (platform-file-status-change-time status) (platform-file-status-change-time prior)))
+                      (third entry))
+                     ((and same (> size (platform-file-status-size prior)))
+                      (sexp-store:log-reverse-cursor pathname :previous (third entry)))
+                     (t
+                      (sexp-store:log-reverse-cursor pathname)))))
+      (with-lock-held (*conversation-window-lock*)
+        (setf *conversation-window-cursors*
+              (cons (list pathname status cursor)
+                    (loop for item in *conversation-window-cursors*
+                          unless (equal pathname (first item)) collect item into kept
+                          until (= (length kept) 15)
+                          finally (return kept)))))
+      cursor)))
+
+(-> conversation--window-sequence (pathname t &optional (option integer)) (integer 1))
+(defun conversation--window-sequence (pathname record &optional expected)
+  "Check the shape and sequence of RECORD in PATHNAME. Return the sequence."
+  (let ((sequence (and (conversation--record-form-p record) (getf (rest record) :seq))))
+    (unless (and (typep sequence '(integer 1)) (or (null expected) (= sequence expected)))
+      (error 'conversation-invariant-error :message  "Invalid record or gap in conversation history."
+                                           :pathname pathname :sequence expected))
+    sequence))
+
+(-> conversation--map-window-segment
+    (pathname pathname function &key (:forward-p boolean) (:low integer) (:high (option integer))
+                                     (:next (option integer))) integer)
+(defun conversation--map-window-segment (identity pathname visit &key forward-p low high next)
+  "Read the records from LOW through HIGH in PATHNAME. Return the last sequence in the range.
+Check the end of the segment against the start of the NEXT segment if available."
+  (let* ((cursor  (conversation--window-cursor pathname))
+         (offsets (sexp-store:log-reverse-cursor-offsets cursor))
+         (end     (1- (length offsets)))
+         (header  (conversation--peek-segment-header pathname))
+         (start   (conversation-next-sequence (conversation--from-header identity pathname header))))
+    (labels ((read-back (begin limit function)
+               (sexp-store:log-map-reverse function pathname
+                                           :cursor         cursor
+                                           :start-position (aref offsets begin)
+                                           :end-position   (aref offsets limit)))
+
+             (last-sequence (index)
+               (read-back index (1+ index)
+                          (lambda (record)
+                            (return-from last-sequence (conversation--window-sequence pathname record))))
+               (error 'conversation-invariant-error :message  "Empty batch in conversation history."
+                                                    :pathname pathname :sequence nil))
+
+             (locate (sequence last)
+               ;; Most logs have one record per form. Batches require a binary search.
+               (if (= (1+ (- last start)) (1- end))
+                   (1+ (- sequence start))
+                   (loop with left = 1
+                         with right = (1- end)
+                         while (< left right)
+                         for middle = (ash (+ left right) -1)
+                         do (if (< (last-sequence middle) sequence)
+                                (setf left (1+ middle))
+                                (setf right middle))
+                         finally (return left)))))
+      (let* ((last  (if (> end 1) (last-sequence (1- end)) (1- start)))
+             (lower (max start low))
+             (upper (if high (min high last) last)))
+        (unless (and (or (null next) (= (1+ last) next))
+                     (>= (1+ (- last start)) (1- end))
+                     (or (> end 1) (= (getf (rest header) :version) 1)))
+          (error 'conversation-invariant-error :message  "Invalid conversation segment boundaries."
+                                               :pathname pathname :sequence last))
+        (when (> end 1)
+          (let ((first (sexp-store:log-first pathname :start-position (aref offsets 1))))
+            (conversation--window-sequence pathname first start)
+            (conversation--validate-segment-first-record pathname header first)))
+        (when (<= lower upper)
+          (let ((expected (if forward-p lower upper)))
+            (flet ((deliver (record)
+                     (let ((sequence (conversation--window-sequence pathname record)))
+                       (when (<= lower sequence upper)
+                         (unless (= sequence expected)
+                           (error 'conversation-invariant-error :message  "Gap in conversation history."
+                                                                :pathname pathname :sequence expected))
+                         (incf expected (if forward-p 1 -1))
+                         (funcall visit record)))))
+              (if forward-p
+                  ;; Read from the high end of each bounded window. Deliver the
+                  ;; records in chronological order so the oldest ones fit first.
+                  (loop with stop = (1+ (locate upper last))
+                        for begin = (locate lower last) then limit
+                        while (< begin stop)
+                        for limit = (loop for i from (1+ begin) below (min stop (+ begin 16))
+                                          while (<= (- (aref offsets (1+ i)) (aref offsets begin)) 262144)
+                                          finally (return i))
+                        for records = nil
+                        do (read-back begin limit (lambda (record) (push record records)))
+                           (mapc #'deliver records))
+                  (read-back 1 (1+ (locate upper last)) #'deliver)))
+            (unless (= expected (if forward-p (1+ upper) (1- lower)))
+              (error 'conversation-invariant-error :message  "Incomplete conversation history."
+                                                   :pathname pathname :sequence expected))))
+        upper))))
+
 (-> conversation--map-record-window
-    (conversation function &key (:forward-p boolean) (:boundary (option (integer 0))))
-    (values boolean integer))
-(defun conversation--map-record-window (conversation function &key forward-p boundary)
-  "Call FUNCTION for validated records in CONVERSATION.
+    (conversation function &key (:forward-p boolean) (:low (integer 1)) (:high (option (integer 0))))
+    (integer 0))
+(defun conversation--map-record-window (conversation function &key forward-p (low 1) high)
+  "Visit records from LOW through HIGH. Return the highest raw sequence through HIGH.
+Start at the newest segment. For forward pages, seek back to the segment that contains LOW."
+  (let ((identity (conversation-storage-identity-pathname (conversation-pathname conversation))))
+    (call-with-file-lock
+     (conversation-picker-source-lock-pathname identity)
+     (lambda ()
+       (conversation--call-with-record-mapper
+        function
+        (lambda (visit)
+          (let ((segments nil)
+                (next     nil)
+                (through  0))
+            (loop for path in (reverse (conversation-storage-pathnames identity))
+                  for start = (or (conversation-chunk-start-sequence path) 1)
+                  do (when (or (null high) (<= start high))
+                       (push (cons path next) segments)
+                       (when (and forward-p (<= start low))
+                         (return)))
+                     (setf next start))
+            (dolist (segment (if forward-p segments (nreverse segments)))
+              (setf through
+                    (max through (conversation--map-window-segment
+                                  identity (first segment) visit :forward-p forward-p
+                                                                 :low       low
+                                                                 :high      high
+                                                                 :next      (rest segment)))))
+            through)))))))
 
-If FORWARD-P is true, visit records from oldest to newest. Otherwise, visit
-records from newest to oldest. If BOUNDARY is supplied, start with the last
-segment that starts at or before BOUNDARY. If BOUNDARY precedes every segment,
-start at the oldest segment in forward order and visit no records in reverse
-order. FUNCTION can filter individual records and exit nonlocally.
 
-The first value is true if the newest segment visited has an incomplete tail.
-The second value is the number of records passed to FUNCTION."
-  (let* ((identity (conversation-storage-identity-pathname (conversation-pathname conversation)))
-         (segments (conversation-storage-pathnames identity)))
-    (when boundary
-      (if forward-p
-          (loop while (and (rest segments)
-                           (<= (conversation-chunk-start-sequence (second segments)) boundary))
-                do (pop segments))
-          (setf segments (loop for segment in segments
-                               while (<= (or (conversation-chunk-start-sequence segment) 1) boundary)
-                               collect segment))))
-    (conversation--call-with-record-mapper
-     function
-     (lambda (visit)
-       (multiple-value-bind (incomplete-p count next)
-           (apply (if forward-p #'sexp-store:segments-map #'sexp-store:segments-map-reverse)
-                  visit segments (conversation--segment-options identity))
-         (declare (ignore next))
-         (values incomplete-p count))))))
+;;;; -- Conversation Metadata --
 
 (-> conversation-pending-input-identifiers (conversation) list)
 (defun conversation-pending-input-identifiers (conversation)

@@ -1115,6 +1115,7 @@ checkpoint publisher to call once after attempting to queue the reply."
 (defun world-server--request-history (server fields)
   "Read semantic records for an authorized channel, whether loaded or unloaded."
   (let* ((channel     (getf fields :channel-id))
+         (catalogue   (world-server-catalogue server))
          (host        (and (stringp channel) (world-server--find-host server channel)))
          (application (and host (world-host-live-p host) (world-host-application host)))
          (limit       (getf fields :limit 64)))
@@ -1122,13 +1123,17 @@ checkpoint publisher to call once after attempting to queue the reply."
       (world-mux-reject ':invalid-arguments "History requires a channel and a bounded record limit."))
     (when (and (get-properties fields '(:before)) (get-properties fields '(:after)))
       (world-mux-reject ':invalid-arguments "History accepts either :before or :after."))
-    (unless (or application (equal channel (getf (world-catalogue-resolve (world-server-catalogue server) channel) :channel-id)))
+    (unless (or application (equal channel (getf (world-catalogue-resolve catalogue channel) :channel-id)))
       (world-mux-reject ':not-found "Unknown channel."))
-    (let ((conversation (if application
-                            (application-conversation application)
-                            (conversation-replay-load (world-server-configuration server) channel))))
+    (let* ((identity     (conversation-pathname-for-id (world-catalogue-configuration catalogue) channel))
+           (conversation (if application
+                             (application-conversation application)
+                             (conversation-replay-load-identity identity))))
+      (unless (and (equal channel (conversation-identifier conversation))
+                   (equal identity (conversation-pathname conversation)))
+        (world-mux-reject ':not-found "No history matches that channel."))
       (apply #'application-client-history-load conversation :application application :limit limit
-             :world (world-catalogue-mention-world (world-server-catalogue server))
+             :world (world-catalogue-mention-world catalogue)
              (loop for (key value) on fields by #'cddr
                    when (member key '(:before :after :through-record-sequence))
                      append (list key value))))))

@@ -520,52 +520,33 @@ forward page reports the highest sequence that was verified within the cut."
             (application-transcript--page-locals application scope :position position
                                                                  :generation generation
                                                                  :forward-p  forward-p))
-        (let* ((durable-through  (if (and cut through-record-sequence)
-                                     (min cut through-record-sequence)
-                                     (or cut through-record-sequence)))
+        (let* ((before-sequence  (when (and position (not forward-p))
+                                   (if (plusp (second position)) (first position) (1- (first position)))))
+               (bounds           (remove nil (list cut through-record-sequence before-sequence)))
                (verified-through 0)
                (page
                 (application-client-history--collect
                  (lambda (emit)
-                   (block walk
-                     (flet ((eligible-p (order)
-                              "Return true when ORDER is in the requested range."
-                              (and (or (null through-record-sequence)
-                                       (<= (first order) through-record-sequence))
-                                   (or (null position)
-                                       (if forward-p
-                                           (application-client-history--order< position order)
-                                           (application-client-history--order< order position))))))
-                        (conversation--map-record-window
-                         conversation
-                         (lambda (raw)
-                           (let* ((sequence (application--record-sequence raw))
-                                  (order    (list sequence 0)))
-                             (when forward-p
-                               (setf verified-through (if durable-through (min sequence durable-through) sequence)))
-                             (when (and forward-p durable-through (> sequence durable-through))
-                               (return-from walk nil))
-                             (loop while (and locals
-                                              (application-client-history--order< order (getf (first locals) :order)))
-                                   for local = (pop locals)
-                                   when (eligible-p (getf local :order)) do (funcall emit local))
-                             (when (and (or (null durable-through) (<= sequence durable-through))
-                                        (eligible-p order))
-                               (when-let ((record (application-transcript--durable scope raw)))
-                                 (funcall emit record)))))
-                         :forward-p forward-p
-                         :boundary  (if forward-p
-                                        (when position (1+ (first position)))
-                                        (let ((before (when position
-                                                        (if (plusp (second position)) (first position)
-                                                            (1- (first position))))))
-                                          (cond
-                                            ((and before durable-through)
-                                             (min before durable-through))
-                                            (t
-                                             (or before durable-through))))))
-                       (dolist (local locals)
-                         (when (eligible-p (getf local :order)) (funcall emit local))))))
+                   (flet ((emit-local (record)
+                            (let ((order (getf record :order)))
+                              (when (and (or (null through-record-sequence)
+                                             (<= (first order) through-record-sequence))
+                                         (or (null position) (application-client-history--order< order position)))
+                                (funcall emit record)))))
+                     (setf verified-through
+                           (conversation--map-record-window
+                            conversation
+                            (lambda (raw)
+                              ;; Local ordinals follow the durable record at the same sequence.
+                              (loop while (and locals (>= (first (getf (first locals) :order))
+                                                          (application--record-sequence raw)))
+                                    do (emit-local (pop locals)))
+                              (when-let ((record (application-transcript--durable scope raw)))
+                                (funcall emit record)))
+                            :forward-p forward-p
+                            :low       (if (and forward-p position) (1+ (first position)) 1)
+                            :high      (when bounds (reduce #'min bounds))))
+                     (mapc #'emit-local locals)))
                  :limit (min 128 limit) :world world :channel (conversation-identifier conversation)
                  :forward-p forward-p)))
           (when loss-p
