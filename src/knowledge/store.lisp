@@ -758,29 +758,29 @@ The second value is true when the log ends in an incomplete record. Appends
 keep the file's identity, so the cache continues from its position; any other
 replacement rereads the whole log."
   (let* ((pathname (configuration-fact-path configuration))
-         (name     (namestring pathname))
-         (status   (platform-path-status *platform* pathname :follow-links-p t)))
-    (if (null status)
-        (values (make-instance 'knowledge-base :pathname pathname) nil)
-        (with-recursive-lock-held (*knowledge-lock*)
-          (destructuring-bind (&optional identity size position base incomplete-p)
-              (gethash name *knowledge-base-cache*)
-            (let ((same-p (and base (equal identity (platform-file-status-identity status)))))
-              (cond
-                ((and same-p (= size (platform-file-status-size status)))
-                 (values base incomplete-p))
-                (t
-                 (multiple-value-bind (folded next incomplete-p)
-                     (if (and same-p (< size (platform-file-status-size status)))
-                         (knowledge--fold-from pathname (knowledge--copy-base base) position)
-                         (knowledge--fold-from pathname
-                                               (make-instance 'knowledge-base :pathname pathname)
-                                               0))
-                   (setf (gethash name *knowledge-base-cache*)
-                         (list (platform-file-status-identity status)
-                               (platform-file-status-size status)
-                               next folded incomplete-p))
-                   (values folded incomplete-p))))))))))
+         (name     (namestring pathname)))
+    (with-recursive-lock-held (*knowledge-lock*)
+      (let ((status (platform-path-status *platform* pathname :follow-links-p t)))
+        (if (null status)
+            (values (make-instance 'knowledge-base :pathname pathname) nil)
+            (destructuring-bind (&optional identity size position base incomplete-p)
+                (gethash name *knowledge-base-cache*)
+              (let ((same-p (and base (equal identity (platform-file-status-identity status)))))
+                (cond
+                  ((and same-p (= size (platform-file-status-size status)))
+                   (values base incomplete-p))
+                  (t
+                   (multiple-value-bind (folded next incomplete-p)
+                       (if (and same-p (< size (platform-file-status-size status)))
+                           (knowledge--fold-from pathname (knowledge--copy-base base) position)
+                           (knowledge--fold-from pathname
+                                                 (make-instance 'knowledge-base :pathname pathname)
+                                                 0))
+                     (setf (gethash name *knowledge-base-cache*)
+                           (list (platform-file-status-identity status)
+                                 (platform-file-status-size status)
+                                 next folded incomplete-p))
+                     (values folded incomplete-p)))))))))))
 
 (-> knowledge--translate-store-errors (function) t)
 (defun knowledge--translate-store-errors (function)
