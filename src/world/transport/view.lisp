@@ -322,27 +322,14 @@ The caller must hold the presentation lock of UI."
 
 (-> channel-view--show-pending-input (channel-view list) null)
 (defun channel-view--show-pending-input (view pending)
-  "Show the steering and queue counts in PENDING.
-The caller must hold the UI presentation lock for VIEW."
-  (terminal-ui-set-pending-inputs
-   (channel-view-ui view)
-   (when (plusp (getf pending :steering 0))
-     (list (format nil "~D inputs" (getf pending :steering))))
-   (when (plusp (getf pending :queued 0))
-     (list (format nil "~D inputs" (getf pending :queued)))))
+  "Show the editable entries of PENDING in their respective queues."
+  (flet ((previews (status)
+           "Collect previews for STATUS in FIFO order."
+           (loop for entry in (getf pending :entries)
+                 when (and (eq (getf entry :status) status) (stringp (getf entry :preview)))
+                   collect (getf entry :preview))))
+    (terminal-ui-set-pending-inputs (channel-view-ui view) (previews ':steering) (previews ':queued)))
   nil)
-
-(-> channel-view--update-pending-input-counts (channel-view list) null)
-(defun channel-view--update-pending-input-counts (view counts)
-  "Merge the event COUNTS into the pending input state of VIEW.
-The caller must hold the UI presentation lock for VIEW."
-  (let* ((state   (copy-list (channel-view-state view)))
-         (pending (copy-list (getf state :pending-input))))
-    (dolist (key '(:queued :steering :applying))
-      (setf (getf pending key) (getf counts key 0)))
-    (setf (getf state :pending-input) pending
-          (channel-view-state view) state)
-    (channel-view--show-pending-input view pending)))
 
 (-> channel-view--keybind-table (t) (option hash-table))
 (defun channel-view--keybind-table (rows)
@@ -447,18 +434,13 @@ The caller must hold the UI presentation lock for VIEW."
          (keybinds-changed-p (channel-view--update-keybinds (terminal-ui-terminal ui) state))
          (title              (getf state :title))
          (usage              (getf state :usage))
-         (used               (getf usage :context-used))
-         (pending            (getf state :pending-input (getf old :pending-input)))
-         (details            (loop for label in (list (getf state :model) (getf state :effort)
-                                                     (getf state :permission-mode))
-                                   for first-p = t then nil
-                                   when label
-                                     collect (terminal-span ':dim (format nil "~:[ · ~;~]~(~A~)" first-p label))))
+         (used               (unless (getf state :inbox-p) (getf usage :context-used)))
+         (details            (terminal-status-details state))
          (status             (case (getf state :turn-state)
-                               (:running
-                                "Working")
                                (:cancelling
-                                "Cancelling"))))
+                                "Cancelling")
+                               (otherwise
+                                (or (getf state :activity) (when (eq (getf state :turn-state) ':running) "Working"))))))
     (setf (channel-view-state view)
           (loop with merged = (copy-list state)
                 for key in '(:pending-input :terminal-theme :compacting-p :activities :live-job-count)
@@ -476,15 +458,17 @@ The caller must hold the UI presentation lock for VIEW."
                                             *terminal-placeholder*)))
     (when (and (stringp title) (not (equal title (getf old :title))))
       (terminal-ui-set-window-title ui title))
+    (setf (terminal-ui-status-position-suppressed-p ui) (not (non-empty-string-p (getf state :model))))
     (terminal-ui-set-idle-status-details ui details)
-    (when (or (not (equal status (terminal-ui-status ui)))
-              (and status (not (equal details (terminal-ui-status-details ui)))))
-      (terminal-ui-set-status ui status :details details))
-    ;; The terminal meter needs a usage count to display the window.
-    (terminal-ui-set-context-usage ui :used       used
-                                     :window      (and used (getf usage :context-limit))
-                                     :estimated-p (and used (not (getf usage :context-measured-p))))
-    (channel-view--show-pending-input view pending)
+    (terminal-ui-set-status ui status :details        (and status (cons (terminal-span ':status-dim "  ") details))
+                                      :elapsed-ms     (or (getf state :elapsed-ms) 0)
+                                      :worked-seconds (getf state :worked-seconds))
+    (terminal-ui-set-context-usage ui :used             used
+                                      :window           (and used (getf usage :context-limit))
+                                      :compaction-limit (and used (getf usage :compaction-limit))
+                                      :estimated-p      (and used (not (getf usage :context-measured-p))))
+    (when (get-properties state '(:pending-input))
+      (channel-view--show-pending-input view (getf state :pending-input)))
     (when (and keybinds-changed-p (terminal-ui-started-p ui) (not (terminal-ui-live-output-suspended-p ui)))
       (channel-view--paint view)))
   nil)
@@ -504,6 +488,8 @@ The caller must hold the UI presentation lock for VIEW."
         (setf (channel-view-interaction-connection-id view) nil)
         (terminal-ui-set-route-judgments ui nil)
         (channel-view-interactions-close (channel-view-interactions view))
+        (channel-view--set-theme ui (getf (if resumed-p (getf cut :state) state) :terminal-theme))
+        (channel-view--show-pending-input view nil)
         (unless resumed-p
           (terminal-channel-records-reset (channel-view-records view)
                                           (getf history :records) (getf snapshot :streams))
@@ -547,6 +533,7 @@ The caller must hold the UI presentation lock for VIEW."
           (unless (channel-view-exit view)
             (case topic
               (:transcript
+               (terminal-ui-note-status-progress ui)
                (unless (channel-view-resync-p view)
                  (if (eq (terminal-channel-records-apply (channel-view-records view) data) ':resync)
                      (setf (channel-view-resync-p view) t)
@@ -559,7 +546,8 @@ The caller must hold the UI presentation lock for VIEW."
                (when (channel-view-interaction-connection-id view)
                  (channel-view--set-judgments view data)))
               (:pending-input
-               (channel-view--update-pending-input-counts view data))
+               (setf (getf (channel-view-state view) :pending-input) data)
+               (channel-view--show-pending-input view data))
               ((:interaction-opened :interaction-updated :interaction-settled)
                (when (channel-view-interaction-connection-id view)
                  (channel-view-interactions-apply (channel-view-interactions view) topic data)))
@@ -737,6 +725,7 @@ The caller must hold the UI presentation lock for VIEW."
                                          (setf (gethash path ready) (channel-view--upload view path connection-id))))))
       (handler-case
           (prog1 (channel-subscription-submit view (user-message-input-text payload) :steer-p steer-p
+                                             :source                                          (unless steer-p ':queue)
                                              :uploads                                         (append uploads new-uploads)
                                              :connection-id                                   (when (or uploads new-uploads) connection-id))
             (when new-uploads (clrhash ready)))

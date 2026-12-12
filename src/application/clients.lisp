@@ -58,7 +58,7 @@
    (pending-input-publication
     :initform      nil
     :accessor      client-hub-pending-input-publication
-    :documentation "Latest accepted (controller generation counts), guarded by the hub lock.")
+    :documentation "The latest controller, generation and private input snapshot under the hub lock.")
    (activity-publication
     :initform      nil
     :accessor      client-hub-activity-publication
@@ -161,9 +161,10 @@
 
 (-> client-hub--publish-locked
     (client-hub keyword t &key (:operation-id (option string)) (:operation-scope (option string)) (:audience t)
-                (:retain-p boolean) (:protected-p boolean))
+                (:retain-p boolean) (:protected-p boolean) (:route-data (option function)))
     null)
-(defun client-hub--publish-locked (hub topic data &key operation-id operation-scope (audience t) (retain-p t) protected-p)
+(defun client-hub--publish-locked (hub topic data &key operation-id operation-scope (audience t) (retain-p t)
+                                                      protected-p route-data)
   "Allocate one cursor and enqueue authorized delivery while holding HUB's lock."
   (unless (client-hub-closed-p hub)
     (let ((cursor      (incf (client-hub-cursor hub)))
@@ -178,7 +179,7 @@
         (when (and (client-hub--route-receives-p route topic audience)
                    (or (not protected-p) (client-hub--protected-route-p route)))
           (world-mux-route-publish route topic :cursor       cursor
-                                               :data         data
+                                               :data         (if route-data (funcall route-data route) data)
                                                :operation-id (when (or (null operation-scope)
                                                                        (equal operation-scope (application-client--route-scope route)))
                                                                operation-id))))))
@@ -317,16 +318,21 @@
               (client-hub--publish-judgments-locked hub route))))))))
 
 (-> application-client-note-pending-input (application-input-controller (integer 0) list) null)
-(defun application-client-note-pending-input (controller generation counts)
-  "Publish detached queue counts without reentering the controller."
+(defun application-client-note-pending-input (controller generation pending)
+  "Publish private previews to writable subscribers. Retain only the counts for replay."
   (let* ((application (application-input-controller-application controller))
          (hub         (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
       (let ((prior (client-hub-pending-input-publication hub)))
         (when (and (eq controller (application-input-controller application))
                    (or (not (eq controller (first prior))) (> generation (second prior))))
-          (setf (client-hub-pending-input-publication hub) (list controller generation counts))
-          (client-hub--publish-locked hub ':pending-input counts)))))
+          (setf (client-hub-pending-input-publication hub) (list controller generation pending))
+          (let ((counts (copy-list pending)))
+            (remf counts :entries)
+            (remf counts :active-submission-id)
+            (client-hub--publish-locked hub ':pending-input counts
+                                        :route-data (lambda (route)
+                                                      (application-client--route-pending hub route pending))))))))
   nil)
 
 (-> application-client-publish-attributed-transcript
@@ -558,55 +564,31 @@
           (application-interactions-admission-changed-locked application)
           t)))))
 
-(-> client-hub--pending-input-at-cut (client-hub &key (:controller t) (:generation (integer 0)) (:sample list)) list)
-(defun client-hub--pending-input-at-cut (hub &key controller generation sample)
-  "Use only the last published counts when SAMPLE and the live stream disagree."
-  (destructuring-bind (&optional published-controller published-generation published-counts)
-      (client-hub-pending-input-publication hub)
-    (cond
-      ((null controller)
-       sample)
-      ((eq controller published-controller)
-       (if (and (= generation published-generation)
-                (loop for (name value) on published-counts by #'cddr always (eql value (getf sample name))))
-           sample
-           published-counts))
-      (t
-       (list :queued 0 :steering 0 :applying 0)))))
-
 (-> application-client-subscribe
     (application &key (:route t) (:epoch t) (:cursor t) (:commit-function function)) boolean)
 (defun application-client-subscribe (application &key route epoch cursor (commit-function #'funcall))
   "Subscribe ROUTE with a snapshot taken at the same point as the replay watermark."
-  (let ((hub   (application-client-hub application))
-        (world (application-transcript--mention-world application)))
-    (loop
-      (multiple-value-bind (pending-input controller generation)
-          (application-client-pending-input application)
-        (let ((committed-p
-                (with-recursive-lock-held ((application-render-lock application))
-                  (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
-                    (with-recursive-lock-held ((application-transcript-lock application))
-                      (with-lock-held ((client-hub-lock hub))
-                        (cond
-                          ((eq controller (application-input-controller application))
-                           (application-clients--follow-conversation application)
-                           (application-client--subscribe-locked
-                            application :route           route
-                                        :epoch           epoch
-                                        :cursor          cursor
-                                        :world           world
-                                        :pending-input   (client-hub--pending-input-at-cut
-                                                          hub :controller controller
-                                                              :generation generation
-                                                              :sample     pending-input)
-                                        :commit-function commit-function))
-                          (t
-                           ':retry))))))))
-          (unless (eq committed-p ':retry)
-            (when committed-p
-              (client-hub-note-change hub))
-            (return committed-p)))))))
+  (let* ((hub   (application-client-hub application))
+         (world (application-transcript--mention-world application))
+         (committed-p
+           (with-recursive-lock-held ((application-render-lock application))
+             (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
+               (with-recursive-lock-held ((application-transcript-lock application))
+                 (with-lock-held ((client-hub-lock hub))
+                   (application-clients--follow-conversation application)
+                   (let* ((published (client-hub-pending-input-publication hub))
+                          (pending   (if (and published (eq (first published) (application-input-controller application)))
+                                         (application-client--route-pending hub route (third published))
+                                         (list :queued 0 :steering 0 :applying 0))))
+                     (application-client--subscribe-locked application :route         route
+                                                                     :epoch           epoch
+                                                                     :cursor          cursor
+                                                                     :world           world
+                                                                     :pending-input   pending
+                                                                     :commit-function commit-function))))))))
+    (when committed-p
+      (client-hub-note-change hub))
+    committed-p))
 
 (-> application-client-start-onboarding (application t) list)
 (defun application-client-start-onboarding (application route)

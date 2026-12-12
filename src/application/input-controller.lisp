@@ -771,7 +771,7 @@ true if the lock of CONTROLLER is also held."
             (application-input-controller--next-publication-generation-locked
              controller)
             counts
-            (application-input-controller--pending-input-counts-locked controller)
+            (application-client--pending-locked controller)
             ui
             (application-ui
              (application-input-controller-application controller))
@@ -802,7 +802,6 @@ true if the lock of CONTROLLER is also held."
             (terminal-ui-set-pending-inputs ui steering-inputs queued-inputs)))))
     (when counts-ready-p
       (application-client-note-pending-input controller generation counts)))
-  ;; Queued Lisp work has no text preview, but still changes runtime queue counts.
   (client-hub-note-change (application-client-hub (application-input-controller-application controller)))
   nil)
 

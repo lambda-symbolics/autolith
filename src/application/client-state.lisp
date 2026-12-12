@@ -8,20 +8,23 @@
 
 (-> application-client--usage (application list) list)
 (defun application-client--usage (application usage)
-  "Return measured usage and the configured context window."
+  "Return request counters and the latest runtime context estimate, window and compaction threshold."
   (let* ((conversation  (application-conversation application))
          (cached-usage  (with-recursive-lock-held ((conversation-append-lock conversation))
                           (conversation-prompt-cache-usage conversation)))
          (input         (application-client--usage-field (or usage cached-usage) "input_tokens"))
          (configuration (application-configuration application))
-         (window        (and (configuration-model-selected-p configuration)
-                             (config :context-window configuration))))
+         (window        (and (configuration-model-selected-p configuration) (not (conversation-inbox-p conversation))
+                             (config :context-window configuration)))
+         (estimate      (and window (application-context-estimate-cache application)))
+         (used          (second estimate)))
     (list :input              input
           :output             (application-client--usage-field usage "output_tokens")
           :cached             (application-client--usage-field (or usage cached-usage) "cached_input_tokens")
-          :context-used       input
+          :context-used       (when (world-frame-rational-p used) used)
           :context-limit      (when (world-frame-rational-p window) window)
-          :context-measured-p (not (null input)))))
+          :compaction-limit   (when (world-frame-rational-p window) (configuration-compaction-token-limit configuration))
+          :context-measured-p (and (world-frame-rational-p used) (third estimate)))))
 
 (-> application-client-live-job-count (application) integer)
 (defun application-client-live-job-count (application)
@@ -55,58 +58,50 @@
                                            :text   (plan-step-text step)
                                            :status (plan-step-status step))))))
 
-(-> application-client--recall-ids (application t) (option hash-table))
-(defun application-client--recall-ids (application route)
-  "Return the unsettled submission IDs in the scope of an input route, or NIL if none."
-  (when-let ((scope (and route (not (world-mux-route-watches-p route)) (application-client--route-scope route))))
-    (let ((hub         (application-client-hub application))
-          (identifiers (make-hash-table :test #'equal)))
-      (with-lock-held ((client-hub-lock hub))
-        (maphash (lambda (identifier metadata)
-                   (when (equal scope (getf metadata :scope))
-                     (setf (gethash identifier identifiers) t)))
-                 (client-hub-submissions hub)))
-      (when (plusp (hash-table-count identifiers))
-        identifiers))))
+(-> application-client--pending-locked (application-input-controller) list)
+(defun application-client--pending-locked (controller)
+  "Capture counts and editable submissions in FIFO order under the controller lock."
+  (list* :active-submission-id
+         (getf (application-input-controller--work-submission (application-input-controller-active-work controller)) :id)
+         :entries
+         (loop for queue in (list (application-input-controller-work-items controller)
+                                  (application-input-controller-steering-items controller))
+               for status in '(:queued :steering)
+               nconc (loop for index below (deque-count queue)
+                           for item = (deque-ref queue index)
+                           for work = (if (eq status ':steering) (application-input-controller--steering-work item) item)
+                           for id = (getf (application-input-controller--work-submission work) :id)
+                           when (and id (input-work-editable-p work))
+                             collect (list :submission-id id :status status
+                                           :preview (text--bounded-ellipsis (user-message-input-text (second work)) 512))))
+         (application-input-controller--pending-input-counts-locked controller)))
 
-(-> application-client-pending-input
-    (application &key (:recall-route t)) (values list (option application-input-controller) (integer 0)))
-(defun application-client-pending-input (application &key (recall-route nil recall-p))
-  "Return the pending-input snapshot, the controller and the publication generation.
-If RECALL-ROUTE is supplied, list editable entries in the authenticated scope.
-Limit each lane to the first 64 matching entries in FIFO order. Counts are channel-wide."
-  (let ((controller (application-input-controller application))
-        (recall-ids (when recall-p (application-client--recall-ids application recall-route))))
-    (if (null controller)
-        (values (list :queued 0 :steering 0 :applying 0 :active-submission-id nil :entries nil) nil 0)
-        (with-lock-held ((application-input-controller-lock controller))
-          (let ((work     (application-input-controller-work-items controller))
-                (steering (application-input-controller-steering-items controller)))
-            (values
-             (nconc (application-input-controller--pending-input-counts-locked controller)
-                    (list :active-submission-id
-                          (getf (application-input-controller--work-submission
-                                 (application-input-controller-active-work controller)) :id)
-                          :entries
-                          (when (or (not recall-p) recall-ids)
-                            (loop for queue in (list work steering)
-                                  for status in '(:queued :steering)
-                                  nconc (loop with remaining = 64
-                                              for index below (if recall-p (deque-count queue) (min (deque-count queue) 64))
-                                              for item = (deque-ref queue index)
-                                              for entry = (if (eq status ':steering)
-                                                              (application-input-controller--steering-work item)
-                                                              item)
-                                              for identifier = (getf (application-input-controller--work-submission entry) :id)
-                                              while (plusp remaining)
-                                              when (and identifier
-                                                        (or (not recall-p)
-                                                            (and (gethash identifier recall-ids)
-                                                                 (input-work-editable-p entry))))
-                                                collect (list :submission-id identifier :status status)
-                                                and do (decf remaining))))))
-             controller
-             (application-input-controller-publication-generation controller)))))))
+(-> application-client--route-pending (client-hub t list) list)
+(defun application-client--route-pending (hub route pending)
+  "Return the counts and up to 64 editable entries per lane in the writable scope of ROUTE."
+  (let ((scope (and route (not (world-mux-route-watches-p route)) (application-client--route-scope route)))
+        (copy  (copy-list pending)))
+    (setf (getf copy :entries)
+          (when scope
+            (loop with remaining = (list :queued 64 :steering 64)
+                  for entry in (getf pending :entries)
+                  for lane = (getf entry :status)
+                  for owner = (gethash (getf entry :submission-id) (client-hub-submissions hub))
+                  when (and (plusp (getf remaining lane)) (equal scope (getf owner :scope)))
+                    collect entry and do (decf (getf remaining lane)))))
+    copy))
+
+(-> application-client-pending-input (application &key (:recall-route t)) list)
+(defun application-client-pending-input (application &key recall-route)
+  "Return current queue counts and editable entries for RECALL-ROUTE."
+  (let* ((controller (application-input-controller application))
+         (hub        (application-client-hub application))
+         (pending    (if controller
+                         (with-lock-held ((application-input-controller-lock controller))
+                           (application-client--pending-locked controller))
+                         (list :queued 0 :steering 0 :applying 0 :active-submission-id nil))))
+    (with-lock-held ((client-hub-lock hub))
+      (application-client--route-pending hub recall-route pending))))
 
 (-> application-client--activity-label ((option string) &optional string) (option string))
 (defun application-client--activity-label (text &optional fallback)
@@ -219,29 +214,29 @@ Limit each lane to the first 64 matching entries in FIFO order. Counts are chann
                                                 (usage (client-hub-usage (application-client-hub application))))
   "Return channel state fields. Include :PENDING-INPUT if PENDING-INPUT is non-NIL."
   (let ((configuration (application-configuration application))
-        (conversation  (application-conversation application))
+        (activity      (application-activity application))
         (controller    (application-input-controller application)))
     (multiple-value-bind (turn-state turn-token)
         (application-input-controller-turn-observation controller)
-      (let ((state (list :workspace        (namestring (config :working-directory configuration))
-                         :title            (conversation-title conversation)
-                         :inbox-p          (conversation-inbox-p conversation)
-                         :keybinds         (application-client--keybinds application configuration)
-                         :terminal-theme   (bounded-string (symbol-name (config :terminal-theme configuration)) :limit 64)
-                         :compacting-p     (application-compacting-p application)
-                         :provider         (config :model-provider configuration)
-                         :model            (config :model configuration)
-                         :effort           (config :reasoning-effort configuration)
-                         :permission-mode  (application-permission-mode application)
-                         :permission-modes (application-client-permission-modes)
-                         :turn-state       turn-state
-                         :turn-token       turn-token
-                         :usage            (application-client--usage application usage)
-                         :live-job-count   (application-client-live-job-count application)
-                         :goal             (application-client--goal application)
-                         :plan             (application-client--plan configuration)
-                         :activities       (application-client--activities application)
-                         :interactions     interactions)))
+      (let ((state (list* :workspace        (namestring (config :working-directory configuration))
+                          :activity         (application-client--activity-label (first activity))
+                          :elapsed-ms       (when activity (task--milliseconds-between (second activity) (get-internal-real-time)))
+                          :worked-seconds   (third activity)
+                          :keybinds         (application-client--keybinds application configuration)
+                          :terminal-theme   (bounded-string (symbol-name (config :terminal-theme configuration)) :limit 64)
+                          :compacting-p     (application-compacting-p application)
+                          :provider         (config :model-provider configuration)
+                          :permission-mode  (application-permission-mode application)
+                          :permission-modes (application-client-permission-modes)
+                          :turn-state       turn-state
+                          :turn-token       turn-token
+                          :usage            (application-client--usage application usage)
+                          :live-job-count   (application-client-live-job-count application)
+                          :goal             (application-client--goal application)
+                          :plan             (application-client--plan configuration)
+                          :activities       (application-client--activities application)
+                          :interactions     interactions
+                          (application-status-state application))))
         (when pending-input
           (setf (getf state :pending-input) pending-input))
         state))))

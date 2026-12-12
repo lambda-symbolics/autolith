@@ -3298,11 +3298,11 @@ seen can offer the notice again."
       (terminal-ui--paint-live ui)))
   ui)
 
-(defgeneric terminal-ui-set-status (ui status &key details worked-seconds)
+(defgeneric terminal-ui-set-status (ui status &key details worked-seconds elapsed-ms)
   (:documentation
    "Begin or clear UI's timed STATUS activity and animated modeline."))
 
-(defmethod terminal-ui-set-status ((ui terminal-ui) status &key details worked-seconds)
+(defmethod terminal-ui-set-status ((ui terminal-ui) status &key details worked-seconds (elapsed-ms 0))
   "Begin or clear UI's timed STATUS activity and animated modeline.
 
 WORKED-SECONDS carries the conversation's accumulated working time at the
@@ -3320,7 +3320,7 @@ start of the activity; the live paint adds the running elapsed seconds."
          (let ((now (funcall (terminal-ui-clock-function ui))))
            (setf (terminal-ui-status ui) safe-status
                  (terminal-ui-status-details ui) details
-                 (terminal-ui-status-started-at ui) now
+                 (terminal-ui-status-started-at ui) (- now (/ elapsed-ms 1000))
                  (terminal-ui-status-progress-at ui) now
                  (terminal-ui-status-worked-seconds ui) worked-seconds)
            (terminal-ui--paint-live ui now)))

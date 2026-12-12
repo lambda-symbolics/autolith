@@ -236,6 +236,11 @@ Clicking the rendered call's header inserts it into the composer.")
     :accessor      application-world-child-activities
     :type          list
     :documentation "Live turns in child channels, guarded by the task presentation lock.")
+   (activity
+    :initform      nil
+    :accessor      application-activity
+    :type          list
+    :documentation "The activity label, start time and accumulated working seconds.")
    (compacting-p
     :initform      nil
     :reader        application-compacting-p
@@ -1598,6 +1603,7 @@ MCP servers. Release acquired resources if construction fails."
   (tool-registry-detach-runtime-state
    (application-tool-registry application))
   (setf (application-provider application) nil
+        (application-activity application) nil
         (application-context-estimate-cache application) nil
         (application-worker application) nil
         (application-agent application) nil
@@ -3850,55 +3856,64 @@ continuation turns, so the notice names what woke the model."
     (error ()
       nil)))
 
+(-> configuration-status-state (configuration boolean) list)
+(defun configuration-status-state (configuration inbox-p)
+  "Return the model and repository settings for the modeline."
+  (list :model       (config :model configuration)
+        :effort      (config :reasoning-effort configuration)
+        :inbox-p     inbox-p
+        :fast-mode-p (and (not inbox-p) (configuration-model-selected-p configuration)
+                          (configuration-codex-fast-mode-active-p configuration))
+        :git-branch  (when-let ((branch (application--git-branch (config :working-directory configuration))))
+                       (text--bounded-ellipsis branch 512))))
+
+(-> application-status-state (application) list)
+(defun application-status-state (application)
+  "Return the modeline fields of APPLICATION."
+  (let ((conversation (and (slot-boundp application 'conversation) (application-conversation application))))
+    (list* :inbox-unread (application-world-inbox-unread application)
+           :session-id   (and conversation (conversation-identifier conversation))
+           :title        (and conversation (conversation-title conversation))
+           (configuration-status-state (application-configuration application)
+                                       (and conversation (conversation-inbox-p conversation))))))
+
+(-> terminal-status-details (list) terminal-styled-text)
+(defun terminal-status-details (state)
+  "Return the modeline spans for STATE. Put unread messages first on narrow screens."
+  (let* ((unread  (getf state :inbox-unread 0))
+         (inbox-p (getf state :inbox-p))
+         (model   (getf state :model))
+         (branch  (getf state :git-branch))
+         (title   (getf state :title))
+         (session (or title (when-let ((id (getf state :session-id))) (conversation-identifier-display id)))))
+    (append
+     (when (plusp unread)
+       (list (terminal-span ':status-accent (format nil "~D unread" unread)) (terminal-span ':status-dim " · ")))
+     (cond
+       (inbox-p
+        (list (terminal-span ':status-model "inbox")))
+       ((not (non-empty-string-p model))
+        (list (terminal-span ':status-model "no model")))
+       (t
+        (list (terminal-span ':status-model model) (terminal-span ':status-dim " · ")
+              (terminal-span ':status-effort (or (getf state :effort) "")))))
+     (when (getf state :fast-mode-p)
+       (list (terminal-span ':status-dim " · ") (terminal-span ':status-accent "FAST")))
+     (when (and branch (or inbox-p (non-empty-string-p model)))
+       (list (terminal-span ':status-dim " · git ") (terminal-span ':status-branch branch)))
+     (when session
+       (list (terminal-span ':status-dim " · ") (terminal-span (if title ':status-accent ':status-dim) session))))))
+
 (-> configuration-status-details (configuration &key (:inbox-p boolean)) terminal-styled-text)
 (defun configuration-status-details (configuration &key inbox-p)
   "Return the model, effort, Fast mode and repository spans for CONFIGURATION."
-  (when (and (not inbox-p) (not (configuration-model-selected-p configuration)))
-    (return-from configuration-status-details
-      (list (terminal-span ':status-model "no model"))))
-  (let ((branch (application--git-branch (config :working-directory configuration))))
-    (append
-     (if inbox-p
-         (list (terminal-span ':status-model "inbox"))
-         (list (terminal-span ':status-model (config :model configuration))
-               (terminal-span ':status-dim " · ")
-               (terminal-span ':status-effort (config :reasoning-effort configuration))))
-     (when (and (not inbox-p) (configuration-codex-fast-mode-active-p configuration))
-       (list (terminal-span ':status-dim " · ")
-             (terminal-span ':status-accent "FAST")))
-     (when branch
-       (list (terminal-span ':status-dim " · git ")
-             (terminal-span ':status-branch branch))))))
+  (terminal-status-details (configuration-status-state configuration inbox-p)))
 
 (-> application--status-details (application) terminal-styled-text)
 (defun application--status-details (application)
-  "Return cached-phase inbox, session, model, effort, Fast mode, and repository status spans.
-
-Unread messages in the person's inbox come first, so a narrow modeline
-clips the session title before it hides them. The inbox shows its name where
-other channels show their model, since no agent reads it."
+  "Return the idle modeline spans of APPLICATION."
   (when (slot-boundp application 'configuration)
-    (let* ((configuration (application-configuration application))
-           (unread        (application-world-inbox-unread application))
-           (conversation
-             (and (slot-boundp application 'conversation)
-                  (application-conversation application)))
-           (inbox-p       (and conversation (conversation-inbox-p conversation)))
-           (title         (and conversation (conversation-title conversation)))
-           (session-label
-             (and conversation
-                  (or title
-                      (conversation-identifier-display
-                       (conversation-identifier conversation))))))
-      (append
-       (when (plusp unread)
-         (list (terminal-span ':status-accent (format nil "~D unread" unread))
-               (terminal-span ':status-dim " · ")))
-       (configuration-status-details configuration :inbox-p (not (null inbox-p)))
-       (when session-label
-         (list (terminal-span ':status-dim " · ")
-               (terminal-span (if title ':status-accent ':status-dim)
-                              session-label)))))))
+    (terminal-status-details (application-status-state application))))
 
 (-> application--worked-seconds (application) (option (integer 0)))
 (defun application--worked-seconds (application)
@@ -3925,13 +3940,14 @@ other channels show their model, since no agent reads it."
 (defun application-set-activity (application status)
   "Set APPLICATION's timed STATUS and snapshot its contextual details once."
   (application-refresh-context-meter application)
-  (terminal-ui-set-status
-   (application-ui application)
-   status
-   :details        (and status
-                        (append (list (terminal-span ':status-dim "  "))
-                                (application--status-details application)))
-   :worked-seconds (and status (application--worked-seconds application))))
+  (let ((worked (and status (application--worked-seconds application))))
+    (setf (application-activity application) (and status (list status (get-internal-real-time) worked)))
+    (when (application-clients-attached-p application)
+      (application-clients-publish-state application))
+    (terminal-ui-set-status (application-ui application) status
+                            :details        (and status (cons (terminal-span ':status-dim "  ")
+                                                              (terminal-ui-idle-status-details (application-ui application))))
+                            :worked-seconds worked)))
 
 (-> application-set-local-activity
     (application (option string))
@@ -4211,8 +4227,10 @@ clients as :TEXT, :REASONING and :STATUS events."
           (lambda ()
             (stream-begin)
             (application-transcript-delta application ':message delta)
-            (unless (application-hosted-p application)
-              (stream-text-delta delta)))))
+            (if (application-hosted-p application)
+                (when (and (plusp (length delta)) (not (equal (first (application-activity application)) "receiving response")))
+                  (application-set-activity application "receiving response"))
+                (stream-text-delta delta)))))
        :reasoning-callback
        (lambda (delta)
          (stream-call
@@ -4356,6 +4374,8 @@ clients as :TEXT, :REASONING and :STATUS events."
                 (incf (application-action-count application) (getf details :tool-call-count)))
               (application--finish-stream application)
               (application-refresh-context-meter application)
+              (when (application-clients-attached-p application)
+                (application-clients-publish-state application))
               (application-note-prompt-cache-request-completed
                application details))
              (:tool-call-started
@@ -4364,7 +4384,8 @@ clients as :TEXT, :REASONING and :STATUS events."
                (format nil "running ~A" (getf details :tool))))
              (:tool-call-progress
               (let ((activity (getf details :activity)))
-                (when (non-empty-string-p activity)
+                ;; Tool-specific progress may include private arguments.
+                (when (and (not (application-hosted-p application)) (non-empty-string-p activity))
                   (application-set-activity application activity))))
              (:tool-call-completed
               (application-render-records application)

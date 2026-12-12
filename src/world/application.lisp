@@ -171,10 +171,12 @@ again."
 (-> application-world-show-person-unread (application (integer 0)) null)
 (defun application-world-show-person-unread (application unread)
   "Show UNREAD, the messages waiting in the person's inbox, on APPLICATION's modeline."
-  (setf (application-world-inbox-unread application) unread)
-  (when-let ((ui (and (slot-boundp application 'ui)
-                      (application-ui application))))
-    (terminal-ui-set-idle-status-details ui (application--status-details application)))
+  (unless (= unread (application-world-inbox-unread application))
+    (setf (application-world-inbox-unread application) unread)
+    (when-let ((ui (and (slot-boundp application 'ui) (application-ui application))))
+      (terminal-ui-set-idle-status-details ui (application--status-details application)))
+    (when (application-clients-attached-p application)
+      (application-clients-publish-state application)))
   nil)
 
 (-> application-world-steering-take (application) list)

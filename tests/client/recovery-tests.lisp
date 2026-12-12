@@ -424,6 +424,8 @@
          (fresh                  (list :status ':fresh :judgments judgments
                                        :snapshot (list :state (list :terminal-theme "almighty" :compacting-p t
                                                                     :title "Channel" :activities (list job child)
+                                                                    :model "model" :effort "high" :git-branch "main"
+                                                                    :usage          '(:context-used 200 :context-limit 1000 :compaction-limit 800)
                                                                     :live-job-count 1)))))
     (flet ((deliver (topic data)
              "Present one semantic event to the writable view."
@@ -433,6 +435,11 @@
              (channel-subscription-prepare-attachment view fresh)
              (channel-subscription-attachment-ready view fresh "old-connection")
              (test-assert (and (eq (terminal-theme-name *terminal-theme*) ':almighty)
+                               (= 200 (terminal-ui-context-used ui))
+                               (terminal-ui-context-estimated-p ui)
+                               (equal (mapcar #'terminal-span-style (terminal-ui-idle-status-details ui))
+                                      '(:status-model :status-dim :status-effort :status-dim :status-branch
+                                        :status-dim :status-accent))
                                (terminal-ui-compacting-p ui)
                                (equal (getf (first (terminal-ui-command-activities ui)) :id) "job")
                                (equal (getf (first (terminal-ui-agent-activities ui)) :id) "child")
@@ -446,11 +453,19 @@
                                (equal (getf (channel-view-state view) :title) "Channel")
                                (terminal-ui-compacting-p ui))
                           "A live activity replacement clears only the activity rows and count.")
+             (deliver ':state '(:turn-state :running :activity "thinking" :model "model" :effort "high"
+                                :worked-seconds 10 :elapsed-ms 5000
+                                :usage (:context-used 400 :context-limit 1000 :compaction-limit 800 :context-measured-p t)))
+             (test-assert (and (= 400 (terminal-ui-context-used ui)) (= 800 (terminal-ui-context-compaction-limit ui))
+                               (not (terminal-ui-context-estimated-p ui)) (equal "thinking" (terminal-ui-status ui))
+                               (= 10 (terminal-ui-status-worked-seconds ui)))
+                          "A live measurement replaces the estimate alongside the timed activity.")
              (terminal-ui-call-with-judgment
               ui "local command"
               (lambda ()
                 (let ((resume '(:status :resumed :judgments nil :state
-                                (:terminal-theme "autolith" :compacting-p nil :activities nil))))
+                                (:terminal-theme "autolith" :compacting-p nil :activities nil :model "model" :effort "low"
+                                 :usage (:context-used 600 :context-limit 1200 :compaction-limit 900)))))
                   (channel-subscription-prepare-attachment view resume)
                   (deliver ':judgments judgments)
                   (test-assert (equal (mapcar (lambda (item) (getf item :label)) (terminal-ui-judgments ui))
@@ -459,6 +474,8 @@
                   (deliver ':state (list :activities (list job) :compacting-p t))
                   (channel-subscription-attachment-ready view resume "new-connection")
                   (test-assert (and (eq (terminal-theme-name *terminal-theme*) ':autolith)
+                                    (= 600 (terminal-ui-context-used ui)) (= 1200 (terminal-ui-context-window ui))
+                                    (= 900 (terminal-ui-context-compaction-limit ui)) (null (terminal-ui-status ui))
                                     (null (terminal-ui-command-activities ui))
                                     (not (terminal-ui-compacting-p ui)))
                                "The ready cut supersedes the retained public event."))))

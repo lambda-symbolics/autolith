@@ -1361,6 +1361,9 @@ admission."
            (application-context-usage application)
          (test-assert (not estimated-p)
                       "an exact measured anchor without retained suffix is not estimated")
+         (let ((usage (application-client--usage application nil)))
+           (test-assert (and (getf usage :context-measured-p) (= before (getf usage :context-used)))
+                        "a native attachment gets the measured occupancy after restart"))
          (conversation-append-provider-item
           conversation (json-object "type" "function_call" "name" "test" "call_id" "resume-output"
                                     "arguments" "{}"))
@@ -1374,6 +1377,11 @@ admission."
                         (context-estimate-known-tokens configuration conversation
                                                       :provider provider :tool-registry registry))
                      "the meter uses the same current estimate as soft compaction")
+        (let ((usage (application-client--usage application '(("input_tokens" 1200)))))
+          (test-assert (and (not (getf usage :context-measured-p))
+                            (= (getf usage :context-used) (application-context-usage application))
+                            (= (getf usage :compaction-limit) (configuration-compaction-token-limit configuration)))
+                       "native state includes the new evidence instead of the previous request count"))
         (test-assert (agent-should-compact-p agent)
                      "new retained evidence can cross the soft limit after restart"))
        (agent--persist-provider-result

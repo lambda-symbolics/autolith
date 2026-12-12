@@ -193,9 +193,16 @@ Request =:state= for a snapshot of the channel. The result includes:
 
 - =:workspace= and =:title= for the channel header. Check =:inbox-p= to
   distinguish the inbox from other channels.
+- =:session-id=, =:inbox-unread=, =:fast-mode-p= and =:git-branch= for the modeline.
 - =:provider=, =:model=, =:effort=, =:permission-mode= and =:permission-modes=
   for the current configuration.
 - =:turn-state=, =:turn-token=, =:usage=, =:goal= and =:plan= for the current turn.
+  In =:usage=, distinguish the request token count in =:input= from the
+  current context size in =:context-used=. Check =:context-measured-p= to
+  distinguish measurements from estimates. Compare the size to
+  =:compaction-limit= and =:context-limit= if available.
+- =:activity=, =:elapsed-ms= and =:worked-seconds= for the current activity,
+  the time since it started and the accumulated work time.
 - =:compacting-p= to indicate whether context compaction is in progress.
 - =:live-job-count= and =:activities= for jobs and child agents.
 - =:pending-input= for the active submission and the input queue. Read
@@ -290,8 +297,9 @@ not pause the channel or cancel queued work.
 To retrieve editable input, request =:state= with your writable subscription
 identifier. Read =:entries= in =:pending-input=. The list contains up to 64
 of your queued inputs and 64 of your steering inputs. Within each group,
-the oldest input comes first. Choose an entry by =:status= and send
-=:recall-input= with the =:submission-id= of that entry in =:input-id=.
+the oldest input comes first. Read up to 512 characters of the input in
+=:preview=. Choose an entry by =:status= and send =:recall-input= with
+its =:submission-id= in =:input-id=.
 The reply contains =:text= and =:uploads=.
 
 To recall editable text from earlier submissions, send =:input-history=
@@ -310,6 +318,9 @@ fit the page in 1 MiB. Their positions do not change.
 
 Subscribe to =:pending-input= for the channel counts in =:queued=,
 =:steering= and =:applying=. These counts include input from other clients.
+In live events on writable subscriptions, read =:entries= for the editable
+inputs in your scope. Replayed events contain only counts. On resume,
+read the current entries from =:state= in the subscription reply.
 
 For jobs, use =:jobs= with =:cursor= and =:limit=. Supply =:job-id= to
 =:job=, =:job-transcript= or =:job-cancel=. For =:job-transcript=, choose
