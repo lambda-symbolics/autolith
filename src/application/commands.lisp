@@ -1395,9 +1395,18 @@ or NIL if no channel is selected. Request approval if another channel is marked 
      :remove-function
      (lambda (item)
        (let ((identifier (getf item :value)))
-         (if (equal identifier current)
-             (application-present application (terminal-failure-line "Switch away before removing this channel."))
-             (application--delete-channel application identifier :tool-name "(open)" :allow-unrecorded-p nil)))))))
+         (cond
+           ((equal identifier current)
+            (application-present application (terminal-failure-line "Switch away before removing this channel.")))
+           ((eq ':remove
+                (application-select-approval
+                 application
+                 :kind  ':channel-deletion
+                 :title "Delete channel?"
+                 :entry (format nil "Delete channel ~A and every channel nested in it."
+                                (conversation-identifier-display identifier))
+                 :items (reverse (application--channel-remove-confirm-items item))))
+            (application--delete-channel application identifier :tool-name "(open)" :allow-unrecorded-p nil))))))))
 
 (-> application--agent-items (application) list)
 (defun application--agent-items (application)

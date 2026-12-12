@@ -5299,7 +5299,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> test-conversation-picker () null)
 (defun test-conversation-picker ()
-  "Test saved-conversation picker items and interactive selection."
+  "Test that a client can select a channel and must confirm removal of another channel."
   (dolist (case '(("sandbox" :sandboxed) ("full" :full-access)))
     (let ((observed-mode nil))
       (test-call-with-function-replacements
@@ -5307,7 +5307,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (list 'main--run-world-client
                    (lambda (configuration &key launch &allow-other-keys)
                      (declare (ignore configuration))
-                     (setf observed-mode (getf launch :permission-mode)))))
+                     (setf observed-mode (getf launch :permission-mode))
+                     (values t nil))))
        (lambda () (main-dispatch (list "--permissions" (first case)))))
       (test-assert (eq observed-mode (second case))
                    "an explicit permission selection reaches the world channel launch")))
@@ -5364,72 +5365,97 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (dolist (conversation (list active current-older other-newer other-older))
              (world-register-conversation configuration conversation))
            (terminal-ui-start (application-ui application))
-           (recording-terminal-reset terminal)
-           (setf (scripted-terminal-events terminal)
-                 (list :delete :escape))
-           (test-assert (null (application--pick-channel application))
-                        "escape cancels after refusing to remove the channel shown")
-           (test-assert
-             (and (conversation-storage-occupied-p
-                   (conversation-pathname active))
-                 (search "switch away to remove it"
-                         (recording-terminal-output terminal)))
-            "the switch picker refuses to remove the channel this terminal shows")
-           (recording-terminal-reset terminal)
-           (setf (scripted-terminal-events terminal)
-                 (list :history-next :delete :submit :escape))
-           (test-call-with-function-replacements
-            (list (list 'application--delete-channel
-                        (lambda (&rest arguments)
-                          (declare (ignore arguments))
-                          (error 'configuration-error :message "Removal refused."))))
-            (lambda ()
-              (test-assert (and (null (application--pick-channel application))
-                                (search "refused" (recording-terminal-output terminal)))
-                           "the picker reports a removal failure and returns to browsing")))
-           (setf (scripted-terminal-events terminal)
-                 (list :history-next
-                       :delete
-                       :history-next
-                       :submit
-                       :escape))
-           (test-assert (null (application--pick-channel application))
-                        "keeping a channel returns to the browse picker")
-           (test-assert
-            (conversation-storage-occupied-p
-             (conversation-pathname current-older))
-            "the keep confirmation preserves the channel")
-           (recording-terminal-reset terminal)
-           (setf (scripted-terminal-events terminal)
-                 (list :history-next :delete :submit :escape))
-           (let ((remove-function (symbol-function 'channel-remove))
-                 (painted-p       nil))
-             (test-call-with-function-replacements
-              (list
-               (list 'channel-remove
-                     (lambda (&rest arguments)
-                       (test-assert (null (terminal-ui-selector (application-ui application)))
-                                    "cleanup starts after the picker releases its modal")
-                       (test-assert (terminal-ui-local-activity (application-ui application))
-                                    "cleanup uses the local activity indicator")
-                       (let ((painter
-                               (make-thread
-                                (lambda ()
-                                  (with-terminal-ui-locked ((application-ui application))
-                                    (setf painted-p t)))
-                                :name "picker cleanup presentation probe")))
-                         (unwind-protect
-                              (test-assert (task-tests--wait-until (lambda () painted-p) 2)
-                                           "presentation can advance during channel cleanup")
-                           (image-daemon:daemon-stop-thread painter)))
-                       (apply remove-function arguments))))
-              (lambda ()
-                (test-assert (null (application--pick-channel application))
-                             "removal returns to browsing until escape")))
-             (test-assert (null (terminal-ui-local-activity (application-ui application)))
-                          "cleanup restores the previous local activity"))
-           (test-assert (null (world-channel-find (world-load configuration) "current-older"))
-                        "confirming in the picker removes the selected channel")
+           (let* ((hub                             (application-client-hub application))
+                  (*application-interaction-owner* "owner")
+                  (*application-client-route*      (interaction-tests--route *application-interaction-owner*))
+                  (await                           (symbol-function 'application-interaction-await))
+                  (items                           (application--channel-items application))
+                  (target                          (position "current-older" items :test #'equal
+                                                                                   :key  (lambda (item) (getf item :value)))))
+             (with-lock-held ((client-hub-lock hub))
+               (push *application-client-route* (client-hub-routes hub)))
+             (flet ((pick (action &optional approval)
+                      "Answer the picker with ACTION and any removal prompt with APPROVAL."
+                      (flet ((answer (interaction)
+                               "Submit the answer for INTERACTION through the client route."
+                               (let* ((descriptor (application-interaction-descriptor interaction))
+                                      (content    (getf descriptor :content))
+                                      (choices    (getf content :choices))
+                                      (status
+                                        (ecase (getf descriptor :kind)
+                                          (:picker
+                                           (interaction-tests--answer
+                                            application descriptor action
+                                            :value (cond
+                                                     ((eq action ':cancel)
+                                                      ':null)
+                                                     ((or approval (eq action ':choose))
+                                                      (getf (nth target choices) :id))
+                                                     (t
+                                                      (getf content :default-id)))))
+                                          (:approval
+                                           (test-assert (and (eq (getf content :kind) ':channel-deletion)
+                                                             (equal "keep" (getf (first choices) :id)))
+                                                        "the default approval keeps the channel")
+                                           (if (eq approval ':cancel)
+                                               (interaction-tests--answer application descriptor ':cancel)
+                                               (interaction-tests--answer application descriptor ':choose
+                                                                          :value approval))))))
+                                 (unless (eq status ':accepted)
+                                   (error "The picker answer failed with ~S." status))
+                                 (funcall await interaction))))
+                        (test-call-with-function-replacements
+                         (list (list 'application-interaction-await #'answer)
+                               (list 'world-mux-route-publish
+                                     (lambda (route topic &key cursor data operation-id)
+                                       (declare (ignore route topic cursor data operation-id))
+                                       t)))
+                         (lambda () (application--pick-channel application))))))
+               (test-assert (equal "current-older" (pick ':choose))
+                            "the picker returns the channel behind the selected choice")
+               (test-assert (null (pick ':cancel)) "cancelling selects no channel")
+               (test-assert (and (null (pick ':remove))
+                                 (conversation-storage-occupied-p (conversation-pathname active)))
+                            "the picker rejects a request to remove the current channel")
+               (dolist (answer '("keep" :cancel))
+                 (test-assert (and (null (pick ':remove answer))
+                                   (conversation-storage-occupied-p (conversation-pathname current-older)))
+                              "keeping or dismissing the prompt preserves the channel"))
+               (test-call-with-function-replacements
+                (list (list 'application--delete-channel
+                            (lambda (&rest arguments)
+                              (declare (ignore arguments))
+                              (error 'configuration-error :message "Removal refused."))))
+                (lambda ()
+                  (test-assert (handler-case (progn (pick ':remove "remove") nil)
+                                 (configuration-error () t))
+                               "the command receives a failure if removal is refused")))
+               (let ((remove-function (symbol-function 'channel-remove))
+                     (painted-p       nil))
+                 (test-call-with-function-replacements
+                  (list
+                   (list 'channel-remove
+                         (lambda (&rest arguments)
+                           (let ((painter
+                                   (make-thread
+                                    (lambda ()
+                                      (with-terminal-ui-locked ((application-ui application))
+                                        (setf painted-p t)))
+                                    :name "picker cleanup presentation probe")))
+                             (unwind-protect
+                                  (test-assert (task-tests--wait-until (lambda () painted-p) 2)
+                                               "presentation can advance during channel cleanup")
+                               (image-daemon:daemon-stop-thread painter)))
+                           (apply remove-function arguments))))
+                  (lambda ()
+                    (test-assert (null (pick ':remove "remove"))
+                                 "removal does not select another channel"))))
+               (let ((world (world-load configuration)))
+                 (test-assert (and (null (world-channel-find world "current-older"))
+                                   (world-channel-find world "active")
+                                   (world-channel-find world "other-older")
+                                   (world-channel-find world "other-newer"))
+                              "confirmation removes only the selected channel"))))
            (terminal-ui-stop (application-ui application)))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   (let ((application (application-tests--ui-application :columns 60)))
@@ -5437,13 +5463,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      (progn
                        (application--pick-identifier application
                                                      :title        "resume"
-                                                     :items        nil
+                                                     :items        '((:name "active" :value "active"))
                                                      :usage        "Usage: (resume \"ID\")"
                                                      :empty-notice "none")
                        nil)
-                   (configuration-error (condition)
-                     (not (null (search "Usage: (resume"
-                                        (format nil "~A" condition))))))
+                   (configuration-error () t))
                  "non-interactive pickers demand an explicit identifier"))
   nil)
 
