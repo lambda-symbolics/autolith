@@ -570,10 +570,18 @@ The caller must hold the UI presentation lock for VIEW."
                (when-let ((identifier (getf data :channel-id)))
                  (channel-view--finish view (list ':switch :session-id identifier))))
               (:prefill
-               (when (and (not (channel-view-read-only-p view))
-                          (stringp (getf data :text)))
-                 (line-editor-set-text (terminal-ui-editor ui) (getf data :text))
-                 (terminal-ui--paint-live ui)))
+               (let ((text   (getf data :text))
+                     (editor (terminal-ui-editor ui)))
+                 ;; The user may have started another draft since submitting the command.
+                 (when (and (not (channel-view-read-only-p view)) (stringp text)
+                            (zerop (length (line-editor-text editor)))
+                            (not (terminal-ui-image-attachments ui))
+                            (not (channel-view-recalled-input view)))
+                   (let ((cursor (if (uiop:string-suffix-p text " \"\")")
+                                     (- (length text) 2)
+                                     (length text))))
+                     (line-editor-set-text editor text :cursor cursor))
+                   (terminal-ui--paint-live ui))))
               (:detach
                (channel-view--finish view (list ':detached))))))))
   nil)
@@ -1032,11 +1040,13 @@ from a subscription presentation callback."
 (defun channel-view--submit-initial-input (view input)
   "Send INPUT through VIEW. Keep the draft if admission fails."
   (when input
-    (let ((ui      (channel-view-ui view))
-          (payload (getf input :payload)))
-      (terminal-ui-set-input ui payload)
-      (when (input-port-apply view (getf input :action) payload)
-        (terminal-ui-set-input ui ""))))
+    (let ((payload    (getf input :payload))
+          (admitted-p nil))
+      ;; A prefill from the command can arrive before the reply to the submission.
+      (unwind-protect
+           (setf admitted-p (input-port-apply view (getf input :action) payload))
+        (unless admitted-p
+          (terminal-ui-set-input (channel-view-ui view) payload)))))
   nil)
 
 (-> channel-view--release (channel-view t boolean) null)

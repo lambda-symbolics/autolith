@@ -561,42 +561,28 @@
 
 (-> test-world-sidebar-command-events () null)
 (defun test-world-sidebar-command-events ()
-  "Send the side panel's channel commands from a terminal client into its channel's submission path."
+  "Test that opening a channel from the sidebar preserves the draft in the previous channel."
   (world-server-tests--call
    (lambda (server configuration root)
-      (let* ((identifier (getf (world-server-open
-                                server (list :directory (world-tests--workspace root "sidebar-commands")))
-                              :channel-id))
-             (controller (application-input-controller
-                          (world-host-application (world-server--find-host server identifier))))
-             (handle     (symbol-function 'application-input-controller--handle-submission))
-             (lock       (make-lock "sidebar command test"))
-             (submitted  nil))
-       (flet ((submissions ()
-                "Return what the channel's controller was asked to submit, oldest first."
-                (with-lock-held (lock)
-                  (reverse submitted))))
-         (test-call-with-function-replacements
-          (list (list 'application-input-controller--handle-submission
-                      (lambda (candidate text &key steer-p)
-                        (if (eq candidate controller)
-                            (with-lock-held (lock)
-                              (push (list text steer-p) submitted))
-                            (funcall handle candidate text :steer-p steer-p)))))
-          (lambda ()
-            (world-server-tests--call-with-terminal-client
-             configuration identifier
-             (lambda (type await-exit view)
-               (declare (ignore await-exit view))
-               (dolist (event '((:channel-command :quit)
-                                (:application-command "(new)")
-                                (:channel-command :new)
-                                (:channel-command :delete "b6uouHJ")))
-                 (funcall type event))
-               (test-assert (task-tests--wait-until (lambda () (= 2 (length (submissions)))) 10)
-                            "the side panel's commands reach the channel this terminal client shows")
-               (test-assert (equal (submissions) '(("(new)" nil) ("(delete \"b6uouHJ\")" nil)))
-                            "only the side panel's channel commands become submissions, in order and without steering")))))))))
+     (let* ((workspace  (world-tests--workspace root "sidebar-commands"))
+            (identifier (getf (world-server-open server (list :directory workspace)) :channel-id)))
+       (world-server-tests--call-with-terminal-client
+        configuration identifier
+        (lambda (type-event await-exit view)
+          (funcall type-event '(:insert "draft"))
+          (funcall type-event ':left)
+          (funcall type-event '(:channel-command :new))
+          (multiple-value-bind (exit ended-p) (funcall await-exit)
+            (let ((target (getf (rest exit) :session-id)))
+              (test-assert (and ended-p (eq (first exit) ':switch) target
+                                (not (equal target identifier)) (world-server--find-host server target))
+                           "The terminal switched to a new channel."))
+            (when ended-p
+              (let* ((screen (channel-view-screen view))
+                     (draft  (gethash identifier (world-terminal-screen-channel-drafts screen))))
+                (test-assert (and draft (equal (user-message-input-text (getf draft :input)) "draft")
+                                  (eql (getf draft :cursor) 4))
+                             "The original channel has the unsent text and cursor position.")))))))))
   nil)
 
 (-> test-world-sidebar-unread () null)

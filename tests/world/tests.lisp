@@ -1583,7 +1583,7 @@
 
 (-> test-world-cold-reconciliation () null)
 (defun test-world-cold-reconciliation ()
-  "Start and open a small channel without reading unrelated sealed histories."
+  "Test that a small channel opens without reads of unrelated sealed histories."
   (dolist (count '(2 12))
     (with-test-configuration (configuration root)
       (let ((large-identities nil)
@@ -1620,9 +1620,9 @@
            (world-server-tests--call-with-server
             configuration
             (lambda (server)
-              (let ((response (world-server-open server (list :directory (namestring root)
-                                                              :channel "small" :rows 30 :columns 90))))
-                (test-assert (getf (rest response) :session-id) "the small channel publishes its endpoint"))))))
+              (let ((response (world-server-open server (list :directory (namestring root) :channel "small"))))
+                (test-assert (equal (getf response :channel-id) "small")
+                             "The requested channel opened."))))))
         (test-assert (and (zerop opens) (zerop bytes))
                      "unrelated archive opens and bytes are zero at both store sizes")
         (dolist (identity large-identities)
@@ -1665,13 +1665,28 @@
 
 (-> test-world-tell-prefill () null)
 (defun test-world-tell-prefill ()
-  "Test (tell CHANNEL) without a message leaves the call in the input, the cursor where the message goes."
-  (let* ((application (application-tests--ui-application :columns 60))
-         (editor      (terminal-ui-editor (application-ui application))))
-    (application--builtin-tell-command application "bhere1")
-    (test-assert (and (string= (line-editor-text editor) "(tell \"bhere1\" \"\")")
-                      (= (line-editor-cursor editor) (- (length (line-editor-text editor)) 2)))
-                 "the input holds the call with the cursor inside its empty message"))
+  "Test that typing after (tell CHANNEL) fills in the message in the calling terminal."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (let* ((workspace  (world-tests--workspace root "tell"))
+            (identifier (getf (world-server-open server (list :directory workspace)) :channel-id)))
+       (world-server-tests--call-with-terminal-client
+        configuration identifier
+        (lambda (type-event await-exit view)
+          (declare (ignore await-exit))
+          (let ((ui (channel-view-ui view)))
+            (flet ((draft-p (message)
+                     "Return true if the draft contains MESSAGE in the last argument."
+                     (with-terminal-ui-locked (ui)
+                       (equal (line-editor-text (terminal-ui-editor ui))
+                              (format nil "(tell ~S ~S)" identifier message)))))
+              (funcall type-event (list ':insert (format nil "(tell ~S)" identifier)))
+              (funcall type-event ':submit)
+              (test-assert (task-tests--wait-until (lambda () (draft-p "")) 10)
+                           "The terminal received a draft for the selected channel.")
+              (funcall type-event '(:insert "hello"))
+              (test-assert (task-tests--wait-until (lambda () (draft-p "hello")) 10)
+                           "The message was inserted between the quotes."))))))))
   nil)
 
 (-> test-world-channel-designation-and-list () null)
