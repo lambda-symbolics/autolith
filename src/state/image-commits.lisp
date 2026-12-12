@@ -685,29 +685,32 @@ The next commit leaves them out, so dropping them is a change worth committing."
         (setf (getf entry :home-package) home-package)))
     entry))
 
-(-> image-commit--tracked-source (configuration list) (option string))
+(-> image-commit--tracked-source (configuration list) (values (option string) boolean))
 (defun image-commit--tracked-source (configuration entry)
-  "Return the tracked source that definition ENTRY shadows, or NIL for a new name."
+  "Return the tracked source of ENTRY and whether the lookup succeeded.
+
+Return NIL and true if no tracked definition was found."
   (handler-case
       (let* ((package    (self-resolve-package (getf entry :package)))
              (definition (self-read-form (getf entry :source)
                                          :read-eval nil
                                          :package   package)))
-        (and (definition-form-p definition)
-             (let ((*package* package))
-               (self-tracked-definition-source configuration definition))))
+        (if (definition-form-p definition)
+            (let ((*package* package))
+              (values (self-tracked-definition-source configuration definition) t))
+            (values nil nil)))
     (error ()
-      nil)))
+      (values nil nil))))
 
 (-> image-commit--complete-entry (configuration list) list)
 (defun image-commit--complete-entry (configuration entry)
-  "Return ENTRY with the tracked source it shadows recorded for later replay.
-
-A definition entry that already records its tracked base keeps it."
-  (if (and (eq (getf entry :kind) :definition)
+  "Record the tracked source of ENTRY if known and not already recorded."
+  (if (and (eq (getf entry :kind) ':definition)
            (not (get-properties entry '(:tracked))))
-      (append entry
-              (list :tracked (image-commit--tracked-source configuration entry)))
+      (multiple-value-bind (source known-p) (image-commit--tracked-source configuration entry)
+        (if known-p
+            (append entry (list :tracked source))
+            entry))
       entry))
 
 (-> image-commit--merge-entries (list list) list)

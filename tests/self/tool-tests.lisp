@@ -1605,6 +1605,76 @@
                                       :if-does-not-exist ':ignore)))
   nil)
 
+(-> test-image-replay--dependency-baseline (configuration) null)
+(defun test-image-replay--dependency-baseline (configuration)
+  "Test that replay compares an override with the exact dependency method."
+  (let* ((*package*      (find-package '#:autolith))
+         (name           'cl-llm-provider-api:provider-request-output-paths)
+         (provider       (make-instance 'cl-llm-provider-api:responses-api-provider))
+         (pathname       (merge-pathnames "dependency-request.lisp" (config :source-root configuration)))
+         (wire-system    (asdf:find-system "cl-llm-provider-api/wire"))
+         (component      (asdf:find-component wire-system '("src" "request")))
+         (component-path (symbol-function 'asdf:component-pathname))
+         (context        (make-instance 'image-replay-context :configuration configuration)))
+    (labels ((method-form (path)
+               "Return the method definition that declares PATH."
+               `(defmethod ,name ((provider cl-llm-provider-api:responses-api-provider))
+                  "Return the configured output path."
+                  (declare (ignore provider))
+                  '((,path))))
+
+             (install-tracked (path)
+               "Write and load the fixture method that declares PATH."
+               (with-open-file (stream pathname :direction ':output :if-exists ':supersede
+                                                :external-format ':utf-8)
+                 (write (method-form path) :stream stream :readably t))
+               (load pathname))
+
+             (replay (entry baseline)
+               "Return the dispatch result followed by the skip reasons."
+               (let ((*image-replay-context* context)
+                     (*image-replay-skips*   nil))
+                 (self-replay-definition (getf entry :package) (getf entry :source)
+                                         :home-package (getf entry :home-package)
+                                         :tracked      baseline)
+                 (cons (funcall name provider) (mapcar #'image-replay-skip-reason *image-replay-skips*)))))
+      (let* ((override (method-form "private"))
+             (restore  (self--definition-state-undo-action override nil *package*))
+             (entry    (list :kind         ':definition
+                             :package      (package-name *package*)
+                             :home-package (package-name (symbol-package name))
+                             :source       (write-to-string override :readably t))))
+        (unwind-protect
+             (test-call-with-function-replacements
+              (list (list 'asdf:component-pathname
+                          (lambda (item)
+                            (if (eq item component)
+                                pathname
+                                (funcall component-path item)))))
+              (lambda ()
+                (install-tracked "before")
+                (let* ((published (image-commit--complete-entry configuration entry))
+                       (baseline  (getf published :tracked)))
+                  (test-assert (and (stringp baseline)
+                                    (self--definition-sources-equal-p
+                                     baseline (write-to-string (method-form "before") :readably t)
+                                     *package*))
+                               "publication records the exact dependency method")
+                  (test-assert (equal (replay published baseline) '((("private"))))
+                               "the override runs if the dependency method matches the baseline")
+                  (install-tracked "after")
+                  (test-assert (equal (replay published baseline) '((("after")) :tracked-changed))
+                               "the updated dependency method runs if the baseline changed")
+                  (test-assert (equal (replay published nil) '((("after")) :tracked-appeared))
+                               "the dependency method runs if the old entry recorded no baseline")
+                  (delete-file pathname)
+                  (test-assert (and (not (get-properties (image-commit--complete-entry configuration entry)
+                                                        '(:tracked)))
+                                    (equal (replay published baseline) '((("private")))))
+                               "missing dependency source leaves the baseline unknown"))))
+          (funcall restore)))))
+  nil)
+
 (-> test-image-replay-stale-definitions () null)
 (defun test-image-replay-stale-definitions ()
   "Test private replay skips definitions whose tracked base moved and keeps the rest."
@@ -1696,6 +1766,7 @@
       (unwind-protect
            (progn
              (write-tracked tracked-source)
+             (test-image-replay--dependency-baseline configuration)
              (dolist (case
                       (list
                        (list "a matching recorded base replays"

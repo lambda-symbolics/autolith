@@ -1135,19 +1135,48 @@ A failed read is remembered and signaled again for every later lookup."
                  :tool-name "lisp.source"
                  :pathname  nil)))))
 
+(-> self-source--declared-pathnames (asdf:component) list)
+(defun self-source--declared-pathnames (component)
+  "Return the paths of enabled Lisp components, including missing files."
+  (let ((feature (asdf/component:component-if-feature component)))
+    (cond
+      ((and feature (not (uiop:featurep feature)))
+       nil)
+      ((typep component 'asdf:cl-source-file)
+       (list (asdf:component-pathname component)))
+      ((typep component 'asdf:module)
+       (mapcan #'self-source--declared-pathnames (asdf:component-children component))))))
+
+(-> self-source--system-definitions (asdf:system list package &key (:name t)) list)
+(defun self-source--system-definitions (system pathnames package &key name)
+  "Return definitions of NAME from PATHNAMES in SYSTEM."
+  (self-source--definitions pathnames
+                            :root        (asdf:system-source-directory system)
+                            :package     package
+                            :name        name
+                            :path-prefix (format nil "~A:" (asdf:component-name system))))
+
 (-> self-dependency-definitions
     (symbol package &key (:system-name (option string)))
     list)
 (defun self-dependency-definitions (symbol package &key system-name)
   "Return SYMBOL definitions from one direct, loaded Autolith dependency."
   (when-let ((system (self-source--dependency-system package system-name)))
-    (let ((root (asdf:system-source-directory system)))
-      (self-source--definitions
-       (surgeon:asdf-source-pathnames system)
-       :root        root
-       :package     package
-       :name        symbol
-       :path-prefix (format nil "~A:" (asdf:component-name system))))))
+    (self-source--system-definitions system (surgeon:asdf-source-pathnames system)
+                                     package :name symbol)))
+
+(-> self-source--dependency-family-definitions (t package) list)
+(defun self-source--dependency-family-definitions (name package)
+  "Return definitions of NAME from the loaded ASDF systems of PACKAGE.
+
+Match the primary system name to PACKAGE. Read every enabled Lisp file in
+that family so a missing file signals an error rather than hiding a definition."
+  (let ((primary (string-downcase (package-name package))))
+    (loop for system-name in (asdf:already-loaded-systems)
+          when (string= primary (asdf:primary-system-name system-name))
+            append (let ((system (asdf:find-system system-name)))
+                     (self-source--system-definitions
+                      system (self-source--declared-pathnames system) package :name name)))))
 
 (-> self-source--component-relative-pathname ((option pathname) (option pathname)) pathname)
 (defun self-source--component-relative-pathname (pathname system-root)
@@ -1235,15 +1264,22 @@ optional systems or withheld features."
 
 (-> self-tracked-definition (configuration list) (option tracked-definition))
 (defun self-tracked-definition (configuration definition)
-  "Return the tracked definition sharing DEFINITION's key, if any."
-  (let ((key (definition-key definition)))
-    (loop for tracked in (self-tracked-definitions configuration (second definition))
-          when (string= (surgeon:source-definition-key (tracked-definition--definition tracked)) key)
-            return tracked)))
+  "Return the definition with the same key from Autolith or a loaded dependency."
+  (let ((key  (definition-key definition))
+        (name (second definition)))
+    (flet ((find-match (definitions)
+             "Return the definition whose key is KEY."
+             (loop for tracked in definitions
+                   when (string= (surgeon:source-definition-key (tracked-definition--definition tracked)) key)
+                     return tracked)))
+      (or (find-match (self-tracked-definitions configuration name))
+          (when-let ((home (symbol-package (definition-name-symbol name))))
+            (unless (eq home (find-package '#:autolith))
+              (find-match (self-source--dependency-family-definitions name home))))))))
 
 (-> self-tracked-definition-source (configuration list) (option string))
 (defun self-tracked-definition-source (configuration definition)
-  "Return the tracked source of the definition sharing DEFINITION's key, if any."
+  "Return the source of the tracked definition with the same key, if found."
   (let ((tracked (self-tracked-definition configuration definition)))
     (and tracked (tracked-definition-source tracked))))
 
