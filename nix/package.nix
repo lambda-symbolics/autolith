@@ -46,13 +46,13 @@ let
     # Removing files before the fixup phase keeps the debug output free of
     # links to them.
     postInstall = (old.postInstall or "") + ''
-      rm -r "$out/share/git/contrib" "$out/bin/git-jump" \
+      rm -rf "$out/share/git/contrib" "$out/bin/git-jump" \
         "$out/share/bash-completion/completions/git-prompt.sh" \
         "$out/share/git-gui" "$out/share/gitk"
       for program in scalar git-shell git-http-backend git-cvsserver; do
         rm -f "$out/bin/$program" "$out/libexec/git-core/$program"
       done
-      rm "$out/libexec/git-core/git-imap-send" \
+      rm -f "$out/libexec/git-core/git-imap-send" \
         "$out/libexec/git-core/git-citool" \
         "$out/libexec/git-core/git-gui--askpass" \
         "$out/libexec/git-core/git-gui--askyesno"
