@@ -65,9 +65,44 @@
                  "a finished stream no longer accepts deltas"))
   nil)
 
+(-> channel-record-test--tool-outcomes () null)
+(defun channel-record-test--tool-outcomes ()
+  "Test that live and replayed results update the call in place and clicking inserts its arguments."
+  (let* ((terminal (make-instance 'recording-terminal :columns 100 :rows 20 :styled-p t))
+         (call     (application-transcript--durable
+                    "scope" (list :provider-item :seq 1 :wire-json
+                                  (json-encode (json-object "type" "function_call" "call_id" "a"
+                                                            "namespace" "shell" "name" "run"
+                                                            "arguments" "{\"command\":\"pwd\"}")))))
+         (success  (application-transcript--durable
+                    "scope" '(:tool-result :seq 2 :tool "shell.run" :call-id "a" :status :ok :output "")))
+         (failure  (application-transcript--durable
+                    "scope" '(:tool-result :seq 3 :tool "shell.run" :call-id "a" :status :error :output "refused"))))
+    (with-terminal-ui (ui (terminal-ui-create :terminal terminal :fullscreen-p t))
+      (terminal-ui-connect-transcript-actions ui)
+      (let ((renderer (terminal-channel-records-create ui)))
+        (terminal-channel-records-reset renderer (list call) nil)
+        (terminal-channel-records-apply renderer (list :op ':insert :records (list success)))
+        (let ((chunks (channel-record-test--contents ui)))
+          (test-assert (and (= 1 (length chunks)) (search "✓" (first chunks)) (search "pwd" (first chunks))
+                            (search (terminal-style-sequence ':success)
+                                    (clinedi:transcript-viewport-row-display (fullscreen-terminal-ui-viewport ui) 0)))
+                       "Success colors the invocation without adding an empty output block."))
+        (terminal-channel-records-reset renderer (list call failure) nil)
+        (let ((chunks (channel-record-test--contents ui)))
+          (test-assert (and (= 1 (length chunks)) (search "!" (first chunks)) (search "refused" (first chunks)))
+                       "Replay attaches a failure to the original invocation."))
+        (terminal-ui-set-input ui "Explain ")
+        (terminal-ui-process-event ui '(:click 4 1))
+        (terminal-ui-process-event ui '(:release 4 1))
+        (test-assert (string= "Explain (shell.run :command \"pwd\")" (line-editor-text (terminal-ui-editor ui)))
+                     "Clicking the call inserts the original arguments at the cursor."))))
+  nil)
+
 (-> test-terminal-channel-record-history () null)
 (defun test-terminal-channel-record-history ()
   "Test that history recovers the exclusive cursor and preserves the visible row when it fits."
+  (channel-record-test--tool-outcomes)
   (let* ((ui                                      (terminal-ui-create :terminal    (make-instance 'recording-terminal :columns 40 :rows 10)
                                                                      :fullscreen-p t))
          (renderer                                (terminal-channel-records-create ui))

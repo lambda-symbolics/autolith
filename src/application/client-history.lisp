@@ -90,7 +90,13 @@
 (defun application-transcript--arguments (arguments)
   "Project provider JSON arguments without exposing provider objects."
   (handler-case
-      (application-client--json-data (if (stringp arguments) (json-decode arguments) arguments))
+      (application-client--json-data (cond
+                                       ((or (null arguments) (equal arguments ""))
+                                        (json-object))
+                                       ((stringp arguments)
+                                        (json-decode arguments))
+                                       (t
+                                        arguments)))
     (error () ':null)))
 
 (-> application-transcript--provider (string list) (values (option keyword) list))
@@ -203,7 +209,7 @@
          (status (case (getf fields :status)
                    ((:ok :success)
                     ':ok)
-                   ((:error :failure)
+                   ((:error :failure :mechanics)
                     ':error)
                    (otherwise
                     ':none))))
@@ -263,6 +269,9 @@
           (:turn-aborted
            (values ':notice (application-transcript--text ':plain "Turn aborted." :severity ':warning))))
       (when kind
+        (when (and (member kind '(:tool-call :tool-result)) (non-empty-string-p (getf fields :tool-label)))
+          (let ((label (getf fields :tool-label)))
+            (setf (getf data :label) (subseq label 0 (min 256 (length label))))))
         (application-transcript--record scope :order (list sequence 0) :kind kind
                                               :time (getf fields :time) :data data)))))
 
@@ -366,20 +375,27 @@
                (not (getf data :active-p)) (stringp text) (find #\@ text))
       text)))
 
-(-> application-transcript--annotate (list (option world) integer) list)
-(defun application-transcript--annotate (packet world limit)
-  "Add bindings to a copy of PACKET only if they fit alongside all selected text."
+(-> application-transcript--annotate (list &key (:world (option world)) (:channel string) (:limit integer)) list)
+(defun application-transcript--annotate (packet &key world channel limit)
+  "Add participant names and mentions from one world snapshot within the frame budget."
   (when world
     (let ((changed nil)
+          (person  (world-human-participant world))
+          (agent   (find ':agent (world-channel-residents world channel) :key #'participant-kind))
           (copy    (copy-list packet)))
       (setf (getf copy :records)
             (loop for record in (getf packet :records)
                   for text = (application-transcript--mention-text record)
                   for mentions = (and text (application-transcript--mentions world text))
-                  collect (if mentions
+                  for data = (getf record :data)
+                  for author = (when (and (eq (getf record :kind) ':message) (not (getf data :author)))
+                                 (if (eq (getf data :role) ':user) person agent))
+                  collect (if (or mentions author)
                               (let ((annotated (copy-list record)))
                                 (setf changed t
-                                      (getf annotated :data) (list* :mentions mentions (getf record :data)))
+                                      (getf annotated :data)
+                                      (append (when author (list :author (participant-name author)))
+                                              (when mentions (list :mentions mentions)) data))
                                 annotated)
                               record)))
       (when changed
@@ -390,9 +406,10 @@
 
 (-> application-client-history--collect (function &key (:limit (integer 1))
                                                        (:world (option world))
+                                                       (:channel string)
                                                        (:forward-p boolean)
                                                        (:older-cursor list)) list)
-(defun application-client-history--collect (visit &key limit world forward-p older-cursor)
+(defun application-client-history--collect (visit &key limit world channel forward-p older-cursor)
   "Select one bounded page from VISIT in the requested traversal order."
   (let ((selected nil)
         (count    0)
@@ -418,7 +435,7 @@
                                                  more-p forward-p)))
       (when (and more-p (null (getf page :next-cursor)))
         (setf (getf page :next-cursor) older-cursor))
-      (application-transcript--annotate page world budget))))
+      (application-transcript--annotate page :world world :channel channel :limit budget))))
 
 (-> application-client-history-load (conversation &key (:application (option application))
                                                       (:world (option world))
@@ -491,7 +508,8 @@ forward page reports the highest sequence that was verified within the cut."
                                              (or before durable-through))))))
                        (dolist (local locals)
                          (when (eligible-p (getf local :order)) (funcall emit local))))))
-                 :limit (min 128 limit) :world world :forward-p forward-p)))
+                 :limit (min 128 limit) :world world :channel (conversation-identifier conversation)
+                 :forward-p forward-p)))
           (when loss-p
             (setf (getf page :volatile-loss-p) t))
           (when (and forward-p (not (getf page :more-p)))
@@ -504,9 +522,11 @@ forward page reports the highest sequence that was verified within the cut."
 (-> application-transcript--publish (application list &key (:sequence (option integer)) (:attribution list)) null)
 (defun application-transcript--publish (application data &key sequence attribution)
   "Publish one transcript change after updating the resident transcript."
-  (when (some #'application-transcript--mention-text (getf data :records))
-    (setf data (application-transcript--annotate data (application-transcript--mention-world application)
-                                                 (- *application-client-replay-bytes* 512))))
+  (when (find ':message (getf data :records) :key (lambda (record) (getf record :kind)))
+    (setf data (application-transcript--annotate
+                data :world   (application-transcript--mention-world application)
+                     :channel (conversation-identifier (application-conversation application))
+                     :limit   (- *application-client-replay-bytes* 512))))
   (if attribution
       (application-client-publish-attributed-transcript application data :record-sequence sequence :attribution attribution)
       (application-clients-publish application (list ':transcript :data data) :record-sequence sequence)))
@@ -793,8 +813,14 @@ and omit the records. Forward pages omit all volatile records."
                                 (funcall emit local))))
                           :limit        64
                           :world        world
+                          :channel      (conversation-identifier conversation)
                           :older-cursor (when (and (plusp through) (> tail-floor 1))
                                           (application-client-history--cursor scope (list tail-floor 0))))))
         (when loss-p
           (setf (getf page :volatile-loss-p) t))
+        (when streams
+          (setf streams (getf (application-transcript--annotate
+                               (list :records streams) :world world :channel (conversation-identifier conversation)
+                               :limit *application-client-history-frame-limit*)
+                              :records)))
         (values (list :history page :streams streams) through)))))

@@ -1905,7 +1905,7 @@ Mark reports that repeat an active papercut as already reported."
       (let* ((output     (or (getf (rest record) :output) ""))
              (identifier (application--papercut-result-identifier output))
              (papercut
-               (and identifier
+               (and identifier (slot-boundp application 'configuration)
                     (papercut-find
                      (application-configuration application)
                      identifier)))
