@@ -2006,7 +2006,7 @@ the version the client says it is, when it says one."
 
 (-> test-world-server-person-unread () null)
 (defun test-world-server-person-unread ()
-  "Test that the unread count of the inbox is updated in both hosted channels."
+  "Test that only an interactive visit to the inbox clears unread notices in all channels."
   (world-server-tests--call
    (lambda (server configuration root)
      (world-tests--persisted-conversation configuration "bfirst1" 1000)
@@ -2016,27 +2016,63 @@ the version the client says it is, when it says one."
        (world-server-tests--call-with-mux
         server
         (lambda (connection)
-          (let* ((inbox (world-tests--inbox configuration))
-                 (applications
-                   (loop for name in '("unread-a" "unread-b")
-                         for id = (world-client-open connection :directory (world-tests--workspace root name))
-                         collect (world-channel-target-application (world-server-channel-target server id)))))
-            (test-assert (every #'zerop (mapcar #'application-world-inbox-unread applications))
-                         "Both channels start with an empty inbox count.")
-            (world-message-send configuration
-                                :sender  (participant-identifier second-agent)
-                                :channel "bsecnd2"
-                                :text    (format nil "@~A the build is green" (participant-name human)))
-            (test-assert (task-tests--wait-until
-                          (lambda () (every (lambda (application) (= 1 (application-world-inbox-unread application)))
-                                            applications))
-                          10)
-                         "Both channels show one unread inbox message after delivery.")
-            (world-inbox-settle configuration inbox
-                                (mapcar #'world-delivery-identifier (world-inbox-deliveries configuration inbox)))
-            (world-mux-call connection ':person-unread)
-            (test-assert (every #'zerop (mapcar #'application-world-inbox-unread applications))
-                         "Both counts return to zero after the inbox message is settled.")))))))
+          (let* ((inbox    (world-client-open connection :inbox-p t))
+                 (first    (world-client-open connection :directory (world-tests--workspace root "unread-a")))
+                 (topics   '(:state :transcript :detach))
+                 (messages (loop for color in '("green" "red")
+                                 collect (format nil "@~A the build is ~A" (participant-name human) color))))
+            (flet ((unread (id)
+                     (application-world-inbox-unread
+                      (world-channel-target-application (world-server-channel-target server id))))
+
+                   (texts (records)
+                     (loop for record in records
+                           when (eq (getf record :kind) ':message) collect (getf (getf record :data) :text))))
+              (let ((watch  (world-mux-subscribe connection :channel-id inbox :topics topics :fields '(:watches-p t)))
+                    (reader (world-mux-subscribe connection :channel-id inbox :topics '(:transcript))))
+                (dolist (message messages)
+                  (world-message-send configuration :sender  (participant-identifier second-agent)
+                                                    :channel "bsecnd2"
+                                                    :text    message))
+                (test-assert (= 2 (unread first) (world-person-unread configuration))
+                             "Watching the inbox and following the transcript leave both messages unread.")
+                (world-mux-unsubscribe watch)
+                (world-mux-unsubscribe reader))
+              (let ((second (world-client-open connection :directory (world-tests--workspace root "unread-b")))
+                    (lock   (make-lock "inbox events"))
+                    (live   nil)
+                    (count  nil))
+                (multiple-value-bind (active cut)
+                    (world-mux-subscribe
+                     connection :channel-id second :topics topics
+                     :event-function (lambda (event)
+                                       (when (eq (getf (rest event) :topic) ':state)
+                                         (with-lock-held (lock)
+                                           (setf count (getf (getf (rest event) :data) :inbox-unread))))))
+                  (test-assert (= 2 (getf (getf (getf cut :snapshot) :state) :inbox-unread))
+                               "The first modeline in a new channel includes both unread notices.")
+                  (let ((route (world-mux-subscribe
+                                connection :channel-id inbox :topics topics
+                                :event-function (lambda (event)
+                                                  (when (eq (getf (rest event) :topic) ':transcript)
+                                                    (with-lock-held (lock)
+                                                      (let ((records (getf (getf (rest event) :data) :records)))
+                                                        (setf live (append live (texts records))))))))))
+                    (test-assert (task-tests--wait-until
+                                  (lambda ()
+                                    (with-lock-held (lock)
+                                      (and (eql count 0) (equal messages live))))
+                                  10)
+                                 "Opening the inbox shows both notices and clears the other modeline.")
+                    (test-assert (= 0 (unread first) (unread second) (world-person-unread configuration))
+                                 "Both channels reflect the settled notices.")
+                    (world-mux-unsubscribe route))
+                  (multiple-value-bind (reopened snapshot)
+                      (world-mux-subscribe connection :channel-id inbox :topics (cons ':history topics))
+                    (test-assert (equal messages (texts (getf (getf (getf snapshot :snapshot) :history) :records)))
+                                 "The inbox contains each notice once after reopening.")
+                    (world-mux-unsubscribe reopened))
+                  (world-mux-unsubscribe active))))))))))
   nil)
 
 (-> world-server-tests--resume-open (world-server string) null)

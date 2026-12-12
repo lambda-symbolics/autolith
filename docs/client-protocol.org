@@ -457,6 +457,11 @@ To answer interactions, subscribe to all three interaction topics as in
 this example. For approvals, set =:approves-p t= and negotiate =:approvals=
 or =:interactions=. For a read-only view, use =:watches-p t= instead.
 
+To read the inbox and mark the messages as read, subscribe to both
+=:transcript= and =:detach= without =:watches-p t=. Use =:watches-p t=
+to watch the inbox without marking messages as read. The =:inbox-unread=
+field in =:state= contains the unread count across all channels.
+
 To submit text and read the output without handling approvals, send
 =:capabilities nil= in =:hello=. After opening the channel, subscribe to
 the transcript and completion events:

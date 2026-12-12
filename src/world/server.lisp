@@ -195,6 +195,11 @@ the process could fork, and a new thread serves the application again."))
                          :reader        world-server-condition-variable
                          :type          t
                          :documentation "Wakes the main thread for jobs and waiters for readiness and exits.")
+                        (unread-revision
+                         :initform      0
+                         :accessor      world-server-unread-revision
+                         :type          (integer 0)
+                         :documentation "Number of completed inbox counts under the server lock.")
                         (schedule-revision
                          :initform      0
                          :accessor      world-server-schedule-revision
@@ -1195,12 +1200,21 @@ checkpoint publisher to call once after attempting to queue the reply."
 
 (-> world-server-person-unread-changed (world-server) null)
 (defun world-server-person-unread-changed (server)
-  "Count the messages waiting in the person's inbox again and show the count in every channel SERVER serves."
-  (when-let ((unread (handler-case (world-person-unread (world-server-configuration server))
-                       (autolith-error ()
-                         nil))))
-    (dolist (host (world-server--hosts server))
-      (application-world-show-person-unread (world-host-application host) unread)))
+  "Refresh the unread count in every channel. Retry if another count finished during the read."
+  (let ((changed
+          (loop for revision = (with-lock-held ((world-server-lock server)) (world-server-unread-revision server))
+                for unread = (handler-case (world-person-unread (world-server-configuration server))
+                               (autolith-error ()
+                                 (return nil)))
+                do (with-lock-held ((world-server-lock server))
+                     (when (= revision (world-server-unread-revision server))
+                       (incf (world-server-unread-revision server))
+                       (return (loop for host in (world-server-hosts server)
+                                     for application = (world-host-application host)
+                                     unless (= unread (application-world-inbox-unread application))
+                                       do (setf (application-world-inbox-unread application) unread)
+                                       and collect application)))))))
+    (mapc #'application-world-show-person-unread changed))
   nil)
 
 (-> world-server--call-with-open-admission (world-server function &key (:check-p boolean)) t)

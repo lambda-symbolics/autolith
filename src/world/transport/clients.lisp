@@ -44,13 +44,20 @@
 (defun world-mux-channel-subscribe (target route fields &key epoch cursor)
   "Commit ROUTE for the channel selected by TARGET at the subscription cut."
   (world-mux--check-channel-subscription route fields)
-  (application-client-subscribe
-   (world-channel-target-application target) :route route :epoch epoch :cursor cursor
-   :commit-function (lambda (function)
-                      (with-lock-held ((world-channel-target-lock target))
-                        (unless (funcall (world-channel-target-admit-p target))
-                          (world-mux-reject ':busy "The channel is not admitting subscriptions."))
-                        (funcall function)))))
+  (let* ((application (world-channel-target-application target))
+         (server      (application-world-server application)))
+    (when (and server (member ':state (world-mux-route-topics route)))
+      (world-server-person-unread-changed server))
+    (when (application-client-subscribe
+           application :route route :epoch epoch :cursor cursor
+           :commit-function (lambda (function)
+                              (with-lock-held ((world-channel-target-lock target))
+                                (unless (funcall (world-channel-target-admit-p target))
+                                  (world-mux-reject ':busy "The channel is not admitting subscriptions."))
+                                (funcall function))))
+      (when (and server (application-world-inbox-p application) (application-client-interactive-p route))
+        (application-world-attached application))
+      t)))
 
 (-> world-mux--check-channel-admission (t t keyword &key (:submit-origin t)) null)
 (defun world-mux--check-channel-admission (target route method &key submit-origin)

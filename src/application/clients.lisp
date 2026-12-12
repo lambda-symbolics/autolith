@@ -112,6 +112,25 @@
     (with-lock-held ((client-hub-lock hub))
       (not (null (client-hub-routes hub))))))
 
+(-> application-client-interactive-p (t) boolean)
+(defun application-client-interactive-p (route)
+  "Return true for an open terminal view that accepts input and displays the transcript."
+  (let ((connection (world-mux-route-connection route))
+        (topics     (world-mux-route-topics route)))
+    (and (member ':detach topics) (member ':transcript topics)
+         (not (world-mux-route-watches-p route))
+         (with-lock-held ((world-mux-connection-lock connection))
+           (and (world-mux-route-ready-p route)
+                (not (world-mux-route-close-reason route))
+                (not (world-mux-connection-draining-p connection)))))))
+
+(-> application-clients-interactive-p (application) boolean)
+(defun application-clients-interactive-p (application)
+  "Return true while someone has an interactive view of APPLICATION."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (some #'application-client-interactive-p (client-hub-routes hub)))))
+
 (-> client-hub--route-receives-p (t keyword t) boolean)
 (defun client-hub--route-receives-p (route topic audience)
   "Check ROUTE's topic and the event's authorized audience."

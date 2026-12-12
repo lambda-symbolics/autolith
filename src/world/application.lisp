@@ -85,13 +85,15 @@ are recorded only when a terminal shows the person's inbox."
         (controller    (application-input-controller application))
         (configuration (application-configuration application))
         (queued        0))
-    (when channel
+    (when (and channel
+               (or (not (application-world-inbox-p application))
+                   (application-clients-interactive-p application)
+                   (and (slot-boundp application 'ui) (application-ui application)
+                        (terminal-interactive-p (terminal-ui-terminal (application-ui application))))))
       (loop
         (world-message-resume configuration :local-channel channel)
         (multiple-value-bind (pending settled) (application-world--unsettled application channel)
-          (when (and pending
-                     (application-world-inbox-p application)
-                     (application-terminal-attached-p application))
+          (when (and (or pending settled) (application-world-inbox-p application))
             (application-world--record-notices application channel pending))
           (when (and controller
                      (not (application-world-inbox-p application))
@@ -127,26 +129,29 @@ are recorded only when a terminal shows the person's inbox."
 
 (-> application-world--record-notices (application string list) null)
 (defun application-world--record-notices (application channel notices)
-  "Record NOTICES, messages for the person in CHANNEL's inbox, in the inbox's history, show them and settle them.
-
-Each is a durable automatic message carrying its pending-input identifier,
-so the history is its receipt: a crash after the record and before the
-settlement settles it on the next delivery instead of showing it twice."
+  "Record each notice once, then settle the deliveries for CHANNEL."
   (let ((conversation (application-conversation application)))
     (dolist (notice notices)
-      (let ((record (nth-value 1 (conversation-append-user-message
-                                  conversation (world-delivery-input notice)
-                                  :automatic-p              t
-                                  :pending-input-identifier (world-delivery-pending-identifier notice)
-                                  :operation-request        (world-delivery-request notice)))))
-        (when (application-ui application)
+      ;; A new subscription and a delivery notification can race for the same notice.
+      (let* ((receipt (world-delivery-pending-identifier notice))
+             (record  (with-recursive-lock-held ((conversation-append-lock conversation))
+                        (unless (conversation-pending-input-identifier-p conversation receipt)
+                          (nth-value 1 (conversation-append-user-message
+                                        conversation (world-delivery-input notice)
+                                        :automatic-p              t
+                                        :pending-input-identifier receipt
+                                        :operation-request        (world-delivery-request notice)))))))
+        (when (and record (slot-boundp application 'ui) (application-ui application))
           (application--present-conversation-record application record))))
-    (world-inbox-settle (application-configuration application) channel
-                        (mapcar #'world-delivery-identifier notices))
-    (world-message-resume (application-configuration application))
+    (when notices
+      (world-inbox-settle (application-configuration application) channel
+                          (mapcar #'world-delivery-identifier notices))
+      (world-message-resume (application-configuration application)))
     (if-let ((server (application-world-server application)))
         (world-server-person-unread-changed server)
-        (application-world-show-person-unread application 0)))
+        (progn
+          (setf (application-world-inbox-unread application) 0)
+          (application-world-show-person-unread application))))
   nil)
 
 (-> application-world-notify-person (configuration) null)
@@ -168,15 +173,13 @@ again."
             nil))))
   nil)
 
-(-> application-world-show-person-unread (application (integer 0)) null)
-(defun application-world-show-person-unread (application unread)
-  "Show UNREAD, the messages waiting in the person's inbox, on APPLICATION's modeline."
-  (unless (= unread (application-world-inbox-unread application))
-    (setf (application-world-inbox-unread application) unread)
-    (when-let ((ui (and (slot-boundp application 'ui) (application-ui application))))
-      (terminal-ui-set-idle-status-details ui (application--status-details application)))
-    (when (application-clients-attached-p application)
-      (application-clients-publish-state application)))
+(-> application-world-show-person-unread (application) null)
+(defun application-world-show-person-unread (application)
+  "Show the current unread count on the modeline and publish it to attached clients."
+  (when-let ((ui (and (slot-boundp application 'ui) (application-ui application))))
+    (terminal-ui-set-idle-status-details ui (application--status-details application)))
+  (when (application-clients-attached-p application)
+    (application-clients-publish-state application))
   nil)
 
 (-> application-world-steering-take (application) list)
@@ -334,27 +337,12 @@ as well, so a literal backslash cannot hide the end of an escaped designator."
 
 (-> application-world-attached (application) null)
 (defun application-world-attached (application)
-  "Map APPLICATION's conversation onto its channel and deliver what waits: a terminal just took control of it.
-
-Taking control moves nobody; the person resides in the inbox. Messages
-waiting in the inbox show now that a terminal shows it, and any other
-channel shows on its modeline how many wait there. A world that cannot be
-read only warns."
-  (when (and (application-world-server application)
-             (slot-boundp application 'configuration))
-    (let ((channel       (application-world--served-channel application))
-          (configuration (application-configuration application)))
-      (when channel
-        (handler-case
-            (progn
-              (application-world-sync application)
-              (application-world-deliver application)
-              (application-world-show-person-unread application
-                                                    (world-person-unread configuration)))
-          (error (cause)
-            (warn 'world-session-warning
-                  :pathname (configuration-world-path configuration)
-                  :cause    cause))))))
+  "Deliver notices after an interactive subscription to the inbox."
+  (handler-case
+      (application-world-deliver application)
+    (error (cause)
+      (warn 'world-session-warning :pathname (configuration-world-path (application-configuration application))
+                                   :cause    cause)))
   nil)
 
 (-> application-world--share-elsewhere
