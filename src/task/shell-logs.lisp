@@ -477,20 +477,18 @@ owner's source lock, which excludes rotation and actual storage deletion."
            (shell-log--safe-path configuration (conversation-picker-source-lock-pathname identity))
            #'advance)))))
 
-(-> shell-log--backfill-delivery-current
+(-> shell-log--backfill-delivery
     (configuration &key (:root (option string)) (:owners list)
-                     (:complete-p boolean) (:source-lock-held-p boolean) (:rebuild-p boolean))
+                       (:complete-p boolean) (:source-lock-held-p boolean))
     null)
-(defun shell-log--backfill-delivery-current
-    (configuration &key root owners complete-p source-lock-held-p rebuild-p)
+(defun shell-log--backfill-delivery
+    (configuration &key root owners complete-p source-lock-held-p)
   "Advance one receipt batch per unresolved owner outside the artifact lock.
 
-SOURCE-LOCK-HELD-P requires ROOT and OWNERS and the source lock of each.
-REBUILD-P skips discovery if the accounting checkpoint no longer needs rebuilding."
+Supply ROOT and OWNERS if SOURCE-LOCK-HELD-P is true. In that case the source
+lock for every owner must already be held."
   (let ((pending (make-hash-table :test #'equal)))
     (with-shell-log-lock (configuration)
-      (when (and rebuild-p (shell-log-accounting--clean-state configuration))
-        (return-from shell-log--backfill-delivery-current nil))
       (let ((directories (if root
                              (shell-log--group-directories configuration
                               (task--artifact-group-root configuration root))
@@ -517,18 +515,6 @@ REBUILD-P skips discovery if the accounting checkpoint no longer needs rebuildin
                      until (or finished-p (not complete-p))))
              pending))
   nil)
-
-(-> shell-log--backfill-delivery
-    (configuration &key (:root (option string)) (:owners list)
-                     (:complete-p boolean) (:source-lock-held-p boolean))
-    null)
-(defun shell-log--backfill-delivery
-    (configuration &key root owners complete-p source-lock-held-p)
-  "Advance missing synchronous receipts without holding the artifact lock over history."
-  (shell-log--backfill-delivery-current configuration :root              root
-                                                     :owners             owners
-                                                     :complete-p         complete-p
-                                                     :source-lock-held-p source-lock-held-p))
 
 (defmethod conversation-append-record :before ((conversation conversation) (record list))
   "Preserve exact committed delivery before rotation, without the shell-log lock.
@@ -761,26 +747,28 @@ an existing writer or pending publication retains its original reservation."
                     :capture-directory directory :metadata metadata)))
   metadata)
 
-(-> shell-log--prune (configuration &key (:reservation integer)) null)
-(defun shell-log--prune (configuration &key (reservation 0))
-  "Reserve finite bytes under knowledge-before-shell locks and preserve exact pins.
-Keep manifests as tombstones so old references have truthful diagnostics."
+(-> shell-log--inventory (configuration) list)
+(defun shell-log--inventory (configuration)
+  "Return the directory, manifest and measured charge for every capture under the artifact lock."
   (shell-log-accounting--dirty configuration)
+  (loop for directory in (shell-log--directories configuration)
+        for metadata = (shell-log--scan-manifest configuration directory)
+        when metadata
+          collect (let ((reconciled (shell-log--reconcile-reservation configuration directory metadata)))
+                    (list directory reconciled (getf reconciled :accounted-bytes 0)))))
+
+(-> shell-log--prune (configuration) null)
+(defun shell-log--prune (configuration)
+  "Prune eligible captures by age and size under the knowledge and artifact locks."
   (let* ((*shell-log-receipt-cache*       (make-hash-table :test #'equal))
          (*shell-log-sync-evidence-cache* (make-hash-table :test #'equal))
-         (inventory
-           (loop for directory in (shell-log--directories configuration)
-                 for metadata = (shell-log--scan-manifest configuration directory)
-                 when metadata
-                   collect (let ((reconciled
-                                   (shell-log--reconcile-reservation configuration directory metadata)))
-                             (list directory reconciled (getf reconciled :accounted-bytes 0)))))
+         (inventory                       (shell-log--inventory configuration))
          (entries                         (loop for entry in inventory
                                                 unless (eq (getf (second entry) :state) ':pruned) collect entry))
          (total                           (loop for entry in entries sum (third entry))))
     (dolist (entry (sort entries #'< :key (lambda (entry) (getf (second entry) :created-at 0))))
       (destructuring-bind (directory metadata accounted-bytes) entry
-        (when (and (or (> (+ total reservation) *shell-log-retention-byte-limit*)
+        (when (and (or (> total *shell-log-retention-byte-limit*)
                        (> (- (get-universal-time) (getf metadata :created-at 0))
                           *shell-log-retention-age*))
                    (shell-log--prunable-p configuration directory metadata))
@@ -788,7 +776,7 @@ Keep manifests as tombstones so old references have truthful diagnostics."
           (decf total accounted-bytes))))
     (shell-log--trim-tombstones configuration inventory)
     (shell-log-accounting-rebuild configuration inventory total)
-    (when (> (+ total reservation) *shell-log-retention-byte-limit*)
+    (when (> total *shell-log-retention-byte-limit*)
       (shell-log--fail "Private shell log storage is full; protected captures cannot be pruned.")))
   nil)
 

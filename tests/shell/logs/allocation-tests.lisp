@@ -4,7 +4,7 @@
 
 (-> test-shell-log-allocation-work () null)
 (defun test-shell-log-allocation-work ()
-  "Bound ordinary allocation work independently of retained capture history."
+  "Test that retained captures are scanned once during recovery and skipped on the next allocation."
   (with-test-configuration (configuration)
     (let* ((*shell-log-active*             (make-hash-table :test #'equal))
            (*shell-log-capture-byte-limit* 32)
@@ -23,16 +23,28 @@
           (test-write-text (merge-pathnames "output.bin" directory) "x")
           (test-write-text (merge-pathnames "manifest.sexp" directory)
                            (task--write-readable-sexp metadata))))
-      (shell-log-prune configuration)
+      (shell-log-accounting-reset)
       (let ((reads    0)
             (original (symbol-function 'shell-log--scan-manifest))
-            (started  (get-internal-real-time)))
+            (started  nil))
         (test-call-with-function-replacements
          (list (list 'shell-log--scan-manifest
                      (lambda (&rest arguments)
                        (incf reads)
-                       (apply original arguments))))
+                       (apply original arguments)))
+               (list 'shell-log--backfill-owner-step
+                     (lambda (&rest arguments)
+                       (declare (ignore arguments))
+                       (error "Quota recovery read delivery history."))))
          (lambda ()
+           (let ((artifact (shell-log-allocate context)))
+             (unwind-protect
+                  (test-assert (and (= reads (1+ count))
+                                    (= (+ 1 count *shell-log-capture-byte-limit*)
+                                       (getf (shell-log-accounting--read configuration) :bytes)))
+                               "After one scan the total includes all retained bytes and the new reservation.")
+               (shell-log-release-artifact artifact)))
+           (setf reads 0 started (get-internal-real-time))
            (let ((artifact (shell-log-allocate context)))
              (shell-log-tests--finish artifact (utf8-string-to-octets "new")))))
         (format t "~&Allocation with ~D retained captures: ~,3F seconds, ~D historical manifest scans.~%"

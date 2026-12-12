@@ -100,21 +100,24 @@ Return the directory and manifest for a tombstone."
                       *shell-log-tombstone-age*))
             collect directory)))
 
-(-> shell-log-maintenance--relieve-pressure (configuration function) (option keyword))
-(defun shell-log-maintenance--relieve-pressure (configuration quota)
+(-> shell-log-maintenance--relieve-pressure (configuration function list) (option keyword))
+(defun shell-log-maintenance--relieve-pressure (configuration quota inventory)
   "Prune eligible captures oldest first until the reservation fits.
 
+Use INVENTORY if available to select candidates. Recheck each candidate under
+both locks before deletion.
 Call QUOTA under the artifact lock to check available space. Trim expired
 tombstones before returning the quota status. Return NIL if a rebuild is needed."
   (let ((candidates nil)
         (tombstones nil)
         (seen       (make-hash-table :test #'equal)))
-    (loop for directory in (shell-log--directories configuration)
+    (loop for entry in (or inventory (shell-log--directories configuration))
+          for directory = (if inventory (first entry) entry)
           for index from 0
           do (when (zerop (mod index *shell-log-maintenance-batch-size*))
                (unless (eq (with-shell-log-lock (configuration) (funcall quota t)) ':pressure)
                  (return-from shell-log-maintenance--relieve-pressure nil)))
-             (let ((metadata (shell-log-maintenance--candidate configuration directory)))
+             (let ((metadata (if inventory (second entry) (shell-log-maintenance--candidate configuration directory))))
                (if (eq (getf metadata :state) ':pruned)
                    (push (list directory metadata) tombstones)
                    (push (cons directory metadata) candidates))))

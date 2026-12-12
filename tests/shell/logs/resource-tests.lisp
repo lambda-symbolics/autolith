@@ -424,17 +424,17 @@
            (*tool-execution-current-job*
              (shell-log-tests--job orchestrator "preflight-job" "shell-preflight")))
       (unwind-protect
-           (let ((original (fdefinition 'shell-log--prune))
+           (let ((original (fdefinition 'shell-log-accounting--recover))
                  (enabled  nil))
              (test-call-with-function-replacements
-              (list (list 'shell-log--prune
-                          (lambda (configuration &rest arguments)
+              (list (list 'shell-log-accounting--recover
+                          (lambda (configuration)
                             (push sb-sys:*interrupts-enabled* enabled)
-                            (apply original configuration arguments))))
+                            (funcall original configuration))))
               (lambda ()
                 (shell-log-tests--run-pre-executor-failures configuration context)))
              (test-assert (and enabled (every #'identity enabled))
-                          "Pruning runs with interrupts enabled so garbage collection can proceed"))
+                          "Interrupts are enabled during quota recovery so garbage collection can proceed."))
         (task-orchestrator-close orchestrator))))
   nil)
 
@@ -941,14 +941,14 @@
           (done (sb-thread:make-semaphore))
           (hold (sb-thread:make-semaphore))
           (state (list :resume resume :done done :hold hold :result nil))
-          (prune (symbol-function 'shell-log--prune)))
+          (recover (symbol-function 'shell-log-accounting--recover)))
      (defparameter *shell-log-contention-fixture* state)
-     (setf (symbol-function 'shell-log--prune)
-           (lambda (configuration &key (reservation 0))
-             (funcall prune configuration :reservation reservation)
-             (sb-thread:signal-semaphore scanned)
-             (unless (sb-thread:wait-on-semaphore resume :timeout 30)
-               (error \"Allocation was never resumed\"))))
+     (setf (symbol-function 'shell-log-accounting--recover)
+           (lambda (configuration)
+             (prog1 (funcall recover configuration)
+               (sb-thread:signal-semaphore scanned)
+               (unless (sb-thread:wait-on-semaphore resume :timeout 30)
+                 (error \"Allocation was never resumed\")))))
      (sb-thread:make-thread
       (lambda ()
           (let ((*shell-log-capture-byte-limit* 32)
@@ -960,7 +960,7 @@
                           (make-instance 'tool-context :configuration configuration :worker nil
                            :conversation (conversation-create configuration :identifier \"shell-race-first\"))))
                  (error (condition) (setf (getf state :result) condition)))
-            (setf (symbol-function 'shell-log--prune) prune)
+            (setf (symbol-function 'shell-log-accounting--recover) recover)
             (sb-thread:signal-semaphore done))
           (sb-thread:wait-on-semaphore hold :timeout 30))))
      (unless (sb-thread:wait-on-semaphore scanned :timeout 30)

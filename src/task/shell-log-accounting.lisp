@@ -81,10 +81,8 @@
 
 (-> shell-log-accounting-write (configuration pathname list &key (:publish function)) pathname)
 (defun shell-log-accounting-write (configuration directory metadata &key publish)
-  "Publish METADATA through PUBLISH, invalidating accounting before any charge change.
-
-The previous charge is read from the durable manifest, not a measured heap copy.
-A missing or interrupted checkpoint is rebuilt by retention before admission."
+  "Invalidate accounting before a charge change and publish METADATA through PUBLISH.
+Read the previous charge from the durable manifest."
   (flet ((write-locked ()
            (let* ((path            (shell-log--manifest-path directory))
                   (exists-p        (probe-file (shell-log--safe-path configuration path)))
@@ -135,9 +133,9 @@ A missing or interrupted checkpoint is rebuilt by retention before admission."
           (shell-log-accounting--dirty configuration))))
   nil)
 
-(-> shell-log-accounting-rebuild (configuration list (integer 0)) null)
-(defun shell-log-accounting-rebuild (configuration inventory total)
-  "Checkpoint a completely validated INVENTORY after retention, with its TOTAL charge."
+(-> shell-log-accounting-rebuild (configuration list (integer 0) &key (:maintained-at (integer 0))) null)
+(defun shell-log-accounting-rebuild (configuration inventory total &key (maintained-at (get-universal-time)))
+  "Record the measured charge of each capture in INVENTORY and publish TOTAL."
   (dolist (entry inventory)
     (destructuring-bind (directory metadata &optional accounted-bytes) entry
       (declare (ignore accounted-bytes))
@@ -145,6 +143,7 @@ A missing or interrupted checkpoint is rebuilt by retention before admission."
                         0
                         (getf metadata :accounted-bytes 0))))
         (when (and (eq (getf metadata :state) ':closed)
+                   (plusp (getf metadata :reserved-bytes 0))
                    (not (shell-log--active-p directory)))
           (setf (getf metadata :reserved-bytes) 0))
         (unless (eql (getf metadata :quota-charge) charge)
@@ -153,8 +152,7 @@ A missing or interrupted checkpoint is rebuilt by retention before admission."
            (make-instance 'shell-log-artifact :configuration configuration
                           :capture-directory directory :metadata metadata))))))
   (shell-log-accounting--publish
-   configuration (list :version 1 :bytes total :clean-p t
-                       :maintained-at (get-universal-time)))
+   configuration (list :version 1 :bytes total :clean-p t :maintained-at maintained-at))
   (when (>= (hash-table-count *shell-log-accounting-validated-roots*) 64)
     (clrhash *shell-log-accounting-validated-roots*))
   (setf (gethash (namestring (config :data-root configuration))
@@ -169,6 +167,17 @@ A missing or interrupted checkpoint is rebuilt by retention before admission."
     (let ((state (shell-log-accounting--read configuration)))
       (when (getf state :clean-p) state))))
 
+(-> shell-log-accounting--recover (configuration) list)
+(defun shell-log-accounting--recover (configuration)
+  "Recalculate the storage charge under the artifact lock and return the measured inventory."
+  (let* ((inventory (shell-log--inventory configuration))
+         (total     (loop for entry in inventory sum (third entry))))
+    ;; Retry failed tombstone removals before marking the checkpoint clean.
+    (shell-log--trim-tombstones configuration inventory)
+    (shell-log-accounting-rebuild configuration inventory total
+                                 :maintained-at (getf (shell-log-accounting--read configuration) :maintained-at 0))
+    inventory))
+
 (-> shell-log-call-with-allocation-lock (configuration (integer 0) function) t)
 (defun shell-log-call-with-allocation-lock (configuration reservation function)
   "Admit FUNCTION under the artifact lock once RESERVATION fits the durable total."
@@ -181,16 +190,12 @@ A missing or interrupted checkpoint is rebuilt by retention before admission."
                      (return-from shell-log-call-with-allocation-lock (values (funcall function))))
                    ':space)))))
     (loop
-      (if (with-shell-log-lock (configuration) (quota t))
-          (when (eq (shell-log-maintenance--relieve-pressure configuration #'quota) ':pressure)
-            (with-shell-log-lock (configuration)
-              (when (eq (quota t) ':pressure)
-                (shell-log--fail "Private shell log storage is full; protected captures cannot be pruned."))))
-          (progn
-            (shell-log--backfill-delivery-current configuration :rebuild-p t)
-            (shell-log-call-with-retention-lock
-             configuration
-             (lambda ()
-               (unless (quota t)
-                 (shell-log--prune configuration :reservation reservation)
-                 (return-from shell-log-call-with-allocation-lock (values (funcall function)))))))))))
+      (let ((inventory nil))
+        (with-shell-log-lock (configuration)
+          (unless (quota t)
+            (setf inventory (shell-log-accounting--recover configuration))
+            (quota t)))
+        (when (eq (shell-log-maintenance--relieve-pressure configuration #'quota inventory) ':pressure)
+          (with-shell-log-lock (configuration)
+            (when (eq (quota t) ':pressure)
+              (shell-log--fail "Private shell log storage is full; protected captures cannot be pruned."))))))))
