@@ -197,7 +197,7 @@ The caller must hold the presentation lock of UI."
    (history-generation :initform 0 :accessor channel-view-history-generation :type (integer 0)
                        :documentation "The history cut, used to discard replies to superseded page requests.")
    (history-fill-p :initform nil :accessor channel-view-history-fill-p :type boolean
-                   :documentation "Whether the terminal loop needs to fill the viewport after a fresh cut.")
+                   :documentation "Whether to fill the viewport after a fresh cut or pane expansion.")
    (exit :initform nil :accessor channel-view-exit :type list
           :documentation "The exit reason, or NIL while the view runs. Protected by the UI presentation lock.")
    (read-only-p :initarg :read-only-p :reader channel-view-read-only-p :type boolean
@@ -919,8 +919,13 @@ The caller must hold the presentation lock of UI."
   "Resize the pane for VIEW locally and repaint any dialog at the new size."
   (multiple-value-bind (rows columns changed-p) (channel-view--pending-pane-size view)
     (when changed-p
-      (let ((ui (channel-view-ui view)))
+      (let* ((ui   (channel-view-ui view))
+             (pane (terminal-ui-terminal ui)))
         (with-terminal-ui-locked (ui)
+          ;; Wider lines can expose older rows even at the same height.
+          (when (and (or (> rows (terminal-rows pane)) (> columns (terminal-columns pane)))
+                     (clinedi:transcript-viewport-following-p (fullscreen-terminal-ui-viewport ui)))
+            (setf (channel-view-history-fill-p view) t))
           (terminal-ui-resize ui columns :rows rows)
           (channel-view-interactions-paint (channel-view-interactions view))))))
   nil)
