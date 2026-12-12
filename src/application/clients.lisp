@@ -622,9 +622,12 @@
     ;; State projection reads usage under the append lock. Match the subscription lock order.
     (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
       (with-lock-held ((client-hub-lock hub))
-        (let ((state (application-client-state application)))
-          (client-hub--note-state-activities-locked hub state)
-          (client-hub--publish-locked hub ':state state))))
+        (let ((controller (application-input-controller application)))
+          (unless (or (client-hub-closed-p hub)
+                      (and controller (application-input-controller-stopping-p controller)))
+            (let ((state (application-client-state application)))
+              (client-hub--note-state-activities-locked hub state)
+              (client-hub--publish-locked hub ':state state))))))
     (client-hub-note-change hub))
   nil)
 

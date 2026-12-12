@@ -335,55 +335,60 @@ The caller holds the controller lock and cancels returned jobs outside it."
     jobs))
 
 (-> application-input-controller--prepare-shutdown
-    (application-input-controller keyword)
+    (application-input-controller keyword &key (:interrupt-p boolean))
     (values boolean boolean (option cons)))
-(defun application-input-controller--prepare-shutdown (controller reason)
+(defun application-input-controller--prepare-shutdown (controller reason &key interrupt-p)
   "Prepare CONTROLLER for shutdown. Return whether a turn is active, whether
-shutdown was prepared, and any pending delivery for turn cancellation."
+shutdown was prepared, and any pending delivery for turn cancellation.
+With INTERRUPT-P, schedule that delivery even if shutdown preparation fails."
   (let ((active-p            nil)
         (prepared-p          nil)
         (delivery            nil)
         (pending-publication nil)
         (cancelled           nil)
         (discarded           nil))
-    (with-lock-held ((application-input-controller-lock controller))
-      (setf active-p (application-input-controller-active-p controller))
-      (unless (application-input-controller-stopping-p controller)
-        (setf prepared-p t)
-        (unless (application-input-controller-exit-reason controller)
-          (setf (application-input-controller-exit-reason controller) reason))
-        (when active-p
-          (setf delivery (application-input-controller--mark-turn-cancellation-locked controller)))
-        ;; Capture every accepted input before clearing process-local queues so
-        ;; an ordinary restart can restore it for this conversation.
-        (setf pending-publication
-              (application-input-controller--capture-pending-publication-locked
-               controller
-               (application-input-controller--next-publication-generation-locked
-                controller)
-               t))
-        (setf discarded (deque->list (application-input-controller-pending-apply-items controller))
-              cancelled (application-input-controller--clear-queues-locked controller))
-        (setf (application-input-controller-stopping-p controller) t
-              (application-deferred-goal-continuation
-               (application-input-controller-application controller)) nil
-              (application-input-controller-active-work controller) nil
-              (application-input-controller-active-work-identifier controller) nil
-              (application-input-controller-pending-snapshot-identifier controller) nil
-              (application-input-controller-vault-capture-identifiers controller) nil
-              (application-input-controller-steering-promotion-prefix-count controller) 0
-              (application-input-controller-follow-up-edit-index controller) nil
-              (application-input-controller-follow-up-edit-work controller) nil)
-        (sb-thread:condition-broadcast
-         (application-input-controller-condition-variable controller))))
-    (if prepared-p
-        (application-interactions-cancel (application-input-controller-application controller) :reason ':stopped))
-    (dolist (work cancelled)
-      (job-cancel work :reason ':shutdown))
-    (when pending-publication
-      (application-input-controller--publish-pending-publication
-       controller pending-publication nil))
-    (application-input-controller--discard-pending-interactions controller discarded)
+    (unwind-protect
+         (progn
+           (with-lock-held ((application-input-controller-lock controller))
+             (setf active-p (application-input-controller-active-p controller))
+             (unless (application-input-controller-stopping-p controller)
+               (setf prepared-p t)
+               (unless (application-input-controller-exit-reason controller)
+                 (setf (application-input-controller-exit-reason controller) reason))
+               (when active-p
+                 (setf delivery (application-input-controller--mark-turn-cancellation-locked controller)))
+               ;; Capture every accepted input before clearing process-local queues so
+               ;; an ordinary restart can restore it for this conversation.
+               (setf pending-publication
+                     (application-input-controller--capture-pending-publication-locked
+                      controller
+                      (application-input-controller--next-publication-generation-locked
+                       controller)
+                      t))
+               (setf discarded (deque->list (application-input-controller-pending-apply-items controller))
+                     cancelled (application-input-controller--clear-queues-locked controller))
+               (setf (application-input-controller-stopping-p controller) t
+                     (application-deferred-goal-continuation
+                      (application-input-controller-application controller)) nil
+                     (application-input-controller-active-work controller) nil
+                     (application-input-controller-active-work-identifier controller) nil
+                     (application-input-controller-pending-snapshot-identifier controller) nil
+                     (application-input-controller-vault-capture-identifiers controller) nil
+                     (application-input-controller-steering-promotion-prefix-count controller) 0
+                     (application-input-controller-follow-up-edit-index controller) nil
+                     (application-input-controller-follow-up-edit-work controller) nil)
+               (sb-thread:condition-broadcast
+                (application-input-controller-condition-variable controller))))
+           (when prepared-p
+             (application-interactions-cancel (application-input-controller-application controller) :reason ':stopped))
+           (dolist (work cancelled)
+             (job-cancel work :reason ':shutdown))
+           (when pending-publication
+             (application-input-controller--publish-pending-publication
+              controller pending-publication nil))
+           (application-input-controller--discard-pending-interactions controller discarded))
+      (when (and interrupt-p delivery)
+        (application-input-controller--interrupt-main-for-turn-cancellation controller delivery)))
     (when delivery
       (application-input-controller--publish-turn-state controller))
     (values active-p prepared-p delivery)))
@@ -822,10 +827,13 @@ Return :IDLE and NIL if there is no observed turn, including during job completi
 
 (-> application-input-controller--publish-turn-state (application-input-controller) null)
 (defun application-input-controller--publish-turn-state (controller)
-  "Publish client state, including the current turn state, for a hosted CONTROLLER."
+  "Publish the hosted turn state, or invalidate only world status during shutdown."
   (let ((application (application-input-controller-application controller)))
     (when (application-hosted-p application)
-      (handler-case (application-clients-publish-state application)
+      (handler-case
+          (if (application-input-controller-stopping-p controller)
+              (client-hub-note-change (application-client-hub application))
+              (application-clients-publish-state application))
         (error (cause)
           (warn 'world-session-warning
                 :pathname (configuration-world-path (application-configuration application))
@@ -1447,11 +1455,7 @@ work receive steering as soon as possible instead of as follow-ups."
     null)
 (defun application-input-controller--request-exit (controller reason)
   "Stop CONTROLLER for REASON, discarding work and cancelling an active turn."
-  (multiple-value-bind (active-p prepared-p delivery)
-      (application-input-controller--prepare-shutdown controller reason)
-    (declare (ignore active-p prepared-p))
-    (when delivery
-      (application-input-controller--interrupt-main-for-turn-cancellation controller delivery)))
+  (application-input-controller--prepare-shutdown controller reason :interrupt-p t)
   nil)
 
 (-> application-input-controller--turn-cancellation-active-p
