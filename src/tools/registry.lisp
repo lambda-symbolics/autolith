@@ -913,30 +913,32 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
           resource condition :uri uri :base-revision base-revision)
          :details (resource-tool--stale-edit-details base-revision))))))
 
+(-> resource-tool-identity (t) (values t boolean))
+(defun resource-tool-identity (uri)
+  "Return the resource URI and whether the caller supplied a relative path.
+
+Encode native paths as workspace identifiers before decoding any URI escapes."
+  (let ((absolute-p (and (non-empty-string-p uri)
+                         (handler-case (uiop:absolute-pathname-p (uiop:parse-native-namestring uri))
+                           (parse-error ()
+                             nil)))))
+    (if (or absolute-p (and (non-empty-string-p uri) (not (find #\: uri))))
+        (values (format nil "workspace:~A" (workspace-file--encode-identifier uri)) (not absolute-p))
+        (values uri nil))))
+
 (-> resource-tool--resolve (resource-tool tool-context json-object) resource)
 (defun resource-tool--resolve (tool context arguments)
-  "Resolve the URI or path in ARGUMENTS through TOOL's resource registry under CONTEXT.
-
-Absolute native paths and scheme-less relative paths resolve as workspace:PATH."
-  (let* ((uri      (tool-argument arguments "uri" :required t))
-         (identity
-           (cond
-             ((and (non-empty-string-p uri)
-                   (handler-case (uiop:absolute-pathname-p (uiop:parse-native-namestring uri))
-                     (parse-error ()
-                       nil)))
-              (format nil "workspace:~A" (workspace-file--encode-identifier uri)))
-             ((and (non-empty-string-p uri) (not (find #\: uri)))
-              (resource-tool-note "~A has no scheme, so it was read as workspace:~A." uri uri)
-              (format nil "workspace:~A" (workspace-file--encode-identifier uri)))
-             (t
-               uri)))
-         (registry (resource-tool-resource-registry tool)))
-    ;; Channel history and exact shell-log reads do not consult scheme or child authority policy.
-    (if (and (typep tool 'resource-read-tool)
-             (member (resource-uri-parse identity) '("channel" "shell-log") :test #'string=))
-        (cl-resources:resource-registry-resolve registry identity context)
-        (resource-registry-resolve registry identity context))))
+  "Resolve the URI or path in ARGUMENTS through the resource registry under CONTEXT."
+  (let ((uri      (tool-argument arguments "uri" :required t))
+        (registry (resource-tool-resource-registry tool)))
+    (multiple-value-bind (identity relative-p) (resource-tool-identity uri)
+      (when relative-p
+        (resource-tool-note "~A has no scheme, so it was read as workspace:~A." uri uri))
+      ;; Channel history and exact shell-log reads do not consult scheme or child authority policy.
+      (if (and (typep tool 'resource-read-tool)
+               (member (resource-uri-parse identity) '("channel" "shell-log") :test #'string=))
+          (cl-resources:resource-registry-resolve registry identity context)
+          (resource-registry-resolve registry identity context)))))
 
 (defvar *resource-tool-notes* ':inactive
   "Notes a resource tool call collects about arguments it adjusted instead of rejecting.

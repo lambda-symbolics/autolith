@@ -234,13 +234,28 @@ observation. Otherwise return FUNCTION's values."
 
 ;;; Resource edit dispatch
 
+(-> application--file-observation-uri (application string string) string)
+(defun application--file-observation-uri (application uri path)
+  "Use a relative URI for files under the working directory without consulting the filesystem."
+  (if (uiop:string-prefix-p "workspace:" uri)
+      (handler-case
+          (let ((file (uiop:parse-native-namestring path))
+                (root (config :working-directory (application-configuration application))))
+            (if (and (uiop:absolute-pathname-p file) (uiop:subpathp file root))
+                (format nil "workspace:~A"
+                        (workspace-file--encode-identifier (workspace-tool--relative-identifier file root)))
+                uri))
+        (error ()
+          uri))
+      uri))
+
 (defmethod application-tool-call-entry
     ((tool resource-edit-tool) (application application) (call hash-table))
   "Present resource.edit operations through resource-specific change adapters."
   (declare (ignore tool))
   (let* ((arguments  (application--function-call-arguments call))
          (uri        (let ((value (and arguments (json-get arguments "uri"))))
-                       (if (stringp value) value "")))
+                       (if (stringp value) (resource-tool-identity value) "")))
          (revision
            (let ((value (and arguments (json-get arguments "base-revision"))))
              (if (stringp value) value "")))
@@ -259,7 +274,9 @@ observation. Otherwise return FUNCTION's values."
         (path
          (application--workspace-resource-operation-rows
           application operations
-          :uri uri :revision revision :path path))
+           :uri      (application--file-observation-uri application uri path)
+           :revision revision
+           :path     path))
         ((string= uri "agenda:current")
          (multiple-value-bind (record observed-p)
              (application--agenda-resource-record application uri revision)

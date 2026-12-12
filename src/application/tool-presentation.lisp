@@ -1148,7 +1148,7 @@ structural discriminator as a readable heading instead."
                (> (length uri) (length prefix)))
       (return-from application--file-resource-path
         (handler-case
-            (url-decode (subseq uri (length prefix)))
+            (resource-uri-decode uri (subseq uri (length prefix)))
           (error ()
             nil)))))
   nil)

@@ -169,10 +169,11 @@
 
 (-> test-application-resource-edit-failure-placement () null)
 (defun test-application-resource-edit-failure-placement ()
-  "Present a short failed operation before its proposed diff, including after resize."
+  "Test that the failure precedes the numbered changes for a native path after each resize."
   (with-test-configuration (configuration)
     (let* ((application (application-tool-outcome-tests--application configuration))
            (revision    "RE081CDEE7B09FDB2")
+           (path        (uiop:native-namestring (merge-pathnames "README.md" (config :working-directory configuration))))
            (call        (list :provider-item :seq 1 :time 0
                               :wire-json
                               (json-encode
@@ -181,11 +182,11 @@
                                 "call_id" "edit"
                                 "arguments"
                                 (json-encode
-                                 (json-object "uri" "workspace:example.lisp" "base-revision" revision
+                                 (json-object "uri" path "base-revision" revision
                                               "operations" (json-array
-                                                            (json-object "op" "insert-after" "line" 197
+                                                            (json-object "op" "insert-before" "line" 45
                                                                          "content" "requested-change"))))))))
-           (output      (format nil "resource.edit failed: Resource revision ~A is stale, expired, or was not observed in this conversation. Reread workspace:example.lisp with resource.read and retry against the returned revision." revision))
+           (output      (format nil "resource.edit failed: Resource revision ~A is stale, expired, or was not observed in this conversation. Reread ~A with resource.read and retry against the returned revision." revision path))
            (result      (list :tool-result :seq 2 :time 0 :tool "resource.edit" :call-id "edit"
                               :status ':error :output output
                               :details (list :resource-edit (list :stale-revision revision)))))
@@ -198,6 +199,9 @@
                (change  (search "requested-change" text)))
           (test-assert (and heading error change (< heading error change))
                        "the failure appears between its operation heading and proposed change")
+          (test-assert (some (lambda (row) (and (search "45" row) (search "requested-change" row)))
+                             (application-tool-outcome-tests--rows application))
+                       "the proposed insertion appears on a numbered line")
           (test-assert (and (null (search "Reread" text))
                             (search "Reread" (getf (rest result) :output)))
                        "the transcript omits retry advice retained in the agent's result")))
@@ -216,7 +220,10 @@
   "Test that anchored edits use resolved lines and retain input group order."
   (with-test-configuration (configuration)
     (let* ((application (application-tool-outcome-tests--application configuration))
-           (uri         "workspace:example.txt")
+           (relative    "example%20+.txt")
+           (uri         (format nil "workspace:~A" (workspace-file--encode-identifier relative)))
+           (absolute    (uiop:native-namestring (merge-pathnames relative (config :working-directory configuration))))
+           (tool        (tool-registry-find (application-tool-registry application) "resource" "edit"))
            (observation (make-instance 'text-resource-observation
                                        :uri             uri
                                        :revision        "snapshot"
@@ -232,24 +239,23 @@
                          (json-object "op" "replace-lines" "start-line" 4 "end-line" 4
                                       "start-anchor" (cl-hashline:line-anchor "bravo")
                                       "end-anchor" (cl-hashline:line-anchor "bravo")
-                                      "content" (format nil "replacement~%second"))))
-           (rows        (application--workspace-resource-operation-rows
-                          application operations
-                          :uri      uri
-                          :revision (resource-observation-state-alias state)
-                          :path     "example.txt"))
-           (text        (loop for row in rows
-                              collect (format nil "~{~A~}" (mapcar #'terminal-span-text row))))
-           (inserted    (position-if (lambda (row) (search "inserted" row)) text))
-           (removed     (position-if (lambda (row) (search "bravo" row)) text))
-           (replaced    (position-if (lambda (row) (search "replacement" row)) text)))
-      (test-assert (and inserted removed replaced (< inserted removed replaced))
-                   "the resolved preimage appears in input operation order")
-      (test-assert (and inserted (search "7" (nth inserted text)))
-                   "the insertion uses the resolved target plus the shift from the earlier replacement")
-      (test-assert (and removed (search "2" (nth removed text))
-                        replaced (search "2" (nth replaced text)))
-                   "the replacement starts at the resolved line on both sides")))
+                                      "content" (format nil "replacement~%second")))))
+      (dolist (target (list uri relative absolute))
+        (let* ((arguments (json-object "uri" target "base-revision" (resource-observation-state-alias state)
+                                       "operations" operations))
+               (call      (agent-test-call :namespace "resource" :name "edit" :arguments (json-encode arguments)))
+               (spans     (application-tool-call-entry tool application call))
+               (text      (uiop:split-string (terminal--spans-text spans) :separator '(#\Newline)))
+               (inserted  (position-if (lambda (row) (search "inserted" row)) text))
+               (removed   (position-if (lambda (row) (search "bravo" row)) text))
+               (replaced  (position-if (lambda (row) (search "replacement" row)) text)))
+          (test-assert (and inserted removed replaced (< inserted removed replaced))
+                       "the resolved preimage appears in input operation order")
+          (test-assert (and inserted (search "7" (nth inserted text)))
+                       "the insertion uses the resolved target plus the shift from the earlier replacement")
+          (test-assert (and removed (search "2" (nth removed text))
+                            replaced (search "2" (nth replaced text)))
+                       "the replacement starts at the resolved line on both sides")))))
   nil)
 
 (-> test-application-tool-outcomes-interleaved () null)
