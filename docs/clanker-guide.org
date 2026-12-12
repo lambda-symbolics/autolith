@@ -974,6 +974,11 @@ to disconnect the terminal and leave work running. To stop *all* channels and
 their server, use =autolith stop= from the OS shell or =(stop-server)= from
 Autolith. Updating or rolling back also stops the shared server.
 
+A terminal or editor joins only a world server of its own Autolith version
+and installation. Another server can still run, for example after
+=brew upgrade autolith=. Autolith stops that server if it hosts no channels.
+Otherwise, run =autolith stop= first.
+
 An idle channel can unload after =(config :channel-idle-minutes)= minutes (30
 by default) if nothing is running or queued and no terminal shows it. Open it
 again or send its agent a message to serve it again. If you pipe a script into

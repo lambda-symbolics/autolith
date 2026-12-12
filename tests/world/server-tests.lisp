@@ -2182,6 +2182,69 @@ the version the client says it is, when it says one."
                     "the channel started for the script closes after it"))))
   nil)
 
+(-> test-world-client-foreign-server () null)
+(defun test-world-client-foreign-server ()
+  "Test that a client keeps a server of another installation that hosts a channel and replaces one without channels.
+
+The first client has another source root. The second client has another
+Autolith version."
+  (with-test-configuration (configuration root)
+    (configuration-ensure-directories configuration)
+    (test-call-with-function-replacements
+     (world-server-tests--stubs)
+     (lambda ()
+       (let* ((server   (world-server-create configuration :permission-mode ':auto))
+              (main     (make-thread (lambda () (world-server-serve server))
+                                     :name "Autolith world server installation test"))
+              (exited-p nil)
+              (started  nil))
+         (flet ((exit-server ()
+                  "End the server as its process ends: after its main thread returns, shut it down once."
+                  (unless exited-p
+                    (setf exited-p t)
+                    (world-server-stop server)
+                    (test-assert (task-tests--wait-until (lambda () (not (thread-alive-p main))) 30)
+                                 "the main thread of the stopped server returns")
+                    (image-daemon:daemon-stop-thread main)
+                    (world-server--shutdown server))))
+           (unwind-protect
+                (let* ((entry   (world-client-entry configuration))
+                       (channel (getf (rest (world-server-tests--open entry (world-tests--workspace root "a")))
+                                      :session-id)))
+                  (test-assert
+                   (handler-case
+                       (progn
+                         (world-client--entry (configuration-copy configuration :source-root root))
+                         nil)
+                     (world-server-installation-error (condition)
+                       (= 1 (world-server-installation-error-channel-count condition))))
+                   "a client of another source root refuses a server that hosts a channel")
+                  (test-assert (not (world-server-stopping-p server))
+                               "the refused server keeps serving its channel")
+                  (world-terminal-query-record entry ':close (list :channel channel))
+                  (test-assert (task-tests--wait-until (lambda () (null (world-server--hosts server))) 10)
+                               "the closed channel leaves the server")
+                  (test-call-with-function-replacements
+                   (list (list 'world-client--observe-exit
+                               (lambda (pid)
+                                 (declare (ignore pid))
+                                 ;; The test server shares this process, so its end stands for the exit.
+                                 (exit-server)
+                                 ':dead))
+                         (list 'world-client-start-server
+                               (lambda (configuration &rest arguments)
+                                 (declare (ignore arguments))
+                                 (push configuration started)
+                                 (list ':replacement))))
+                   (lambda ()
+                     (let ((*autolith-version* "0.0.0-other"))
+                       (test-assert (equal (world-client--entry configuration) '(:replacement))
+                                    "a client of another version starts its own server"))))
+                  (test-assert (and exited-p (= 1 (length started)))
+                               "the client stops the server without channels before it starts its own"))
+             (exit-server)))))))
+  nil)
+
 (-> world-server--channels-of (cons) list)
 (defun world-server--channels-of (entry)
   "Return the channel identifiers the world ENTRY reports."

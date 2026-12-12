@@ -758,7 +758,7 @@
  test-world-server-startup-inbox
  test-world-server-open-passes-damage test-world-server-generation-warning-once
  test-world-server-open-constraints test-world-client-script-submissions
- test-world-client-script test-world-server-starting-host
+ test-world-client-script test-world-client-foreign-server test-world-server-starting-host
  test-world-server-startup-reservations test-world-server-closing-reservation
  test-world-server-close-without-search-rebuild
  test-world-server-launch-options test-world-server-close-unattached
