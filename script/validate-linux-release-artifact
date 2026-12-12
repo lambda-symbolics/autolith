@@ -146,5 +146,10 @@ if [[ $static_release == true ]]; then
     --script "$release_root/libexec/autolith/script/validate-static-release.lisp" \
     "$release_root/libexec/autolith"
 fi
+script_root=$(CDPATH= cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+env -u SBCL_HOME "$runtime" --noinform --no-userinit --no-sysinit \
+  --script "$script_root/release-smoke.lisp" \
+  "$release_root/bin/autolith" "$temporary_root/smoke" ||
+  fail "the release smoke check failed."
 printf 'Validated %s as %s (%s, %s).\n' \
   "$archive_name" "$expected_platform" "$expected_architecture" "$runtime_version"

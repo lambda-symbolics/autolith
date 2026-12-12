@@ -13,6 +13,7 @@ on:
       - script/windows-stat.lisp
       - script/install
       - script/ci-package-release
+      - script/release-smoke.lisp
       - .github/workflows/darwin-release.yml
   pull_request:
     paths:
@@ -25,6 +26,7 @@ on:
       - script/windows-stat.lisp
       - script/install
       - script/ci-package-release
+      - script/release-smoke.lisp
       - .github/workflows/darwin-release.yml
   workflow_dispatch:
 
@@ -97,3 +99,9 @@ jobs:
           /usr/bin/arch -x86_64 /bin/bash "$launcher" start
           "$launcher" status
           "$launcher" stop
+
+      - name: Smoke-test the packaged release
+        run: |
+          release_root="$RUNNER_TEMP/darwin-release"
+          "$release_root/runtime/bin/sbcl" --noinform --no-userinit --no-sysinit \
+            --script script/release-smoke.lisp "$release_root/bin/autolith" "$RUNNER_TEMP/smoke"

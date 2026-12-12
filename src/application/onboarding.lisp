@@ -49,21 +49,6 @@
         (setf (terminal-ui-live-output-suspended-p ui) suspended-p))))
   nil)
 
-(-> application-onboarding--select-model (application &key (:provider (option string))) null)
-(defun application-onboarding--select-model (application &key provider)
-  "Offer a model picker if no model is selected.
-
-Offer models from PROVIDER if supplied. Otherwise, offer models from available
-providers."
-  (unless (configuration-model-selected-p (application-configuration application))
-    (let ((items (application--model-items application :provider provider)))
-      (when items
-        (multiple-value-bind (selected selected-provider)
-            (application--pick-model application :provider provider :items items)
-          (when selected
-            (application-set-model application selected :provider selected-provider))))))
-  nil)
-
 (-> application-onboarding--authenticate (application) keyword)
 (defun application-onboarding--authenticate (application)
   "Prompt for a provider and authenticate with the selected method.
@@ -97,7 +82,7 @@ of providers. Ctrl-C interrupts the tour."
                  (unless name
                    (return-from selection ':cancelled))
                  (when (eq name ':skip)
-                   (application-onboarding--select-model application)
+                   (application--offer-model-selection application)
                    (return-from selection ':skipped))
                  (let* ((provider  (application--authentication-provider application name))
                         (chatgpt-p (typep provider 'codex-subscription-provider))
@@ -117,7 +102,6 @@ of providers. Ctrl-C interrupts the tour."
                        (handler-case
                            (progn
                              (application-authenticate application name method)
-                             (application-onboarding--select-model application :provider name)
                              ':authenticated)
                          (authentication-error () ':failed)
                          (end-of-file () ':cancelled)))))))))

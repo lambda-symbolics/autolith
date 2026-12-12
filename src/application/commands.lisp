@@ -1490,6 +1490,24 @@ selected."
          (item          (find selection items :key (lambda (item) (getf item :name)) :test #'equal)))
     (values (getf item :model) (getf item :provider))))
 
+(-> application--offer-model-selection
+    (application &key (:provider (option string)))
+    null)
+(defun application--offer-model-selection (application &key provider)
+  "Offer a model picker if no model is selected and the terminal is interactive.
+
+Offer models from PROVIDER if supplied. Otherwise, offer models from available
+providers. Select the chosen model."
+  (unless (or (configuration-model-selected-p (application-configuration application))
+              (not (terminal-interactive-p (terminal-ui-terminal (application-ui application)))))
+    (let ((items (application--model-items application :provider provider)))
+      (when items
+        (multiple-value-bind (selected selected-provider)
+            (application--pick-model application :provider provider :items items)
+          (when selected
+            (application-set-model application selected :provider selected-provider))))))
+  nil)
+
 (-> application--pick-reasoning-effort (application) (option string))
 (defun application--pick-reasoning-effort (application)
   "Prompt for one supported reasoning effort and return the selected name."
@@ -1877,7 +1895,10 @@ selected."
     (application string &optional t)
     null)
 (defun application-authenticate (application provider-name &optional method)
-  "Authenticate APPLICATION's explicitly named provider using optional METHOD."
+  "Authenticate APPLICATION's explicitly named provider using optional METHOD.
+
+After authentication, select the model that the provider chooses. If no model
+is selected, offer the models of PROVIDER-NAME."
   (let* ((ui       (application-ui application))
          (provider (application--authentication-provider application provider-name))
          (message  nil))
@@ -1913,7 +1934,8 @@ selected."
        application
        (format nil "Active provider: ~A; model: ~A."
                (configuration-model-provider-name
-                (application-configuration application)) model))))
+                (application-configuration application)) model)))
+    (application--offer-model-selection application :provider provider-name))
   nil)
 
 (-> application-checkpoint (application &key (:allow-dirty-p boolean)) null)

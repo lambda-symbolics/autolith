@@ -8310,6 +8310,43 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
+(-> test-turn-without-model-is-recoverable () null)
+(defun test-turn-without-model-is-recoverable ()
+  "Test that a message without a selected model fails without fatal recovery or durable input."
+  (let* ((selected      (test-configuration))
+         (root          (test-configuration-root selected))
+         (configuration (configuration-copy selected :model nil :model-provider ""))
+         (conversation  (conversation-create configuration :identifier "turn-without-model"))
+         (registry      (make-default-tool-registry))
+         (application
+           (make-instance 'application
+                          :configuration configuration
+                          :conversation  conversation
+                          :tool-registry registry
+                          :agent         (agent-create :configuration configuration
+                                                       :conversation  conversation
+                                                       :tool-registry registry
+                                                       :worker        ':unused)
+                          :ui            (terminal-ui-create :terminal (make-instance 'recording-terminal))))
+         (next          (conversation-next-sequence conversation)))
+    (unwind-protect
+         (progn
+           (test-assert
+            (eq (handler-case
+                    (application--run-message-input application "Start a turn without a model.")
+                  (fatal-control-path-error ()
+                    ':fatal))
+                ':failed)
+            "a message without a selected model returns the ordinary failed action")
+           (test-assert
+            (and (= next (conversation-next-sequence conversation))
+                 (not (uiop:directory-exists-p
+                       (merge-pathnames "crashes/" (config :state-root configuration)))))
+            "the failed message appends no records and writes no crash capsule"))
+      (ignore-errors (tool-registry-close-runtime-state registry))
+      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
+  nil)
+
 (-> test-failed-turn-publishes-durable-wreckage () null)
 (defun test-failed-turn-publishes-durable-wreckage ()
   "Test a failed model turn repairs calls and publishes its recoverable prefix."

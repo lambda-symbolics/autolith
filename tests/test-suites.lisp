@@ -1635,6 +1635,7 @@
   test-active-command-stop-key
   test-active-tool-stop-repairs-unknown-outcome
   test-failed-turn-publishes-durable-wreckage
+  test-turn-without-model-is-recoverable
   test-transcript-entries
   test-transcript-schema-coalescing
   test-transcript-schema-interruptions
