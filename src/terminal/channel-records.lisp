@@ -159,6 +159,33 @@ Callers hold the lock of UI while they read or update this state."
                                   (otherwise
                                    ':plain)) source)))))))
 
+(-> terminal-channel-records--notice-spans (string list) list)
+(defun terminal-channel-records--notice-spans (text details)
+  "Style TEXT by character offset and rebuild the visible fact lookups locally."
+  (let ((ranges (second (assoc "styles" details :test #'equal)))
+        (ids    (second (assoc "fact-ids" details :test #'equal)))
+        (start  0)
+        (spans  nil))
+    (dolist (range ranges)
+      (destructuring-bind (end name) range
+        (let ((style (and (stringp name) (find name *terminal-style-names* :test #'string-equal))))
+          (unless (and style (integerp end) (<= start end (length text)))
+            (return-from terminal-channel-records--notice-spans nil))
+          (push (terminal-span style (sanitize-text (subseq text start end))) spans)
+          (setf start end))))
+    (when spans
+      (let ((links (when (and ids (proper-list-p ids)
+                              (every (lambda (id)
+                                       (and (stringp id) (string= id (sanitize-text id :single-line-p t))))
+                                     ids))
+                     (application--lookup-spans (terminal-span-style (first spans)) ids))))
+        (nconc (nreverse spans)
+               (cond
+                 ((and links (string= (terminal--spans-text links) text :start2 start))
+                  links)
+                 ((< start (length text))
+                  (list (terminal-span ':plain (sanitize-text (subseq text start)))))))))))
+
 (-> terminal-channel-records--notice (list) (option list))
 (defun terminal-channel-records--notice (record)
   "Return a conversation record for a notice with a native presentation."
@@ -178,7 +205,10 @@ Callers hold the lock of UI while they read or update this state."
                 (list :job-id (getf data :job-id) :outcome outcome :summary text :transcript-shell shell)
                 fields)))
       ((equal name "continuation")
-       (list* :side-status :spans (list (terminal-span ':hint text)) fields)))))
+       (list* :side-status :spans (list (terminal-span ':hint text)) fields))
+      ((and text (getf data :details))
+       (when-let ((spans (terminal-channel-records--notice-spans text (getf data :details))))
+         (list* :side-status :spans spans fields))))))
 
 (-> terminal-channel-records--presentation (terminal-channel-records terminal-channel-block) list)
 (defun terminal-channel-records--presentation (renderer block)

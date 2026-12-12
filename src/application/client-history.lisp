@@ -78,6 +78,21 @@
             (when (< end (length text)) (list :truncated-p t))
             fields)))
 
+(-> application-transcript--notice (list &key (:fact-ids list)) list)
+(defun application-transcript--notice (spans &key fact-ids)
+  "Return the visible text of SPANS, semantic style ranges and any public fact identifiers."
+  (let* ((data    (application-transcript--text ':plain (terminal--spans-text spans)))
+         (limit   (getf data :end))
+         (lookups (and (not (getf data :truncated-p)) fact-ids))
+         (styles  (loop for span in spans
+                        repeat (if lookups 1 128)
+                        sum (length (terminal--spans-text (list span))) into end
+                        collect (list (min end limit) (string-downcase (terminal-span-style span)))
+                        until (>= end limit))))
+    (setf (getf data :details) (cons (list "styles" styles)
+                                    (when lookups (list (list "fact-ids" (copy-list lookups))))))
+    data))
+
 (-> application-transcript--record (string &key (:order list) (:kind keyword)
                                            (:time (option integer)) (:data list)
                                            (:generation (option string))) list)
@@ -293,7 +308,7 @@
              (values ':tool-result data)))
           (:side-status
            (let* ((spans (getf fields :spans))
-                  (data  (application-transcript--text ':plain (terminal--spans-text spans))))
+                  (data  (application-transcript--notice spans)))
              ;; Cache notices have a failure marker followed by the notice itself.
              (when (and (second spans)
                         (eq (terminal-span-style (first spans)) ':failure)

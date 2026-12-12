@@ -99,6 +99,34 @@
       (test-assert changed-p "The sidebar event includes the catalogue and inbox changes.")))
   nil)
 
+(-> client-recovery-tests--notices (list list) null)
+(defun client-recovery-tests--notices (live replay)
+  "Test that the colors and clickable fact references survive a reset."
+  (let* ((terminal (make-instance 'recording-terminal :columns 120 :rows 20 :styled-p t))
+         (notices  (loop for record in replay when (eq (getf record :kind) ':notice) collect record)))
+    (test-assert (and (equal notices (subseq live 0 3))
+                      (not (search "private" (prin1-to-string notices))))
+                 "The live and replayed notices contain the same public data.")
+    (with-terminal-ui (ui (terminal-ui-create :terminal terminal :fullscreen-p t))
+      (terminal-ui-connect-transcript-actions ui)
+      (terminal-channel-records-reset (terminal-channel-records-create ui) notices nil)
+      (let* ((viewport (fullscreen-terminal-ui-viewport ui))
+             (facts    (clinedi:transcript-viewport-row-display viewport 0))
+             (cache    (loop for index below (clinedi:transcript-viewport-row-count viewport)
+                             for row = (clinedi:transcript-viewport-row-display viewport index)
+                             when (search (terminal-style-sequence ':failure) row) return row))
+             (column   (search "m-12345" (clinedi:transcript-viewport-row-text viewport 0))))
+        (test-assert (and (search (terminal-style-sequence ':dim) facts)
+                          cache (search (terminal-style-sequence ':notice) cache))
+                     "The fact count is dim and the cache warning has a distinct failure marker.")
+        (test-assert column "The related fact is visible.")
+        (when column
+          (terminal-ui-process-event ui (list ':click (1+ column) 1))
+          (terminal-ui-process-event ui (list ':release (1+ column) 1))
+          (test-assert (string= "(fact \"m-12345\")" (line-editor-text (terminal-ui-editor ui)))
+                       "Clicking the identifier inserts the full lookup.")))))
+  nil)
+
 (-> test-client-route-transcript-recovery () null)
 (defun test-client-route-transcript-recovery ()
   "Test that history honors the cut, live delivery follows it, and reattachment can resume or reset."
@@ -111,7 +139,7 @@
             (mention-text (format nil "~A and ~A, @unknown-participant" label label))
             (bindings     (list (list (list :label label :participant-id (participant-identifier human)))))
             (fields       (list :incarnation (world-channel-target-incarnation target) :watches-p t))
-            (notice-text  "Between the messages")
+            (notice-text  (terminal--spans-text (application--related-facts-notice 1 :ids '("m-12345"))))
             (cache-spans  (application--prompt-cache-miss-notice
                            '(:cached-tokens 10 :prompt-tokens 100 :lost-tokens 80)))
             (cache-text   (terminal--spans-text cache-spans))
@@ -126,8 +154,8 @@
             connection :channel-id channel :topics '(:transcript) :fields fields
             :prepare-function
             (lambda (cut)
-              (application-transcript-local
-               application :kind ':notice :data (application-transcript--text ':plain notice-text))
+              (agent-observer-status (application-agent-observer application) ':related-facts
+                                     '(:count 1 :ids ("m-12345") :facts ("private")))
               (application-side-status-present application "prompt-cache" cache-spans)
               (application-side-status-present application "other" (list (terminal-span ':notice cache-text)))
               (client-recovery-tests--append-results conversation)
@@ -215,6 +243,7 @@
                      (notice (position notice-text texts :test #'equal))
                      (after  (position "After the cut" texts :test #'equal))
                      (missed (position "While detached" texts :test #'equal)))
+                (client-recovery-tests--notices live (getf page :records))
                 (test-assert (equal (client-recovery-tests--mentions (getf page :records)) bindings)
                              "The reset snapshot resolves the message against the current topology.")
                 (test-assert (equal (client-recovery-tests--results live)

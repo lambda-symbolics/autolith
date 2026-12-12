@@ -547,6 +547,12 @@ For =:notice= records, check =:name= in =:data=:
 - For ="continuation"=, display the hint in =:text=.
 - For ="yield"=, display the number of pending jobs in =:live-job-count=.
 
+For styled notices, look for ="styles"= in the association list under
+=:details=. Each pair contains an exclusive end offset in characters and a
+style name. Start at offset zero. Display any unstyled suffix as plain text.
+If ="fact-ids"= is present, match the list of IDs to the visible fact calls
+in that suffix. On a click, insert the matching call into the editor.
+
 You receive a =:compaction= record if there is a recovery notice.
 
 Completed Markdown messages can include up to 16 entries in =:data=

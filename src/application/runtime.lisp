@@ -2844,9 +2844,7 @@ A channel message shows its sender and channel instead of an operation."
                  (not (null entry)))
         (push (entry-text) *application-command-presentation-text*)))
     (when (and entry transcript-p)
-      (application-transcript-local application :kind ':notice
-                                                :data (application-transcript--text
-                                                       ':plain (terminal--spans-text entry))))
+      (application-transcript-local application :kind ':notice :data (application-transcript--notice entry)))
     (if (null ui)
         (progn
           (when invocation
@@ -4111,6 +4109,15 @@ clients as :TEXT, :REASONING and :STATUS events."
                      (unless completed-p
                        (application--finish-stream application))))))
 
+             (present-facts (entry ids)
+               "Publish the visible identifiers for the lookups in ENTRY."
+               (if ids
+                   (progn
+                     (application-transcript-local application :kind ':notice
+                                                               :data (application-transcript--notice entry :fact-ids ids))
+                     (application-present application entry :transcript-p nil))
+                   (application-present application entry)))
+
              (stream-begin ()
                "Claim display before any request output can race durable replay."
                (unless (application-stream-finish-function application)
@@ -4288,19 +4295,17 @@ clients as :TEXT, :REASONING and :STATUS events."
                   (setf (application-rendered-sequence application) sequence))))
              (:related-facts
               (unless related-facts-shown-p
-                (application-present
-                 application
+                (present-facts
                  (application--related-facts-notice
                   (getf details :count)
                   :stale      (getf details :stale 0)
                   :unverified (getf details :unverified 0)
-                  :ids        (getf details :ids)))
+                  :ids        (getf details :ids))
+                 (getf details :ids))
                 (setf related-facts-shown-p t)))
              (:knowledge-changes
-              (application-present
-               application
-               (application--knowledge-changes-notice (getf details :count)
-                                                      :ids (getf details :ids))))
+              (present-facts (application--knowledge-changes-notice (getf details :count) :ids (getf details :ids))
+                             (mapcar #'application-fact--short (getf details :ids))))
              (:annealing-completed
               (application-present
                application (application--annealing-completion-entry details)
