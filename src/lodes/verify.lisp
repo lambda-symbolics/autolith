@@ -67,11 +67,6 @@
     :documentation "The steps in execution order."))
   (:documentation "The verification outcome of one lode."))
 
-(-> lode-verification-report-p (t) boolean)
-(defun lode-verification-report-p (value)
-  "Return true when VALUE is a lode verification report."
-  (typep value 'lode-verification-report))
-
 (-> lode-verification-step (lode-verification-report keyword) (option lode-verification-step))
 (defun lode-verification-step (report name)
   "Return REPORT's step named NAME, or NIL."

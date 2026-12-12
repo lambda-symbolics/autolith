@@ -43,11 +43,6 @@ A status entry states what was declared and what ASDF already knows. It does
 not resolve a source, compare versions, approve activation, or count
 contributions."))
 
-(-> lode-status-entry-p (t) boolean)
-(defun lode-status-entry-p (value)
-  "Return true when VALUE is a lode status entry."
-  (typep value 'lode-status-entry))
-
 (-> lode--registered-load-state (string) (member :unregistered :registered :loaded))
 (defun lode--registered-load-state (system-name)
   "Return the registered ASDF load state of SYSTEM-NAME.

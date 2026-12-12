@@ -74,11 +74,6 @@
 Rung 1 is the tracked source plus the selected mutation commit. Rung 2 adds
 global and site lodes. Rung 3 adds the lodes of one project."))
 
-(-> lode-image-layer-p (t) boolean)
-(defun lode-image-layer-p (value)
-  "Return true when VALUE is a lode image layer."
-  (typep value 'lode-image-layer))
-
 (-> lode-image-layer--check-lodes
     (lode-image-rung keyword list)
     null)

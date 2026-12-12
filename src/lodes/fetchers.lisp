@@ -7,15 +7,6 @@
 ;;; fetcher downloads and unpacks one archive. A live kind reads its location
 ;;; on each use, so its preflight warns and a missing live location is skipped.
 
-(defparameter *lode-live-source-kinds* '(:file)
-  "The source kinds that read their location in place on each use.")
-
-(-> lode-source-live-kind-p (t) boolean)
-(defun lode-source-live-kind-p (kind)
-  "Return true when KIND names a live source kind."
-  (and (member kind *lode-live-source-kinds* :test #'eq) t))
-
-
 ;;;; -- Source Records --
 
 (defclass lode-source-record ()
@@ -49,11 +40,6 @@
 
 A live source keeps its pathname. Its digest names the content that activation
 uses. A later fetch reports a different digest when the content changes."))
-
-(-> lode-source-record-p (t) boolean)
-(defun lode-source-record-p (value)
-  "Return true when VALUE is a fetched lode source record."
-  (typep value 'lode-source-record))
 
 (-> lode--source-error (string &rest t) null)
 (defun lode--source-error (control &rest arguments)
