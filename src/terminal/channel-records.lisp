@@ -18,7 +18,9 @@ no source has been written. The end of RECORD is the current end of output."
                                          (ui &aux (application (make-instance
                                                                 'application :ui ui
                                                                 :tool-registry   (make-default-tool-registry)
-                                                                :conversation    (make-instance 'conversation :identifier "transcript"))))))
+                                                                :conversation    (make-instance 'conversation
+                                                                                                :identifier  "transcript"
+                                                                                                :persisted-p nil))))))
   "The transcript rendering state for one channel on UI.
 
 Callers hold the lock of UI while they read or update this state."
