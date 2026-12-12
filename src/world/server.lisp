@@ -1116,6 +1116,7 @@ checkpoint publisher to call once after attempting to queue the reply."
                             (application-conversation application)
                             (conversation-replay-load (world-server-configuration server) channel))))
       (apply #'application-client-history-load conversation :application application :limit limit
+             :world (world-catalogue-mention-world (world-server-catalogue server))
              (loop for (key value) on fields by #'cddr
                    when (member key '(:before :after :through-record-sequence))
                      append (list key value))))))

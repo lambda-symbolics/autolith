@@ -63,6 +63,19 @@ Callers hold the lock of UI while they read or update this state."
       (when label
         (list (terminal-span style (format nil "~A:~%" (sanitize-text label :single-line-p t))))))))
 
+(-> terminal-channel-records--mention-bindings (t) list)
+(defun terminal-channel-records--mention-bindings (mentions)
+  "Return Markdown bindings for MENTIONS, ignoring delivery identifiers."
+  (when (proper-list-p mentions)
+    (loop for mention in mentions
+          when (plist-schema-p mention :keyword-keys-p t)
+            append (let ((label          (getf mention :label))
+                         (participant-id (getf mention :participant-id)))
+                     (when (and (stringp label) (> (length label) 1) (char= (char label 0) #\@)
+                                (non-empty-string-p participant-id)
+                                (not (uiop:string-prefix-p "@" participant-id)))
+                       (list (list (subseq label 1) ':legend-accent participant-id)))))))
+
 (-> terminal-channel-records--spans (terminal-ui terminal-channel-block integer) list)
 (defun terminal-channel-records--spans (ui block width)
   "Render BLOCK for WIDTH and retain incremental Markdown state."
@@ -76,8 +89,8 @@ Callers hold the lock of UI while they read or update this state."
          (multiple-value-bind (committed tail state)
              (terminal-ui--markdown-render
               (list :source source :header header :stream-p active-p :finished-p (not active-p)
-                    :mentions (loop for mention in (getf data :mentions)
-                                    collect (list (getf mention :label) (getf mention :participant-id))))
+                    :mentions (when (eq (getf record :kind) ':message)
+                                (terminal-channel-records--mention-bindings (getf data :mentions))))
               width :state    (terminal-channel-block-markdown block)
               :base-directory (terminal-ui--completion-root ui))
            (setf (terminal-channel-block-markdown block) state)

@@ -513,6 +513,20 @@ part of the record is visible.
 | =:tool-call= | =:name=, =:arguments= and =:call-id= |
 | =:tool-result= | =:call-id= of the matching call, =:status= and =:text= |
 
+Completed Markdown messages can include up to 16 entries in =:data=
+under =:mentions=. Each entry contains a label and a participant ID:
+
+#+begin_src lisp
+(:mentions ((:label "@sam" :participant-id "p17")))
+#+end_src
+
+Names take precedence over IDs during lookup. The result depends on the
+participants at the time of the request or event. If the bindings would
+exceed the size limit, the page or event includes only the original records.
+
+Link complete labels in prose to the corresponding participant IDs. Skip
+code and links. Display labels without a binding as ordinary text.
+
 If you submit =(status)= as Lisp with =:submit=, look for the source in an
 =:input= record and the status text in a separate =:notice= record. These
 records have no operation ID. If you use =:invoke=, display the command

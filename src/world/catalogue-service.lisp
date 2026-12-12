@@ -75,6 +75,11 @@
     :accessor      world-catalogue-topology-revision
     :type          (integer 0)
     :documentation "The most recent revision requiring new topology.")
+   (participant-world
+    :initform      nil
+    :accessor      world-catalogue-participant-world
+    :type          (option world)
+    :documentation "Durable fallback for mentions until a current topology is published. Protected by LOCK.")
    (history-changes
     :initform      (list nil)
     :accessor      world-catalogue-history-changes
@@ -132,7 +137,8 @@
     (with-lock-held ((world-catalogue-lock catalogue))
       (let ((revision (incf (world-catalogue-revision catalogue))))
         (when (member ':catalogue domains)
-          (setf (world-catalogue-topology-revision catalogue) revision))
+          (setf (world-catalogue-topology-revision catalogue) revision
+                (world-catalogue-participant-world catalogue) nil))
         (when (member ':history domains)
           (setf (world-catalogue-history-changes catalogue)
                 (world-catalogue--note-change channel-id (world-catalogue-history-changes catalogue))))
@@ -239,20 +245,39 @@ metadata to full pages if DETAILS-P is true."
                         (world-channel-designated world designator :sender sender)))))
     (list :channel-id (copy-seq (channel-identifier channel)) :path (world-channel-path world channel))))
 
+(-> world-catalogue--current-world
+    (world-catalogue &key (:participants-only-p boolean)) (values (option world) (integer 1)))
+(defun world-catalogue--current-world (catalogue &key participants-only-p)
+  "Return a current world if available and the requested topology revision.
+Only participant lookups may use a world without the hosted channel projections."
+  (let ((snapshot (first (world-catalogue--snapshots catalogue))))
+    (with-lock-held ((world-catalogue-lock catalogue))
+      (let ((revision (world-catalogue-topology-revision catalogue)))
+        (values (if (and snapshot (= revision (world-catalogue-snapshot-topology-revision snapshot)))
+                    (world-catalogue-snapshot-world snapshot)
+                    (when participants-only-p (world-catalogue-participant-world catalogue)))
+                revision)))))
+
+(-> world-catalogue-mention-world (world-catalogue) (option world))
+(defun world-catalogue-mention-world (catalogue)
+  "Read participant identities without building channel status or waiting for the builder."
+  (multiple-value-bind (current revision) (world-catalogue--current-world catalogue :participants-only-p t)
+    ;; Cache the durable fallback only if no invalidation raced the read outside the lock.
+    (or current
+        (handler-case
+            (let ((world (world-load (world-catalogue-configuration catalogue))))
+              (with-lock-held ((world-catalogue-lock catalogue))
+                (when (= revision (world-catalogue-topology-revision catalogue))
+                  (setf (world-catalogue-participant-world catalogue) world))))
+          ((or autolith-error file-error) () nil)))))
+
 (-> world-catalogue--resolve-world (world-catalogue) world)
 (defun world-catalogue--resolve-world (catalogue)
   "Read the current published topology without waiting for status-only builds."
-  (flet ((current-world ()
-           "Return the world if the published topology matches the requested revision."
-           (when-let ((snapshot (first (world-catalogue--snapshots catalogue))))
-             (with-lock-held ((world-catalogue-lock catalogue))
-               (when (= (world-catalogue-snapshot-topology-revision snapshot)
-                        (world-catalogue-topology-revision catalogue))
-                 (world-catalogue-snapshot-world snapshot))))))
-    (or (current-world)
-        (with-lock-held ((world-catalogue-build-lock catalogue))
-          (or (current-world)
-              (world-catalogue-snapshot-world (world-catalogue--snapshot catalogue)))))))
+  (or (world-catalogue--current-world catalogue)
+      (with-lock-held ((world-catalogue-build-lock catalogue))
+        (or (world-catalogue--current-world catalogue)
+            (world-catalogue-snapshot-world (world-catalogue--snapshot catalogue))))))
 
 (-> world-catalogue--designator-p (t) boolean)
 (defun world-catalogue--designator-p (value)

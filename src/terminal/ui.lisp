@@ -2249,7 +2249,9 @@ and the modeline last, so the response being received stays in view."
 
 (-> terminal-ui--mention-decorator (function) function)
 (defun terminal-ui--mention-decorator (resolve)
-  "Return an inline decorator using RESOLVE to link complete prose mentions."
+  "Return a decorator for complete prose mentions.
+
+RESOLVE returns a style and, optionally, a participant ID."
   (lambda (items)
     (let ((text   (apply #'concatenate 'string (mapcar #'termdown:item-text items)))
           (offset 0))
@@ -2271,16 +2273,16 @@ and the modeline last, so the response being received stays in view."
             then (position #\@ text :start (min stop end) :end end)
           while at
           for stop = (world-mention-end text at)
-          for role = (and (<= stop end) (> stop (1+ at))
-                          (world-mention-boundary-p text at)
-                          (funcall resolve (subseq text (1+ at) stop)))
-          when role
-            do (when (< cursor at)
-                 (push (terminal-span (first item) (subseq text cursor at)) pieces))
-               (push (termdown:make-widget role (subseq text at stop)
-                                           (list ':open-mention (subseq text at stop)))
-                     pieces)
-               (setf cursor stop))
+          when (and (<= stop end) (> stop (1+ at)) (world-mention-boundary-p text at))
+            do (multiple-value-bind (role participant-id) (funcall resolve (subseq text (1+ at) stop))
+                 (when role
+                   (when (< cursor at)
+                     (push (terminal-span (first item) (subseq text cursor at)) pieces))
+                   (let ((label (subseq text at stop)))
+                     (push (termdown:make-widget role label
+                                                 (list ':open-mention (or participant-id label)))
+                           pieces))
+                   (setf cursor stop))))
     (cond
       ((null pieces)
        (list item))
@@ -2293,7 +2295,9 @@ and the modeline last, so the response being received stays in view."
     (integer &key (:mentions list) (:resolve (option function)) (:base-directory pathname))
     termdown:markdown-renderer)
 (defun terminal-ui--markdown-renderer (width &key mentions resolve (base-directory (uiop:getcwd)))
-  "Create a message renderer at WIDTH with mentions and local file links."
+  "Create a message renderer at WIDTH with mentions and local file links.
+
+Each entry in MENTIONS contains a name, a style, and optionally a participant ID."
   (terminal-markdown-renderer
    (max 24 (1- width))
    :base-directory   base-directory
@@ -2302,7 +2306,9 @@ and the modeline last, so the response being received stays in view."
                         (terminal-ui--mention-decorator resolve))
                        (mentions
                         (terminal-ui--mention-decorator
-                          (lambda (name) (second (assoc name mentions :test #'string=))))))))
+                          (lambda (name)
+                            (let ((mention (assoc name mentions :test #'string=)))
+                              (values (second mention) (third mention)))))))))
 
 (-> terminal-ui--markdown-render
     (list integer &key (:state list) (:base-directory pathname)) (values list list list))

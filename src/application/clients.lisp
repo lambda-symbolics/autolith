@@ -510,8 +510,9 @@
                                         :interactions  (application-client--route-interactions-locked application route)))
 
 (-> application-client--subscribe-locked
-    (application &key (:route t) (:epoch t) (:cursor t) (:pending-input list) (:commit-function function)) boolean)
-(defun application-client--subscribe-locked (application &key route epoch cursor pending-input commit-function)
+    (application &key (:route t) (:epoch t) (:cursor t) (:pending-input list) (:world (option world))
+                      (:commit-function function)) boolean)
+(defun application-client--subscribe-locked (application &key route epoch cursor pending-input world commit-function)
   "Admit ROUTE after enqueuing the subscription reply, optional replay, and ready event."
   (let ((hub (application-client-hub application)))
     (when (client-hub-closed-p hub)
@@ -531,7 +532,7 @@
       (multiple-value-bind (history record-sequence)
           (if resumed-p
               (values nil (application-transcript--through application))
-              (application-client-history-snapshot application))
+              (application-client-history-snapshot application :world world))
         (let* ((state (application-client--route-state-locked application route pending-input))
                (cut   (append (list :status          status
                                     :epoch           (client-hub-epoch hub)
@@ -577,7 +578,8 @@
     (application &key (:route t) (:epoch t) (:cursor t) (:commit-function function)) boolean)
 (defun application-client-subscribe (application &key route epoch cursor (commit-function #'funcall))
   "Subscribe ROUTE with a snapshot taken at the same point as the replay watermark."
-  (let ((hub (application-client-hub application)))
+  (let ((hub   (application-client-hub application))
+        (world (application-transcript--mention-world application)))
     (loop
       (multiple-value-bind (pending-input controller generation)
           (application-client-pending-input application)
@@ -593,6 +595,7 @@
                             application :route           route
                                         :epoch           epoch
                                         :cursor          cursor
+                                        :world           world
                                         :pending-input   (client-hub--pending-input-at-cut
                                                           hub :controller controller
                                                               :generation generation

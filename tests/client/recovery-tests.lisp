@@ -72,6 +72,13 @@
   "Return the tool results in RECORDS in transcript order."
   (loop for record in records when (eq (getf record :kind) ':tool-result) collect (getf record :data)))
 
+(-> client-recovery-tests--mentions (list) list)
+(defun client-recovery-tests--mentions (records)
+  "Collect the mention bindings of annotated records in transcript order."
+  (loop for record in records
+        for mentions = (getf (getf record :data) :mentions)
+        when mentions collect mentions))
+
 (-> test-client-route-transcript-recovery () null)
 (defun test-client-route-transcript-recovery ()
   "Test that history honors the cut, live delivery follows it, and reattachment can resume or reset."
@@ -79,6 +86,10 @@
    (lambda (connection channel target)
      (let* ((application  (world-channel-target-application target))
             (conversation (application-conversation application))
+            (human        (world-human-participant (world-load (application-configuration application))))
+            (label        (format nil "@~A" (participant-name human)))
+            (mention-text (format nil "~A and ~A, @unknown-participant" label label))
+            (bindings     (list (list (list :label label :participant-id (participant-identifier human)))))
             (fields       (list :incarnation (world-channel-target-incarnation target) :watches-p t))
             (notice-text  "Between the messages")
             (cache-spans  (application--prompt-cache-miss-notice
@@ -100,6 +111,7 @@
               (application-side-status-present application "prompt-cache" cache-spans)
               (application-side-status-present application "other" (list (terminal-span ':notice cache-text)))
               (client-recovery-tests--append-results conversation)
+              (conversation-append-user-message conversation mention-text)
               (conversation-append-user-message conversation "After the cut")
               (setf prepared
                     (world-mux-call connection ':history :channel-id channel
@@ -132,10 +144,12 @@
                   (test-assert (and (equal (client-recovery-tests--record-texts live)
                                            (list notice-text cache-text cache-text (format nil "αβ~%bad") "edited"
                                                  (format nil "Error~%~%Backtrace:~%frame")
-                                                 "failed" "redacted" "value" "After the cut"))
+                                                 "failed" "redacted" "value" mention-text "After the cut"))
                                     (> cursor (getf cut :cursor)))
                                "The live notice precedes the durable results and message, each delivered once.")
                   (dolist (records (list live (getf history :records)))
+                    (test-assert (equal (client-recovery-tests--mentions records) bindings)
+                                 "Live delivery and history bind a repeated label once to its participant.")
                     (test-assert
                      (equal (loop for record in records
                                   when (and (eq (getf record :kind) ':notice)
@@ -181,6 +195,8 @@
                      (notice (position notice-text texts :test #'equal))
                      (after  (position "After the cut" texts :test #'equal))
                      (missed (position "While detached" texts :test #'equal)))
+                (test-assert (equal (client-recovery-tests--mentions (getf page :records)) bindings)
+                             "The reset snapshot resolves the message against the current topology.")
                 (test-assert (equal (client-recovery-tests--results live)
                                     (client-recovery-tests--results (getf page :records)))
                              "The reset snapshot includes the same tool results as live delivery.")
@@ -188,7 +204,13 @@
                                   (equal (getf cut :epoch) epoch)
                                   before notice after missed (< before notice after missed))
                              "A foreign epoch returns a replacement snapshot in transcript order."))
-           (world-mux-unsubscribe route))))))
+           (world-mux-unsubscribe route)))
+       (let* ((offline (world-tests--persisted-conversation (application-configuration application) "bpeer17" 1001))
+              (request (list :summary mention-text :message (list :mentions '("delivery-id")))))
+         (conversation-append-user-message offline "Delivery wrapper" :operation-request request)
+         (let ((page (world-mux-call connection ':history :channel-id (conversation-identifier offline))))
+           (test-assert (equal (client-recovery-tests--mentions (getf page :records)) bindings)
+                        "Unloaded history binds the visible summary, not the delivery identifiers."))))))
   nil)
 
 (-> test-channel-view-input-fairness () null)

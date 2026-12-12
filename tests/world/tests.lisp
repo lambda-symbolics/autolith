@@ -1322,6 +1322,39 @@
                                      (list ':switch :session-id destination))
                               "A mention click selects the current residence of a person or agent.")))
              :columns 40)))
+        (world-tests--call-with-mention-view
+         configuration "bfirst1"
+         (lambda (view ui)
+           (let* ((label          (concatenate 'string "@" (participant-name human)))
+                  (participant-id (participant-identifier first-agent))
+                  (source         (format nil "~A~%`~A`~%a~A~%[~A](https://example.test)"
+                                          label label label label)))
+             (flet ((record (sequence text mentions)
+                      (application-transcript--record
+                       "mention-test" :order (list sequence 0) :kind ':message
+                       :data (application-transcript--text ':markdown text :role ':user :mentions mentions))))
+               (terminal-channel-records-reset
+                (channel-view-records view)
+                (list (record 1 source (list (list :label label :participant-id participant-id)))
+                      (record 2 label (list participant-id)))
+                nil))
+             (let ((hits (loop for row from 1 to 12
+                               append (loop for column from 1 to 80
+                                            for action = (terminal-ui-fullscreen--click-action ui column row)
+                                            when (eq (first action) ':open-mention)
+                                              collect (list column row action)))))
+               (test-assert (and (= (length hits) (length label))
+                                 (every (lambda (hit)
+                                          (equal (third hit) (list ':open-mention participant-id)))
+                                        hits))
+                            "Only the prose occurrence has a participant action. Delivery IDs are not bindings.")
+               (destructuring-bind (column row action) (first hits)
+                 (declare (ignore action))
+                 (terminal-ui-process-event ui (list ':click column row))
+                 (terminal-ui-process-event ui (list ':release column row)))
+               (test-assert (equal (channel-view-exit view)
+                                   (list ':switch :session-id (participant-residence first-agent)))
+                            "A click opens the participant by ID even if the label matches another name.")))))
         (world--update-participant
          configuration (participant-identifier first-agent)
          :operation ':test :now (get-universal-time)
