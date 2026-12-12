@@ -1,12 +1,6 @@
 (in-package #:autolith)
 
 ;;;; -- Lode Definition Installation --
-;;;
-;;; The manager records a lode's definitions and installs them into its own
-;;; index. Autolith installs the same definitions into the registries that
-;;; serve the model. One installation record per registration source lets a
-;;; tool registry that is created later receive the definitions of every
-;;; active lode.
 
 (defclass lode-installation ()
   ((source
