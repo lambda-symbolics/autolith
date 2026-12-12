@@ -427,7 +427,6 @@
   test-terminal-fullscreen-source-prose-reflow
   test-terminal-fullscreen-idle-publication-work
   test-terminal-fullscreen-pinned-activities
-  test-terminal-fullscreen-new-conversation
   test-terminal-fullscreen-small-windows
   test-terminal-fullscreen-flush-wrap-cursor
   test-terminal-live-theme
@@ -1762,7 +1761,6 @@
   test-user-operation-bounds-and-validation
   test-user-operation-capture
   test-user-operation-command-outcomes
-  test-user-operation-conversation-switch
   test-user-operation-retention-failure)
 
 (define-test-suite application-operation

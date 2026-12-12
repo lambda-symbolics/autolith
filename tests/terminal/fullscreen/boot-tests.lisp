@@ -311,57 +311,63 @@
 (-> test-fullscreen-boot-idle-resize () null)
 (defun test-fullscreen-boot-idle-resize ()
   "Test that a channel boot repaints after resize before Space, then gives the sidebar room."
-  (with-test-configuration (configuration)
-    (let* ((terminal                    (make-instance 'queued-recording-terminal :columns 80 :rows 24))
-           (panel                       (make-instance 'world-terminal-tests-panel :rows '("sidebar")))
-           (screen                      (world-terminal-screen-create :terminal terminal :panel panel))
-           (view                        (channel-view-create
-                                         (configuration-copy configuration :boot-screen-linger-p t)
-                                         "bboot1" screen))
-           (ui                          (channel-view-ui view))
-           (notice                      (update-availability-notice
-                                         (make-instance 'update-availability :tag "v99.0.0" :method ':release)))
-           (input-ready-p               (symbol-function 'terminal-input-ready-p))
-           (physical-size               '(24 . 80))
-           (output-start                nil)
-           (*terminal-resize-pending-p* nil))
-      (unwind-protect
-           (progn
-             (world-terminal-screen-show-loading screen "Connecting to channel" :start-p t :boot-p t)
-             (terminal-start terminal)
-             (test-call-with-function-replacements
-              (list (list 'terminal-current-size
-                          (lambda () (values (first physical-size) (rest physical-size))))
-                    (list 'terminal-input-ready-p
-                          (lambda (candidate)
-                            (when (eq candidate terminal)
-                              (cond
-                                ((null output-start)
-                                 (setf output-start                (length (recording-terminal-output terminal))
-                                       physical-size               '(30 . 96)
-                                       *terminal-resize-pending-p* t))
-                                (t
-                                 (let ((frame  (world-terminal-screen-frame screen))
-                                       (output (recording-terminal-output terminal)))
-                                   (test-assert
-                                    (and frame
-                                         (= 30 (clinedi:frame-snapshot-height frame))
-                                         (= 96 (clinedi:frame-snapshot-width frame))
-                                         (eq ':session (world-terminal-screen-painted-layout screen))
-                                         (search *terminal-ui-boot-linger-prompt* output :start2 output-start)
-                                         (some (lambda (row)
-                                                 (and (search "99.0.0" row) (search "(update)" row)))
-                                               (clinedi:frame-snapshot-rows frame)))
-                                    "The ready prompt and release instructions are repainted before Space."))
-                                 (queued-recording-terminal-enqueue terminal '(:insert " ")))))
-                            (funcall input-ready-p candidate))))
-              (lambda ()
-                (channel-view--boot view :notice notice)
-                (channel-view--follow-size view)))
-             (test-assert (and (eq ':beside (world-terminal-screen-painted-layout screen))
-                               (search "sidebar" (recording-terminal-output terminal)))
-                          "The sidebar is painted beside the channel after Space."))
-        (terminal-ui-stop ui)
-        (world-terminal-screen-close screen)
-        (terminal-stop terminal))))
+  (let* ((*terminal-resize-pending-p* nil)
+         (terminal                    (make-instance 'queued-recording-terminal :columns 80 :rows 24))
+         (panel                       (make-instance 'world-terminal-tests-panel :rows '("sidebar")))
+         (screen                      (world-terminal-screen-create :terminal terminal :panel panel))
+         (connection                  (make-world-mux-connection :scope "test"))
+         (view                        (channel-view-create connection "bboot1" screen :read-only-p t))
+         (ui                          (channel-view-ui view))
+         (notice                      (update-availability-notice
+                                       (make-instance 'update-availability :tag "v99.0.0" :method ':release)))
+         (input-ready-p               (symbol-function 'terminal-input-ready-p))
+         (physical-size               '(24 . 80))
+         (output-start                nil)
+         (ready-repainted-p           nil))
+    (unwind-protect
+         (progn
+           (world-terminal-screen-show-loading screen "Connecting to channel" :start-p t :boot-p t)
+           (terminal-start terminal)
+           (with-terminal-ui-locked (ui)
+             (setf (terminal-ui-live-output-suspended-p ui) t))
+           (terminal-ui-start ui)
+           (test-call-with-function-replacements
+            (list (list 'terminal-current-size
+                        (lambda () (values (first physical-size) (rest physical-size))))
+                  (list 'terminal-input-ready-p
+                        (lambda (candidate)
+                          (when (eq candidate terminal)
+                            (cond
+                              ((null output-start)
+                               (setf output-start                (length (recording-terminal-output terminal))
+                                     physical-size               '(30 . 96)
+                                     *terminal-resize-pending-p* t))
+                              (t
+                               (let ((frame  (world-terminal-screen-frame screen))
+                                     (output (recording-terminal-output terminal)))
+                                 (setf ready-repainted-p
+                                       (and frame
+                                            (= 30 (clinedi:frame-snapshot-height frame))
+                                            (= 96 (clinedi:frame-snapshot-width frame))
+                                            (eq ':session (world-terminal-screen-painted-layout screen))
+                                            (search *terminal-ui-boot-linger-prompt* output :start2 output-start)
+                                            (some (lambda (row)
+                                                    (and (search "99.0.0" row) (search "(update)" row)))
+                                                  (clinedi:frame-snapshot-rows frame)))))
+                               (queued-recording-terminal-enqueue terminal '(:insert " ")))))
+                          (funcall input-ready-p candidate))))
+            (lambda ()
+              (channel-view--boot view :notice notice :linger-p t)
+              (with-terminal-ui-locked (ui)
+                (setf (terminal-ui-live-output-suspended-p ui) nil)
+                (channel-view--paint view))
+              (channel-view--follow-size view)))
+           (test-assert ready-repainted-p
+                        "The ready prompt and release instructions are repainted before Space.")
+           (test-assert (and (eq ':beside (world-terminal-screen-painted-layout screen))
+                             (search "sidebar" (recording-terminal-output terminal)))
+                        "The sidebar is painted beside the channel after Space."))
+      (terminal-ui-stop ui)
+      (world-terminal-screen-close screen)
+      (terminal-stop terminal)))
   nil)

@@ -33,9 +33,11 @@
 
 (-> test-client-welcome-layout () null)
 (defun test-client-welcome-layout ()
-  "Check welcome geometry and durable participant counts independently of channel liveness."
+  "Test that the welcome screen fits the pane and counts agents by workspace without live hosts."
   (with-test-configuration (configuration root)
-    (let ((directory (namestring (config :working-directory configuration))))
+    (let ((directory  (world-workspace-name (config :working-directory configuration)))
+          (connection (make-world-mux-connection :scope "test"))
+          (catalogue  (world-catalogue-create configuration)))
       (multiple-value-bind (human home)
           (world-participant-create configuration :kind ':human :name "user"
                                     :home (list :workspace directory))
@@ -44,10 +46,16 @@
           (dolist (residence (list (channel-identifier home) (channel-identifier home)
                                   (channel-identifier remote)))
             (world-participant-create configuration :kind ':agent :name (make-identifier)
-                                      :residence residence))
-          (multiple-value-bind (total local) (main--welcome-agent-counts (world-load configuration) directory)
-            (test-assert (and (= total 3) (= local 2))
-                         "count agents rather than channels and compare residences")))))
+                                      :residence residence))))
+      (test-call-with-function-replacements
+       (list (list 'world-mux-call
+                   (lambda (caller method &key fields)
+                     (assert (and (eq caller connection) (eq method ':catalogue)))
+                     (apply #'world-catalogue-page catalogue fields))))
+       (lambda ()
+         (multiple-value-bind (total local) (main--welcome-agent-counts connection directory)
+           (test-assert (and (= total 3) (= local 2))
+                        "The welcome counts agents by residence, including two in the same channel.")))))
     (test-call-with-function-replacements
      (list (list 'terminal--render-spans
                  (lambda (terminal spans) (declare (ignore terminal)) (terminal--spans-text spans))))

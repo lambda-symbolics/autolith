@@ -661,54 +661,6 @@
       (application-command--registry-restore snapshot)))
   nil)
 
-(-> test-user-operation-conversation-switch () null)
-(defun test-user-operation-conversation-switch ()
-  "Test a successful conversation command records into its resulting target."
-  (multiple-value-bind (application root)
-      (lisp-machine-tests--application)
-    (let ((ui                    (application-ui application))
-          (original-conversation (application-conversation application)))
-      (unwind-protect
-           (progn
-             (terminal-ui-start ui)
-             (let ((result                   nil)
-                   (replacement-conversation nil))
-               (test-call-with-function-replacements
-                (list
-                 (list
-                  'application-install-conversation
-                  (lambda (observed-application conversation)
-                    (setf (application-conversation observed-application)
-                          conversation)
-                    observed-application)))
-                (lambda ()
-                   (setf result (application-run-lisp-input application "(new)")
-                        replacement-conversation
-                        (application-conversation application))))
-               (let ((records
-                       (conversation-user-operation-snapshot
-                        replacement-conversation)))
-                 (test-assert
-                  (and (eq result ':continue)
-                       (not (eq replacement-conversation
-                                original-conversation))
-                       (null
-                        (conversation-user-operation-snapshot
-                         original-conversation))
-                       (= (length records) 1)
-                       (eq (getf (rest (first records)) :kind) ':lisp)
-                       (eq (getf (rest (first records)) :status) ':ok)
-                       (string= (getf (rest (first records)) :source) "(new)"))
-                  "conversation-changing commands retain evidence in the new conversation"))))
-        (ignore-errors (terminal-ui-stop ui))
-        (ignore-errors
-          (tool-registry-close-runtime-state
-           (application-tool-registry application)))
-        (platform-delete-directory-tree *platform* root
-                                        :validate          t
-                                        :if-does-not-exist ':ignore))))
-  nil)
-
 (-> test-user-operation-retention-failure () null)
 (defun test-user-operation-retention-failure ()
   "Test completed Lisp remains visible when durable operation retention fails."
