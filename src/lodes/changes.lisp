@@ -1,13 +1,6 @@
 (in-package #:autolith)
 
 ;;;; -- Lode Changes --
-;;;
-;;; A lode change is one complete top-level form that replaces a
-;;; definition of one active lode. Changes form a layer on top of the
-;;; pristine source. A pending change is journaled per lode, a committed
-;;; change set is stored per lode, and a rollback selects the parent
-;;; change set. The layer is applied after the base load and before the
-;;; definitions are installed.
 
 (define-condition lode-change-error (autolith-error)
   ((system
@@ -226,7 +219,7 @@
 The form must be one defun, defvar, or defparameter. A defun that replaces a
 recorded tool handler also replaces the handler in the definition record."
   (let* ((name    (lode-change--name system))
-           (package (lode-change--package package-name))
+         (package (lode-change--package package-name))
          (form    (and package
                        (lode-change-read-form source package)))
          (symbol  (and form
@@ -285,10 +278,11 @@ recorded tool handler also replaces the handler in the definition record."
 ;;;; -- Change Operations --
 
 (-> lode-change-stage
-    (configuration (or string symbol) string string
-     &key (:registry (option tool-registry)))
+    (configuration (or string symbol)
+     &key (:source string) (:package string)
+          (:registry (option tool-registry)))
     t)
-(defun lode-change-stage (configuration system source package-name &key registry)
+(defun lode-change-stage (configuration system &key source package registry)
   "Apply one change SOURCE to the active lode SYSTEM and journal it as pending."
   (let ((name (lode-change--name system)))
     (unless (lode-run-for name)
@@ -296,16 +290,16 @@ recorded tool handler also replaces the handler in the definition record."
              :message   (format nil "The lode ~S is not active." name)
              :operation ':stage
              :system    name))
-    (let ((form (lode-change-apply-form name source package-name)))
-      (lode-change-write-pending
-       configuration
-       name
-       (append (lode-change-pending configuration name)
-               (list (list ':id              (make-identifier)
-                           ':package         package-name
-                           ':form            source))))
-      (lode-change-reinstall name registry)
-      form)))
+    (let ((form (lode-change-apply-form name source package)))
+     (lode-change-write-pending
+      configuration
+      name
+      (append (lode-change-pending configuration name)
+              (list (list ':id              (make-identifier)
+                           ':package         package
+                          ':form            source))))
+     (lode-change-reinstall name registry)
+     form)))
 
 (-> lode-change-discard
     (configuration (or string symbol) &key (:registry (option tool-registry)))
@@ -457,6 +451,7 @@ previous definitions and signals LODE-CHANGE-ERROR."
   ()
   (:documentation "A mutating tool that selects the parent change set of one lode."))
 
+(-> lode-change--tool-error (string lode-change-error) tool-error)
 (defun lode-change--tool-error (tool-name condition)
   "Return the TOOL-ERROR that reports the lode change CONDITION."
   (error 'tool-error
@@ -490,8 +485,10 @@ previous definitions and signals LODE-CHANGE-ERROR."
          (configuration (tool-context-configuration context)))
     (handler-case
         (progn
-          (lode-change-stage configuration system form package
-                             :registry (tool-context-registry context))
+           (lode-change-stage configuration system
+                              :source   form
+                              :package  package
+                              :registry (tool-context-registry context))
           (tool-success
            (format nil "Applied one change to ~A. Pending changes: ~D."
                    system
@@ -574,10 +571,10 @@ previous definitions and signals LODE-CHANGE-ERROR."
            (tool-registry-register
             registry
             (make-instance class
-                           :namespace  "lode"
-                           :name       name
+                           :namespace   "lode"
+                           :name        name
                            :description description
-                           :parameters (tool-object-schema properties required)))))
+                           :parameters  (tool-object-schema properties required)))))
     (register 'lode-reload-tool
               "reload"
               "Reload one active lode from its pristine source, then apply its change set."
