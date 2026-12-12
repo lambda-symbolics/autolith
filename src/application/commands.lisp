@@ -1529,30 +1529,45 @@ selected."
   (with-lock-held ((application-input-controller-lock controller))
     (application--project-adaptation-offer-idle-locked-p application controller)))
 
+(-> application--project-adaptation-offer-route (application) (option world-mux-route))
+(defun application--project-adaptation-offer-route (application)
+  "Return the initiating route or the newest eligible route for an unowned offer."
+  (if (or *application-client-route* *application-interaction-owner*)
+      *application-client-route*
+      (let ((hub (application-client-hub application)))
+        (with-lock-held ((client-hub-lock hub))
+          (find-if (lambda (route) (application-interaction-route-eligible-p route ':picker))
+                   (client-hub-routes hub))))))
+
 (-> application-maybe-offer-project-adaptation (application) null)
 (defun application-maybe-offer-project-adaptation (application)
   "Offer voluntary AUTOLITH.org creation after qualifying attached work."
   (let* ((configuration (application-configuration application))
          (controller    (application-input-controller application))
-         (project-root
-           (workspace-project-root
-            (config :working-directory configuration))))
-    (when controller
-      (unless (application-clients-attached-p application)
-        (return-from application-maybe-offer-project-adaptation nil))
-      (unless (application--project-adaptation-offer-idle-p application controller)
-        (with-lock-held ((application-input-controller-lock controller))
-          (setf (application-input-controller-project-adaptation-offer-p controller) t))
-        (return-from application-maybe-offer-project-adaptation nil)))
-    (when (application-interaction-available-p application ':picker)
+         (project-root  (workspace-project-root (config :working-directory configuration)))
+         (*application-client-route*
+           (application--project-adaptation-offer-route application))
+         (*application-interaction-owner*
+           (or *application-interaction-owner*
+               (when *application-client-route*
+                 (world-mux-route-principal *application-client-route*))))
+         (available-p   (application-interaction-available-p application ':picker)))
+    (when (and controller
+               (or (not available-p)
+                   (not (application--project-adaptation-offer-idle-p application controller))))
+      (with-lock-held ((application-input-controller-lock controller))
+        (setf (application-input-controller-project-adaptation-offer-p controller) t))
+      (return-from application-maybe-offer-project-adaptation nil))
+    (when available-p
       (handler-case
           (when (and (project-adaptation-offer-due-p
                       configuration project-root)
                      (project-adaptation-resume-qualifies-p
                       configuration
                       (application-conversation application)))
-            (if (or (null controller)
-                    (application--project-adaptation-offer-idle-p application controller))
+            (if (and (application-interaction-available-p application ':picker)
+                     (or (null controller)
+                         (application--project-adaptation-offer-idle-p application controller)))
                 (progn
                   (project-adaptation-offer-defer configuration project-root)
                   (application-present
@@ -1585,8 +1600,7 @@ selected."
                        (application-present
                         application
                         "The AUTOLITH.org offer is deferred for five days.")))))
-                (when (and controller
-                           (application-clients-attached-p application))
+                (when controller
                   (with-lock-held ((application-input-controller-lock controller))
                     (setf (application-input-controller-project-adaptation-offer-p controller) t)))))
         (project-adaptation-error (condition)

@@ -35,20 +35,72 @@
      *project-adaptation-substantial-seconds*)
     conversation))
 
-(-> project-adaptation-tests--run-offer (configuration conversation list) string)
-(defun project-adaptation-tests--run-offer
-    (configuration conversation events)
-  "Run one scripted project-adaptation offer and return terminal output."
-  (let* ((terminal
-           (make-instance 'scripted-terminal :columns 80 :events events))
-         (application
-           (make-instance 'application
-                          :configuration configuration
-                          :conversation  conversation
-                          :ui            (terminal-ui-create :terminal terminal))))
-    (with-terminal-ui (active-ui (application-ui application))
-      (application-maybe-offer-project-adaptation application))
-    (recording-terminal-output terminal)))
+(-> project-adaptation-tests--offers (configuration conversation pathname) null)
+(defun project-adaptation-tests--offers (configuration conversation project-root)
+  "Test that an interactive user can answer offers for PROJECT-ROOT in CONVERSATION."
+  (let* ((application (make-instance 'application :configuration configuration
+                                                 :conversation   conversation
+                                                 :ui             nil))
+         (controller  (make-instance 'application-input-controller :application application))
+         (hub         (application-client-hub application))
+         (connection  (make-world-mux-connection :capabilities '(:interactions)))
+         (writer      (make-world-mux-route :connection connection
+                                            :principal  "writer"
+                                            :topics     *application-interaction-topics*))
+         (observer    (make-world-mux-route :connection connection
+                                            :principal  "observer"
+                                            :topics     *application-interaction-topics*
+                                            :fields     '(:watches-p t)))
+         (await       (symbol-function 'application-interaction-await))
+         (offers      (configuration-project-adaptation-offers-path configuration))
+         (notes       (workspace-autolith-notes-path project-root)))
+    (setf (application-input-controller application) controller)
+    (dolist (choice '(:observe "not-now" "create" "never" nil))
+      (let ((opened nil)
+            (before (get-universal-time)))
+        (with-lock-held ((client-hub-lock hub))
+          (setf (client-hub-routes hub) (if (eq choice ':observe) (list observer) (list observer writer))))
+        (test-call-with-function-replacements
+         (list (list 'world-mux-route-publish
+                     (lambda (route topic &key cursor data operation-id)
+                       (declare (ignore cursor operation-id))
+                       (when (eq topic ':interaction-opened)
+                         (test-assert (eq route writer) "Only the writer receives the offer.")
+                         (setf opened data))
+                       t))
+               (list 'application-interaction-await
+                     (lambda (interaction)
+                       (let* ((choices (getf (getf opened :content) :choices))
+                              (item    (find choice choices :key (lambda (row) (getf row :label)) :test #'equal)))
+                         (application-interaction-answer application "writer"
+                                                         :route          writer
+                                                         :interaction-id (getf opened :id)
+                                                         :revision       (getf opened :revision)
+                                                         :action         (if choice ':choose ':cancel)
+                                                         :value          (if choice (getf item :id) ':null)))
+                       (funcall await interaction))))
+         (lambda () (application-maybe-offer-project-adaptation application)))
+        (cond
+          ((eq choice ':observe)
+           (test-assert (and (null opened) (not (probe-file offers))
+                             (application-input-controller-project-adaptation-offer-p controller)
+                             (deque-empty-p (application-input-controller-work-items controller)))
+                        "If only observers are attached, the offer waits for a later turn."))
+          ((equal choice "create")
+           (test-assert (and opened (probe-file notes)) "The user created AUTOLITH.org."))
+          ((equal choice "never")
+           (test-assert (and opened (not (probe-file notes))
+                             (not (project-adaptation-offer-due-p configuration project-root most-positive-fixnum)))
+                        "The user disabled future offers for this project."))
+          (t
+           (let ((delay *project-adaptation-offer-deferral-seconds*))
+             (test-assert (and opened (not (probe-file notes))
+                               (not (project-adaptation-offer-due-p configuration project-root (1- (+ before delay))))
+                               (project-adaptation-offer-due-p configuration project-root (+ (get-universal-time) delay)))
+                          "If the user postpones or cancels the offer, the next offer is due in five days.")))))
+      (when (probe-file notes) (delete-file notes))
+      (when (probe-file offers) (delete-file offers))))
+  nil)
 
 (-> project-adaptation-tests--reverse-metadata (configuration pathname) null)
 (defun project-adaptation-tests--reverse-metadata (configuration project-root)
@@ -309,54 +361,10 @@
                      :user-turns
                      *project-adaptation-fallback-user-turns*))
               "twelve user turns qualify records without usable times")
-             (let* ((resumed
-                      (project-adaptation-tests--substantial-conversation
-                       configuration "offered-resume"))
-                    (output
-                      (project-adaptation-tests--run-offer
-                       configuration resumed (list :history-next :submit))))
-               (test-assert
-                (and
-                 (not (probe-file notes))
-                 (not
-                  (project-adaptation-offer-due-p
-                   configuration project-root (get-universal-time)))
-                 (search "deferred for five days"
-                         output))
-                "resume offers support an explicit five-day deferral")
-               (delete-file
-                (configuration-project-adaptation-offers-path configuration))
-               (let ((create-output
-                       (project-adaptation-tests--run-offer
-                        configuration resumed (list :submit))))
-                 (test-assert
-                  (and (probe-file notes)
-                       (search "created" create-output))
-                  "the default offer choice creates AUTOLITH.org"))
-               (delete-file notes)
-               (delete-file
-                (configuration-project-adaptation-offers-path configuration))
-               (let ((never-output
-                       (project-adaptation-tests--run-offer
-                        configuration
-                        resumed
-                        (list :history-next :history-next :submit))))
-                 (test-assert
-                  (and
-                   (not (project-adaptation-offer-due-p
-                         configuration project-root most-positive-fixnum))
-                   (search "disabled permanently" never-output))
-                  "the never choice permanently suppresses offers"))
-               (delete-file
-                (configuration-project-adaptation-offers-path configuration))
-               (project-adaptation-tests--run-offer
-                configuration resumed (list :escape))
-               (test-assert
-                (not (project-adaptation-offer-due-p
-                      configuration project-root (get-universal-time)))
-                "cancelling the offer applies the five-day cooldown"))
-             (delete-file
-              (configuration-project-adaptation-offers-path configuration))
+             (project-adaptation-tests--offers
+              configuration
+              (project-adaptation-tests--substantial-conversation configuration "offered-resume")
+              project-root)
              (project-adaptation-notes-create project-root)
              (let* ((conversation
                       (conversation-create configuration
