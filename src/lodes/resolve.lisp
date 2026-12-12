@@ -130,21 +130,6 @@
 
 ;;;; -- Predicates --
 
-(-> lode-demand-p (t) boolean)
-(defun lode-demand-p (value)
-  "Return true when VALUE is a lode demand."
-  (typep value 'lode-demand))
-
-(-> lode-candidate-p (t) boolean)
-(defun lode-candidate-p (value)
-  "Return true when VALUE is a lode candidate."
-  (typep value 'lode-candidate))
-
-(-> lode-resolution-failure-p (t) boolean)
-(defun lode-resolution-failure-p (value)
-  "Return true when VALUE is a resolution failure."
-  (typep value 'lode-resolution-failure))
-
 (-> lode-resolution-p (t) boolean)
 (defun lode-resolution-p (value)
   "Return true when VALUE is a lode resolution."

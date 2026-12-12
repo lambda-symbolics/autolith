@@ -177,25 +177,10 @@
   "Return true when VALUE names a lode requirement scope."
   (and (typep value 'lode-requirement-scope) t))
 
-(-> lode-lock-requirer-p (t) boolean)
-(defun lode-lock-requirer-p (value)
-  "Return true when VALUE is a lock requirer."
-  (typep value 'lode-lock-requirer))
-
-(-> lode-lock-rejection-p (t) boolean)
-(defun lode-lock-rejection-p (value)
-  "Return true when VALUE is a lock rejection."
-  (typep value 'lode-lock-rejection))
-
 (-> lode-lock-record-p (t) boolean)
 (defun lode-lock-record-p (value)
   "Return true when VALUE is a resolved lock record."
   (typep value 'lode-lock-record))
-
-(-> lode-lock-p (t) boolean)
-(defun lode-lock-p (value)
-  "Return true when VALUE is a lode lock."
-  (typep value 'lode-lock))
 
 (-> lode-lock-empty-p (lode-lock) boolean)
 (defun lode-lock-empty-p (lock)

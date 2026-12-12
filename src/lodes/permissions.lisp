@@ -111,16 +111,6 @@
 
 ;;;; -- Predicates and Queries --
 
-(-> lode-permission-p (t) boolean)
-(defun lode-permission-p (value)
-  "Return true when VALUE is a lode permission."
-  (typep value 'lode-permission))
-
-(-> lode-permissions-p (t) boolean)
-(defun lode-permissions-p (value)
-  "Return true when VALUE is a lode permission store."
-  (typep value 'lode-permissions))
-
 (-> lode-permissions-find (lode-permissions &key (:system string) (:source string)) (option lode-permission))
 (defun lode-permissions-find (permissions &key system source)
   "Return the permission of PERMISSIONS that approves SOURCE for SYSTEM, or NIL."
