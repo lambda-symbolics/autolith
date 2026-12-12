@@ -162,25 +162,35 @@ A missing or interrupted checkpoint is rebuilt by retention before admission."
         (current-process-id))
   nil)
 
+(-> shell-log-accounting--clean-state (configuration) list)
+(defun shell-log-accounting--clean-state (configuration)
+  "Return the authoritative clean accounting checkpoint under the artifact lock."
+  (when (shell-log-accounting--validated-p configuration)
+    (let ((state (shell-log-accounting--read configuration)))
+      (when (getf state :clean-p) state))))
+
 (-> shell-log-call-with-allocation-lock (configuration (integer 0) function) t)
 (defun shell-log-call-with-allocation-lock (configuration reservation function)
-  "Admit FUNCTION without historical reads when the durable checkpoint has capacity.
-
-Recovery or storage pressure uses the existing evidence-aware retention boundary.
-No capture is pruned and no evidence snapshot is needed on the ordinary path."
-  (multiple-value-bind (value admitted-p)
-      (with-shell-log-lock (configuration)
-        (let ((state (shell-log-accounting--read configuration)))
-          (when (and (shell-log-accounting--validated-p configuration)
-                     state (getf state :clean-p)
-                     (<= (+ (getf state :bytes) reservation) *shell-log-retention-byte-limit*))
-            (values (funcall function) t))))
-    (if admitted-p
-        value
-        (progn
-          (shell-log--backfill-delivery configuration)
-          (shell-log-call-with-retention-lock
-           configuration
-           (lambda ()
-             (shell-log--prune configuration :reservation reservation)
-             (funcall function)))))))
+  "Admit FUNCTION under the artifact lock once RESERVATION fits the durable total."
+  (flet ((quota (&optional admit-p)
+           (when-let ((state (shell-log-accounting--clean-state configuration)))
+             (if (> (+ (getf state :bytes) reservation) *shell-log-retention-byte-limit*)
+                 ':pressure
+                 (progn
+                   (when admit-p
+                     (return-from shell-log-call-with-allocation-lock (values (funcall function))))
+                   ':space)))))
+    (loop
+      (if (with-shell-log-lock (configuration) (quota t))
+          (when (eq (shell-log-maintenance--relieve-pressure configuration #'quota) ':pressure)
+            (with-shell-log-lock (configuration)
+              (when (eq (quota t) ':pressure)
+                (shell-log--fail "Private shell log storage is full; protected captures cannot be pruned."))))
+          (progn
+            (shell-log--backfill-delivery-current configuration :rebuild-p t)
+            (shell-log-call-with-retention-lock
+             configuration
+             (lambda ()
+               (unless (quota t)
+                 (shell-log--prune configuration :reservation reservation)
+                 (return-from shell-log-call-with-allocation-lock (values (funcall function)))))))))))

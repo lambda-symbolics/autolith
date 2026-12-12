@@ -474,21 +474,20 @@ owner's source lock, which excludes rotation and actual storage deletion."
            (shell-log--safe-path configuration (conversation-picker-source-lock-pathname identity))
            #'advance)))))
 
-(-> shell-log--backfill-delivery
+(-> shell-log--backfill-delivery-current
     (configuration &key (:root (option string)) (:owners list)
-                   (:complete-p boolean) (:source-lock-held-p boolean))
+                     (:complete-p boolean) (:source-lock-held-p boolean) (:rebuild-p boolean))
     null)
-(defun shell-log--backfill-delivery
-    (configuration &key root owners complete-p source-lock-held-p)
-  "Advance missing synchronous receipts without holding the artifact lock over history.
+(defun shell-log--backfill-delivery-current
+    (configuration &key root owners complete-p source-lock-held-p rebuild-p)
+  "Advance one receipt batch per unresolved owner outside the artifact lock.
 
-Snapshot manifests under the artifact lock, then index one bounded batch per
-owner outside it; OWNERS, when given, limit the owners. SOURCE-LOCK-HELD-P
-requires ROOT and OWNERS and the source lock of each; removal holds them
-through indexing, manifest publication and deletion. Owners without
-unresolved captures need no history reads."
+SOURCE-LOCK-HELD-P requires ROOT and OWNERS and the source lock of each.
+REBUILD-P skips discovery if the accounting checkpoint no longer needs rebuilding."
   (let ((pending (make-hash-table :test #'equal)))
     (with-shell-log-lock (configuration)
+      (when (and rebuild-p (shell-log-accounting--clean-state configuration))
+        (return-from shell-log--backfill-delivery-current nil))
       (let ((directories (if root
                              (shell-log--group-directories configuration
                               (task--artifact-group-root configuration root))
@@ -515,6 +514,18 @@ unresolved captures need no history reads."
                      until (or finished-p (not complete-p))))
              pending))
   nil)
+
+(-> shell-log--backfill-delivery
+    (configuration &key (:root (option string)) (:owners list)
+                     (:complete-p boolean) (:source-lock-held-p boolean))
+    null)
+(defun shell-log--backfill-delivery
+    (configuration &key root owners complete-p source-lock-held-p)
+  "Advance missing synchronous receipts without holding the artifact lock over history."
+  (shell-log--backfill-delivery-current configuration :root              root
+                                                     :owners             owners
+                                                     :complete-p         complete-p
+                                                     :source-lock-held-p source-lock-held-p))
 
 (defmethod conversation-append-record :before ((conversation conversation) (record list))
   "Preserve exact committed delivery before rotation, without the shell-log lock.
@@ -734,7 +745,7 @@ never holds the artifact lock."
 
 Capture directories have no resume operation. Recovery allocates a new execution;
 an existing writer or pending publication retains its original reservation."
-  (when (and (eq (getf metadata :state) ':interrupted)
+  (when (and (member (getf metadata :state) '(:closed :interrupted))
              (plusp (getf metadata :reserved-bytes 0))
              (not (shell-log--active-p directory))
              (not (shell-log--publication-pending-p configuration metadata)))
