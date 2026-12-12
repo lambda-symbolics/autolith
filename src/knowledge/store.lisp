@@ -40,6 +40,8 @@
 (defvar *knowledge-base-cache* (make-hash-table :test #'equal :synchronized t)
   "(IDENTITY SIZE POSITION BASE INCOMPLETE-P) of each folded log by namestring.
 
+Entries and their bases are immutable after publication.
+
 IDENTITY and SIZE describe the file BASE reflects, POSITION is where reading
 stopped, and INCOMPLETE-P whether an incomplete final record follows it.")
 
@@ -995,8 +997,20 @@ Use :LEGACY to collect tool evidence that has no recorded shell-log provenance."
   "Return CONFIGURATION's folded knowledge base, reading only what was appended.
 
 The returned base is shared; callers must not modify it."
-  (values (knowledge--translate-store-errors
-           (lambda () (knowledge--read-current configuration)))))
+  (values
+   (knowledge--translate-store-errors
+    (lambda ()
+      (let ((pathname (configuration-fact-path configuration)))
+        (destructuring-bind (&optional identity size position base incomplete-p)
+            (gethash (namestring pathname) *knowledge-base-cache*)
+          (declare (ignore position))
+          (or (when (and base (not incomplete-p))
+                (let ((status (platform-path-status *platform* pathname :follow-links-p t)))
+                  (when (and status
+                             (equal identity (platform-file-status-identity status))
+                             (= size (platform-file-status-size status)))
+                    base)))
+              (knowledge--read-current configuration))))))))
 
 (-> knowledge-call-with-locked-base (configuration function) t)
 (defun knowledge-call-with-locked-base (configuration function)
