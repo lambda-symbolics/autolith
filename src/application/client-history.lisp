@@ -4,7 +4,7 @@
 
 (defparameter *client-history-wire-keywords*
   '(:active-p :actions :append :arguments :array :assistant :author :call-id
-    :compaction :cursor :data :durable :end :error :format :history :id :info
+    :compaction :cursor :data :details :durable :end :error :format :history :id :info
     :input :insert :job-id :kind :label :lisp :markdown :mentions :message
     :more-p :name :next-cursor :none :notice :null :object :offset :ok :op
     :order :output :participant-id :plain :records :remove-ids :replace
@@ -148,6 +148,81 @@
                                                    (subseq label 0 (min 256 (length label)))
                                                    "Operation")))))))
 
+(-> application-transcript--detail (t keyword &optional t) t)
+(defun application-transcript--detail (fields key &optional default)
+  "Return the value of KEY in FIELDS or DEFAULT for missing or malformed details."
+  (if (and (proper-list-p fields) (evenp (length fields)))
+      (getf fields key default)
+      default))
+
+(-> application-transcript--shell-streams (t string) (option list))
+(defun application-transcript--shell-streams (sections text)
+  "Return the stream boundaries and samples if they reproduce the visible TEXT."
+  (when (and (proper-list-p sections) (<= 1 (length sections) 2))
+    (let ((samples
+            (loop for section in sections
+                  for stream in (if (rest sections) '(:stdout :stderr) '(:combined))
+                  for head = (application-transcript--detail section ':head)
+                  for tail = (application-transcript--detail section ':tail)
+                  for omitted = (application-transcript--detail section ':omitted-bytes)
+                  unless (and (eq stream (application-transcript--detail section ':stream))
+                              (stringp head) (stringp tail)
+                              (<= (+ (length head) (length tail)) (length text))
+                              (typep omitted '(unsigned-byte 64)))
+                    do (return nil)
+                  collect (list (list "stream" (string-downcase stream))
+                                (list "head" head) (list "tail" tail) (list "omitted-bytes" omitted)))))
+      (when (and samples (string= text (shell-output--text sections)))
+        (list (list "output-streams" samples))))))
+
+(-> application-transcript--result-details (list t) (option list))
+(defun application-transcript--result-details (data details)
+  "Return the display fields for DATA as pairs of string keys and values."
+  (let ((name   (getf data :name))
+        (status (getf data :status))
+        (text   (getf data :text)))
+    (cond
+      ((and (equal name "shell.run") (member status '(:ok :error)) (not (getf data :truncated-p)))
+       (application-transcript--shell-streams (application-transcript--detail details ':output-streams) text))
+      ((and (equal name "resource.edit") (eq status ':ok))
+       (let* ((edit    (application-transcript--detail details ':resource-edit))
+              (warning (application-transcript--detail edit ':delimiter-warning-p ':missing)))
+         (when (typep warning 'boolean)
+           (list (list "resource-edit" (list (list "delimiter-warning-p" warning)))))))
+      ((and (eq status ':error) (not (getf data :truncated-p))
+            (member name '("lisp.eval" "lisp.scratchpad-run" "lisp.describe" "lisp.source"
+                           "lisp.load-system" "lisp.run-tests") :test #'equal))
+       (let* ((evaluation (application-transcript--detail details ':evaluation))
+              (backtrace  (application-transcript--detail evaluation ':backtrace)))
+         (when (and (non-empty-string-p backtrace)
+                    (<= (length backtrace) *evaluation-section-character-limit*)
+                    (uiop:string-suffix-p text backtrace))
+           (list (list "evaluation" (list (list "backtrace" backtrace))))))))))
+
+(-> application-transcript--tool-result (string list) (option list))
+(defun application-transcript--tool-result (scope record)
+  "Return the visible result of a tool call in SCOPE from RECORD."
+  (let* ((fields (rest record))
+         (id     (getf fields :call-id))
+         (name   (getf fields :tool))
+         (job    (getf (rest (application--tool-execution-handoff record)) :job))
+         (status (case (getf fields :status)
+                   ((:ok :success)
+                    ':ok)
+                   ((:error :failure)
+                    ':error)
+                   (otherwise
+                    ':none))))
+    (when (and (stringp id) (stringp name))
+      (let ((data (application-transcript--text
+                   ':plain (or (getf fields :output) "")
+                   :call-id (application-transcript--call-id scope id) :name name :status status)))
+        (if job
+            (setf (getf data :job-id) (getf job :id))
+            (when-let ((details (application-transcript--result-details data (getf fields :details))))
+              (setf (getf data :details) details)))
+        data))))
+
 (-> application-transcript--durable (string list) (option list))
 (defun application-transcript--durable (scope record)
   "Project RECORD without reference to a terminal, its geometry or display policy."
@@ -173,25 +248,17 @@
           (:provider-item
            (application-transcript--provider scope fields))
           (:tool-result
-           (let ((id   (getf fields :call-id))
-                 (name (getf fields :tool))
-                 (job  (getf (rest (application--tool-execution-handoff record)) :job)))
-             (when (and (stringp id) (stringp name))
-               (values ':tool-result
-                       (append (application-transcript--text
-                                ':plain (or (getf fields :output) "")
-                                 :call-id (application-transcript--call-id scope id) :name name
-                                :status (case (getf fields :status)
-                                          ((:ok :success)
-                                           ':ok)
-                                          ((:error :failure)
-                                           ':error)
-                                          (otherwise
-                                           ':none)))
-                               (when (stringp (getf job :id)) (list :job-id (getf job :id))))))))
+           (when-let ((data (application-transcript--tool-result scope record)))
+             (values ':tool-result data)))
           (:side-status
-           (values ':notice
-                   (application-transcript--text ':plain (terminal--spans-text (getf fields :spans)))))
+           (let* ((spans (getf fields :spans))
+                  (data  (application-transcript--text ':plain (terminal--spans-text spans))))
+             ;; Cache notices have a failure marker followed by the notice itself.
+             (when (and (second spans)
+                        (eq (terminal-span-style (first spans)) ':failure)
+                        (eq (terminal-span-style (second spans)) ':notice))
+               (setf (getf data :severity) ':warning))
+             (values ':notice data)))
           (:assistant-yield
            (values ':notice (application-transcript--text ':plain "Yielded.")))
           ((:summary :native-compaction)
@@ -232,7 +299,7 @@
 
 (-> application-transcript--bounded-record (list) (values list (integer 1)))
 (defun application-transcript--bounded-record (record)
-  "Return RECORD and its charge, omitting oversized arguments without losing the call."
+  "Return RECORD and its charge. Omit oversized arguments and display fields before text."
   (let* ((limit (min (- *application-client-history-frame-limit* 512)
                      (- *application-client-replay-bytes* 512)))
          (size  (application-client-history--record-charge record)))
@@ -240,8 +307,11 @@
         (values record size)
         (let* ((copy (copy-list record))
                (data (copy-list (getf record :data))))
-          (when (eq (getf record :kind) ':tool-call)
-            (setf (getf data :arguments) ':null))
+          (case (getf record :kind)
+            (:tool-call
+             (setf (getf data :arguments) ':null))
+            (:tool-result
+             (remf data :details)))
           (setf (getf data :truncated-p) t
                 (getf copy :data) data)
           (let ((size (application-client-history--record-charge copy)))

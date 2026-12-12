@@ -508,9 +508,31 @@ part of the record is visible.
 | Kind | Fields in the record data |
 |------+---------------------------|
 | =:message= | =:role=, =:text= and =:format= |
+| =:input=, =:output= | =:text= and =:format= |
 | =:thought=, =:notice=, =:compaction= | =:text= |
 | =:tool-call= | =:name=, =:arguments= and =:call-id= |
 | =:tool-result= | =:call-id= of the matching call, =:status= and =:text= |
+
+If you submit =(status)= as Lisp with =:submit=, look for the source in an
+=:input= record and the status text in a separate =:notice= record. These
+records have no operation ID. If you use =:invoke=, display the command
+name locally. You receive the notice without an input record.
+
+Cache misses appear as =:notice= records with =:severity :warning= in =:data=.
+For tool results, look for =:details= in =:data=. Display =:text= if the
+field is missing or you do not recognize the format.
+
+Examples of =:details=:
+
+#+begin_src lisp
+(("output-streams" ((("stream" "combined") ("head" "a") ("tail" "b") ("omitted-bytes" 42)))))
+(("resource-edit" (("delimiter-warning-p" t))))
+(("evaluation" (("backtrace" "frame"))))
+#+end_src
+
+For separate streams, the first entry is for =stdout= and the second is for
+=stderr=. Show the omitted byte count between the head and tail if it is
+positive.
 
 Apply each =:transcript= event according to =:op= in the event data:
 

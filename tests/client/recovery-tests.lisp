@@ -36,6 +36,42 @@
   "Extract the visible text of each transcript record in order."
   (mapcar (lambda (record) (getf (getf record :data) :text)) records))
 
+(-> client-recovery-tests--append-results (conversation) null)
+(defun client-recovery-tests--append-results (conversation)
+  "Append tool results to CONVERSATION with distinct visible and private fields."
+  (conversation-append-tool-result
+   conversation "split"
+   :tool-name "shell.run" :output (format nil "αβ~%bad")
+   :details   '(:output-streams ((:stream :stdout :head "α" :tail "β" :omitted-bytes 42 :reference "private")
+                                 (:stream :stderr :head "bad" :tail "" :omitted-bytes 0))
+                :shell-logs ("private-log") :capture-diagnostic "private-diagnostic"))
+  (conversation-append-tool-result
+   conversation "edit"
+   :tool-name "resource.edit" :output "edited" :success-p t
+   :details   '(:resource-edit (:delimiter-warning-p t :summary "private")))
+  (conversation-append-tool-result
+   conversation "failure"
+   :tool-name "lisp.eval" :output (format nil "Error~%~%Backtrace:~%frame")
+   :details   '(:evaluation (:backtrace "frame" :output "private")))
+  (conversation-append-tool-result
+   conversation "hidden"
+   :tool-name "lisp.eval" :output "failed"
+   :details   '(:evaluation (:backtrace "private")))
+  (conversation-append-tool-result
+   conversation "mismatch"
+   :tool-name "shell.run" :output "redacted"
+   :details   '(:output-streams ((:stream :combined :head "private" :tail "" :omitted-bytes 0))))
+  (conversation-append-tool-result
+   conversation "nested"
+   :tool-name "procedure.run" :output "value" :success-p t
+   :details   '(:shell-calls ((:details (:shell-logs ("private"))))))
+  nil)
+
+(-> client-recovery-tests--results (list) list)
+(defun client-recovery-tests--results (records)
+  "Return the tool results in RECORDS in transcript order."
+  (loop for record in records when (eq (getf record :kind) ':tool-result) collect (getf record :data)))
+
 (-> test-client-route-transcript-recovery () null)
 (defun test-client-route-transcript-recovery ()
   "Test that history honors the cut, live delivery follows it, and reattachment can resume or reset."
@@ -45,6 +81,9 @@
             (conversation (application-conversation application))
             (fields       (list :incarnation (world-channel-target-incarnation target) :watches-p t))
             (notice-text  "Between the messages")
+            (cache-spans  (application--prompt-cache-miss-notice
+                           '(:cached-tokens 10 :prompt-tokens 100 :lost-tokens 80)))
+            (cache-text   (terminal--spans-text cache-spans))
             (delivered    (sb-thread:make-semaphore))
             (prepared     nil)
             (live         nil)
@@ -58,6 +97,9 @@
             (lambda (cut)
               (application-transcript-local
                application :kind ':notice :data (application-transcript--text ':plain notice-text))
+              (application-side-status-present application "prompt-cache" cache-spans)
+              (application-side-status-present application "other" (list (terminal-span ':notice cache-text)))
+              (client-recovery-tests--append-results conversation)
               (conversation-append-user-message conversation "After the cut")
               (setf prepared
                     (world-mux-call connection ':history :channel-id channel
@@ -68,7 +110,7 @@
               (let* ((envelope (rest event))
                      (records  (getf (getf envelope :data) :records))
                      (texts    (client-recovery-tests--record-texts records)))
-                (setf live (append live texts))
+                (setf live (append live records))
                 (when (member "After the cut" texts :test #'equal)
                   (setf cursor (getf envelope :cursor))
                   (sb-thread:signal-semaphore delivered)))))
@@ -85,9 +127,34 @@
                 (unless (sb-thread:wait-on-semaphore delivered :timeout 5)
                   (error "The post-cut transcript was not delivered."))
                 (setf epoch (getf cut :epoch))
-                (test-assert (and (equal live (list notice-text "After the cut"))
-                                  (> cursor (getf cut :cursor)))
-                             "The live notice precedes the durable append, each delivered once."))
+                (let* ((results (client-recovery-tests--results live))
+                       (history (world-mux-call connection ':history :channel-id channel :fields '(:after nil))))
+                  (test-assert (and (equal (client-recovery-tests--record-texts live)
+                                           (list notice-text cache-text cache-text (format nil "αβ~%bad") "edited"
+                                                 (format nil "Error~%~%Backtrace:~%frame")
+                                                 "failed" "redacted" "value" "After the cut"))
+                                    (> cursor (getf cut :cursor)))
+                               "The live notice precedes the durable results and message, each delivered once.")
+                  (dolist (records (list live (getf history :records)))
+                    (test-assert
+                     (equal (loop for record in records
+                                  when (and (eq (getf record :kind) ':notice)
+                                            (eq (first (getf record :id)) ':durable))
+                                    collect (getf (getf record :data) :severity))
+                            '(:warning nil))
+                     "Only the marked cache notice has warning severity, even for identical text."))
+                  (test-assert
+                   (equal (mapcar (lambda (data) (getf data :details)) results)
+                          '((("output-streams"
+                              ((("stream" "stdout") ("head" "α") ("tail" "β") ("omitted-bytes" 42))
+                               (("stream" "stderr") ("head" "bad") ("tail" "") ("omitted-bytes" 0)))))
+                            (("resource-edit" (("delimiter-warning-p" t))))
+                            (("evaluation" (("backtrace" "frame"))))
+                            nil nil nil))
+                   "The live results include only the visible sections and the delimiter warning.")
+                  (test-assert (and (equal results (client-recovery-tests--results (getf history :records)))
+                                    (not (search "private" (write-to-string results))))
+                               "The history page and the live results agree and exclude private data.")))
            (world-mux-unsubscribe route)))
        (conversation-append-user-message conversation "While detached")
        (multiple-value-bind (route cut)
@@ -114,6 +181,9 @@
                      (notice (position notice-text texts :test #'equal))
                      (after  (position "After the cut" texts :test #'equal))
                      (missed (position "While detached" texts :test #'equal)))
+                (test-assert (equal (client-recovery-tests--results live)
+                                    (client-recovery-tests--results (getf page :records)))
+                             "The reset snapshot includes the same tool results as live delivery.")
                 (test-assert (and (eq (getf cut :status) ':reset-required)
                                   (equal (getf cut :epoch) epoch)
                                   before notice after missed (< before notice after missed))
