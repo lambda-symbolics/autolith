@@ -77,6 +77,8 @@ run and installs no definitions."
         (unwind-protect
              (asdf:load-system name)
           (autolith-asdf::end-lode-load lode))))
+      (when configuration
+        (lode-changes-apply configuration name))
     (let ((run (autolith-manager:activate *lode-manager* lode :context context)))
       (when (eq (autolith-manager:run-status run) ':active)
         (lode-install-definitions (lode-registration-source name)

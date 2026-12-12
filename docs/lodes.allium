@@ -355,11 +355,12 @@ rule ReloadLode {
     @guidance
         -- reload_lode reads the source that the system's first
         -- declaration in load order names, loads the system
-        -- again, and the load records fresh definitions. On
-        -- success the old installation is removed and the new
-        -- definitions are installed into the calling registry:
-        -- the installation and its tool and skill definitions
-        -- reflect the new source. On failure the previous
+        -- again, applies the selected change set and the pending
+        -- changes, and reinstalls the definitions. On success the
+        -- old installation is removed and the new definitions are
+        -- installed into the calling registry: the installation
+        -- and its tool and skill definitions reflect the source
+        -- and the change layer. On failure the previous
         -- installation stays and the lode stays active; the
         -- failure is reported. The declaration and the enabled
         -- set do not change.
@@ -518,8 +519,9 @@ actor Autolith {
 ------------------------------------------------------------
 
 -- The lode tools the model calls: lode.list, lode.status,
--- lode.info, lode.install, lode.activate, lode.reload and
--- lode.deactivate.
+-- lode.info, lode.install, lode.activate, lode.reload,
+-- lode.define, lode.diff, lode.discard, lode.commit,
+-- lode.rollback and lode.deactivate.
 
 surface LodeTools {
     facing model: Model
@@ -540,6 +542,11 @@ surface LodeTools {
         InstallLode(model, name)
         ActivateLode(model, name)
         ReloadLode(model, name)
+        StageLodeChange(model, name, package, form)
+        ReportLodeChanges(model, name)
+        DiscardLodeChange(model, name)
+        CommitLodeChanges(model, name, title)
+        RollbackLodeChanges(model, name)
         DeactivateLode(model, name)
 
     @guarantee ListingJoinsLoadState
@@ -574,6 +581,15 @@ surface LodeTools {
         -- lode stays active, and the failure is reported. The
         -- declaration and the enabled set do not change. An
         -- inactive or undeclared lode is refused.
+    @guarantee ChangesLayerOnPristineSource
+        -- lode.define applies one defun, defvar, or defparameter
+        -- change to an active lode and journals it as pending.
+        -- lode.diff lists the selected change set and the pending
+        -- changes. lode.discard removes the newest pending change
+        -- and reloads the lode. lode.commit stores the pending
+        -- changes as one change set. lode.rollback selects the
+        -- parent change set and reloads the lode. The declaration
+        -- and the enabled set do not change.
     @guarantee DeactivateRejectsInactive
         -- lode.deactivate rejects a lode that is not active.
 }
@@ -648,9 +664,7 @@ surface LifecycleOperations {
 
 open question "Enabled set after restart - no startup path calls the boot, so the enabled lodes stay inactive after a restart. Should startup activate the enabled set?"
 
--- The reload is intended behavior. No Autolith operation
--- implements it yet. lode-activate skips the ASDF load when the
--- system is already loaded, so an edit applies only in a new
--- image or after a forced reload.
+-- The reload and the change tools are implemented. A source edit
+-- applies after an explicit lode.reload or in a new image.
 
-open question "Reload implementation - no Autolith operation implements the reload yet. Should a source edit need an explicit reload, or should Autolith reload automatically?"
+open question "Automatic reload - a source edit applies only after an explicit lode.reload or a new image. Should Autolith reload a lode automatically when its source changes?"
