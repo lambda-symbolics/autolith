@@ -283,12 +283,6 @@ Clicking the rendered call's header inserts it into the composer.")
     :reader        application-render-lock
     :type          t
     :documentation "The lock serializing transcript cursors and history boundaries.")
-   (hosted-p
-    :initarg       :hosted-p
-    :initform      nil
-    :reader        application-hosted-p
-    :type          boolean
-    :documentation "Whether this session is hosted without a local terminal.")
    (transcript-lock
     :initform      (make-recursive-lock "Autolith semantic transcript")
     :reader        application-transcript-lock
@@ -1284,7 +1278,6 @@ AGENT, when supplied, retains its participant state and execution resources."
                    :worker                  worker
                    :agent                   agent
                    :ui                      ui
-                   :hosted-p                (not (null (or client-pane *world-startup-record*)))
                    :permission-state        permission-state
                    :permission-mode         permission-mode
                    :pristine-p              pristine-p

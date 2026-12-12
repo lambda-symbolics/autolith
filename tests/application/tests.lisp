@@ -967,32 +967,16 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> application-tests--serve-host (application) null)
 (defun application-tests--serve-host (application)
-  "Serve a prepared terminal application under its real world owner on the test thread."
+  "Serve APPLICATION on the test thread with input from the local recording terminal."
   (world-server-tests--call-with-server
    (application-configuration application)
    (lambda (server)
-     (let ((host (make-instance 'world-host :application application))
-           (ui   (application-ui application)))
-       (setf (application-world-server application) server
-             (world-host-thread host) (current-thread))
+     (let ((host (make-instance 'world-host :application application)))
+       ;; Register the host for cleanup. Assigning a server to APPLICATION disables local input.
+       (setf (world-host-thread host) (current-thread))
        (with-lock-held ((world-server-lock server))
          (push host (world-server-hosts server)))
-       (if (typep (terminal-ui-terminal ui) 'recording-terminal)
-           (let ((note-ready (fdefinition 'world-server--note-ready)))
-             (test-call-with-function-replacements
-              (list
-               (list 'world-server--note-ready
-                     (lambda (ready-server ready-host)
-                       (funcall note-ready ready-server ready-host)
-                       (when (and (eq ready-server server)
-                                  (eq ready-host host)
-                                  (eq (application-ui application) ui)
-                                  (eq (world-host-state host) ':ready))
-                         ;; This fixture supplies input through its terminal, not a client route.
-                         (application-input-controller--start-reader
-                          (application-input-controller application))))))
-              (lambda () (world-server--host server host :resume-p t))))
-           (world-server--host server host :resume-p t))
+       (world-server--host server host :resume-p t)
        (when (world-host-failure host)
          (error (world-host-failure host))))))
   nil)
