@@ -17,11 +17,28 @@ A client maintains one authenticated world connection. Requests, responses,
 progress and subscriptions share that connection. A channel identifier routes a
 request to a channel. Opening a channel does not return another listener.
 
-The protocol uses JSON-RPC 2.0. Method parameters and results contain JSON values.
-Object members have unique string names. Identifiers, cursors and server paths
-are strings. Enumerations use documented strings. A path names a resource on the
-server. It does not imply access through the client filesystem. Lisp source is
-an explicit string parameter of an evaluation operation, not a wire value codec.
+Each frame contains one UTF-8 S-expression. Use proper lists, protocol keywords,
+strings, decimal integers, =t= and =nil=. A record is a property list with
+unique keyword keys. The schema of each field determines whether its value is a
+record, a sequence or an atom.
+
+To resolve a mention, send the participant identifier from the mention. Match
+the reply by request identifier. Replies can arrive out of order.
+
+#+begin_src lisp
+(:request :id 7 :method :resolve :arguments (:participant-id "p42"))
+(:reply :id 7 :result (:channel-id "c23" :path ":/work"))
+#+end_src
+
+If the participant has no active residence, the reply contains an error:
+
+#+begin_src lisp
+(:reply :id 7 :error (:code :not-found :message "No active participant."))
+#+end_src
+
+Paths refer to resources on the server. Pass source for evaluation as a string.
+Decode messages with a bounded data grammar. Accept only the keywords in the
+protocol vocabulary.
 
 Each request has one response containing either a result or an error. An
 asynchronously accepted operation returns an operation identifier. Subsequent
@@ -34,12 +51,10 @@ contains the selected version, server identity, connection identity, supported
 methods, supported interaction types and resource limits. Capabilities determine
 availability. Product version strings are informational.
 
-The transport has a single framing convention and explicit limits for frame
-bytes, JSON depth, collection size and queued output bytes. A malformed frame
-terminates the connection. A complete invalid JSON-RPC message receives a
-protocol error where correlation is possible. Duplicate members are invalid.
-Unknown methods return method-not-found errors. Unknown optional event fields
-may be ignored.
+Use the same framing for requests, replies and events. Bound the frame size,
+nesting depth, number of values and queued output. Close the connection on a
+broken frame. Return a protocol error for an invalid message if its request
+identifier is unambiguous. Reject duplicate keys.
 
 Errors contain a stable code, a public message and structured details relevant
 to recovery. Domain codes distinguish invalid arguments, missing resources,
@@ -59,7 +74,7 @@ a diagnostic identifier. Internal condition class names are not protocol codes.
 | Submission | Accept text and uploaded resource references. Distinguish queued, steering and immediately admitted input. Return a submission identity and emit correlated settlement. |
 | Cancellation | Cancel the identified submission or operation. Report the resulting state instead of assuming that requesting cancellation finished it. |
 | Operations | List operation schemas, complete input, inspect input completeness and invoke operations through the same admission rules used for submitted input. |
-| Settings | List and change admitted settings with typed JSON values and revision checks where concurrent changes can conflict. |
+| Settings | List and change admitted settings. Check the revision if concurrent changes can conflict. |
 | Jobs and resources | List, inspect and cancel jobs. Read bounded resource pages. Upload content without requiring a shared filesystem. |
 | Interactions | Describe choices, forms, confirmations, approvals, pages and restart choices as data. Accept identified answers and explicit cancellation. |
 | Administration | Report server state and accept explicit stop or checkpoint operations. Server startup and OS process management belong to the launcher. |
