@@ -2,9 +2,6 @@
 
 ;;;; -- Lode Image Layers --
 
-;; The lode image ladder is data here. Building, caching, and saving the images
-;; belongs to the later image-layer work.
-
 (deftype lode-image-rung ()
   "One rung of the lode image ladder."
   '(member 1 2 3))
