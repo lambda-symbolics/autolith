@@ -1,0 +1,133 @@
+#+TITLE: Client protocol redesign
+
+* Contract
+
+This document defines the replacement client protocol. Implementation proceeds in
+reviewed slices. The terminal client and the ACP adapter consume the same
+semantic service.
+
+The world server owns durable channels, participants, workspaces, repositories,
+unread markers, inboxes, history, agent execution and interactions. A channel
+exists independently of whether its application is loaded. A client owns its
+screen, navigation, composer, key bindings and terminal geometry.
+
+* Connection and values
+
+A client maintains one authenticated world connection. Requests, responses,
+progress and subscriptions share that connection. A channel identifier routes a
+request to a channel. Opening a channel does not return another listener.
+
+The protocol uses JSON-RPC 2.0. Method parameters and results contain JSON values.
+Object members have unique string names. Identifiers, cursors and server paths
+are strings. Enumerations use documented strings. A path names a resource on the
+server. It does not imply access through the client filesystem. Lisp source is
+an explicit string parameter of an evaluation operation, not a wire value codec.
+
+Each request has one response containing either a result or an error. An
+asynchronously accepted operation returns an operation identifier. Subsequent
+progress and settlement events refer to that identifier. Acceptance does not
+mean execution has completed. Notifications do not perform mutations that need
+an acknowledgement.
+
+Initialization negotiates the protocol version and capabilities. The response
+contains the selected version, server identity, connection identity, supported
+methods, supported interaction types and resource limits. Capabilities determine
+availability. Product version strings are informational.
+
+The transport has a single framing convention and explicit limits for frame
+bytes, JSON depth, collection size and queued output bytes. A malformed frame
+terminates the connection. A complete invalid JSON-RPC message receives a
+protocol error where correlation is possible. Duplicate members are invalid.
+Unknown methods return method-not-found errors. Unknown optional event fields
+may be ignored.
+
+Errors contain a stable code, a public message and structured details relevant
+to recovery. Domain codes distinguish invalid arguments, missing resources,
+permission denial, busy channels, cancelled operations, stale cursors,
+conflicting revisions and unsupported capabilities. Unexpected failures return
+a diagnostic identifier. Internal condition class names are not protocol codes.
+
+* Service methods
+
+| Area | Required behavior |
+|------+-------------------|
+| World catalogue | Return durable channels, workspaces, repository groups, participants, parent relationships, titles, activity, unread counts, mention counts and pending inbox counts. Include unloaded channels. |
+| Resolution | Resolve stable channel identifiers, aliases and participant mentions on the server. Return navigation targets rather than local domain objects. |
+| Channel lifecycle | Create, load, park, resume, rename and remove channels through acknowledged operations. Detaching a subscription does not close a channel. |
+| Channel state | Return one state schema containing execution state, model, effort, permission mode, usage, context, goal, plan, pending input, activities and open interactions. |
+| History | Return bounded semantic record pages with stable record identities and cursors. Support channels that are not loaded. Return content and metadata rather than rendered terminal events. |
+| Submission | Accept text and uploaded resource references. Distinguish queued, steering and immediately admitted input. Return a submission identity and emit correlated settlement. |
+| Cancellation | Cancel the identified submission or operation. Report the resulting state instead of assuming that requesting cancellation finished it. |
+| Operations | List operation schemas, complete input, inspect input completeness and invoke operations through the same admission rules used for submitted input. |
+| Settings | List and change admitted settings with typed JSON values and revision checks where concurrent changes can conflict. |
+| Jobs and resources | List, inspect and cancel jobs. Read bounded resource pages. Upload content without requiring a shared filesystem. |
+| Interactions | Describe choices, forms, confirmations, approvals, pages and restart choices as data. Accept identified answers and explicit cancellation. |
+| Administration | Report server state and accept explicit stop or checkpoint operations. Server startup and OS process management belong to the launcher. |
+
+Every mutation that can outlive a response carries a client-generated operation
+identity. Repeating an identity with different arguments is a conflict. The
+server reports the retained outcome for a repeated identical operation. If the
+outcome is unavailable after a restart, the client queries state instead of
+silently resubmitting an uncertain mutation.
+
+* Subscriptions and recovery
+
+A subscription names world or channel topics and receives semantic events over
+the existing connection. Every event contains a subscription identity, an epoch,
+a cursor, a topic, an optional channel identity and a typed payload. A response
+and a later event use the same operation identity when they describe one action.
+
+Initial state and live delivery have an explicit cut. Subscription registration,
+the snapshot cut and retained events must prevent lost updates. Events at or
+before the accepted cut are not applied twice. Replay passes through the normal
+reader and event queue. A client never takes temporary ownership of the socket
+to consume initialization packets.
+
+The server retains a bounded event tail. Reconnection supplies the last applied
+cursor and epoch. If replay is unavailable, the server reports reset-required
+and supplies a fresh bounded snapshot. Durable history is fetched separately.
+A slow subscriber cannot create an unbounded attachment buffer or block channel
+execution. Queue overflow closes that subscription with a recoverable reason.
+A new connection can restore several channel subscriptions without endpoint
+registry polling.
+
+A disconnected request has an unknown outcome unless the server has retained a
+settlement for its operation identity. Planned checkpoints publish a semantic
+transition. Reconnection uses the configured world address and authentication.
+The client does not inspect server PIDs or read checkpoint marker files.
+
+* Interactions and rendering
+
+An interaction contains an identity, revision, kind, title, structured content,
+available actions and an answer schema. Choices have stable identities. Forms
+contain typed fields. Pages contain semantic content and named actions. A
+restart choice includes its argument schema when arguments are required.
+
+The server validates each answer against the current interaction revision and
+available actions. Exactly one answer settles a revision. Other clients receive
+the settlement. Late or conflicting answers receive a conflict response. The
+server cancels connection-owned interactions on disconnect. Channel-owned
+approvals can be answered by another admitted client. Cancellation releases the
+waiting operation without a terminal event loop or an execution deadline.
+
+The terminal client renders semantic records, live text, reasoning, tool
+activity, child activity, context, compaction, pending input and permission
+judgments. Each client lays out the same content at its own width. Resizing one
+client does not change server transcript state or another client.
+
+The client handles local editing and key events. It sends semantic actions and
+answers. History navigation requests history pages. Mention activation requests
+resolution. The sidebar displays the world catalogue received through the
+connection. The ACP adapter translates these same values and events to ACP.
+
+* Qualification boundaries
+
+A client that has no access to the server data directory must be able to list
+unloaded channels, resolve mentions, fetch history, submit content and complete
+an interactive operation. Two clients must use independent terminal sizes and
+observe one interaction settlement. Reconnection must exercise retained replay,
+reset-required recovery and an interrupted mutation. Slow-client and malformed
+message checks must establish bounded retention and explicit failure behavior.
+
+Focused checks run for each reviewed slice. The completed redesign requires
+end-to-end terminal and ACP checks plus native platform qualification.
