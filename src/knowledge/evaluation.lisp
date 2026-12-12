@@ -256,7 +256,7 @@ without a limit every child would leave a whole view and its base behind.")
   "The latest view per (knowledge log, workspace), in evaluation order.")
 
 (defvar *knowledge-view-cache-lock* (make-lock "knowledge view cache")
-  "Owner lock for view lookup, validation, evaluation and bounded admission.")
+  "Serialize cache lookup, resizing, and conditional publication.")
 
 (-> knowledge--view-cache-current () structlisp:fifo-cache)
 (defun knowledge--view-cache-current ()
@@ -314,31 +314,31 @@ assessment, including files modified within a filesystem timestamp tick."
 
 Reuse a view while its fact graph, observed files and validity boundaries agree.
 Views are shared and must not be modified."
-  (with-lock-held (*knowledge-view-cache-lock*)
-    (let* ((workspace (or workspace (knowledge--workspace configuration)))
-           (base      (knowledge-base-read configuration))
-           (now       (knowledge-now))
-           (key       (list (namestring (configuration-fact-path configuration)) workspace *fact-owner*))
-           (cache     (knowledge--view-cache-current))
-           (cached    (structlisp:fifo-cache-get cache key)))
-      (if (and cached (knowledge--view-cache-valid-p cached base
-                                                   :now     now
-                                                   :sources sources))
-          (getf cached :view)
-          (let* ((check (evidence-check-create
-                                :now     now
-                                 :facts  (fact-list configuration :visibility ':all :base base)
-                                :sources sources))
-                 (view  (knowledge-evaluate base :workspace workspace :check check)))
-            (unless (source-observation-context-exhausted-p sources)
-              (structlisp:fifo-cache-move-to-back cache key)
-              (structlisp:fifo-cache-put
-               cache key (list :view  view
-                               :files (loop for pathname being the hash-keys
-                                            of (source-observation-context-files sources)
-                                            using (hash-value entry)
-                                            collect (list (pathname pathname)
-                                                          (source-observation-status entry)
-                                                          (or (source-observation-digest entry)
-                                                              (source-observation-failure entry)))))))
-            view)))))
+  (let* ((workspace (or workspace (knowledge--workspace configuration)))
+         (key       (list (namestring (configuration-fact-path configuration)) workspace *fact-owner*)))
+    (multiple-value-bind (cache cached)
+        (with-lock-held (*knowledge-view-cache-lock*)
+          (let ((cache (knowledge--view-cache-current)))
+            (values cache (structlisp:fifo-cache-get cache key))))
+      (let* ((base (knowledge-base-read configuration))
+             (now  (knowledge-now)))
+        (when (and cached (knowledge--view-cache-valid-p cached base :now now :sources sources))
+          (return-from knowledge-view-current (getf cached :view)))
+        (let* ((check (evidence-check-create :now     now
+                                             :facts   (fact-list configuration :visibility ':all :base base)
+                                             :sources sources))
+               (view  (knowledge-evaluate base :workspace workspace :check check)))
+          (unless (source-observation-context-exhausted-p sources)
+            (let ((files (loop for pathname being the hash-keys of (source-observation-context-files sources)
+                                 using (hash-value entry)
+                               collect (list (pathname pathname)
+                                             (source-observation-status entry)
+                                             (or (source-observation-digest entry)
+                                                 (source-observation-failure entry))))))
+              (with-lock-held (*knowledge-view-cache-lock*)
+                (when (and (eq cache *knowledge-view-cache*)
+                           (= (structlisp:fifo-cache-maximum-count cache) *knowledge-view-cache-limit*)
+                           (eq cached (structlisp:fifo-cache-get cache key)))
+                  (structlisp:fifo-cache-move-to-back cache key)
+                  (structlisp:fifo-cache-put cache key (list :view view :files files))))))
+          view)))))

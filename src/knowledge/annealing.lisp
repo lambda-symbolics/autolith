@@ -194,16 +194,19 @@
 (-> annealing-sync (configuration &key (:now timestamp)) null)
 (defun annealing-sync (configuration &key (now (get-universal-time)))
   "Persist a changed annealing setting at NOW."
-  (let* ((workspace (knowledge--workspace configuration))
-         (enabled-p (config :annealing-p configuration)))
-    (knowledge-transact
-     configuration
-     (lambda (base)
-       (if (eq enabled-p (getf (annealing--state base workspace) :enabled-p t))
-           (values nil nil nil)
-           (values (list (list :annealing-toggled :workspace workspace
-                               :enabled-p enabled-p :time now))
-                   nil t)))))
+  (let ((workspace (knowledge--workspace configuration))
+        (enabled-p (config :annealing-p configuration)))
+    (flet ((unchanged-p (base)
+             (eq enabled-p (getf (annealing--state base workspace) :enabled-p t))))
+      (unless (unchanged-p (knowledge-base-read configuration))
+        (knowledge-transact
+         configuration
+         (lambda (base)
+           (if (unchanged-p base)
+               (values nil nil nil)
+               (values (list (list :annealing-toggled :workspace workspace
+                                   :enabled-p enabled-p :time now))
+                       nil t)))))))
   nil)
 
 (-> annealing-record-apply (knowledge-base list) null)
