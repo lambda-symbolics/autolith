@@ -111,7 +111,7 @@
 
 (-> test-conversation-resource-search () null)
 (defun test-conversation-resource-search ()
-  "Test searching one conversation's records across compaction, newest first."
+  "Test that search returns the newest matches across a compaction."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration :identifier "resource-search"))
            (sequences    (conversation-resource-tests--populate conversation))
@@ -151,6 +151,11 @@
                 (search (heading :answer) found)
                 (not (search (heading :question) found)))
            "max-results keeps only the newest matches"))
+        (conversation-append-user-message conversation "Another decoder")
+        (let ((found (search-text "decoder" "max-results" 2)))
+          (test-assert (and (< (search "Another decoder" found) (search (heading :answer) found))
+                            (not (search (heading :question) found)))
+                       "The two newest matches straddle a compaction."))
         (test-assert
          (and (conversation-resource-tests--rejected-p context "current" "query" " ")
               (conversation-resource-tests--rejected-p context "current"
@@ -167,7 +172,7 @@
 
 (-> test-conversation-resource-windows () null)
 (defun test-conversation-resource-windows ()
-  "Test reading one conversation's records by sequence across compaction."
+  "Test that sequence windows count projected records across a compaction."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration :identifier "resource-windows"))
            (sequences    (conversation-resource-tests--populate conversation))
@@ -209,6 +214,12 @@
                 (not (search "continue with start-sequence" all))
                 (not (search ":CONVERSATION" all)))
            "a full window holds every record once and no segment header"))
+        (conversation-append-record conversation '(:provider :metadata nil))
+        (multiple-value-bind (page more-p)
+            (conversation-records-from conversation (getf sequences :quoted) 2)
+          (test-assert (and (not more-p) (= (length page) 2)
+                            (equal page (conversation-records-newest conversation 2)))
+                       "A hidden final record neither displaces a message nor adds another page."))
         (let ((long (make-string (* 2 *conversation-resource-record-characters*)
                                  :initial-element #\y)))
           (conversation-append-user-message conversation long)
@@ -233,7 +244,7 @@
 
 (-> test-conversation-resource-segment-prefilter () null)
 (defun test-conversation-resource-segment-prefilter ()
-  "Test the segment prefilter finds folded fragments across buffer blocks."
+  "Test that folded fragments match across block boundaries."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
     (let ((pathname                            (merge-pathnames "segment.sexp" root))
@@ -245,7 +256,7 @@
                "Return true when the segment holds TERM's longest literal run."
                (conversation-search--segment-contains-p
                 pathname (conversation-search--fragment term))))
-        (test-assert (contains-p "cdefgh")
+        (test-assert (contains-p "ghijkl")
                      "a fragment spanning two buffer blocks is found")
         (test-assert (contains-p "ABCdefGHI")
                      "ASCII letters are folded in both the fragment and segment")

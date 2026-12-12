@@ -175,24 +175,21 @@
     (pathname (simple-array (unsigned-byte 8) (*)))
     boolean)
 (defun conversation-search--segment-contains-p (pathname fragment)
-  "Return true when segment PATHNAME holds FRAGMENT, folding ASCII letters.
-
-The segment streams through a fixed buffer that keeps the final octets of
-each block, so a fragment spanning two blocks is still found."
+  "Return true if PATHNAME contains FRAGMENT after ASCII case folding.
+Read blocks from the end. Overlap them by one byte less than the fragment length."
   (let* ((length (length fragment))
          (buffer (make-array (max *conversation-search-buffer-octets*
                                   (* 2 length))
                              :element-type '(unsigned-byte 8)))
          (shift  (conversation-search--shift-table fragment)))
     (with-open-file (stream pathname :element-type '(unsigned-byte 8))
-      (loop with kept = 0
-            for end = (read-sequence buffer stream :start kept)
-            while (> end kept)
-            do (when (conversation-search--octets-position fragment shift buffer
-                                                           :end end)
+      (loop for end = (file-length stream) then (+ start (1- length))
+            for start = (max 0 (- end (length buffer)))
+            do (file-position stream start)
+               (when (conversation-search--octets-position
+                      fragment shift buffer :end (read-sequence buffer stream :end (- end start)))
                  (return t))
-               (setf kept (min (1- length) end))
-               (replace buffer buffer :start2 (- end kept) :end2 end)
+            until (zerop start)
             finally (return nil)))))
 
 (-> conversation-search--shift-table
@@ -239,30 +236,29 @@ each block, so a fragment spanning two blocks is still found."
     (conversation list &key (:limit (integer 1)))
     list)
 (defun conversation-search (conversation terms &key (limit 20))
-  "Return up to LIMIT matches of every term in TERMS in CONVERSATION, newest first."
-  (let ((fragments (conversation-search--fragments terms))
+  "Return up to LIMIT records in CONVERSATION that match all TERMS, newest first."
+  (let ((identity  (conversation-storage-identity-pathname (conversation-pathname conversation)))
+        (fragments (conversation-search--fragments terms))
         (matches   nil)
-        (found     0))
-    (dolist (segment (reverse (conversation-search--segments conversation)))
-      (when (>= found limit)
-        (return))
-      (when (every (lambda (fragment)
-                     (conversation-search--segment-contains-p segment fragment))
-                   fragments)
-        (let ((segment-matches (make-deque :maximum-count (- limit found))))
-          (conversation--map-records
-           segment
-           (lambda (record)
+        (found     0)
+        (next      nil))
+    (flet ((match (record)
              (let ((text (conversation-record-search-text record)))
                (when (and text (conversation-search-text-matches-p text terms))
                  (when-let ((projected (conversation-replay-project-record record)))
-                  (deque-push-back
-                   segment-matches
-                   (make-instance 'conversation-search-match :record projected :text text)))))))
-          (loop for match in (reverse (deque->list segment-matches))
-                while (< found limit)
-                do (push match matches)
-                   (incf found)))))
+                   (push (make-instance 'conversation-search-match :record projected :text text) matches)
+                   (when (= (incf found) limit)
+                     (return-from conversation-search (nreverse matches))))))))
+      (dolist (segment (reverse (conversation-search--segments conversation)))
+        (when (every (lambda (fragment) (conversation-search--segment-contains-p segment fragment)) fragments)
+          (call-with-file-lock
+           (conversation-picker-source-lock-pathname identity)
+           (lambda ()
+             (conversation--call-with-record-mapper
+              #'match
+              (lambda (visit)
+                (conversation--map-window-segment identity segment visit :low 1 :next next))))))
+        (setf next (conversation-chunk-start-sequence segment))))
     (nreverse matches)))
 
 (-> conversation-records-from
@@ -272,46 +268,31 @@ each block, so a fragment spanning two blocks is still found."
   "Return up to COUNT projected records of CONVERSATION from START-SEQUENCE on.
 
 The second value is true when a further projected record follows them."
-  (let* ((segments    (conversation-search--segments conversation))
-         (first-index (or (position-if
-                           (lambda (segment)
-                             (<= (conversation-search--segment-start segment)
-                                 start-sequence))
-                           segments
-                           :from-end t)
-                          0))
-         (records     nil)
-         (collected   0)
-         (more-p      nil))
-    (block collect
-      (dolist (segment (nthcdr first-index segments))
-        (conversation-search--map-projections
-         segment
-         (lambda (projected)
-           (let ((sequence (getf (rest projected) :seq)))
-             (when (and (integerp sequence) (>= sequence start-sequence))
-               (when (= collected count)
-                 (setf more-p t)
-                 (return-from collect))
-               (push projected records)
-               (incf collected)))))))
-    (values (nreverse records) more-p)))
+  (let ((records   nil)
+        (collected 0))
+    (conversation--map-record-window
+     conversation
+     (lambda (record)
+       (when-let ((projected (conversation-replay-project-record record)))
+         (when (= collected count)
+           (return-from conversation-records-from (values (nreverse records) t)))
+         (push projected records)
+         (incf collected)))
+     :forward-p t :low (max 1 start-sequence))
+    (values (nreverse records) nil)))
 
 (-> conversation-records-newest (conversation (integer 1)) list)
 (defun conversation-records-newest (conversation count)
-  "Return CONVERSATION's newest COUNT projected records, oldest first."
+  "Return the newest COUNT projected records of CONVERSATION in chronological order."
   (let ((records   nil)
         (collected 0))
-    (dolist (segment (reverse (conversation-search--segments conversation)))
-      (when (>= collected count)
-        (return))
-      (let ((segment-records (make-deque :maximum-count (- count collected))))
-        (conversation-search--map-projections
-         segment
-         (lambda (projected)
-           (deque-push-back segment-records projected)))
-        (incf collected (deque-count segment-records))
-        (setf records (nconc (deque->list segment-records) records))))
+    (conversation--map-record-window
+     conversation
+     (lambda (record)
+       (when-let ((projected (conversation-replay-project-record record)))
+         (push projected records)
+         (when (= (incf collected) count)
+           (return-from conversation-records-newest records)))))
     records))
 
 (-> conversation-compaction-sequences (conversation) list)
@@ -326,22 +307,3 @@ The second value is true when a further projected record follows them."
 (defun conversation-search--segments (conversation)
   "Return CONVERSATION's durable log segments in chronological order."
   (conversation-storage-pathnames (conversation-pathname conversation)))
-
-(-> conversation-search--segment-start (pathname) (integer 0))
-(defun conversation-search--segment-start (segment)
-  "Return the first sequence SEGMENT can hold, zero for a legacy log."
-  (or (conversation-chunk-start-sequence segment) 0))
-
-(-> conversation-search--map-projections (pathname function) null)
-(defun conversation-search--map-projections (segment function)
-  "Call FUNCTION with the replay projection of each record in SEGMENT that has one.
-
-Segment headers describe the conversation rather than its history, so they
-are never projected."
-  (conversation--map-records
-   segment
-   (lambda (record)
-     (unless (eq (first record) ':conversation)
-       (when-let ((projected (conversation-replay-project-record record)))
-         (funcall function projected)))))
-  nil)
