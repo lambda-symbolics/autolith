@@ -39,30 +39,25 @@
 
 (-> world-terminal--record-stale-p (list condition) boolean)
 (defun world-terminal--record-stale-p (record condition)
-  "Return true when CONDITION, a failed request to RECORD's endpoint, shows RECORD is stale.
-
-The record is stale when its process is dead or nothing listens on its port.
-A slow answer means the process is alive, so its record stays."
+  "Return true if RECORD refers to a dead process or CONDITION reports a refused connection."
   (let ((pid (getf (rest record) :pid)))
     (or (and (typep pid '(integer 1 *))
              (eq (image-daemon:daemon-process-state pid) ':dead))
         (and (typep condition 'image-daemon:daemon-error)
              (eq (image-daemon:daemon-error-operation condition) ':connect)
-             (not (typep (image-daemon:daemon-error-cause condition)
-                         'sb-sys:deadline-timeout))))))
+             (typep (image-daemon:daemon-error-cause condition)
+                    'sb-bsd-sockets:connection-refused-error)))))
 
 (-> world-terminal--query-with-progress (list keyword list) list)
 (defun world-terminal--query-with-progress (record operation arguments)
   "Wait for OPERATION and its loading notifications without a response deadline."
   (multiple-value-bind (socket stream)
-      (daemon-connect (world-terminal--record-port record))
+      (world-terminal-connect (world-terminal--record-port record))
     (declare (ignore socket))
     (unwind-protect
          (progn
-           (daemon-write-packet
-            stream (list :world-terminal-request :version image-daemon:*daemon-protocol-version*
-                         :token                  (world-terminal--record-token record)
-                         :operation operation :arguments arguments))
+           (world-terminal--write-request stream operation :token    (world-terminal--record-token record)
+                                                          :arguments arguments)
            (loop for packet = (world-terminal--read-response stream operation)
                  until (not (eq (first packet) ':progress))
                  do (let ((step        (getf (rest packet) :step))
@@ -564,11 +559,10 @@ HEADER-P renders field labels rather than status values."
 ALLOW-LATER-P accepts a later transition with the same channel, authentication
 token and creation time after a verified endpoint loses a subscription race
 to another checkpoint."
-  (let* ((pathname                                      (first entry))
-         (old-record                                    (rest entry))
-         (session-id                                    (world-terminal--record-session-id old-record))
-         (token                                         (world-terminal--record-token old-record))
-         (image-daemon:*daemon-connect-timeout-seconds* nil))
+  (let* ((pathname   (first entry))
+         (old-record (rest entry))
+         (session-id (world-terminal--record-session-id old-record))
+         (token      (world-terminal--record-token old-record)))
     (loop
       (when (and cancelled-p (funcall cancelled-p))
         (error 'world-terminal-error :message "Checkpoint reconnection was cancelled."

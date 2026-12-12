@@ -390,25 +390,37 @@ clients present it; one that already left costs nothing."
   "Return KEY from REQUEST's property list."
   (getf (rest request) key))
 
-(-> world-terminal--valid-request-p (t channel-endpoint) boolean)
-(defun world-terminal--valid-request-p (request session)
-  "Validate REQUEST against SESSION's image-daemon capability."
-  (and (image-daemon:daemon-request-valid-p
-        request (image-daemon:daemon-runtime-token session)
-        :request-tag ':world-terminal-request)
-       t))
+(defmethod image-daemon:daemon-runtime-request-valid-p ((endpoint recoverable-world-endpoint) request)
+  "Authenticate a method-first request using the token for ENDPOINT."
+  (and (world-terminal-message-p request)
+       (member (first request) '(:runtime-notify :status :pause :detach :kill :client :message
+                                  :watch-world :open :changed :channels :close :quiesce
+                                  :person-unread :tell :stop))
+       (let ((token (getf (rest request) :token)))
+         (and (stringp token)
+              (string= token (image-daemon:daemon-runtime-token endpoint))))
+       (plist-schema-p (getf (rest request) :arguments) :keyword-keys-p t)))
 
-(defmethod image-daemon:daemon-runtime-request-valid-p ((session channel-endpoint) request)
-  "Accept this channel's authenticated terminal protocol at the transport boundary."
-  (world-terminal--valid-request-p request session))
+(defmethod image-daemon:daemon-runtime-serve-connection ((endpoint recoverable-world-endpoint) socket)
+  "Serve an authenticated world request over the owned SOCKET."
+  (let* ((stream  (with-lock-held ((image-daemon:daemon-runtime-lock endpoint))
+                    (world-terminal--socket-stream socket)))
+         (request (world-frame-read stream)))
+    (cond
+      ((null request)
+       nil)
+      ((not (image-daemon:daemon-runtime-request-valid-p endpoint request))
+       (world-frame-write stream '(:error :message "The world request was rejected.")))
+      ((eq (first request) ':runtime-notify)
+       (world-frame-write stream '(:runtime-notified)))
+      (t
+       (funcall (image-daemon:daemon-runtime-request-function endpoint)
+                endpoint request :socket socket :stream stream)))))
 
 (-> world-terminal--dispatch-request (channel-endpoint list) list)
 (defun world-terminal--dispatch-request (session request)
-  "Return SESSION's response to one authenticated REQUEST."
-  (unless (world-terminal--valid-request-p request session)
-    (return-from world-terminal--dispatch-request
-      (list :error :message "The world-terminal request was rejected.")))
-  (let ((operation (world-terminal--request-field request :operation)))
+  "Return the response for an authenticated request to SESSION."
+  (let ((operation (first request)))
     (case operation
       (:status
        (list :ok :status (world-terminal-status-snapshot session)))
@@ -456,6 +468,8 @@ clients present it; one that already left costs nothing."
            (let ((hub (application-client-hub application)))
              (with-lock-held ((client-hub-lock hub))
                (setf (client-hub-admitting-p hub) t)))
+           ;; Install callbacks before the listener starts so that the upstream
+           ;; setter does not send its legacy text notification.
            (application-mission-schedules-host application session)
            (image-daemon:daemon-runtime-start session)
            (setf completed-p t)
@@ -517,23 +531,21 @@ Any other message is rejected, as a request this process has no use for."
     null)
 (defun world-terminal--handle-request (session request &key socket stream)
   "Dispatch authenticated requests according to Autolith's command and client policy."
-  (case (world-terminal--request-field request :operation)
+  (case (first request)
     (:client
      (world-terminal--serve-client session request :socket socket :stream stream))
     (:message
-     (image-daemon:daemon-message-handle-request
-      session request :stream stream
-      :dispatcher
-      (lambda (envelope &key cancelled-p)
-        (declare (ignore cancelled-p))
-        (world-terminal--message-dispatch (channel-endpoint-application session) envelope))
-      :character-limit 32768 :request-timeout 2))
+     (let ((envelope (world-terminal--request-field request :arguments)))
+       (world-frame-write
+        stream
+        (handler-case (world-terminal--message-dispatch (channel-endpoint-application session) envelope)
+          (image-daemon:daemon-message-error (condition)
+            (list :error :message (princ-to-string condition)))))))
     (otherwise
-     (let* ((response (world-terminal--dispatch-request session request))
-            (kill-request-p
-              (and (eq (world-terminal--request-field request :operation) ':kill)
-                   (eq (first response) ':ok))))
-       (daemon-write-packet stream response)
+     (let* ((response       (world-terminal--dispatch-request session request))
+            (kill-request-p (and (eq (first request) ':kill)
+                                 (eq (first response) ':ok))))
+       (world-frame-write stream response)
        (when kill-request-p
          (when-let ((controller
                       (application-input-controller

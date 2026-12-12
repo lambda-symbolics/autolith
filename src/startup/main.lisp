@@ -901,8 +901,7 @@ request it conflicts with from one that says nothing."
       ;; lock is held, and retire before enabling any queued owner interrupt.
       (sb-sys:without-interrupts
         (unwind-protect
-             (let ((*world-terminal-client-cancelled-p*           #'cancelled-p)
-                   (image-daemon:*daemon-connect-timeout-seconds* nil))
+             (let ((*world-terminal-client-cancelled-p* #'cancelled-p))
                (setf watch (platform-watch-terminal-resize *platform* #'notice-resize))
                (when (shiftf *terminal-resize-pending-p* nil)
                  (notice-resize))

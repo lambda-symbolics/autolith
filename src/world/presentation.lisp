@@ -1211,9 +1211,9 @@ With LAY-OUT-P each record is laid out again for that width."
 (defun channel-presentation--record-cells (ui presentations &key lay-out-p retention-group)
   "Partition PRESENTATIONS into replay cells accepted by the client transport.
 
-Check the publisher's cursor fields and the actual packet character limit.
-Split oversized batches; replace an oversized singleton's rendered content
-with a notice. Keep its source presentation for later layout and history."
+Include publication cursors when checking frame bounds. Split oversized batches.
+Use a notice in place of rendered content for an oversized single record.
+Keep the source presentation for later layout and history."
   (let ((records (getf (channel-presentation--records-fields
                         ui presentations :lay-out-p lay-out-p)
                       :presentations))
@@ -1221,7 +1221,7 @@ with a notice. Keep its source presentation for later layout and history."
     (presentation--validate-transport-shape records)
     (labels ((check-packet (event)
                "Check that EVENT fits in a packet with the maximum sequence numbers."
-               (image-daemon:daemon-packet-string
+               (world-frame-encode
                 (append event (list :sequence        most-positive-fixnum
                                     :record-sequence most-positive-fixnum)))
                nil)
@@ -1230,8 +1230,8 @@ with a notice. Keep its source presentation for later layout and history."
                "Return bounded cells for matching wire RECORDS and PRESENTATIONS."
                (let* ((event   (list :ui :operation ':records :presentations records))
                       (split-p (handler-case (check-packet event)
-                                 (image-daemon:daemon-error (condition)
-                                   (if (eq (image-daemon:daemon-error-operation condition) ':write-packet)
+                                 (world-frame-error (condition)
+                                   (if (member (world-frame-error-reason condition) '(:size :structure))
                                        t
                                        (error condition))))))
                  (cond

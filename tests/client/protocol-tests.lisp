@@ -148,65 +148,80 @@
                 (world-terminal--find-record configuration channel)))))
   nil)
 
-(-> test-client-protocol-version-tolerance () null)
-(defun test-client-protocol-version-tolerance ()
-  "Test packets of another version neither end a structured connection nor go unanswered when they can be."
+(-> client-protocol-tests--raw-frame (string) (vector (unsigned-byte 8)))
+(defun client-protocol-tests--raw-frame (source)
+  "Frame literal SOURCE without passing it through the message encoder."
+  (let* ((body   (utf8-string-to-octets source))
+         (length (length body))
+         (frame  (make-array (+ 4 length) :element-type '(unsigned-byte 8))))
+    (dotimes (index 4)
+      (setf (aref frame index) (ldb (byte 8 (* 8 (- 3 index))) length)))
+    (replace frame body :start1 4)))
+
+(-> test-client-protocol-frames () null)
+(defun test-client-protocol-frames ()
+  "Test that binary frames can be read in sequence and that invalid requests are rejected."
+  (let* ((message '(:text :delta "É水\"\\" :values (-18 3/7 0.125d0 1.25s0 t nil)))
+         (first   (world-frame-encode message))
+         (second  (world-frame-encode '(:reply :id 42 :ok t)))
+         (input   (flexi-streams:make-in-memory-input-stream
+                   (concatenate '(vector (unsigned-byte 8)) first second))))
+    (let ((multibyte (world-frame-encode (list ':text (make-string 255 :initial-element #\é)))))
+      (test-assert (equalp #(0 0 2 8) (subseq multibyte 0 4))
+                   "The header gives the length of the UTF-8 body in big-endian order."))
+    (test-assert (equal message (world-frame-read input)) "The decoded message equals the original.")
+    (test-assert (equal '(:reply :id 42 :ok t) (world-frame-read input)) "The second frame can be read separately.")
+    (test-assert (null (world-frame-read input)) "Reading at EOF returns NIL."))
+  (dolist (bytes (append '(#(0 0) #(0 0 0 0) #(255 255 255 255) #(0 0 0 2 40) #(0 0 0 1 255))
+                        (mapcar #'client-protocol-tests--raw-frame
+                                '("(\"unclosed)" "(:state . nil)" "(:state) (:state)" "(:state 1/0)"
+                                  "(:state #\\x)" "(:state 'x)" "(:state common-lisp:t)"))))
+    (test-assert (test-caught-error
+                  'world-frame-error
+                  (lambda ()
+                    (world-frame-read (flexi-streams:make-in-memory-input-stream
+                                       (coerce bytes '(vector (unsigned-byte 8)))))))
+                 "Invalid frames are rejected."))
+  (sb-int:with-float-traps-masked (:overflow)
+    (let ((input (flexi-streams:make-in-memory-input-stream
+                  (client-protocol-tests--raw-frame "(:state 1e400)"))))
+      (test-assert (test-caught-error 'world-frame-error (lambda () (world-frame-read input)))
+                   "An overflowing float is rejected even if the overflow trap is masked.")))
   (client-protocol-tests--call
    (lambda (application record)
-     (declare (ignore application))
+     (test-assert (world-terminal-runtime-notify (application-channel-endpoint application))
+                 "The timer notification is acknowledged over the framed connection.")
      (multiple-value-bind (socket stream)
-         (daemon-connect (world-terminal--record-port (rest record)))
+         (world-terminal-connect (world-terminal--record-port (rest record)))
        (unwind-protect
-            (flet ((send (payload)
-                     "Write PAYLOAD as one whole frame, readable or not."
-                     (format stream "~D~%~A" (length payload) payload)
-                     (finish-output stream))
-
-                   (reply (identifier)
-                     "Read packets until the reply to command IDENTIFIER and return it."
-                     (loop for packet = (test-world-terminal--read-packet stream)
-                           when (and (eq (first packet) ':reply)
-                                     (eql (getf (rest packet) :id) identifier))
-                             return packet)))
-              (daemon-write-packet
-               stream (list :world-terminal-request
-                            :version   *daemon-protocol-version*
-                            :token     (world-terminal--record-token (rest record))
-                            :operation ':client
-                            :arguments (list :name "future" :approves-p nil :speaks "v9")))
+            (flet ((send (source)
+                     "Send raw framed SOURCE on the client connection."
+                     (write-sequence (client-protocol-tests--raw-frame source) stream)
+                     (finish-output stream)))
+              (world-terminal--write-request stream ':client
+                                             :token     (world-terminal--record-token (rest record))
+                                             :arguments '(:name "frame probe" :approves-p nil))
               (test-assert (eq (first (test-world-terminal--read-packet stream)) ':attached)
-                           "an attach request with a field this version does not know is accepted")
-              (send "(:state :id 1 no-such-package:thing)")
-              (send "(\"not a message\")")
-              (send "(:state :id)")
-              (send "(:state :id 7 :future-field (1 2 3))")
-              (test-assert (eq (first (getf (rest (reply 7)) :state)) ':world-terminal-status)
-                           "after packets it cannot read, the server answers a command with an unknown field")
-              (send "(:from-the-future :id 8 :value 1)")
-              (test-assert (stringp (getf (rest (reply 8)) :error))
-                           "a command this version does not know gets an error reply and the connection stays"))
+                           "The first packet acknowledges the attachment.")
+              (send "(:state :id 1 :id 2)")
+              (send "(:state :id 3 :name nil :name t)")
+              (send "(:runtime-notify :id 4)")
+              (send "(:state :id 5)")
+              (loop for identifier in '(3 4 5)
+                    for reply = (loop for packet = (test-world-terminal--read-packet stream)
+                                      when (eq (first packet) ':reply) return (rest packet))
+                    do (test-assert (eql (getf reply :id) identifier)
+                                    "The replies have IDs 3, 4 and 5, in that order.")
+                       (test-assert (if (= identifier 5)
+                                        (eq (first (getf reply :state)) ':world-terminal-status)
+                                        (stringp (getf reply :error)))
+                                    "The invalid requests are rejected and the valid one succeeds."))
+              (send "(:state :id 6 invalid)")
+              (test-assert (loop for packet = (world-frame-read stream)
+                                 while packet never (eq (first packet) ':reply))
+                           "The socket is closed without a reply after a syntax error."))
          ; mallet:suppress no-ignore-errors -- the endpoint may have closed the socket already
          (ignore-errors (sb-bsd-sockets:socket-close socket))))))
-  (let ((events nil))
-    (with-input-from-string (input (concatenate
-                                    'string
-                                    (image-daemon:daemon-packet-string '(:text :delta "a" :sequence 1))
-                                    (format nil "~D~%~A" 30 "(:new no-such-package:value 1)")
-                                    (image-daemon:daemon-packet-string '("stray"))
-                                    (image-daemon:daemon-packet-string
-                                     '(:from-the-future :value 1 :sequence 2))))
-      (let ((connection (make-instance 'world-terminal-client-connection
-                                       :entry    nil
-                                       :socket   (make-instance 'sb-bsd-sockets:inet-socket
-                                                                :type ':stream :protocol ':tcp)
-                                       :stream   input
-                                       :attached '(:attached))))
-        (world-terminal-client--read connection (lambda (event) (push event events)))))
-    (test-assert (equal (reverse events)
-                        '((:text :delta "a" :sequence 1)
-                          (:from-the-future :value 1 :sequence 2)
-                          (:closed)))
-                 "a client steps over what it cannot read and hands on events of kinds it does not know"))
   nil)
 
 (-> test-client-protocol-start-failure () null)
@@ -238,7 +253,7 @@
            "startup failure removes the registered client"))))))
   nil)
 
-(defclass client-protocol-test-stream (trivial-gray-streams:fundamental-character-output-stream)
+(defclass client-protocol-test-stream (trivial-gray-streams:fundamental-binary-output-stream)
   ((delegate :initarg :delegate :reader client-protocol-test-stream-delegate
              :documentation "The daemon-owned output stream.")
    (entered :initarg :entered :reader client-protocol-test-stream-entered
@@ -249,21 +264,15 @@
             :documentation "Whether the next write should fail."))
   (:documentation "A borrowed output boundary for structured-client failure tests."))
 
-(defmethod trivial-gray-streams:stream-write-string
-    ((stream client-protocol-test-stream) string &optional (start 0) end)
+(defmethod trivial-gray-streams:stream-write-sequence
+    ((stream client-protocol-test-stream) octets start end &key &allow-other-keys)
   "Delegate output unless the test has armed a gated writer failure."
   (when (client-protocol-test-stream-armed-p stream)
     (sb-thread:signal-semaphore (client-protocol-test-stream-entered stream))
     (when (client-protocol-test-stream-release stream)
       (sb-thread:wait-on-semaphore (client-protocol-test-stream-release stream)))
     (error 'stream-error :stream stream))
-  (write-string string (client-protocol-test-stream-delegate stream) :start start :end end)
-  string)
-
-(defmethod trivial-gray-streams:stream-write-char ((stream client-protocol-test-stream) character)
-  "Write CHARACTER through the same failure boundary as a string."
-  (trivial-gray-streams:stream-write-string stream (string character))
-  character)
+  (write-sequence octets (client-protocol-test-stream-delegate stream) :start start :end end))
 
 (defmethod trivial-gray-streams:stream-finish-output ((stream client-protocol-test-stream))
   "Flush the borrowed output without closing it."
@@ -338,7 +347,7 @@
                                    "the writer reaches the injected transport boundary")
                       (when (eq failure ':overflow)
                         (let ((image-daemon:*attachment-queue-character-limit*
-                                (length (image-daemon:daemon-packet-string '(:queued)))))
+                                 (length (world-frame-encode '(:queued)))))
                           (channel-client-enqueue client '(:queued))
                           (channel-client-enqueue client '(:overflow))))
                       (test-assert (sb-thread:wait-on-semaphore closed :timeout 10)
@@ -362,7 +371,7 @@
 
 (-> test-client-protocol-packet-limit () null)
 (defun test-client-protocol-packet-limit ()
-  "Test oversized replies fail their own call and unsolicited events report omission."
+  "Test that an oversized reply causes a request error and that an oversized event is reported as omitted."
   (client-protocol-tests--call
    (lambda (application entry)
      (let* ((omitted    (sb-thread:make-semaphore))
@@ -378,51 +387,51 @@
                              (setf notice event)
                              (sb-thread:signal-semaphore omitted)))))
             (command    #'world-terminal--client-command)
-            (frame      #'image-daemon:daemon-packet-string))
-       (unwind-protect
-            (test-call-with-function-replacements
-             (list
-              (list 'image-daemon:daemon-packet-string
-                    (lambda (packet)
-                      (let ((image-daemon:*daemon-packet-character-limit* 8192))
-                        (funcall frame packet))))
-              (list 'world-terminal--client-command
-                    (lambda (session operation arguments &key attachment)
-                      (if (eq operation ':oversized)
-                          (list :data (make-string 32768 :initial-element #\x))
-                          (funcall command session operation arguments :attachment attachment)))))
-             (lambda ()
-               (setf caller
-                     (make-thread
-                      (lambda ()
-                        (unwind-protect
-                             (handler-case (world-terminal-client-call connection ':oversized)
-                               (world-terminal-error (condition)
-                                 (setf failure condition)))
-                          (sb-thread:signal-semaphore completed)))
-                      :name "oversized reply caller"))
-               (test-assert (sb-thread:wait-on-semaphore completed :timeout 10)
-                            "an oversized reply settles its correlated request")
-               (test-assert (and failure (< (length (autolith-error-message failure)) 1000))
-                            "the caller receives a bounded world-terminal error")
-               (test-assert
-                (handler-case
-                    (progn
-                      (world-terminal-client-call connection ':oversized :data (make-string 32768))
-                      nil)
-                  (image-daemon:daemon-error ()
-                    t))
-                "an oversized request fails before writing to the transport")
-               (test-assert (getf (world-terminal-client-call connection ':state) :state)
-                            "the next request succeeds on the same connection")
-               (application-clients-publish
-                application (list :text :delta (make-string 32768 :initial-element #\x)))
-               (test-assert (sb-thread:wait-on-semaphore omitted :timeout 10)
-                            "an oversized unsolicited event reports omission")
-               (test-assert (eq (getf (rest notice) :kind) ':text)
-                            "the omission names the event kind")
-               (test-assert (zerop (hash-table-count (world-terminal-client-connection-replies connection)))
-                            "settled calls leave no retained replies")))
+            (frame      #'world-frame-encode))
+        (unwind-protect
+             (test-call-with-function-replacements
+              (list
+               (list 'world-frame-encode
+                     (lambda (packet)
+                       (let ((*world-frame-octet-limit* 8192))
+                         (funcall frame packet))))
+               (list 'world-terminal--client-command
+                     (lambda (session operation arguments &key attachment)
+                        (if (and (eq operation ':state) (getf arguments :data))
+                           (list :data (make-string 32768 :initial-element #\x))
+                           (funcall command session operation arguments :attachment attachment)))))
+              (lambda ()
+                (setf caller
+                      (make-thread
+                       (lambda ()
+                         (unwind-protect
+                               (handler-case (world-terminal-client-call connection ':state :data t)
+                                (world-terminal-error (condition)
+                                  (setf failure condition)))
+                           (sb-thread:signal-semaphore completed)))
+                       :name "oversized reply caller"))
+                (test-assert (sb-thread:wait-on-semaphore completed :timeout 10)
+                             "The call returns after the oversized reply.")
+                (test-assert (and failure (< (length (autolith-error-message failure)) 1000))
+                             "The caller receives a world-terminal error shorter than 1000 characters.")
+                (test-assert
+                 (handler-case
+                     (progn
+                        (world-terminal-client-call connection ':state :data (make-string 32768))
+                        nil)
+                    (world-frame-error ()
+                     t))
+                 "An oversized request is rejected before it is sent.")
+                (test-assert (getf (world-terminal-client-call connection ':state) :state)
+                             "The next request succeeds on the same connection.")
+                (application-clients-publish
+                 application (list :text :delta (make-string 32768 :initial-element #\x)))
+                (test-assert (sb-thread:wait-on-semaphore omitted :timeout 10)
+                             "An omission is reported for the oversized event.")
+                (test-assert (eq (getf (rest notice) :kind) ':text)
+                             "The omission contains the kind of the oversized event.")
+                (test-assert (zerop (hash-table-count (world-terminal-client-connection-replies connection)))
+                             "The reply table is empty after the calls finish.")))
          (world-terminal-client-close connection)
          (when caller
            (join-thread caller))))))
@@ -430,20 +439,21 @@
 
 (-> test-client-protocol-write-failure () null)
 (defun test-client-protocol-write-failure ()
-  "Test a failed command write wakes another pending call and releases reply entries."
+  "Test that a pending call is interrupted when a second call cannot write to the connection."
   (client-protocol-tests--call
    (lambda (application entry)
      (let* ((received   (sb-thread:make-semaphore))
             (release    (sb-thread:make-semaphore))
-            (completed  (sb-thread:make-semaphore))
             (connection (world-terminal-client-connect entry :approves-p nil))
-            (broken     (make-string-output-stream))
+            (broken     (make-instance 'client-protocol-test-stream
+                                       :delegate (world-terminal-client-connection-stream connection)
+                                       :entered  (sb-thread:make-semaphore)
+                                       :release  nil))
             (run        #'application-client-run)
             (stream     #'world-terminal-client-connection-stream)
             (writer     (current-thread))
-            (failure    nil)
             (caller     nil))
-       (close broken)
+       (setf (client-protocol-test-stream-armed-p broken) t)
        (unwind-protect
             (test-call-with-function-replacements
              (list
@@ -451,7 +461,7 @@
                     (lambda (target command &rest arguments)
                       (when (and (eq target application) (eq command ':client-state))
                         (sb-thread:signal-semaphore received)
-                        (sb-thread:wait-on-semaphore release :timeout 10))
+                        (sb-thread:wait-on-semaphore release))
                       (apply run target command arguments)))
               (list 'world-terminal-client-connection-stream
                     (lambda (candidate)
@@ -462,27 +472,26 @@
                (setf caller
                      (make-thread
                       (lambda ()
-                        (unwind-protect
-                             (handler-case
-                                  (world-terminal-client-call connection ':client-state)
-                                (world-terminal-error (condition)
-                                 (setf failure condition)))
-                          (sb-thread:signal-semaphore completed)))
+                        (handler-case (world-terminal-client-call connection ':client-state)
+                          (world-terminal-request-interrupted (condition)
+                            condition)))
                       :name "pending client call"))
-               (test-assert (sb-thread:wait-on-semaphore received :timeout 10)
-                            "one call remains pending while another reaches a failed write")
-               (test-assert (handler-case (progn (world-terminal-client-call connection ':state) nil)
-                              (world-terminal-request-interrupted (condition)
-                                (and (eq (world-terminal-request-interrupted-command condition) ':state)
-                                     (plusp (world-terminal-request-interrupted-identifier condition)))))
-                            "a failed write reports the interrupted request with an unknown execution outcome")
-               (test-assert (sb-thread:wait-on-semaphore completed :timeout 10)
-                            "transport failure wakes every pending call")
-               (test-assert (and (typep failure 'world-terminal-request-interrupted)
-                                 (eq (world-terminal-request-interrupted-command failure) ':client-state)
+               (sb-thread:wait-on-semaphore received)
+               (test-assert
+                (handler-case (progn (world-terminal-client-call connection ':state) nil)
+                  (world-terminal-request-interrupted (condition)
+                    (and (eq (world-terminal-request-interrupted-command condition) ':state)
+                         (plusp (world-terminal-request-interrupted-identifier condition)))))
+                "The failed write is reported as an interruption of the :STATE call.")
+               (let ((failure (join-thread caller)))
+                 (setf caller nil)
+                 (test-assert (and (typep failure 'world-terminal-request-interrupted)
+                                   (eq (world-terminal-request-interrupted-command failure) ':client-state))
+                              "The :CLIENT-STATE call is interrupted before the server can reply."))
+               (test-assert (and (world-terminal-client-connection-write-failed-p connection)
                                  (world-terminal-client-connection-closed-p connection)
                                  (zerop (hash-table-count (world-terminal-client-connection-replies connection))))
-                           "failed calls report interruption and release reply entries on the closed connection")))
+                            "The connection is closed and the reply table is empty.")))
          (sb-thread:signal-semaphore release)
          (world-terminal-client-close connection)
          (when caller

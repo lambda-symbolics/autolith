@@ -395,7 +395,7 @@ from the client")))
   "Start gated work over a connection and return weak references to its owner and to it after teardown."
   (let* ((connection (make-instance 'world-terminal-client-connection
                                     :socket nil
-                                    :stream (make-string-output-stream)))
+                                    :stream (make-in-memory-output-stream)))
          (owner      (world-terminal-client-connection-evaluator connection))
          (other      (make-instance 'client-evaluator))
          (request    '(:evaluation :id "abandoned" :forms ("(values)"))))
@@ -472,7 +472,7 @@ from the client")))
                       "Only actual worker exit releases shared capacity.")))))
   nil)
 
-(defclass client-evaluation-tests-output (trivial-gray-streams:fundamental-character-output-stream)
+(defclass client-evaluation-tests-output (trivial-gray-streams:fundamental-binary-output-stream)
   ((gate :initarg :gate :reader client-evaluation-tests-output-gate
          :documentation "A gate that models stalled output after a partial frame.")
    (started :initarg :started :reader client-evaluation-tests-output-started
@@ -480,17 +480,20 @@ from the client")))
    (fail-p :initform nil :accessor client-evaluation-tests-output-fail-p
            :documentation "Whether releasing the writer causes a transport failure.")
    (writes :initform 0 :accessor client-evaluation-tests-output-writes
-           :documentation "Number of characters accepted before interruption."))
+           :documentation "Number of octets accepted before interruption."))
   (:documentation "A gated partial writer for transport retirement tests."))
 
-(defmethod trivial-gray-streams:stream-write-char ((stream client-evaluation-tests-output) character)
-  "Accept the first character and wait for explicit release or transport failure."
-  (incf (client-evaluation-tests-output-writes stream))
-  (sb-thread:signal-semaphore (client-evaluation-tests-output-started stream))
-  (sb-thread:wait-on-semaphore (client-evaluation-tests-output-gate stream))
-  (when (client-evaluation-tests-output-fail-p stream)
-    (error 'stream-error :stream stream))
-  character)
+(defmethod trivial-gray-streams:stream-write-sequence
+    ((stream client-evaluation-tests-output) octets start end &key &allow-other-keys)
+  "Accept the first octet and wait for explicit release or transport failure."
+  (when (< start end)
+    (incf (client-evaluation-tests-output-writes stream))
+    (sb-thread:signal-semaphore (client-evaluation-tests-output-started stream))
+    (sb-thread:wait-on-semaphore (client-evaluation-tests-output-gate stream))
+    (when (client-evaluation-tests-output-fail-p stream)
+      (error 'stream-error :stream stream))
+    (incf (client-evaluation-tests-output-writes stream) (- end start 1)))
+  octets)
 
 (-> client-evaluation-tests--stalled-writer () null)
 (defun client-evaluation-tests--stalled-writer ()
@@ -500,8 +503,8 @@ from the client")))
          (stream          (make-instance 'client-evaluation-tests-output :gate gate :started started))
          (connection      (make-instance 'world-terminal-client-connection :socket nil :stream stream))
          (other           (make-instance 'world-terminal-client-connection :socket nil
-                                        :stream                                    (make-string-input-stream
-                                                                                    (image-daemon:daemon-packet-string '(:reply :id 7 :ok t)))))
+                                        :stream                                    (flexi-streams:make-in-memory-input-stream
+                                                                                    (world-frame-encode '(:reply :id 7 :ok t)))))
          (writer          nil)
          (queued          nil)
          (queued-failed-p nil))
@@ -519,7 +522,7 @@ from the client")))
            (setf queued
                  (make-thread
                   (lambda ()
-                    (handler-case (world-terminal-client--write-frame connection "second-frame")
+                    (handler-case (world-terminal-client--write-frame connection (world-frame-encode '(:state :id 2)))
                       (world-terminal-error () (setf queued-failed-p t))))
                   :name "evaluation queued writer"))
            (client-evaluator-close (make-instance 'client-evaluator))
@@ -549,15 +552,14 @@ from the client")))
 (defun client-evaluation-tests--peer-cancellation (application record)
   "Timeout old and new structured peers and verify cancellation is explicitly negotiated."
   (dolist (supports-p '(nil t))
-    (multiple-value-bind (socket stream) (daemon-connect (world-terminal--record-port (rest record)))
+    (multiple-value-bind (socket stream) (world-terminal-connect (world-terminal--record-port (rest record)))
       (unwind-protect
            (progn
-             (daemon-write-packet
-              stream (list :world-terminal-request :version *daemon-protocol-version*
-                           :token (world-terminal--record-token (rest record)) :operation ':client
-                           :arguments              (append (list :name "compatibility" :evaluates-p t)
-                                                           (when supports-p (list :cancels-evaluation-p t)))))
-             (test-assert (eq (first (daemon-read-response stream ':client)) ':attached)
+             (world-terminal--write-request stream ':client
+                                            :token     (world-terminal--record-token (rest record))
+                                            :arguments (append (list :name "compatibility" :evaluates-p t)
+                                                               (when supports-p (list :cancels-evaluation-p t))))
+             (test-assert (eq (first (world-terminal--read-response stream ':client)) ':attached)
                           "An evaluation-only old peer and a cancellation-aware peer both attach.")
              (test-assert (task-tests--wait-until
                            (lambda () (application-evaluating-attachment application)) 5)
@@ -574,10 +576,10 @@ from the client")))
              (test-assert (null (client-hub-evaluations (application-client-hub application)))
                           "Timeout removes server pending state for both protocol generations.")
              (sb-sys:with-deadline (:seconds 2)
-               (let ((request (daemon-read-packet stream)))
+               (let ((request (world-frame-read stream)))
                  (test-assert (eq (first request) ':evaluation) "The peer receives its evaluation request.")
                  (if supports-p
-                     (test-assert (equal (daemon-read-packet stream)
+                     (test-assert (equal (world-frame-read stream)
                                          (list :cancel-evaluation :id (getf (rest request) :id)))
                                   "New peers receive best-effort cancellation for that request alone.")
                      (progn

@@ -190,7 +190,7 @@
                      (lambda (&rest arguments) (incf render-calls) (apply render arguments))))
          (lambda ()
            (let* ((wire        (presentation-record->wire record 80))
-                  (packet      (image-daemon:daemon-packet-string (list :ui :operation :records :presentations (list wire))))
+                  (packet      (world-frame-encode (list :ui :operation :records :presentations (list wire))))
                   (back        (presentation-wire->record wire))
                   (description (getf (third wire) :source-input)))
               (test-assert (and (zerop expanded-calls) (zerop render-calls))
@@ -456,10 +456,10 @@
            (loop repeat (if (<= columns 80) 15 100)
                  collect (terminal-span ':tool "styled"))))
     (dolist (columns '(80 418))
-      (let* ((image-daemon:*daemon-packet-character-limit* 32768)
-             (*channel-presentation-log-character-limit*   1)
-             (ui                                           (channel-presentation-create :rows 127 :columns columns))
-             (identifiers                                  (loop for index below 16 collect (list ':synthetic index)))
+      (let* ((*world-frame-octet-limit*                  32768)
+             (*channel-presentation-log-character-limit* 1)
+             (ui                                         (channel-presentation-create :rows 127 :columns columns))
+             (identifiers                                (loop for index below 16 collect (list ':synthetic index)))
              (records
                (loop for identifier in identifiers
                      for entry = (layout columns)
@@ -471,11 +471,11 @@
                                                        (list :entry-kind   ':tool-call
                                                              :entry-layout #'layout
                                                              :origin       origin))))))
-             (delivered                                    nil))
+             (delivered                                  nil))
         (labels ((transport (event)
                    "Append publication cursors and frame EVENT as a native packet."
                    (let ((packet (append event (list :sequence 1 :record-sequence (length records)))))
-                     (image-daemon:daemon-packet-string packet)
+                     (world-frame-encode packet)
                      packet))
 
                  (record-identifiers (events)
@@ -505,8 +505,10 @@
             (handler-case
                 (transport (list* :ui :operation ':records
                                   (channel-presentation--records-fields ui records)))
-              (image-daemon:daemon-error (condition)
-                (setf rejected-p (eq (image-daemon:daemon-error-operation condition) ':write-packet))))
+              (world-frame-error (condition)
+                (unless (eq (world-frame-error-reason condition) ':size)
+                  (error condition))
+                (setf rejected-p t)))
             (test-assert (eq rejected-p (= columns 418))
                          "Only the unsplit wide transcript exceeds the configured packet budget."))
           (test-assert (= (length records) (terminal-ui-present-records ui records))
@@ -549,10 +551,10 @@
                               (zerop (deque-count (channel-presentation-transcript-log ui)))
                               (null (funcall events)))
                          "An invalid individual record is rejected before publishing or finalizing it."))))))
-  (let ((image-daemon:*daemon-packet-character-limit* 32768))
+  (let ((*world-frame-octet-limit* 32768))
     (dolist (entry (list (loop repeat 4000 collect (terminal-span ':tool "x"))
-                         (make-string (1+ image-daemon:*daemon-packet-character-limit*)
-                                      :initial-element #\x)))
+                         (make-string (1+ *world-frame-octet-limit*)
+                                     :initial-element #\x)))
       (let* ((ui     (channel-presentation-create :rows 127 :columns 418))
              (record (list '(:conversation "synthetic" 1) entry
                            (list :entry-kind ':tool-result :kind ':result :state ':done
@@ -563,7 +565,7 @@
        (labels ((wire-record ()
                   "Transport and read the retained singleton."
                   (let* ((events (mapcar (lambda (event)
-                                          (image-daemon:daemon-packet-string event)
+                                          (world-frame-encode event)
                                           event)
                                         (channel-presentation-replay ui)))
                          (event  (find ':records events
@@ -589,14 +591,14 @@
                       "An oversized wider replay uses the same width-independent notice."))))
    (let* ((*channel-presentation-log-character-limit* most-positive-fixnum)
           (ui                                         (channel-presentation-create :rows 127 :columns 418))
-          (text                                       (make-string (floor image-daemon:*daemon-packet-character-limit* 2)
+          (text                                       (make-string (floor *world-frame-octet-limit* 2)
                                                                    :initial-element #\x))
           (records                                    (list (list ':first text nil) (list ':second text nil))))
      (test-assert (= 2 (terminal-ui-present-records ui records))
                   "A packet-size-only overflow splits the publication without replacing its records.")
      (let ((wires nil))
        (dolist (event (channel-presentation-replay ui))
-           (image-daemon:daemon-packet-string event)
+           (world-frame-encode event)
          (when (eq (getf (rest event) :operation) ':records)
            (setf wires (append wires (getf (rest event) :presentations)))))
        (test-assert (and (= (length wires) 2)
@@ -709,7 +711,7 @@
                                            :key (lambda (entry) (getf entry :name)) :test #'equal))))
                             (funcall seen))))
                (dolist (event (butlast events))
-                  (image-daemon:daemon-packet-string event)
+                  (world-frame-encode event)
                  (channel-subscription-present-event view event))
                (test-assert (find "(status)" (terminal-ui--reconcile-completions ui)
                                   :key (lambda (entry) (getf entry :name)) :test #'equal)

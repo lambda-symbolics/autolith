@@ -822,7 +822,7 @@
   test-client-work-shutdown
   test-client-protocol-disconnect
   test-client-protocol-start-failure
-  test-client-protocol-version-tolerance
+  test-client-protocol-frames
   test-client-protocol-packet-limit
   test-client-protocol-cursor-tail
   test-client-protocol-write-failure)

@@ -103,66 +103,65 @@ Return the session identifier and whether the server started the channel for
 this open. If ENDPOINT-HANDOFF-P is true, the third value is an endpoint entry
 for the first attachment, or NIL if the server did not supply a valid record."
   (channel-loading-report 1 "Connecting to world")
-  (let ((image-daemon:*daemon-connect-timeout-seconds* nil))
-    (multiple-value-bind (rows columns)
-        (terminal-current-size)
-      (loop
-        (world-terminal-client-check-cancellation)
-        (let* ((entry    (world-client--entry configuration
-                                              :permission-mode   permission-mode
-                                              :immutable-p       immutable-p
-                                              :attach-expected-p attach-expected-p))
-               (response
-                 (handler-case
-                     ;; Wait for the answer instead of sending the open again.
-                     ;; The first open can be slow because it migrates every
-                     ;; conversation, and a second open could start another channel.
-                      (progn
-                       (channel-loading-report 2 "Selecting an available channel")
-                       (world-terminal-query-record
-                        entry ':open
-                        (append (when channel
-                                  (list :channel channel))
-                                (when directory
-                                  (list :directory (namestring directory)))
-                                (when inbox-p (list :inbox-p t))
-                                (when latest-p (list :latest-p t))
-                                (when launch
-                                  (list :launch launch))
-                                (when new-p
-                                  (list :new-p t))
-                                (when mcp-servers
-                                  (list :mcp-servers (json-encode (coerce mcp-servers 'vector))))
-                                (when switch-p
-                                  (list :switch-p t))
-                                (when (and attach-expected-p endpoint-handoff-p)
-                                  (list :endpoint-handoff-p t))
-                                (list :progress-p      t
-                                      :permission-mode permission-mode
-                                      :pick-channel-p  (not (null pick-channel-p))
-                                      :rows            rows
-                                      :columns         columns
-                                      :styled-p        (not (null (terminal-environment-styling-p)))))))
-                   (world-terminal-error (condition)
-                     ;; Only an explicit rejection establishes that retrying is safe.
-                     ;; A transport failure may follow an accepted mutating open.
-                     (world-terminal-client-check-cancellation)
-                     (if (world-terminal-error-retry-p condition)
-                        nil
-                        (error condition))))))
-          (if response
-              (let ((identifier (getf (rest response) :session-id)))
-                (unless (non-empty-string-p identifier)
-                  (error 'world-terminal-error
-                         :message   "The world server did not name the opened channel."
-                         :operation ':open))
-                (when attach-expected-p
-                  (channel-loading-report 6 "Attaching terminal"))
-                (return (values identifier (not (null (getf (rest response) :started-p)))
-                                (when (and attach-expected-p endpoint-handoff-p)
-                                  (world-terminal--handoff-entry configuration identifier
-                                                                 (getf (rest response) :endpoint))))))
-              (sleep 0.5)))))))
+  (multiple-value-bind (rows columns)
+      (terminal-current-size)
+    (loop
+      (world-terminal-client-check-cancellation)
+      (let* ((entry    (world-client--entry configuration
+                                            :permission-mode   permission-mode
+                                            :immutable-p       immutable-p
+                                            :attach-expected-p attach-expected-p))
+             (response
+               (handler-case
+                   ;; Wait for the answer instead of sending the open again.
+                   ;; The first open can be slow because it migrates every
+                   ;; conversation, and a second open could start another channel.
+                    (progn
+                     (channel-loading-report 2 "Selecting an available channel")
+                     (world-terminal-query-record
+                      entry ':open
+                      (append (when channel
+                                (list :channel channel))
+                              (when directory
+                                (list :directory (namestring directory)))
+                              (when inbox-p (list :inbox-p t))
+                              (when latest-p (list :latest-p t))
+                              (when launch
+                                (list :launch launch))
+                              (when new-p
+                                (list :new-p t))
+                              (when mcp-servers
+                                (list :mcp-servers (json-encode (coerce mcp-servers 'vector))))
+                              (when switch-p
+                                (list :switch-p t))
+                              (when (and attach-expected-p endpoint-handoff-p)
+                                (list :endpoint-handoff-p t))
+                              (list :progress-p      t
+                                    :permission-mode permission-mode
+                                    :pick-channel-p  (not (null pick-channel-p))
+                                    :rows            rows
+                                    :columns         columns
+                                    :styled-p        (not (null (terminal-environment-styling-p)))))))
+                 (world-terminal-error (condition)
+                   ;; Only an explicit rejection establishes that retrying is safe.
+                   ;; A transport failure may follow an accepted mutating open.
+                   (world-terminal-client-check-cancellation)
+                   (if (world-terminal-error-retry-p condition)
+                      nil
+                      (error condition))))))
+        (if response
+            (let ((identifier (getf (rest response) :session-id)))
+              (unless (non-empty-string-p identifier)
+                (error 'world-terminal-error
+                       :message   "The world server did not name the opened channel."
+                       :operation ':open))
+              (when attach-expected-p
+                (channel-loading-report 6 "Attaching terminal"))
+              (return (values identifier (not (null (getf (rest response) :started-p)))
+                              (when (and attach-expected-p endpoint-handoff-p)
+                                (world-terminal--handoff-entry configuration identifier
+                                                               (getf (rest response) :endpoint))))))
+            (sleep 0.5))))))
 
 
 ;;;; -- Scripted Input --

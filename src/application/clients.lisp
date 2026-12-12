@@ -571,7 +571,8 @@ waiting caller owns the pool; cancellation never interrupts the channel thread."
                                                :pid                  pid)))
     (setf (channel-client-attachment client)
           (make-instance 'channel-client-transport
-                         :client client :socket socket :stream stream :mode ':read-only
+                          :client client :socket socket :mode ':read-only
+                          :stream        (make-instance 'world-frame-output-stream :stream stream)
                          :transport-lock transport-lock))
     client))
 
@@ -623,12 +624,11 @@ waiting caller owns the pool; cancellation never interrupts the channel thread."
 (defmethod image-daemon:attachment-packet-string ((transport channel-client-transport) event)
   "Frame EVENT, retaining reply identity or event cursors when its payload is too large."
   (declare (ignore transport))
-  (handler-case (image-daemon:daemon-packet-string event)
-    (image-daemon:daemon-error ()
-      (image-daemon:daemon-packet-string
+  (handler-case (world-frame-queue-string event)
+    (world-frame-error ()
+      (world-frame-queue-string
        (if (eq (first event) ':reply)
-           (list :reply :id (getf (rest event) :id)
-                 :error "The reply exceeded the packet size limit.")
+           (list :reply :id (getf (rest event) :id) :error "The reply could not be encoded.")
            (list :omitted         :kind (first event)
                  :sequence        (getf (rest event) :sequence)
                  :record-sequence (getf (rest event) :record-sequence)))))))

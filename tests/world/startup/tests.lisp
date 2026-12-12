@@ -323,21 +323,39 @@ With PERSISTED-P its conversation holds a message."
                                                   :alive-p (lambda () (< probes 2))))
                (= probes 2))
           "An unpublished launch ends when its owned processes have exited."))))
-    (let* ((token   (daemon-random-token))
-           (runtime (image-daemon:daemon-runtime-create
-                      :class           'channel-endpoint
-                     :directory        (world-endpoint-directory configuration)
-                     :identifier       "world"
-                     :token            token
-                     :request-function (lambda (runtime request &key socket stream)
-                                         (declare (ignore runtime request socket))
-                                         (daemon-write-packet
-                                          stream (list :ok :status (list :world-status)))))))
+    (let* ((token      (daemon-random-token))
+           (generation (get-universal-time))
+           (stopping-p nil)
+           (runtime    (image-daemon:daemon-runtime-create
+                        :class            'channel-endpoint
+                        :directory        (world-endpoint-directory configuration)
+                        :identifier       "world"
+                        :token            token
+                        :created-at       generation
+                        :request-function (lambda (runtime request &key socket stream)
+                                            (declare (ignore runtime request socket))
+                                            (world-frame-write
+                                             stream (list :ok :status
+                                                          (list :world-status :session-id "world"
+                                                                :pid (current-process-id) :created-at generation
+                                                                :stopping-p   stopping-p)))))))
       (image-daemon:daemon-runtime-start runtime)
       (unwind-protect
            (progn
              (test-assert (string= (world-startup--wait-for-fresh configuration token 0) "world")
                           "the world wait resolves a published endpoint carrying the launch token")
+             (let ((entry (first (image-daemon:daemon-registry-discover
+                                  (world-endpoint-directory configuration)))))
+               (test-assert (null (world-startup--ready-identifier entry (current-process-id)))
+                            "The old process cannot satisfy replacement readiness.")
+               (incf generation)
+               (test-assert (null (world-startup--ready-identifier entry 0))
+                            "A status response for a different generation does not establish readiness.")
+               (decf generation)
+               (setf stopping-p t)
+               (test-assert (null (world-startup--ready-identifier entry 0))
+                            "A stopping world server does not satisfy readiness.")
+               (setf stopping-p nil))
              (let ((discover (symbol-function 'image-daemon:daemon-registry-discover))
                    (probes   0))
                (test-call-with-function-replacements

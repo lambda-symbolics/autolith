@@ -48,11 +48,8 @@
 ;;; the submission ran at once or its work already finished, and its
 ;;; :WORK-FINISHED event came before the reply.
 ;;;
-;;; Client and server may be of different versions. Each side reads the
-;;; fields it knows and ignores the rest, a command the server does not know
-;;; gets an error reply, an event the client does not know is its to ignore,
-;;; and a packet that cannot be decoded at all is skipped. None of these ends
-;;; the connection.
+;;; A malformed frame ends the connection. A message with invalid fields can
+;;; receive an error reply if the request ID is unambiguous.
 
 (defparameter *world-terminal-client-permission-modes* '(:ask :auto :sandboxed :full-access)
   "The permission modes a structured client may select for its channel.")
@@ -63,9 +60,6 @@
 (-> world-terminal--serve-client (channel-endpoint list &key (:socket t) (:stream stream)) null)
 (defun world-terminal--serve-client (session request &key socket stream)
   "Serve REQUEST's structured client on STREAM until it disconnects."
-  (unless (world-terminal--valid-request-p request session)
-    (daemon-write-packet stream (list :error :message "The world-terminal request was rejected."))
-    (return-from world-terminal--serve-client nil))
   (let* ((application (channel-endpoint-application session))
          (arguments   (world-terminal--request-field request :arguments))
          (name        (getf arguments :name))
@@ -96,32 +90,43 @@
                                       :server-version *autolith-version*
                                       :state          (world-terminal-status-snapshot session)))
              (world-terminal-error (condition)
-              (daemon-write-packet stream (list :error  :message (autolith-error-message condition)
-                                               :retry-p (world-terminal-error-retry-p condition)))
+              (world-frame-write stream (list :error   :message (autolith-error-message condition)
+                                              :retry-p (world-terminal-error-retry-p condition)))
               (return-from world-terminal--serve-client nil)))
            (application-clients-note-controller application client)
            (when (channel-client-controls-p client)
              ;; A terminal shows the channel from now on.
              (application-sync-window-title application)
              (application-world-attached application))
-           (loop for command = (handler-case (daemon-read-decodable-packet stream)
+           (loop for command = (handler-case (world-frame-read stream)
                                  (error ()
                                    nil))
                  while (and command (not (channel-client-closed-p client)))
                  do (cond
-                      ((world-terminal-message-p command :request-p t)
-                       (application-clients-note-controller application client)
-                       (world-terminal--run-client-command session command
-                                                           :client client
-                                                           :inputs inputs))
-                      ((and (consp command) (consp (rest command))
-                            (consp (nthcdr 2 command)) (eq (second command) ':id)
-                            (typep (third command) '(integer 0 *)))
-                       (channel-client-enqueue client (list :reply :id (third command)
-                                                            :error "Invalid client request fields."))))))
+                        ((and (world-terminal-message-p command :request-p t)
+                              (or (assoc (first command) *application-client-methods*)
+                                  (member (first command) '(:submit :cancel :answer :evaluated :mode :state
+                                                            :input :geometry :detach :event
+                                                            :input-history :transcript-history))))
+                         (application-clients-note-controller application client)
+                         (world-terminal--run-client-command session command
+                                                             :client client
+                                                             :inputs inputs))
+                        ((world-terminal--client-request-identifier command)
+                         (channel-client-enqueue client (list :reply :id (third command)
+                                                              :error "Invalid client request fields."))))))
       (client-input-queue-close inputs)
       (channel-client-close client)))
   nil)
+
+(-> world-terminal--client-request-identifier (list) (option (integer 0)))
+(defun world-terminal--client-request-identifier (command)
+  "Return the initial request ID only if no second ID field is present."
+  (and (eq (second command) ':id)
+       (typep (third command) '(integer 0))
+       (not (loop for fields on (nthcdr 3 command) by (lambda (tail) (rest (rest tail)))
+                  thereis (eq (first fields) ':id)))
+       (third command)))
 
 (-> world-terminal--queued-input-p (list) boolean)
 (defun world-terminal--queued-input-p (command)
@@ -271,7 +276,7 @@ is this call's own, however many the reader takes meanwhile."
        (make-thread #'reply :name "Autolith client operation"))
       ((world-terminal--queued-input-p command)
        (unless (eq (client-input-queue-push
-                    inputs #'reply :characters (length (image-daemon:daemon-packet-string command)))
+                    inputs #'reply :characters (length (world-frame-encode command)))
                    ':accepted)
          (channel-client-enqueue
           client (list :reply :id (getf (rest command) :id)
@@ -398,8 +403,9 @@ whatever would change the channel."
         (:detach
          nil)
         (:event
-         (let ((event        (getf arguments :event))
-               (presentation (application-presentation application)))
+         (let* ((value        (getf arguments :event))
+                (event        (if (typep value '(string 1)) (char value 0) value))
+                (presentation (application-presentation application)))
            (list :accepted-p
                  (and presentation
                       (world-terminal--terminal-event-p event)
@@ -565,20 +571,17 @@ channel and incarnation of ENTRY in the greeting before initializing the connect
         (stream     nil)
         (connection nil))
     (multiple-value-setq (socket stream)
-      (daemon-connect (world-terminal--record-port record)))
+      (world-terminal-connect (world-terminal--record-port record)))
     (handler-case
         (progn
-          (daemon-write-packet stream
-                               (list :world-terminal-request
-                                     :version   *daemon-protocol-version*
-                                     :token     (world-terminal--record-token record)
-                                    :operation  operation
-                                     :arguments (list* :name                 name
-                                                       :approves-p           approves-p
-                                                       :evaluates-p          evaluates-p
-                                                       :cancels-evaluation-p evaluates-p
-                                                       :after-sequence       after-sequence
-                                                       arguments)))
+           (world-terminal--write-request
+            stream operation :token     (world-terminal--record-token record)
+                             :arguments (list* :name                 name
+                                               :approves-p           approves-p
+                                               :evaluates-p          evaluates-p
+                                               :cancels-evaluation-p evaluates-p
+                                               :after-sequence       after-sequence
+                                               arguments))
           (let ((greeting (world-terminal-client--read-greeting stream cancelled-p)))
             (unless (eq (first greeting) ':attached)
               (error 'world-terminal-client-rejected
@@ -609,7 +612,7 @@ channel and incarnation of ENTRY in the greeting before initializing the connect
         (ignore-errors (sb-bsd-sockets:socket-close socket))
         (error condition)))))
 
-(-> world-terminal-client--write-frame (world-terminal-client-connection string) null)
+(-> world-terminal-client--write-frame (world-terminal-client-connection (vector (unsigned-byte 8))) null)
 (defun world-terminal-client--write-frame (connection frame)
   "Serialize FRAME and retire an interrupted stream before another writer can enter."
   (with-lock-held ((world-terminal-client-connection-write-lock connection))
@@ -620,7 +623,7 @@ channel and incarnation of ENTRY in the greeting before initializing the connect
     (let ((finished-p nil))
       (unwind-protect
            (progn
-             (write-string frame (world-terminal-client-connection-stream connection))
+             (write-sequence frame (world-terminal-client-connection-stream connection))
              (finish-output (world-terminal-client-connection-stream connection))
              (setf finished-p t))
         (unless finished-p
@@ -652,7 +655,7 @@ channel and incarnation of ENTRY in the greeting before initializing the connect
                                     (world-terminal-method-data-p arguments)))
                      (error 'world-terminal-error :operation ':client
                                                   :message   "Invalid client request fields."))
-                   (image-daemon:daemon-packet-string packet))))
+                   (world-frame-encode packet))))
     (handler-case (world-terminal-client--write-frame connection frame)
       (error (condition)
         (world-terminal-client--disconnect connection)
@@ -723,7 +726,7 @@ channel may answer by asking this client something first."
                  (when (world-terminal-client-connection-closed-p connection)
                    (return-from world-terminal-client--evaluation-answer nil))
                  (incf (world-terminal-client-connection-next-identifier connection))))
-             (frame (image-daemon:daemon-packet-string
+             (frame (world-frame-encode
                      (list* (first packet) :id identifier (rest packet)))))
         (world-terminal-client--write-frame connection frame))
     (error ()
@@ -747,11 +750,9 @@ channel may answer by asking this client something first."
 (defun world-terminal-client--read (connection event-function &key evaluates-p)
   "Read events and pending replies, then close the socket and report (:closed).
 
-With EVALUATES-P, evaluation requests are run and answered here. A server of
-another version may send what this client cannot read: an undecodable packet
-is skipped and a malformed one dropped."
+If EVALUATES-P is true, answer evaluation requests. Stop after a malformed frame."
   (unwind-protect
-       (loop for packet = (handler-case (daemon-read-decodable-packet
+       (loop for packet = (handler-case (world-frame-read
                                          (world-terminal-client-connection-stream connection))
                             (error ()
                               nil))
@@ -798,8 +799,8 @@ is skipped and a malformed one dropped."
 (defun world-terminal-client--disconnect (connection)
   "Mark CONNECTION closed, wake callers and shut down I/O once.
 
-The reader owns final socket closure. Hold the state lock through shutdown
-so it cannot race that closure; never close a stream under this lock."
+The reader closes the socket. Hold the state lock through shutdown to avoid
+racing socket closure. Close the stream outside this lock."
   (client-evaluator-close (world-terminal-client-connection-evaluator connection))
   (with-lock-held ((world-terminal-client-connection-lock connection))
     (unless (world-terminal-client-connection-closed-p connection)

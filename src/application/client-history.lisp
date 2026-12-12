@@ -18,15 +18,10 @@
 
 (-> application-client-history--frame-size (list) (option integer))
 (defun application-client-history--frame-size (event)
-  "Count a portable frame, or return NIL if it exceeds packet bounds."
-  (handler-case
-        (length (image-daemon:daemon-packet-string event))
-    (image-daemon:daemon-error (condition)
-      (unless (eq (image-daemon:daemon-error-operation condition) ':write-packet)
-        (error condition))
-      nil)
-    (portable-value-error (condition)
-      (unless (eq (portable-value-error-reason condition) ':nodes)
+  "Count the binary frame, or return NIL if it exceeds the transport bounds."
+  (handler-case (length (world-frame-encode event))
+    (world-frame-error (condition)
+      (unless (member (world-frame-error-reason condition) '(:size :structure))
         (error condition))
       nil)))
 
@@ -337,7 +332,7 @@ An operation overridden since attachment is declined without executing the pager
                       (application-client-history-page
                         application before :record-limit record-limit :character-limit
                        (max 0 (min *application-client-history-character-limit*
-                                   (- image-daemon:*daemon-packet-character-limit* 1024)
+                                    (- *world-frame-octet-limit* 1024)
                                    (- (floor image-daemon:*attachment-queue-character-limit* 2) 1024))))
                     (when (and (getf fields :more-p) (= (getf fields :before-sequence) before))
                       (error 'world-terminal-error :operation ':transcript-history

@@ -28,6 +28,11 @@
   "Shut down TRANSPORT and leave stream closure to the endpoint request owner."
   (image-daemon:attachment-shutdown transport))
 
+(defmethod image-daemon:attachment-packet-string ((transport world-change-transport) event)
+  "Encode EVENT for the binary world attachment queue."
+  (declare (ignore transport))
+  (world-frame-queue-string event))
+
 (-> world-change-feed-start (world-change-feed configuration) null)
 (defun world-change-feed-start (feed configuration)
   "Listen for CONFIGURATION's committed changes until FEED is closed."
@@ -66,8 +71,9 @@
 (-> world-change-feed-serve (world-change-feed &key (:socket t) (:stream stream) (:transport-lock t)) null)
 (defun world-change-feed-serve (feed &key socket stream transport-lock)
   "Subscribe before the greeting, then serve read-only invalidations until disconnection."
-  (let ((client (make-instance 'world-change-transport :socket socket :stream stream
-                              :mode ':read-only :transport-lock transport-lock)))
+  (let ((client (make-instance 'world-change-transport :socket socket
+                               :stream                         (make-instance 'world-frame-output-stream :stream stream)
+                               :mode ':read-only :transport-lock transport-lock)))
     (unwind-protect
          (block nil
            (with-lock-held ((world-change-feed-lock feed))
@@ -78,7 +84,7 @@
              (push client (world-change-feed-clients feed)))
            (image-daemon:attachment-start client)
            ;; A subscriber has no commands. Closing or writing ends its subscription.
-           (daemon-read-packet stream))
+           (world-frame-read stream))
       (with-lock-held ((world-change-feed-lock feed))
        (setf (world-change-feed-clients feed) (cl:delete client (world-change-feed-clients feed) :test #'eq)))
       (image-daemon:attachment-close client)))

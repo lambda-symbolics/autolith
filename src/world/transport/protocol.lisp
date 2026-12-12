@@ -101,26 +101,3 @@
 ;;;; -- image-daemon Host Wiring --
 
 (setf image-daemon:*daemon-error-class* 'world-terminal-error)
-
-(-> world-terminal--read-response (stream keyword) list)
-(defun world-terminal--read-response (stream operation)
-  "Read one required channel response without adding a deadline."
-  (daemon-read-response stream operation :deadline-p nil))
-
-(-> world-terminal-call (t t keyword &key (:arguments t)) list)
-(defun world-terminal-call (port token operation &key arguments)
-  "Send one authenticated channel OPERATION with ARGUMENTS and return its response."
-  (daemon-call port token operation
-               :arguments           arguments
-               :request-tag         ':world-terminal-request
-               :response-deadline-p nil))
-
-(-> world-terminal-runtime-notify (image-daemon:daemon-runtime) boolean)
-(defun world-terminal-runtime-notify (runtime)
-  "Wake RUNTIME's existing listener after a host deadline changes."
-  (and (image-daemon:daemon-runtime-live-p runtime)
-       (or (eq (image-daemon:daemon-runtime-server-thread runtime) (current-thread))
-           (equal (world-terminal-call
-                   (image-daemon:daemon-runtime-port runtime)
-                   (image-daemon:daemon-runtime-token runtime) ':runtime-notify)
-                  '(:runtime-notified)))))

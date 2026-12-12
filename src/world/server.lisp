@@ -249,12 +249,6 @@ the process could fork, and a new thread serves the application again."))
     :documentation "The server answering at this endpoint."))
   (:documentation "The authenticated endpoint through which clients open channels."))
 
-(defmethod image-daemon:daemon-runtime-request-valid-p ((endpoint world-endpoint) request)
-  "Authenticate world control requests using the channel terminal protocol."
-  (image-daemon:daemon-request-valid-p
-   request (image-daemon:daemon-runtime-token endpoint)
-   :request-tag ':world-terminal-request))
-
 (defmethod management-repl-owner-configuration ((owner world-server))
   "The server configures the endpoint from its base configuration."
   (world-server-configuration owner))
@@ -828,7 +822,7 @@ REASON, when given, is what each attached terminal is told before it lets go."
 (defun world-server--handle-request (runtime request &key socket stream)
   "Answer one authenticated world REQUEST on STREAM."
   (let* ((server    (world-endpoint-server runtime))
-         (operation (getf (rest request) :operation))
+         (operation (first request))
          (arguments (getf (rest request) :arguments)))
     (when (eq operation ':watch-world)
       (world-change-feed-serve (world-server-change-feed server) :socket socket :stream stream
@@ -841,14 +835,12 @@ REASON, when given, is what each attached terminal is told before it lets go."
                      (handler-bind ((channel-loading-progress
                                      (lambda (progress)
                                        (when (getf arguments :progress-p)
-                                         (daemon-write-packet stream
-                                                              (list :progress
-                                                                    :step
-                                                                    (channel-loading-progress-step
-                                                                     progress)
-                                                                    :description
-                                                                    (channel-loading-progress-description
-                                                                     progress)))))))
+                                         (world-frame-write stream
+                                                            (list :progress
+                                                                  :step
+                                                                  (channel-loading-progress-step progress)
+                                                                  :description
+                                                                  (channel-loading-progress-description progress)))))))
                        (if (eq operation ':stop)
                            (world-server--dispatch server operation arguments :defer-stop-p t)
                            (values (world-server--dispatch server operation arguments))))
@@ -859,7 +851,7 @@ REASON, when given, is what each attached terminal is told before it lets go."
                                  (member (world-error-operation condition) '(:checkpointing :recovering)))
                         (list :retry-p t)))))
                ;; Finish the reply before starting shutdown, which can close this socket.
-               (unwind-protect (daemon-write-packet stream response)
+               (unwind-protect (world-frame-write stream response)
                  (when stop (funcall stop))))))
       (if (eq operation ':open)
           (world-server--call-with-open-admission server #'answer :check-p nil)
@@ -1093,7 +1085,8 @@ started must not end one another terminal attached to since."
 
 (-> world-server-quiesce (world-server list) list)
 (defun world-server-quiesce (server channels)
-  "Close idle unattended hosts in CHANNELS and wait outside admission locks for lease release. Return channel/state pairs; refuse attached, running and unavailable hosts."
+  "Close idle unattended hosts in CHANNELS and wait outside admission locks for lease release.
+Return a response whose :STATES field contains (CHANNEL STATE) rows."
   (progn
    (with-lock-held ((world-server-open-lock server))
      (when (world-server-checkpointing-p server)
@@ -1108,22 +1101,22 @@ started must not end one another terminal attached to since."
           (states
            (mapcar
             (lambda (host)
-              (cons (world-host-channel host)
-                    (cond ((world-host-attached-p host)
-                           ':attached)
-                          ((world-server--host-idle-p host)
-                           ':idle)
-                          (t
-                           ':running))))
+               (list (world-host-channel host)
+                     (cond ((world-host-attached-p host)
+                            ':attached)
+                           ((world-server--host-idle-p host)
+                            ':idle)
+                           (t
+                            ':running))))
             hosts)))
-     (when (every (lambda (state) (eq (rest state) ':idle)) states)
+      (when (every (lambda (state) (eq (second state) ':idle)) states)
        (dolist (host hosts)
          (let* ((application (world-host-application host))
                 (session     (application-channel-endpoint application))
                 (controller  (application-input-controller application))
                 (state
                  (assoc (world-host-channel host) states :test #'string=)))
-           (setf (rest state)
+            (setf (second state)
                  (if (and session controller)
                       ;; Match input dispatch: take the controller lock before the endpoint lock.
                      (with-lock-held ((application-input-controller-lock controller))
@@ -1141,14 +1134,14 @@ started must not end one another terminal attached to since."
                      ':hosted))))
        (dolist (host hosts)
          (let ((state (assoc (world-host-channel host) states :test #'string=)))
-           (when (eq (rest state) ':closing)
+            (when (eq (second state) ':closing)
              (let ((thread (world-host-thread host)))
                (when thread
                  (sb-thread:join-thread thread :timeout 10 :default nil))
-               (setf (rest state)
-                     (if (and thread (thread-alive-p thread))
-                         ':hosted
-                         ':closed)))))))
+               (setf (second state)
+                    (if (and thread (thread-alive-p thread))
+                        ':hosted
+                        ':closed)))))))
      (list :ok :states states))))
 
 
@@ -1499,9 +1492,13 @@ running keeps the mode it started under."
 (-> world-server--startup-status (world-startup) list)
 (defun world-server--startup-status (startup)
   "Return bounded ownership, phase and monotonic measurements for one startup."
-  (let ((host (world-startup-host startup)))
-    (list :identifier (world-startup-identifier startup)
-          :key        (world-startup-key startup)
+  (let ((host       (world-startup-host startup))
+        (identifier (world-startup-identifier startup))
+        (key        (world-startup-key startup)))
+    (list :identifier identifier
+          :key        (if (eq (first key) ':new)
+                          (list ':new identifier)
+                          key)
           :phase      (cond ((and host (world-host-failure host))
                              ':failed)
                             ((and host (world-host-ready-p host))

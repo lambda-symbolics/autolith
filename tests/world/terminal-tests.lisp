@@ -31,12 +31,9 @@ shows on a test terminal."
 
 (-> test-world-terminal--read-packet (stream) list)
 (defun test-world-terminal--read-packet (stream)
-  "Return one packet after a bounded wait for STREAM input."
-  (test-assert
-   (task-tests--wait-until (lambda () (listen stream)) 10)
-   "the world-terminal connection produces its next packet promptly")
-  (or (daemon-read-packet stream)
-      (error "The world-terminal connection closed before its next packet.")))
+  "Read one framed packet from STREAM. Signal an error at EOF."
+  (or (world-frame-read stream)
+      (error "The world-terminal connection closed before the next packet.")))
 
 (-> test-world-terminal--present
     ((or channel-endpoint cons)
@@ -1101,7 +1098,7 @@ Each transcript event takes a line of its own."
               (lambda (terminal)
                 (declare (ignore terminal))
                 nil))
-        (list 'daemon-connect
+        (list 'world-terminal-connect
               (lambda (port)
                 (declare (ignore port))
                 (error "Noninteractive attach reached the network."))))
@@ -1192,10 +1189,10 @@ Each transcript event takes a line of its own."
          (test-assert (application-world-terminal-paused-p application)
           "world-terminal pause holds queued primary work")
          (let ((kill-response-state nil)
-               (write-packet        (symbol-function 'daemon-write-packet)))
+               (write-packet        (symbol-function 'world-frame-write)))
            (test-call-with-function-replacements
             (list
-             (list 'daemon-write-packet
+             (list 'world-frame-write
                    (lambda (stream packet)
                      (let ((result (funcall write-packet stream packet)))
                        (when (and (eq (first packet) ':ok)

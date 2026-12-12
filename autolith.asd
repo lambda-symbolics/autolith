@@ -120,6 +120,7 @@
                                           (:file "core/supervised-process")
                                           (:file "core/source-files")
                                           (:file "core/streams")
+                                          (:file "world/transport/framing")
                                           (:file "core/text-buffer")
                                           (:file "configuration/settings")
                                           (:file "terminal/keybinds")

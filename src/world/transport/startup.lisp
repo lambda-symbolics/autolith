@@ -354,6 +354,26 @@ A nonlocal exit from that callback cancels the launch."
               (funcall *world-startup-stop-function* process pathname)))
           (image-daemon:handoff-ticket-delete pathname))))))
 
+(-> world-startup--ready-identifier (cons integer) (option string))
+(defun world-startup--ready-identifier (entry old-pid)
+  "Return the identifier of the new world server described by ENTRY if it answers."
+  (let* ((record     (rest entry))
+         (properties (rest record))
+         (pid        (getf properties :pid))
+         (identifier (getf properties :session-id)))
+    (when (and (image-daemon:daemon-registry-record-p record) (/= pid old-pid))
+      (handler-case
+          (let ((status (getf (rest (world-terminal-query-record entry ':status)) :status)))
+            (when (and (consp status) (eq (first status) ':world-status)
+                       (plist-schema-p (rest status) :keyword-keys-p t)
+                       (equal (getf (rest status) :session-id) identifier)
+                       (eql (getf (rest status) :pid) pid)
+                       (eql (getf (rest status) :created-at) (getf properties :created-at))
+                       (not (getf (rest status) :stopping-p)))
+              identifier))
+        (world-terminal-error ()
+          nil)))))
+
 (-> world-startup--wait-for-fresh
     (configuration string integer &key (:alive-p (option function))) (option string))
 (defun world-startup--wait-for-fresh (configuration token old-pid &key alive-p)
@@ -363,21 +383,20 @@ Two terminals starting at once both spawn a server, and only one takes the
 world's lease. Accept the endpoint that answers even when the client's own
 replacement has ended after losing that race. ALIVE-P reports whether any
 process belonging to this launch is still alive."
-  (let ((image-daemon:*daemon-connect-timeout-seconds* nil))
-    (loop
-      (when-let ((identifier
-                  (loop for entry in (image-daemon:daemon-registry-discover
-                                      (world-endpoint-directory configuration))
-                        thereis (and (or (image-daemon:daemon-endpoint-status (rest entry) token old-pid)
-                                         (handler-case
-                                             (world-terminal-query-record entry ':status)
-                                           (world-terminal-error () nil)))
-                                     (getf (rest (rest entry)) :session-id)))))
-        (return identifier))
-      (when (and alive-p (not (funcall alive-p))
-                 (not (world-server-running-p configuration)))
-        (return nil))
-      (sleep 0.05))))
+  (loop
+    (let* ((entries   (image-daemon:daemon-registry-discover (world-endpoint-directory configuration)))
+           (preferred (find token entries :test #'equal
+                                          :key  (lambda (entry) (world-terminal--record-token (rest entry)))))
+           (identifier
+             (or (and preferred (world-startup--ready-identifier preferred old-pid))
+                 (loop for entry in entries
+                       thereis (and (not (eq entry preferred))
+                                    (world-startup--ready-identifier entry old-pid))))))
+      (when identifier (return identifier)))
+    (when (and alive-p (not (funcall alive-p))
+               (not (world-server-running-p configuration)))
+      (return nil))
+    (sleep 0.05)))
 
 (-> world-startup--signal-pid (integer boolean) null)
 (defun world-startup--signal-pid (pid force-p)

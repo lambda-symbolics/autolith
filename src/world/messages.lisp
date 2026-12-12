@@ -727,16 +727,13 @@ count."
                                :key  (lambda (entry) (getf (rest (rest entry)) :session-id))
                                :test #'equal)))
         (handler-case
-            (progn
-              (image-daemon:daemon-message-call (rest record)
-                                                :request-tag ':world-terminal-request
-                                                :action      ':channel
-                                                :id          channel-identifier
-                                                :sender      channel-identifier
-                                                :receiver    channel-identifier
-                                                :payload     nil
-                                                :timeout     2)
-              (push channel-identifier reached))
+            (let ((record (rest record)))
+              (when (eq (first (world-terminal-call
+                                (world-terminal--record-port record)
+                                (world-terminal--record-token record) ':message
+                                :arguments (list :action ':channel :id channel-identifier)))
+                        ':ok)
+                (push channel-identifier reached)))
           (error ()
             nil))))
     (when (world-message--person-inbox-among-p configuration channel-identifiers)

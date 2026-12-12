@@ -105,7 +105,7 @@
                 "Wake the listener and release the synchronous failure after socket cleanup."
                 (unwind-protect
                      (multiple-value-bind (socket stream)
-                         (daemon-connect (image-daemon:daemon-runtime-port runtime))
+                         (world-terminal-connect (image-daemon:daemon-runtime-port runtime))
                        (unwind-protect (close stream)
                          (sb-bsd-sockets:socket-close socket)))
                   (sb-thread:signal-semaphore connected))))
@@ -146,7 +146,7 @@
                               (funcall reader candidate))))))
           (lambda ()
             (multiple-value-bind (socket stream)
-                (daemon-connect (image-daemon:daemon-runtime-port runtime))
+                (world-terminal-connect (image-daemon:daemon-runtime-port runtime))
               (unwind-protect
                    (progn
                      (test-assert
@@ -183,9 +183,7 @@
                            (eql created-at (image-daemon:daemon-runtime-created-at runtime))
                            (world-client-entry configuration))
                       "repair preserves runtime identity and discoverability")
-                     (daemon-write-packet
-                      stream (list :world-terminal-request :version *daemon-protocol-version*
-                                   :token token :operation ':status :arguments nil))
+                     (world-terminal--write-request stream ':status :token token)
                      (test-assert (eq (first (test-world-terminal--read-packet stream)) ':ok)
                                   "a previously accepted connection completes after listener repair")
                      (test-assert
@@ -299,7 +297,9 @@
                                  (lambda (candidate)
                                    (declare (ignore candidate))
                                    (incf starts)
-                                   (error "Injected transport repair failure."))))
+                                   (error "Injected transport repair failure.")))
+                           (list 'image-daemon:daemon-runtime-notify
+                                 #'world-terminal-runtime-notify))
                      (lambda ()
                        (setf (world-server-checkpointing-p server) t)
                        (if (eq mode ':timer)
@@ -1406,27 +1406,20 @@ the version the client says it is, when it says one."
                                      (typep observed 'world-error)
                                      (not (conversation-lease-held-p lease)))
                                 "the original serving interruption is available after cleanup releases the lease")))
-                (let ((output       (make-string-output-stream))
-                      (dispatch     (symbol-function 'world-server--dispatch))
-                      (write-packet (symbol-function 'daemon-write-packet)))
+                (let ((output   (make-in-memory-output-stream))
+                      (dispatch (symbol-function 'world-server--dispatch)))
                   (test-call-with-function-replacements
                    (list (list 'world-server--dispatch
                                (lambda (candidate operation arguments)
                                  (if (and (eq candidate server) (eq operation ':open))
                                      (error failure)
-                                     (funcall dispatch candidate operation arguments))))
-                         (list 'daemon-write-packet
-                               (lambda (stream packet)
-                                 (if (eq stream output)
-                                     (write packet :stream stream :readably t)
-                                     (funcall write-packet stream packet)))))
+                                     (funcall dispatch candidate operation arguments)))))
                    (lambda ()
                      (world-server--handle-request
-                      (world-server-runtime server)
-                      '(:world-terminal-request :operation :open :arguments nil)
-                      :stream output)))
-                  (let* ((*read-eval* nil)
-                         (reply       (read-from-string (get-output-stream-string output))))
+                      (world-server-runtime server) '(:open :arguments nil) :stream output)))
+                  (let ((reply (world-frame-read
+                                (flexi-streams:make-in-memory-input-stream
+                                 (flexi-streams:get-output-stream-sequence output)))))
                     (test-assert (and (eq (first reply) ':error)
                                       (stringp (getf (rest reply) :message))
                                       (zerop (world-server-open-count server)))
@@ -2613,7 +2606,7 @@ the version the client says it is, when it says one."
             (send-response       (sb-thread:make-semaphore))
             (start               (symbol-function 'world-server--start-host))
             (dispatch            (symbol-function 'world-server--dispatch))
-            (write-packet        (symbol-function 'daemon-write-packet))
+            (write-packet        (symbol-function 'world-frame-write))
             (pause               (symbol-function 'world-server--pause-channels))
             (pending             nil)
             (sent-p              nil)
@@ -2632,7 +2625,7 @@ the version the client says it is, when it says one."
                         (when (eq operation ':open)
                           (setf pending response))
                         response)))
-              (list 'daemon-write-packet
+              (list 'world-frame-write
                     (lambda (stream packet)
                       (if (eq packet pending)
                           (progn
@@ -3550,9 +3543,9 @@ the version the client says it is, when it says one."
                 (test-assert (getf (rest opened) :session-id)
                              "a channel opens before the stop")
                (let ((stopping-at-reply ':unobserved)
-                     (write-packet      (symbol-function 'daemon-write-packet)))
+                     (write-packet      (symbol-function 'world-frame-write)))
                  (test-call-with-function-replacements
-                  (list (list 'daemon-write-packet
+                  (list (list 'world-frame-write
                               (lambda (stream packet)
                                 (funcall write-packet stream packet)
                                 (when (and (eq (first packet) ':ok) (eq (getf (rest packet) :operation) ':stop))

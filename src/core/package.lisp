@@ -856,7 +856,6 @@
                 #:class-slots
                 #:slot-definition-name)
   (:import-from #:image-daemon
-                #:*daemon-connect-timeout-seconds*
                 #:*daemon-frame-header-character-limit*
                 #:*daemon-packet-character-limit*
                 #:*daemon-protocol-version*

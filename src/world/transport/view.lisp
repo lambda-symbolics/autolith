@@ -327,7 +327,7 @@ time avoids retaining a second transcript in the bounded live event queue."
         (error 'channel-subscription-unavailable :message "The view closed during attachment."))
       (setf (channel-subscription-connection view) connection))
     (let ((*channel-view-replaying* view))
-      (loop for packet = (daemon-read-decodable-packet (world-terminal-client-connection-stream connection))
+      (loop for packet = (world-frame-read (world-terminal-client-connection-stream connection))
             do (unless (and (world-terminal-message-p packet) (eq (first packet) ':ui)
                             (null (getf (rest packet) :sequence)))
                  (error 'channel-subscription-unavailable
@@ -710,7 +710,8 @@ its user submits."
                (channel-view-modal-p view))
              ;; The channel's picker reads this terminal's keys.
              (unless (channel-view-read-only-p view)
-               (handler-case (channel-subscription-send view ':event :event event)
+                (handler-case (channel-subscription-send view ':event
+                                                         :event (if (characterp event) (string event) event))
                  (autolith-error ()
                    nil))))
             (t

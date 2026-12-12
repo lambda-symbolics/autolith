@@ -329,12 +329,12 @@
     (dolist (answer-p '(t nil))
       (let* ((screen     (world-terminal-screen-create :terminal (make-instance 'scripted-terminal :columns 80)))
              (view       (channel-view-create configuration "history" screen))
-             (wire       (concatenate 'string
-                                      (image-daemon:daemon-packet-string '(:ui :operation :turn :active-p t))
-                                      (if answer-p
-                                          (image-daemon:daemon-packet-string '(:reply :id 1 :entries ("older"))) "")))
+             (wire       (concatenate '(vector (unsigned-byte 8))
+                                      (world-frame-encode '(:ui :operation :turn :active-p t))
+                                      (when answer-p
+                                        (world-frame-encode '(:reply :id 1 :entries ("older"))))))
              (connection (make-instance 'world-terminal-client-connection :socket nil
-                                        :stream                                   (make-string-input-stream wire)))
+                                        :stream                                   (flexi-streams:make-in-memory-input-stream wire)))
              (reader     nil))
         (setf (channel-subscription-connection view) connection)
         (channel-view-apply view ':history :entries '("recent") :offset 1 :paged-p t)
@@ -431,16 +431,16 @@
     (dolist (mode '(:replay :old :eof :closed))
       (let* ((screen     (world-terminal-screen-create :terminal (make-instance 'scripted-terminal :columns 80)))
              (view       (channel-view-create configuration "replay" screen))
-             (wire       (with-output-to-string (output)
-                           (write-string (image-daemon:daemon-packet-string '(:ui :operation :reset)) output)
+             (wire       (let ((output (make-in-memory-output-stream)))
+                           (world-frame-write output '(:ui :operation :reset))
                            (dotimes (index 1000)
-                             (write-string (image-daemon:daemon-packet-string
-                                            (list :ui :operation :turn :active-p (evenp index))) output))
+                             (world-frame-write output (list :ui :operation :turn :active-p (evenp index))))
                            (unless (eq mode ':eof)
-                             (write-string (image-daemon:daemon-packet-string '(:ui :operation :replayed)) output))
-                           (write-string (image-daemon:daemon-packet-string '(:ui :operation :turn :active-p t)) output)))
+                             (world-frame-write output '(:ui :operation :replayed)))
+                           (world-frame-write output '(:ui :operation :turn :active-p t))
+                           (flexi-streams:get-output-stream-sequence output)))
              (connection (make-instance 'world-terminal-client-connection :socket nil
-                                        :stream                                   (make-string-input-stream wire)
+                                        :stream                                   (flexi-streams:make-in-memory-input-stream wire)
                                         :attached                                 (list :attached :sequence 0 :record-sequence 0
                                                                                          :presentation-replay-p (not (eq mode ':old))))))
         (unwind-protect
@@ -462,7 +462,7 @@
                                    (not (channel-subscription-closed-p view)))
                               "The initial transcript is delivered before the live queue is used.")
                  (test-assert
-                  (eq (getf (rest (daemon-read-decodable-packet (world-terminal-client-connection-stream connection))) :operation)
+                  (eq (getf (rest (world-frame-read (world-terminal-client-connection-stream connection))) :operation)
                       (if (eq mode ':old) ':reset ':turn))
                   "Only an advertised replay prefix is consumed, stopping before the first live event.")
                  (let ((*channel-view-replaying* view))
@@ -590,8 +590,8 @@
                      (newer (search "history-item-060" text)))
                 (test-assert (and older newer (< older newer))
                              "Scrolling beyond the resident edge prepends disk history in transcript order."))
-              (let ((image-daemon:*daemon-packet-character-limit* 8192)
-                    (presentation                                 (application-presentation application)))
+             (let ((*world-frame-octet-limit* 8192)
+                   (presentation              (application-presentation application)))
                 (with-terminal-ui-locked (presentation)
                   (with-recursive-lock-held ((conversation-append-lock conversation))
                     (multiple-value-bind (events fields)
@@ -599,7 +599,7 @@
                       (declare (ignore fields))
                       (test-assert (> (length events) 1) "A durable page partitions into bounded transport batches.")
                       (test-assert (every (lambda (event)
-                                              (< (length (image-daemon:daemon-packet-string event)) 8192))
+                                               (< (length (world-frame-encode event)) 8192))
                                           events)
                                    "Every durable page batch fits the actual packet serializer."))
                     (let ((before (conversation-next-sequence conversation)))
@@ -624,7 +624,7 @@
                   conversation (concatenate 'string "oversized-history " (make-string 2048 :initial-element #\x)))
                  (with-terminal-ui-locked (presentation)
                    (with-recursive-lock-held ((conversation-append-lock conversation))
-                     (let ((image-daemon:*daemon-packet-character-limit* 1024))
+                     (let ((*world-frame-octet-limit* 1024))
                        (multiple-value-bind (events fields present-count wire-count)
                            (client-history-tests--count-formatters
                             (lambda () (application-client-history-page application before :initial-p t)))
@@ -648,52 +648,52 @@
                        (test-assert (and (< (getf fields :before-sequence) before)
                                          (search "oversized-history" (prin1-to-string (lastcar events))))
                                     "Explicit paging retrieves the record excluded by the initial budget."))))))
-              (let ((sequence (conversation-next-sequence conversation)))
-                ;; Exclude the Markdown from the retained replay tail without shrinking the wire budget.
-                (let ((*conversation-transcript-tail-octet-limit* 1024))
-                  (conversation-append-user-message
-                   conversation
-                   (with-output-to-string (stream)
-                     (dotimes (index 40)
-                       (format stream "**oversized-history-~2,'0D** ~A~%"
-                               index (make-string 80 :initial-element #\x))))))
-                (application-render-records application)
-                (application-side-status-present
-                 application "prompt-cache" (list (terminal-span ':plain "cache stalled notice")))
-                (let* ((*terminal-resize-pending-p* nil)
-                       (terminal                    (make-instance 'scripted-terminal :rows 12 :columns 132))
-                       (screen                      (world-terminal-screen-create :terminal terminal))
-                       (view                        (channel-view-create configuration identifier screen))
-                       (ui                          (channel-view-ui view))
-                       (paint                       (symbol-function 'terminal-screen-paint))
-                       (first-frame                 nil)
-                       (first-transcript-space      nil)
-                       (first-committed-rows        nil))
-                  (unwind-protect
-                       (test-call-with-function-replacements
-                        (list
-                         (list 'terminal--terminal-mode-or-nil (constantly t))
-                         (list 'platform-watch-terminal-resize (constantly nil))
-                         (list 'terminal-screen-paint
-                               (lambda (target painter rows &rest arguments)
-                                 (multiple-value-prog1 (apply paint target painter rows arguments)
-                                   (when (and (eq target terminal) (null first-transcript-space))
-                                     (setf first-transcript-space (fullscreen-terminal-ui-transcript-space ui)
-                                           first-committed-rows   (clinedi:transcript-viewport-row-count
-                                                                   (fullscreen-terminal-ui-viewport ui))
-                                           first-frame            (subseq rows 0 first-transcript-space))
-                                     (channel-view--finish view '(:detached)))))))
-                        (lambda () (channel-view-run view)))
-                    (world-terminal-screen-close screen))
-                  (test-assert
-                   (and first-transcript-space
-                        (>= first-committed-rows first-transcript-space)
-                        (>= (count-if (lambda (row) (search "oversized-history-" row)) first-frame) 6)
-                        (some (lambda (row) (search "oversized-history-39" row)) first-frame)
-                        (search "cache stalled notice" (or (lastcar (remove "" first-frame :test #'string=)) ""))
-                        (<= (channel-view-transcript-history-floor view) sequence)
-                        (fullscreen-terminal-ui-history-more-p ui))
-                   "The first transcript paint fills the pane with older Markdown above the notice and leaves earlier history pageable."))))
+             (let ((sequence (conversation-next-sequence conversation)))
+               ;; Exclude the Markdown from the retained replay tail without shrinking the wire budget.
+               (let ((*conversation-transcript-tail-octet-limit* 1024))
+                 (conversation-append-user-message
+                  conversation
+                  (with-output-to-string (stream)
+                    (dotimes (index 40)
+                      (format stream "**oversized-history-~2,'0D** ~A~%"
+                              index (make-string 80 :initial-element #\x))))))
+               (application-render-records application)
+               (application-side-status-present
+                application "prompt-cache" (list (terminal-span ':plain "cache stalled notice")))
+               (let* ((*terminal-resize-pending-p* nil)
+                      (terminal                    (make-instance 'scripted-terminal :rows 12 :columns 132))
+                      (screen                      (world-terminal-screen-create :terminal terminal))
+                      (view                        (channel-view-create configuration identifier screen))
+                      (ui                          (channel-view-ui view))
+                      (paint                       (symbol-function 'terminal-screen-paint))
+                      (first-frame                 nil)
+                      (first-transcript-space      nil)
+                      (first-committed-rows        nil))
+                 (unwind-protect
+                      (test-call-with-function-replacements
+                       (list
+                        (list 'terminal--terminal-mode-or-nil (constantly t))
+                        (list 'platform-watch-terminal-resize (constantly nil))
+                        (list 'terminal-screen-paint
+                              (lambda (target painter rows &rest arguments)
+                                (multiple-value-prog1 (apply paint target painter rows arguments)
+                                  (when (and (eq target terminal) (null first-transcript-space))
+                                    (setf first-transcript-space (fullscreen-terminal-ui-transcript-space ui)
+                                          first-committed-rows   (clinedi:transcript-viewport-row-count
+                                                                  (fullscreen-terminal-ui-viewport ui))
+                                          first-frame            (subseq rows 0 first-transcript-space))
+                                    (channel-view--finish view '(:detached)))))))
+                       (lambda () (channel-view-run view)))
+                   (world-terminal-screen-close screen))
+                 (test-assert
+                  (and first-transcript-space
+                       (>= first-committed-rows first-transcript-space)
+                       (>= (count-if (lambda (row) (search "oversized-history-" row)) first-frame) 6)
+                       (some (lambda (row) (search "oversized-history-39" row)) first-frame)
+                       (search "cache stalled notice" (or (lastcar (remove "" first-frame :test #'string=)) ""))
+                       (<= (channel-view-transcript-history-floor view) sequence)
+                       (fullscreen-terminal-ui-history-more-p ui))
+                  "The first transcript paint fills the pane with older Markdown above the notice and leaves earlier history pageable."))))
          (channel-subscription-close view-b)
          (channel-subscription-close view-a)
          (world-terminal-screen-close screen-b)

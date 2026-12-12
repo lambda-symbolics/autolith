@@ -195,8 +195,8 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
                                                     (list :channels channels)))
                        :states)))
       (dolist (state states)
-        (unless (member (rest state) '(:closed :idle))
-          (channel--busy (first state) tool-name :state (rest state))))))
+        (unless (member (second state) '(:closed :idle))
+          (channel--busy (first state) tool-name :state (second state))))))
   nil)
 
 (-> channel--busy (string string &key (:state keyword)) nil)
