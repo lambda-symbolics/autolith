@@ -148,6 +148,9 @@
 (defvar *experience-recovery-positions* (make-hash-table :test #'equal)
   "Conversation log identities and successfully indexed byte positions by workspace and path.")
 
+(defvar *experience-recovery-locks* (make-hash-table :test #'equal :weakness ':value)
+  "Recovery locks by conversation pathname.")
+
 (-> experience-checkpoint (conversation list &key (:workspace string) (:cutoff (integer 0))) list)
 (defun experience-checkpoint (conversation continuation &key workspace cutoff)
   "Encode independent traces newly described by CONTINUATION, with their provenance."
@@ -216,45 +219,71 @@
   "Index durable review inputs in CONVERSATION and return the number of new traces.
 
 Resume each unchanged log at the last successful byte position. Retry failed
-writes from that position. Replaced or shortened files restart from zero."
-  (with-recursive-lock-held (*knowledge-lock*)
-    (unless (and (knowledge-capture-p configuration) (annealing-enabled-p configuration))
-      (return-from experience-recover-compactions 0))
-    (let ((count      0)
-          (workspace  (knowledge--workspace configuration))
-          (identifier (conversation-identifier conversation)))
-      (dolist (pathname (conversation-storage-pathnames (conversation-pathname conversation)))
-        (let* ((status   (platform-path-status *platform* pathname :follow-links-p t))
-               (key      (list (namestring (configuration-fact-path configuration)) workspace (namestring pathname)))
-               (cached   (gethash key *experience-recovery-positions*))
-               (identity (and status (platform-file-status-identity status)))
-               (size     (and status (platform-file-status-size status)))
-               (position (if (and status cached (equal identity (first cached)) (<= (second cached) size))
-                             (second cached)
-                             0)))
-          (when (and status (/= position size))
-            (let ((next
-                    (log-map
-                     (lambda (record)
-                       (when (consp record)
-                         (let ((properties (rest record)))
-                           (case (first record)
-                             (:provider
-                              (when (getf (getf properties :metadata) :annealing-turn-p)
-                                (annealing-note-turn configuration :conversation identifier
-                                                                   :sequence     (getf properties :seq)
-                                                                   :now          (getf properties :time))))
-                             (:summary
-                              (when (member :annealing-turns properties)
-                                (annealing-note-compaction configuration :conversation identifier
-                                                                         :sequence     (getf properties :seq)
-                                                                         :turns        (getf properties :annealing-turns)
-                                                                         :now          (getf properties :time)))
-                              (when (getf properties :experience-traces)
-                                (incf count (experience--record configuration (getf properties :experience-traces)))))))))
-                     pathname :start-position position)))
-              (setf (gethash key *experience-recovery-positions*) (list identity next))))))
-      count)))
+or interrupted writes from that position. Replaced or shortened files restart
+from zero."
+  (unless (knowledge-capture-p configuration)
+    (return-from experience-recover-compactions 0))
+  (let* ((pathname      (conversation-pathname conversation))
+         (name          (namestring pathname))
+         (workspace     (knowledge--workspace configuration))
+         (ledger        (namestring (configuration-fact-path configuration)))
+         (identifier    (conversation-identifier conversation))
+         (recovery-lock (with-recursive-lock-held (*knowledge-lock*)
+                          (or (gethash name *experience-recovery-locks*)
+                              (setf (gethash name *experience-recovery-locks*)
+                                    (make-lock "Autolith conversation recovery"))))))
+    (with-lock-held (recovery-lock)
+      (let ((base  (knowledge-base-read configuration))
+            (count 0))
+        (unless (annealing-enabled-p configuration base)
+          (return-from experience-recover-compactions 0))
+        (let ((toggle-count (getf (annealing--state base workspace) :toggle-count 0)))
+          (labels ((check-enabled ()
+                     (let ((current (knowledge-base-read configuration)))
+                       (unless (and (knowledge-capture-p configuration)
+                                    (annealing-enabled-p configuration current)
+                                    (= toggle-count (getf (annealing--state current workspace) :toggle-count 0)))
+                         (return-from experience-recover-compactions count))))
+
+                   (recover-record (record)
+                     (when (consp record)
+                       (let* ((properties (rest record))
+                              (turn-p     (and (eq (first record) ':provider)
+                                               (getf (getf properties :metadata) :annealing-turn-p)))
+                              (compaction (and (eq (first record) ':summary)
+                                               (member :annealing-turns properties)))
+                              (traces     (and (eq (first record) ':summary)
+                                               (getf properties :experience-traces))))
+                         (when (or turn-p compaction traces)
+                           (with-recursive-lock-held (*knowledge-lock*)
+                             (check-enabled)
+                             (when turn-p
+                               (annealing-note-turn configuration :conversation identifier
+                                                                  :sequence     (getf properties :seq)
+                                                                  :now          (getf properties :time)))
+                             (when compaction
+                               (annealing-note-compaction configuration :conversation identifier
+                                                                        :sequence     (getf properties :seq)
+                                                                        :turns        (getf properties :annealing-turns)
+                                                                        :now          (getf properties :time)))
+                             (when traces
+                               (incf count (experience--record configuration traces)))))))))
+            (dolist (segment (conversation-storage-pathnames pathname))
+              (let* ((status   (platform-path-status *platform* segment :follow-links-p t))
+                     (key      (list ledger workspace (namestring segment)))
+                     (cached   (with-recursive-lock-held (*knowledge-lock*)
+                                 (gethash key *experience-recovery-positions*)))
+                     (identity (and status (platform-file-status-identity status)))
+                     (size     (and status (platform-file-status-size status)))
+                     (position (if (and status cached (equal identity (first cached)) (<= (second cached) size))
+                                   (second cached)
+                                   0)))
+                (when (and status (/= position size))
+                  (let ((next (log-map #'recover-record segment :start-position position)))
+                    (with-recursive-lock-held (*knowledge-lock*)
+                      (check-enabled)
+                      (setf (gethash key *experience-recovery-positions*) (list identity next)))))))))
+        count))))
 
 (-> annealing-compaction-turns (conversation) (integer 0))
 (defun annealing-compaction-turns (conversation)

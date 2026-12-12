@@ -145,6 +145,28 @@
         (loop for index from 1 to 3
               do (conversation-append-provider-metadata
                   conversation (list :response-id (format nil "response-~D" index) :annealing-turn-p t)))
+        (let ((map-log       (symbol-function 'log-map))
+              (interrupted-p nil))
+          (flet ((scan (visit pathname &rest arguments)
+                   (if (equal pathname (conversation-log-pathname conversation))
+                       (apply map-log
+                              (lambda (record)
+                                (if (and (not interrupted-p) (eq (first record) ':provider)
+                                         (getf (getf (rest record) :metadata) :annealing-turn-p))
+                                    (progn
+                                      (setf interrupted-p t (config :annealing-p configuration) nil)
+                                      (annealing-sync configuration)
+                                      (unwind-protect
+                                           (funcall visit record)
+                                        (setf (config :annealing-p configuration) t)
+                                        (annealing-sync configuration)))
+                                    (funcall visit record)))
+                              pathname arguments)
+                       (apply map-log visit pathname arguments))))
+            (test-call-with-function-replacements
+             (list (list 'log-map #'scan))
+             (lambda () (experience-recover-compactions configuration conversation))))
+          (test-assert interrupted-p "recovery encounters a disable before applying the first provider credit"))
         (experience-recover-compactions configuration conversation)
         (let ((object (first (getf (annealing-snapshot configuration) :objects))))
           (test-assert (and (equal "amount" (getf object :id))
