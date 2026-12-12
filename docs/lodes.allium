@@ -608,3 +608,9 @@ surface LifecycleOperations {
 -- tested, but nothing invokes it at startup.
 
 open question "Enabled set after restart - no startup path calls the boot, so the enabled lodes stay inactive after a restart. Should startup activate the enabled set?"
+
+-- No lode operation reloads a modified source: lode-activate skips
+-- the ASDF load when the system is already loaded, so an edit
+-- applies only in a new image or after a forced reload.
+
+open question "Modified lode source - no lode operation reloads a modified source. lode-activate skips the ASDF load when the system is already loaded, so an edit applies only in a new image or after a forced reload. Should a reload operation refresh the definitions?"
