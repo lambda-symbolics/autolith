@@ -207,6 +207,7 @@
                                           (:file "provider/wire-protocol")
                                           (:file "provider/grok/client")
                                           (:file "provider/openai-compatible")
+                                          (:file "provider/systemone")
                                           (:file "provider/openai-api")
                                           (:file "provider/gemini/client")
                                           (:file "provider/anthropic/client")
