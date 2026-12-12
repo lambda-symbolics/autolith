@@ -433,7 +433,12 @@
   test-lode-deactivate-tool-drains
   test-lode-activate-registers-declared-source
   test-lode-tool-parameters
-  test-lode-info-tool)
+  test-lode-info-tool
+  test-lode-change-stage-and-discard
+  test-lode-change-commit-and-replay
+  test-lode-change-rollback
+  test-lode-change-rejects-invalid
+  test-lode-change-tools-register)
 
 (define-test-suite fullscreen
   test-fullscreen-transcript-residency
