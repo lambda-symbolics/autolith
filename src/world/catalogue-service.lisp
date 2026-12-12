@@ -242,7 +242,8 @@ metadata to full pages if DETAILS-P is true."
                             (world-mux-reject ':not-found "No channel matches that participant identifier.")))
                       (let* ((residents (and channel-id (world-channel-residents world channel-id)))
                              (sender    (or (find ':agent residents :key #'participant-kind) (first residents))))
-                        (world-channel-designated world designator :sender sender)))))
+                        (or (world-channel-designated world designator :sender sender :error-p nil)
+                            (world-mux-reject ':not-found "Unknown channel."))))))
     (list :channel-id (copy-seq (channel-identifier channel)) :path (world-channel-path world channel))))
 
 (-> world-catalogue--current-world

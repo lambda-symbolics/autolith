@@ -79,6 +79,26 @@
         for mentions = (getf (getf record :data) :mentions)
         when mentions collect mentions))
 
+(-> client-recovery-tests--register-child (world-mux-connection configuration conversation) null)
+(defun client-recovery-tests--register-child (connection configuration child)
+  "Register CHILD and check the relayed change on CONNECTION."
+  (multiple-value-bind (route cut) (world-mux-subscribe connection :topics '(:world-changed))
+    (world-mux-unsubscribe route)
+    ;; A separate client process has no local listeners.
+    (let ((*world-change-listeners* nil))
+      (world-register-conversation configuration child))
+    (let ((changed-p nil))
+      (world-mux-unsubscribe
+       (world-mux-subscribe
+        connection :topics '(:world-changed) :epoch (getf cut :epoch) :cursor (getf cut :cursor)
+        :event-function
+        (lambda (event)
+          (let ((domains (getf (getf (rest event) :data) :domains)))
+            (when (and (member ':catalogue domains) (member ':inbox domains))
+              (setf changed-p t))))))
+      (test-assert changed-p "The sidebar event includes the catalogue and inbox changes.")))
+  nil)
+
 (-> test-client-route-transcript-recovery () null)
 (defun test-client-route-transcript-recovery ()
   "Test that history honors the cut, live delivery follows it, and reattachment can resume or reset."
@@ -205,12 +225,27 @@
                                   before notice after missed (< before notice after missed))
                              "A foreign epoch returns a replacement snapshot in transcript order."))
            (world-mux-unsubscribe route)))
-       (let* ((offline (world-tests--persisted-conversation (application-configuration application) "bpeer17" 1001))
-              (request (list :summary mention-text :message (list :mentions '("delivery-id")))))
+       (let* ((configuration (application-configuration application))
+              (offline       (conversation-create configuration :parent-identifier channel :agent-name "peer"))
+              (identifier    (conversation-identifier offline))
+              (request       (list :summary mention-text :message (list :mentions '("delivery-id")))))
          (conversation-append-user-message offline "Delivery wrapper" :operation-request request)
-         (let ((page (world-mux-call connection ':history :channel-id (conversation-identifier offline))))
-           (test-assert (equal (client-recovery-tests--mentions (getf page :records)) bindings)
-                        "Unloaded history binds the visible summary, not the delivery identifiers."))))))
+         (flet ((history ()
+                  "Read one record from the offline child."
+                  (world-mux-call connection ':history :channel-id identifier :fields '(:limit 1)))
+
+                (resolve-child ()
+                  "Look up the child by the exact channel ID."
+                  (world-mux-call connection ':resolve :fields (list :designator identifier))))
+           (test-assert (eq ':not-found (client-recovery-tests--request-error #'history))
+                        "History is unavailable before registration.")
+           (test-assert (eq ':not-found (client-recovery-tests--request-error #'resolve-child))
+                        "The child is absent from the catalogue before registration.")
+           (client-recovery-tests--register-child connection configuration offline)
+           (test-assert (equal (client-recovery-tests--mentions (getf (history) :records)) bindings)
+                        "The offline message contains the mentions from the visible summary.")
+           (test-assert (equal (getf (resolve-child) :channel-id) identifier)
+                        "The catalogue includes the child after registration."))))))
   nil)
 
 (-> test-channel-view-input-fairness () null)

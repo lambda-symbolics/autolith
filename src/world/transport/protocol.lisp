@@ -119,7 +119,7 @@ optional fields, and whether the method can change state.")
     :subscription-closed :reason :goaway :reconnect-id :checkpoint-id
     :fresh :resumed :reset-required :ready :closed :disconnected :slow-consumer :unsubscribed
     :checkpoint :world :world-changed :open-progress :progress :step :description
-    :state :history :streams :revision :incarnation :started-p :status :outcome
+    :state :history :inbox :streams :revision :incarnation :started-p :status :outcome
     :pending :settled :unavailable :busy :stopped :conflict :cancelled :protocol-error
     :invalid-arguments :not-found :permission-denied :stale-cursor :unsupported
     :unsupported-capability :internal-error :authentication-failed :version-mismatch

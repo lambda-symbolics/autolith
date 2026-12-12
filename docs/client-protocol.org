@@ -131,9 +131,14 @@ selecting a local file for upload.
    host for the channel. The channel itself may already have existed.
 
 For world events, omit =:channel-id= and =:incarnation= from =:subscribe=.
-Choose =:world-changed= for changes to the catalogue. For progress during
-=:open=, subscribe to =:open-progress= and wait for =:subscription-ready=
-before you send =:open=. Match events by the top-level =:operation-id=.
+Subscribe to =:world-changed= before you read the catalogue. In each event,
+read =:domains= from =:data= to find out what changed. The possible domains
+are =:catalogue=, =:history=, =:inbox= and =:status=. If =:data= contains a
+=:channel-id=, the change concerns that channel.
+
+For progress during =:open=, subscribe to =:open-progress= and wait for
+=:subscription-ready= before you send =:open=. Match events by the top-level
+=:operation-id=.
 
 To refresh the catalogue, start at offset zero with the last revision.
 If =:unchanged-p= is true, reuse your copy. To refresh activity and counts,
@@ -476,12 +481,15 @@ contains an =:id=, a generic =:label= and the elapsed time in =:elapsed-ms=.
 Only the originating subscription receives these updates. Clear the list
 on disconnect.
 
-If you receive =:subscription-closed=, check =:reason= in =:data=. For
-example, the server can close a single subscription with =:slow-consumer=.
-Resume from the last applied cursor, not the cursor on the close event.
-Use a new subscription identifier. If you receive =:stale-incarnation=,
-reopen the channel with a new operation identifier. Subscribe with the
-new incarnation.
+If you receive =:subscription-closed=, check =:reason= in =:data=. Use a new
+identifier for the next subscription.
+
+- For =:slow-consumer=, resume from the last cursor you applied. The cursor
+  on the close event may include events you missed.
+- For =:resync-required=, subscribe again without a cursor. For world events,
+  read the catalogue again after =:subscription-ready=.
+- For =:stale-incarnation=, reopen the channel with a new operation identifier.
+  Subscribe with the new incarnation.
 
 Before a planned checkpoint you may receive a final frame:
 
