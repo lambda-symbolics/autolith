@@ -47,6 +47,9 @@
 (defvar *annealing-jobs* (make-hash-table :test #'equal)
   "Each workspace's latest managed job and automatic retry time.")
 
+(defvar *annealing-preparations* (make-hash-table :test #'equal)
+  "Pending preparations by workspace under the job lock.")
+
 (defvar *annealing-pool* nil
   "The lazily created process-local background review pool.")
 
@@ -328,58 +331,116 @@ Omitted guards and bindings default to empty arrays."
         (annealing-progress-update configuration :phase "disabled" :status ':disabled))
       (when (eq result ':failed)
         (annealing-progress-update configuration :phase "failed" :status ':failed))
-      (with-lock-held (*annealing-job-lock*)
-        (let ((entry (gethash (knowledge--workspace configuration) *annealing-jobs*)))
-          (when (eq (getf entry :job) job)
-            (setf (getf entry :retry-at)
-                  (if (or (eq result ':disabled) (and (eq result ':published) (not deferred-p)))
-                     0
-                     (+ (get-universal-time) *annealing-retry-seconds*))))))
+      (let ((workspace (knowledge--workspace configuration)))
+        (with-lock-held (*annealing-job-lock*)
+          (let ((entry (gethash workspace *annealing-jobs*)))
+            (when (eq (getf entry :job) job)
+              (setf (getf entry :retry-at)
+                    (if (or (eq result ':disabled) (and (eq result ':published) (not deferred-p)))
+                        0
+                        (+ (get-universal-time) *annealing-retry-seconds*)))))))
       (annealing--notify observer :snapshot snapshot :decisions decisions :result result))))
+
+(-> annealing--job-pool () job-pool)
+(defun annealing--job-pool ()
+  "Return the process-local review pool, creating it on demand."
+  (or (with-lock-held (*annealing-job-lock*) *annealing-pool*)
+      ;; Concurrent constructors can discard a pool that has never started threads.
+      (let ((pool (make-job-pool :name "Autolith annealing" :maximum-concurrency 2
+                                 :maximum-live-jobs 32 :maximum-batch-size 1
+                                 :terminal-retention-limit 16 :start-threads-p nil)))
+        (with-lock-held (*annealing-job-lock*)
+          (or *annealing-pool* (setf *annealing-pool* pool))))))
+
+(-> annealing--submit
+    (configuration list &key (:workspace string) (:preparation list) (:now timestamp)
+     (:observer (option agent-observer)))
+  (option job))
+(defun annealing--submit (configuration snapshot &key workspace preparation now observer)
+  "Start a review only after registering its job against PREPARATION."
+  (when (with-lock-held (*annealing-job-lock*) (getf preparation :cancelled-p))
+    (return-from annealing--submit nil))
+  (let ((configuration (configuration-copy configuration))
+        (ready         (bt:make-semaphore :count 0))
+        (admitted-p    nil)
+        (job           nil))
+    (unwind-protect
+         (progn
+           (setf job (job-pool-submit
+                      (annealing--job-pool)
+                      (lambda (job)
+                        (bt:wait-on-semaphore ready)
+                        (if admitted-p
+                            (annealing--run-job configuration snapshot job :observer observer)
+                            ':disabled))
+                      :name "Anneal workspace definitions"))
+           (with-lock-held (*annealing-job-lock*)
+             (unless (getf preparation :cancelled-p)
+               (setf (gethash workspace *annealing-jobs*)
+                     (list :job job :retry-at (+ now *annealing-retry-seconds*))
+                     admitted-p t)))
+           (and admitted-p job))
+      (unwind-protect
+           (when (and job (not admitted-p))
+             (job-cancel job :reason ':annealing-disabled))
+        (bt:signal-semaphore ready)))))
 
 (-> annealing-stop (configuration) null)
 (defun annealing-stop (configuration)
-  "Cancel the current workspace review without waiting for it to finish."
-  (let ((job (with-lock-held (*annealing-job-lock*)
-               (getf (gethash (knowledge--workspace configuration) *annealing-jobs*) :job))))
+  "Cancel preparation and review for the workspace without waiting for either."
+  (let* ((workspace (knowledge--workspace configuration))
+         (job       (with-lock-held (*annealing-job-lock*)
+                      (when-let ((preparation (gethash workspace *annealing-preparations*)))
+                        (setf (getf preparation :cancelled-p) t))
+                      (getf (gethash workspace *annealing-jobs*) :job))))
     (when (and job (not (job-terminal-p job)))
       (job-cancel job :reason ':annealing-disabled)))
   nil)
 
 (-> annealing-start
     (configuration &key (:force-p boolean) (:conversation (option conversation)) (:observer (option agent-observer)))
-    (option job))
+  (option job))
 (defun annealing-start (configuration &key force-p conversation observer)
   "Start one due workspace review or return the job that is already running.
 
 Delay retries after failures, conflicts or deferred due objects. CONVERSATION supplies uncompacted evidence."
-  (when (and (annealing-enabled-p configuration) (knowledge-active-p configuration))
-    (let ((workspace (knowledge--workspace configuration))
-          (now       (get-universal-time)))
-      (with-lock-held (*annealing-job-lock*)
-        (let* ((previous (gethash workspace *annealing-jobs*))
-               (job      (getf previous :job)))
-          (cond
-            ((and job (not (job-terminal-p job)))
-             job)
-            ((and (not force-p) (< now (getf previous :retry-at 0)))
-             nil)
-            (t
-             (when-let ((snapshot (annealing-snapshot configuration :force-p force-p :conversation conversation)))
-               (unless *annealing-pool*
-                 (setf *annealing-pool*
-                       (make-job-pool :name "Autolith annealing" :maximum-concurrency 2
-                                      :maximum-live-jobs 32 :maximum-batch-size 1
-                                      :terminal-retention-limit 16)))
-               (let* ((configuration (configuration-copy configuration))
-                      (job           (job-pool-submit
-                                      *annealing-pool*
-                                      (lambda (job)
-                                         (annealing--run-job configuration snapshot job :observer observer))
-                                      :name "Anneal workspace definitions")))
-                 (setf (gethash workspace *annealing-jobs*)
-                       (list :job job :retry-at (+ now *annealing-retry-seconds*)))
-                 job)))))))))
+  (when (knowledge-active-p configuration)
+    (let ((workspace   (knowledge--workspace configuration))
+          (now         (get-universal-time))
+          (preparation nil)
+          (running     nil))
+      (unwind-protect
+           (progn
+             (with-lock-held (*annealing-job-lock*)
+               (loop
+                 (let* ((previous (gethash workspace *annealing-jobs*))
+                        (job      (getf previous :job))
+                        (pending  (gethash workspace *annealing-preparations*)))
+                   (cond
+                     ((and job (not (job-terminal-p job)))
+                      (setf running job)
+                      (return))
+                     ((and (not force-p) (or pending (< now (getf previous :retry-at 0))))
+                      (return-from annealing-start nil))
+                     (pending
+                      (sb-thread:condition-wait (getf pending :wakeup) *annealing-job-lock*))
+                     (t
+                      (setf preparation (list :wakeup      (sb-thread:make-waitqueue :name "Annealing preparation")
+                                              :cancelled-p nil)
+                            (gethash workspace *annealing-preparations*) preparation)
+                      (return))))))
+             (if running
+                 (and (annealing-enabled-p configuration) running)
+                 (when-let ((snapshot (annealing-snapshot configuration :force-p force-p :conversation conversation)))
+                   (annealing--submit configuration snapshot
+                                      :workspace   workspace
+                                      :preparation preparation
+                                      :now         now
+                                      :observer    observer))))
+        (when preparation
+          (with-lock-held (*annealing-job-lock*)
+            (remhash workspace *annealing-preparations*)
+            (sb-thread:condition-broadcast (getf preparation :wakeup))))))))
 
 (-> annealing-prepare
     (configuration conversation &key (:observer (option agent-observer))) null)

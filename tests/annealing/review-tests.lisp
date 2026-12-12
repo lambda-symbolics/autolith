@@ -430,6 +430,28 @@
                             "The partial publication consumes the trace but preserves the old due revision and its credit."))))))))
   nil)
 
+(-> annealing-tests--cancel-preparation (configuration configuration) (option job))
+(defun annealing-tests--cancel-preparation (configuration alternate)
+  "Start another workspace and stop this one during snapshot preparation."
+  (let ((read-snapshot        (symbol-function 'annealing-snapshot))
+        (alternate-snapshot-p nil)
+        (job                  nil))
+    (flet ((snapshot (current &key force-p conversation)
+             (let ((result (funcall read-snapshot current :force-p force-p :conversation conversation)))
+               (cond
+                 ((eq current configuration)
+                  (annealing-start alternate)
+                  (annealing-stop configuration))
+                 ((eq current alternate)
+                  (setf alternate-snapshot-p t)))
+               result)))
+      (test-call-with-function-replacements
+       (list (list 'annealing-snapshot #'snapshot))
+       (lambda () (setf job (annealing-start configuration)))))
+    (test-assert alternate-snapshot-p "another workspace reaches its snapshot during preparation")
+    (test-assert (null job) "stopping a preparation prevents it from submitting a review")
+    job))
+
 (-> test-annealing-background-scheduler () null)
 (defun test-annealing-background-scheduler ()
   "Exercise real background scheduling, single-flight completion and failure retry backoff."
@@ -469,6 +491,12 @@
               (list (list 'annealing-review #'review))
               (lambda ()
                 (record "scheduled/1")
+                (let ((alternate (configuration-copy
+                                  configuration
+                                  :working-directory (ensure-directories-exist (merge-pathnames "alternate/" root)))))
+                  (when-let ((unexpected (annealing-tests--cancel-preparation configuration alternate)))
+                    (push unexpected jobs)
+                    (return-from test-annealing-background-scheduler nil)))
                 (let ((first (annealing-start configuration :observer observer)))
                   (push first jobs)
                   (test-assert (and first (bt:wait-on-semaphore entered :timeout 5))
