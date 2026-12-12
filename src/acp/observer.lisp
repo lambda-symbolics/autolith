@@ -157,6 +157,17 @@
                 (workspace-plan-steps plan))))))
   nil)
 
+(-> acp-session--wire->record (list) list)
+(defun acp-session--wire->record (record)
+  "Restore terminal spans for the shared ACP record projection."
+  (if (eq (first record) ':side-status)
+      (let ((fields (copy-list (rest record))))
+        (setf (getf fields :spans)
+              (loop for (style text) in (getf fields :spans)
+                    collect (terminal-span style text)))
+        (cons (first record) fields))
+      record))
+
 (defmethod channel-subscription-present-event ((session acp-session) event)
   "Project admitted events through ACP's durable replay and live streaming policy."
   (let ((fields (rest event)))
@@ -165,9 +176,10 @@
        (let* ((record   (getf fields :record))
               (sequence (getf (rest record) :seq)))
          (when (or (null sequence) (> sequence (acp-session-replay-boundary session)))
-           (if (acp-session-catch-up-p session)
-               (acp-session--catch-up-record session record)
-               (acp-session--dispatch-event session event)))))
+           (let ((record (acp-session--wire->record record)))
+             (if (acp-session-catch-up-p session)
+                 (acp-session--catch-up-record session record)
+                 (acp-session--record session record))))))
       ((and (acp-session-catch-up-p session)
             (or (member (first event) '(:text :reasoning))
                 (and (eq (first event) ':status)
@@ -216,8 +228,6 @@
               session
               (agentcomms:acp-update-agent-message
                (agentcomms:acp-text-content (acp-plain-text->markdown text))))))))
-      (:record
-       (acp-session--record session (getf fields :record)))
       (:approval
        (make-thread (lambda () (acp-session--approve session fields)) :name "Autolith ACP approval"))
       (:work-started

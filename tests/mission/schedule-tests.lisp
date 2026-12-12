@@ -238,14 +238,15 @@
                                                                           :pending-persistence-enabled-p t :start-reader-p nil))
            (runtime     (image-daemon:daemon-runtime-create
                          :directory root :identifier (conversation-identifier (application-conversation application))
-                         :publish-p nil :request-function
+                         :class 'recoverable-world-endpoint :publish-p nil :request-function
                          (lambda (host request &key socket stream)
                            (declare (ignore host request socket stream)) (list :ok)))))
       (unwind-protect
            (progn
              (application-mission-start application (mission-test--specification :turns 1))
-             (image-daemon:daemon-runtime-start runtime)
+             ;; Install the timer before start, when no listener needs a notification.
              (application-mission-schedules-host application runtime)
+             (image-daemon:daemon-runtime-start runtime)
              (let ((previous (application-mission-schedules application)))
                (application-mission-schedules-recover application)
                (test-assert
@@ -293,14 +294,14 @@
                                                                           :pending-persistence-enabled-p t :start-reader-p nil))
            (runtime     (image-daemon:daemon-runtime-create
                          :directory root :identifier (conversation-identifier (application-conversation application))
-                         :publish-p nil :request-function
+                         :class 'recoverable-world-endpoint :publish-p nil :request-function
                          (lambda (host request &key socket stream)
                            (declare (ignore host request socket stream)) (list :ok)))))
       (unwind-protect
            (progn
              (application-mission-start application (mission-test--specification :turns 5))
-             (image-daemon:daemon-runtime-start runtime)
              (application-mission-schedules-host application runtime)
+             (image-daemon:daemon-runtime-start runtime)
              (application-mission-schedule-add application :id "hourly" :content "Port the next package."
                                               :at (1+ (get-universal-time)) :interval 3600)
              (let ((deadline (+ (get-internal-real-time) (* 4 internal-time-units-per-second))))
@@ -402,7 +403,7 @@
                          :directory  root
                          :identifier (conversation-identifier
                                       (application-conversation application))
-                         :publish-p nil :request-function
+                         :class 'recoverable-world-endpoint :publish-p nil :request-function
                          (lambda (host request &key socket stream)
                            (declare (ignore host request socket stream))
                            (list :ok))))
@@ -410,8 +411,8 @@
       (unwind-protect
            (progn
              (application-mission-start application (mission-test--specification))
-             (image-daemon:daemon-runtime-start runtime)
              (application-mission-schedules-host application runtime)
+             (image-daemon:daemon-runtime-start runtime)
              (application-mission-schedule-add
               application :id "stale-wakeup" :content "Must not reach provider."
               :at (+ (get-universal-time) 1))
@@ -747,7 +748,7 @@
                          application :load-pending-p nil :pending-persistence-enabled-p t :start-reader-p nil))
            (runtime     (image-daemon:daemon-runtime-create
                          :directory root :identifier (conversation-identifier (application-conversation application))
-                         :publish-p nil :request-function
+                         :class 'recoverable-world-endpoint :publish-p nil :request-function
                          (lambda (host request &key socket stream)
                            (declare (ignore host request socket stream)) (list :ok))))
            (escaped     nil)
@@ -766,8 +767,8 @@
         (unwind-protect
              (progn
                (application-mission-start application (mission-test--specification))
-               (image-daemon:daemon-runtime-start runtime)
                (application-mission-schedules-host application runtime)
+               (image-daemon:daemon-runtime-start runtime)
                (application-mission-schedule-add application :id "failure" :content "Observe scheduled failure."
                                                 :at (1+ (get-universal-time)))
                (let ((deadline (+ (get-internal-real-time) (* 4 internal-time-units-per-second))))
@@ -1148,13 +1149,13 @@
             (runtime      (image-daemon:daemon-runtime-create
                            :directory  (uiop:pathname-directory-pathname path)
                            :identifier (conversation-identifier (application-conversation application))
-                           :publish-p nil :request-function
+                           :class 'recoverable-world-endpoint :publish-p nil :request-function
                            (lambda (host request &key socket stream)
                              (declare (ignore host request socket stream)) (list :ok)))))
        (unwind-protect
             (progn
-              (image-daemon:daemon-runtime-start runtime)
               (application-mission-schedules-host application runtime)
+              (image-daemon:daemon-runtime-start runtime)
               (setf now (get-universal-time))
               (funcall clock now)
               (setf (slot-value service 'run)

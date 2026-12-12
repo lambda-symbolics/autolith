@@ -37,7 +37,8 @@
                            ((eq (setting-name setting) ':extra-skill-roots)
                             (mapcar (lambda (root) (if (pathnamep root) (namestring root) root)) value))
                            ((eq (setting-name setting) ':keybinds)
-                            (terminal-keybinds-snapshot value))
+                            (loop for (action keys description) in (terminal-keybinds-snapshot value)
+                                  collect (list (symbol-name action) keys description)))
                            (t
                             value))
           :source        source

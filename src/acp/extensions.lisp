@@ -81,7 +81,7 @@
                ((and (eq field ':value) (eq (getf parent :name) ':keybinds))
                 (map 'vector (lambda (row)
                                (destructuring-bind (action keys description) row
-                                 (vector (symbol-name action) (encode keys) description)))
+                                 (vector action (encode keys) description)))
                      item))
                ((or (member field '(:items :options :choices :aliases :descendant-ids :shell-logs))
                     (and (eq field ':value) (eq (getf parent :name) ':extra-skill-roots)))

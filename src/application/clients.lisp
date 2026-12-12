@@ -449,6 +449,17 @@ cursor outside the retained tail is refused rather than skipping events."
     (client-hub-note-change hub))
   nil)
 
+(-> application-clients--record->wire (list) list)
+(defun application-clients--record->wire (record)
+  "Return a client record with proper span rows for a display-only status."
+  (if (eq (first record) ':side-status)
+      (let ((fields (copy-list (rest record))))
+        (setf (getf fields :spans)
+              (loop for span in (getf fields :spans)
+                    collect (list (terminal-span-style span) (terminal-span-text span))))
+        (cons (first record) fields))
+      record))
+
 (-> application-clients--follow-conversation (application) null)
 (defun application-clients--follow-conversation (application)
   "Publish every record APPLICATION's current conversation appends to its clients."
@@ -456,7 +467,8 @@ cursor outside the retained tail is refused rather than skipping events."
     (when-let ((conversation (application-conversation application)))
       (setf (conversation-record-listener conversation)
             (lambda (record)
-              (application-clients-publish application (list :record :record record))))))
+              (application-clients-publish
+               application (list :record :record (application-clients--record->wire record)))))))
   nil)
 
 
