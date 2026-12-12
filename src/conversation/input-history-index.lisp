@@ -81,7 +81,7 @@
          (leaf       nil)
          (leaf-block nil)
          (page       nil))
-    (loop for index from begin below end
+    (loop for index downfrom (1- end) to begin
           for block = (floor index *conversation-input-history-index-stride*)
           do (unless (eql leaf-block block)
                 (setf leaf (sexp-store:log-index-leaf
@@ -96,26 +96,25 @@
                 (error 'conversation-invariant-error :pathname (conversation-pathname conversation) :sequence nil
                        :message "A requested input record is unavailable."))
               (push (getf (rest record) :source) page)))
-    (nreverse page)))
+    page))
 
 (-> conversation-input-history-index--recent (conversation integer) list)
 (defun conversation-input-history-index--recent (conversation limit)
-  "Return a bounded retained window from the active chunk, without archive fallback."
-  (let ((entries  nil)
-        (previous nil)
-        (count    0))
-    (conversation--map-segment-records
-     (conversation-pathname conversation) (conversation-log-pathname conversation)
-     (lambda (record)
-       (let ((input (conversation-input-history--record-input record)))
-         (when (and input (not (equal input previous)))
-           (setf previous input)
-           (push input entries)
-           (incf count)
-           (when (> count limit)
-             (setf entries (butlast entries))
-             (decf count))))))
-    (nreverse entries)))
+  "Read the active chunk newest first and return up to LIMIT inputs in chronological order."
+  (let ((entries nil)
+        (count   0))
+    (when (plusp limit)
+      (conversation--call-with-record-mapper
+       (lambda (record)
+         (let ((input (conversation-input-history--record-input record)))
+           (when (and input (not (equal input (first entries))))
+             (push input entries)
+             (when (= (incf count) limit)
+               (return-from conversation-input-history-index--recent entries)))))
+       (lambda (visit)
+         (conversation--map-window-segment
+          (conversation-pathname conversation) (conversation-log-pathname conversation) visit :low 1))))
+    entries))
 
 (-> conversation-input-history-index-page
     (conversation &key (:skip integer) (:limit integer) (:start (option integer)))
