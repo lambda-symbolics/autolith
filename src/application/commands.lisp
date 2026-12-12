@@ -2491,7 +2491,7 @@ show."
      :description       "pick a registered provider model and reasoning effort"
      :tip               "Select a provider/model ID, or use (model \"ID\" :provider \"NAME\"). The choice is saved for future sessions."
      :busy-behavior     :apply-interactive
-     :terminal-behavior :exclusive)
+     :terminal-behavior :exclusive-without-arguments)
     (application &rest arguments)
   (let* ((model-supplied-p (oddp (length arguments)))
          (model            (and model-supplied-p (first arguments))))

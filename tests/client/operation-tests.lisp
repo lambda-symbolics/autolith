@@ -11,7 +11,7 @@
 
 (-> test-client-operation-admission () null)
 (defun test-client-operation-admission ()
-  "Decode named and literal invocations before admitting durable channel work."
+  "Test that clients can invoke explicit commands without opening a picker."
   (with-test-configuration (configuration)
     (let ((application (make-instance 'application :configuration configuration))
           (admissions  nil))
@@ -23,12 +23,17 @@
                      admissions)
                '(:submission-id "accepted")))
         (dolist (fields '((:operation "permissions" :arguments (:ask))
-                          (:input "(permissions :auto)")))
+                          (:input "(permissions :auto)")
+                          (:input "(model \"example\")")))
           (test-assert (equal '(:submission-id "accepted")
                               (application-client-dispatch application ':invoke fields :admit-function #'admit))
                        "the dispatch reply is the admission result"))
         (dolist (case '((:unsupported       (:operation "permissions" :arguments nil))
                         (:unsupported       (:operation "auth" :arguments ("chatgpt")))
+                        (:unsupported       (:operation "model" :arguments nil))
+                        (:unsupported       (:operation "model" :arguments (:provider "chatgpt")))
+                        (:unsupported       (:operation "model" :arguments (nil :provider "chatgpt")))
+                        (:unsupported       (:operation "model" :arguments ("")))
                         (:invalid-arguments (:input "(permissions (quote :ask))"))
                         (:invalid-arguments (:operation "permissions" :arguments (:ask) :input "(permissions)"))
                         (:invalid-arguments (:input "(permissions :ask) (permissions :auto)"))))
@@ -38,8 +43,34 @@
                                      (application-client-dispatch application ':invoke fields
                                                                   :admit-function #'admit))))
                          "invalid or terminal-owned input does not reach admission")))
-        (test-assert (equal '(("permissions" (:auto) t) ("permissions" (:ask) t)) admissions)
-                     "only explicit permission changes reached queue admission"))))
+        (test-assert (equal '(("model" ("example") t) ("permissions" (:auto) t) ("permissions" (:ask) t))
+                            admissions)
+                     "only explicit changes reached queue admission"))
+      (let ((*application-interaction-owner* "client")
+            (events                          nil))
+        (flet ((invoke (operation invocation &key queue-p)
+                 "Invoke the admitted command on behalf of the client."
+                 (test-assert queue-p "clients can queue explicit model changes")
+                 (application-client-operation--invoke-presented operation application invocation)))
+          (test-call-with-function-replacements
+           (list (list 'application-interaction-available-p (constantly t))
+                 (list 'application-set-model
+                       (lambda (candidate model &key provider)
+                         (declare (ignore candidate))
+                         (push (list model provider) events)
+                         nil))
+                 (list 'application--pick-reasoning-effort
+                       (lambda (candidate)
+                         (declare (ignore candidate))
+                         (push ':picker events)
+                         nil))
+                 (list 'application-present (constantly nil)))
+           (lambda ()
+             (application-client-dispatch application ':invoke
+                                          '(:operation "model" :arguments ("example" :provider "chatgpt"))
+                                          :admit-function #'invoke))))
+        (test-assert (equal events '(("example" "chatgpt")))
+                     "an interactive client can select a model and provider without an effort picker"))))
   nil)
 
 (-> test-client-operation-catalog-authority () null)

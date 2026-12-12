@@ -240,6 +240,13 @@ The reply confirms admission. Match =:work-finished= by =:submission-id=
 and read =:outcome= and the optional =:result= from =:data=.
 For scalar results, distinguish an explicit =:false= from =nil=.
 
+To select a model without a picker, send =:invoke= with =:operation "model"=
+and =:arguments ("ID" :provider "NAME")=. Use the model ID and provider name
+from =:models=. If you omit the provider, send =:arguments ("ID")=.
+To set the reasoning effort, wait for the model change to finish successfully.
+Read the available levels from =:settings=. Send a separate =:invoke= with
+new identifiers, =:operation "effort"= and, for example, =:arguments ("high")=.
+
 Send text in =:submit= with =:text= and the identifier of your subscription.
 The default source is =:prompt=. For an explicit queue request, add
 =:source :queue=. For steering, use =:steer-p t= instead.

@@ -23,6 +23,23 @@
        (eq (application-command-terminal-behavior
             (application-operation-backend operation)) ':exclusive)))
 
+(-> application-client-operation--model-p (application-operation) boolean)
+(defun application-client-operation--model-p (operation)
+  "Return true if OPERATION is the built-in model command."
+  (and (typep operation 'application-command-operation)
+       (eq (application-command-definition-name (application-operation-backend operation))
+           'application--builtin-model-command)))
+
+(-> application-client-operation--explicit-model-p (application-command-invocation) boolean)
+(defun application-client-operation--explicit-model-p (invocation)
+  "Return true if INVOCATION contains a model ID and an optional provider."
+  (let ((arguments (application-command-invocation-arguments invocation)))
+    (and (non-empty-string-p (first arguments))
+         (or (null (rest arguments))
+             (and (= (length arguments) 3)
+                  (eq (second arguments) ':provider)
+                  (non-empty-string-p (third arguments)))))))
+
 (-> application-client-operation-admitted-p
     (application-operation &optional t) boolean)
 (defun application-client-operation-admitted-p (operation &optional (arguments nil supplied-p))
@@ -31,8 +48,10 @@
       (and (typep operation 'application-command-operation)
            (not (application-client-operation-terminal-p operation))
            (or (not supplied-p)
-               (not (application-command-terminal-owner-p
-                     (application-operation-backend operation) arguments))))))
+               (if (application-client-operation--model-p operation)
+                   (application-client-operation--explicit-model-p arguments)
+                   (not (application-command-terminal-owner-p
+                         (application-operation-backend operation) arguments)))))))
 
 (-> application-client-operation-queueable-p (application-operation &optional t) boolean)
 (defun application-client-operation-queueable-p (operation &optional (arguments nil supplied-p))
@@ -60,6 +79,7 @@ If ARGUMENTS are omitted, use the registered command policy."
   "Invoke OPERATION with ARGUMENTS. Enable command interactions if available to the owner."
   (let ((*application-command-interactive-p*
           (and *application-interaction-owner*
+               (not (application-client-operation--model-p operation))
                (some (lambda (kind)
                        (application-interaction-available-p
                         application kind :owner *application-interaction-owner*))
