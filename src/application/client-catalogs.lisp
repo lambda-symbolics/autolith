@@ -132,40 +132,53 @@
                     ':message))))
     (list :type kind :complete-p (not (and lisp-p (application-lisp-input-incomplete-p source))))))
 
+(-> application-client--operation-completions (application string) (values list string))
+(defun application-client--operation-completions (application prefix)
+  "Return admitted entries matching PREFIX and their registry revision."
+  (with-extension-registry-transaction
+    (let* ((operations (remove-if-not #'application-client-operation-admitted-p
+                                      (application-operation-list application :include-aliases-p t)))
+           (entries    (mapcar #'application-operation-completion-entry operations))
+           (options    (remove-if-not
+                        (lambda (entry)
+                          (find (getf entry :primary) entries
+                                :test #'equal
+                                :key  (lambda (item) (getf item :name))))
+                        (application-operation--command-option-completion-entries)))
+           (query      (string-downcase prefix)))
+      (values (loop for row in (append entries options)
+                    when (uiop:string-prefix-p query (string-downcase (getf row :name)))
+                      collect row)
+              (application-client--completion-revision application)))))
+
 (-> application-client-complete (application &key (:input string) (:cursor (option integer))
-                                                 (:kind (option keyword))) list)
-(defun application-client-complete (application &key input cursor kind)
-  "Return up to 64 completion candidates for the prefix of INPUT."
-  (let ((end (or cursor (length input))))
+                                                 (:kind (option keyword)) (:offset (option integer))) list)
+(defun application-client-complete (application &key input cursor kind offset)
+  "Return up to 64 candidates for INPUT through CURSOR. OFFSET counts matching operations."
+  (let ((end    (or cursor (length input)))
+        (offset (or offset 0)))
     (unless (<= 0 end (length input))
       (error 'application-client-invalid-argument :message "The completion cursor is outside the input."))
-    (let* ((query (subseq input 0 end))
-           (rows  (case kind
-                    (:path
-                     (loop for path in (application-path-search-files application query :limit 64)
-                           collect (list :name path)))
-                    (:mention
-                     (funcall (application-world-mention-function (application-configuration application))
-                              (string-left-trim "@" query)))
-                    (otherwise
-                     (let* ((operations (remove-if-not #'application-client-operation-admitted-p
-                                                       (application-operation-list application :include-aliases-p t)))
-                            (entries    (mapcar #'application-operation-completion-entry operations)))
-                       (append entries
-                               (remove-if-not
-                                (lambda (entry)
-                                  (find (getf entry :primary) entries :test #'equal
-                                        :key                                (lambda (item) (getf item :name))))
-                                (application-operation--command-option-completion-entries))))))))
-      (list :items (loop with remaining = 64
-                         for row in rows
-                         for name = (getf row :name)
-                         when (or (member kind '(:path :mention))
-                                  (uiop:string-prefix-p (string-downcase query) (string-downcase name)))
-                           collect (list :name        (bounded-string name :limit 1024)
-                                         :argument    (getf row :argument)
-                                         :description (when-let ((description (getf row :description)))
-                                                        (bounded-string description :limit 512))
-                                         :primary     (getf row :primary))
-                           and do (decf remaining)
-                         until (zerop remaining))))))
+    (when (or (minusp offset) (and (plusp offset) (member kind '(:path :mention))))
+      (error 'application-client-invalid-argument :message "Invalid operation completion offset."))
+    (let ((query (subseq input 0 end)))
+      (multiple-value-bind (rows revision)
+          (case kind
+            (:path
+             (values (loop for path in (application-path-search-files application query :limit 64)
+                           collect (list :name path)) nil))
+            (:mention
+             (values (funcall (application-world-mention-function (application-configuration application))
+                              (string-left-trim "@" query)) nil))
+            (otherwise
+             (application-client--operation-completions application query)))
+        (let* ((page  (nthcdr offset rows))
+               (items (loop for row in page repeat 64
+                            collect (list :name        (bounded-string (getf row :name) :limit 1024)
+                                          :argument    (getf row :argument)
+                                          :description (when-let ((description (getf row :description)))
+                                                         (bounded-string description :limit 512))
+                                          :primary     (getf row :primary)))))
+          (list* :items items
+                 (when revision
+                   (list :revision revision :next-offset (when (nthcdr 64 page) (+ offset 64))))))))))

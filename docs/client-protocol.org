@@ -241,9 +241,18 @@ If the current numeric value exceeds the framing limits, the row contains
 use the configuration directly.
 
 For completion, send =:complete= with =:input= and the character offset in
-=:cursor=. Read the candidates from =:items=. To check the input before
-submission, send =:input-complete-type= with =:input=. The result contains
-=:type= and =:complete-p=.
+=:cursor=. Read up to 64 candidates from =:items=. For paths or mentions,
+set =:kind= to =:path= or =:mention=.
+
+To match operations locally, request =:kind :operation= with an empty
+input. Start at =:offset 0=. Use =:next-offset= as the next offset until
+it is =nil=. Offsets count matches for the same prefix. If the =:revision=
+changes between pages, start again at zero. Refresh the list if the
+=:completion-revision= in the channel state differs from the revision of
+the list.
+
+To check the input before submission, send =:input-complete-type= with
+=:input=. The result contains =:type= and =:complete-p=.
 
 Use =:operations= to inspect command and tool schemas. Send =:invoke= with
 =:operation= and =:arguments=. For commands, supply a positional list. For

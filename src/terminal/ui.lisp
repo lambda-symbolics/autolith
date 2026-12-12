@@ -690,7 +690,7 @@ count."
         text)))
 
 (defgeneric terminal-completion-matches (terminal ui)
-  (:documentation "Return cached matches for the draft in UI and whether TERMINAL supplied them."))
+  (:documentation "Return cached token matches for UI and whether TERMINAL supplied them."))
 
 (defmethod terminal-completion-matches ((terminal terminal) ui)
   "Use local matching unless the terminal supplies a completion snapshot."
@@ -706,10 +706,6 @@ so finite options and aliases appear once the typed text passes the canonical
 name. Path completions apply when no command prefix matches."
   (unless (terminal-interactive-p (terminal-ui-terminal ui))
     (return-from terminal-ui--matching-completions nil))
-  (multiple-value-bind (matches supplied-p)
-      (terminal-completion-matches (terminal-ui-terminal ui) ui)
-    (when supplied-p
-      (return-from terminal-ui--matching-completions (terminal-ui--validate-completions matches))))
   (let* ((editor (terminal-ui-editor ui))
          (text   (terminal-ui--completion-text editor))
          (cursor (line-editor-cursor editor))
@@ -721,11 +717,14 @@ name. Path completions apply when no command prefix matches."
                     (uiop:string-prefix-p (string-downcase text)
                                           (string-downcase (getf entry :name))))
                   (terminal-ui--current-completions ui))))))
-    (if command-matches
-        command-matches
-        (let ((text (line-editor-text editor)))
-          (append (terminal-ui--matching-mention-completions ui text cursor)
-                  (terminal-ui--matching-path-completions ui text cursor))))))
+    (or command-matches
+        (multiple-value-bind (matches supplied-p)
+            (terminal-completion-matches (terminal-ui-terminal ui) ui)
+          (if supplied-p
+              (terminal-ui--validate-completions matches)
+              (let ((text (line-editor-text editor)))
+                (append (terminal-ui--matching-mention-completions ui text cursor)
+                        (terminal-ui--matching-path-completions ui text cursor))))))))
 
 (-> terminal-ui--clear-completions (terminal-ui) null)
 (defun terminal-ui--clear-completions (ui)

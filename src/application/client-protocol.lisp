@@ -6,7 +6,7 @@
     (:models () ())
     (:set-setting (:name :value) (:revision) t)
     (:operations () ())
-    (:complete (:input) (:cursor :kind))
+    (:complete (:input) (:cursor :kind :offset))
     (:input-complete-type (:input) ())
     (:invoke () (:operation :arguments :input :subscription-id) t)
     (:jobs () (:cursor :limit))
@@ -20,7 +20,7 @@
 (defparameter *application-client-wire-keywords*
   (append
    '(:workspace :title :provider :model :effort :permission-mode :permission-modes
-     :keybinds :default :terminal-theme :compacting-p
+     :keybinds :default :terminal-theme :compacting-p :completion-revision
      :inbox-unread :fast-mode-p :git-branch :session-id :worked-seconds :compaction-limit :preview
      :ask :auto :sandboxed :full-access :sandbox :full :turn-state :idle :cancelling
      :running :usage :input :output :cached :context-used :context-limit :context-measured-p

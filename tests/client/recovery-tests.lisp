@@ -277,6 +277,60 @@
                         "The catalogue includes the child after registration."))))))
   nil)
 
+(-> client-recovery-tests--completions (channel-view application) null)
+(defun client-recovery-tests--completions (view application)
+  "Exercise the attached composer's operation and token menus before its first frame."
+  (let* ((ui     (channel-view-ui view))
+         (editor (terminal-ui-editor ui))
+         (calls  nil))
+    (flet ((matches (text)
+             (with-terminal-ui-locked (ui)
+               (line-editor-set-text editor text :cursor (1- (length text)))
+               (mapcar (lambda (item) (getf item :name)) (terminal-ui--reconcile-completions ui))))
+           (complete (subscription method &rest fields)
+             (declare (ignore subscription method))
+             (push (getf fields :kind) calls)
+             (case (getf fields :kind)
+               (:mention
+                '(:items ((:name "@peer"))))
+               (:path
+                '(:items ((:name "peer.lisp")))))))
+      (test-call-with-function-replacements
+       (list (list 'channel-subscription-call #'complete))
+       (lambda ()
+         (let ((names (matches "()")))
+           (test-assert (and (member "(status)" names :test #'equal)
+                             (not (member "(usage)" names :test #'equal))
+                             (not (member "(permissions :ask)" names :test #'equal))
+                             (not (find-if (lambda (name) (uiop:string-prefix-p "(auth" name)) names)))
+                        "The first menu shows admitted primary names."))
+         (test-assert (and (member "(usage)" (matches "(Usa)") :test #'equal)
+                           (member "(permissions :ask)" (matches "(permissions :a)") :test #'equal))
+                      "A longer prefix reveals aliases and finite choices before the paired closer.")
+         (channel-view--complete view :refresh-p t)
+         (with-terminal-ui-locked (ui)
+           (line-editor-set-text editor "try @pe" :cursor 7))
+         (channel-view--complete view)
+         (with-terminal-ui-locked (ui)
+           (test-assert (and (equal calls '(:path :mention))
+                             (equal (mapcar (lambda (item) (getf item :name)) (terminal-ui--reconcile-completions ui))
+                                    '("@peer" "@peer.lisp")))
+                        "Only the token needs remote lookups, with mentions before files."))))
+      (matches "(late.echo)")
+      (tool-registry-register (application-tool-registry application)
+                              (make-instance 'application-operation-test-tool
+                                             :namespace   "late"
+                                             :name        "echo"
+                                             :description "Test a late registration."
+                                             :parameters  (tool-object-schema (json-object) nil)))
+      (channel-subscription-present-event view (list ':event :topic ':state :data (channel-subscription-call view ':state)))
+      (channel-view--refresh-completions view)
+      (test-assert (equal (matches "(late.echo)") '("(late.echo)"))
+                   "The same draft matches a newly registered tool after a state event.")
+      (with-terminal-ui-locked (ui)
+        (line-editor-set-text editor ""))))
+  nil)
+
 (-> test-channel-view-input-fairness () null)
 (defun test-channel-view-input-fairness ()
   "Test that a second route can process keys and detach while a watcher is blocked in presentation."
@@ -314,6 +368,7 @@
                            view :attached-function
                            (lambda ()
                              (setf view-id (world-mux-route-identifier (channel-subscription-route view)))
+                             (client-recovery-tests--completions view application)
                              (application-present application "Pause the watcher")
                              (unless (sb-thread:wait-on-semaphore started :timeout 5)
                                (error "The watcher's presentation callback did not start.")))))

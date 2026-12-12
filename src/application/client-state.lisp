@@ -209,6 +209,17 @@
                                  (mapcar #'copy-seq (terminal-keybinds--labels keys))
                                  (and description (copy-seq description)))))))))
 
+(defmethod (setf application-tool-registry) :after ((registry tool-registry) (application application))
+  "Invalidate operation completions when APPLICATION adopts a different registry."
+  (extension-registry--advance-generation))
+
+(-> application-client--completion-revision (application) string)
+(defun application-client--completion-revision (application)
+  "Identify the registry generation and whether APPLICATION can offer web.run."
+  (let ((provider (and (slot-boundp application 'provider) (application-provider application))))
+    (format nil "~D~:[-~;+~]" *extension-registry-generation*
+            (and provider (provider-standalone-web-search-endpoint provider)))))
+
 (-> application-client-state (application &key (:interactions list) (:usage list) (:pending-input list)) list)
 (defun application-client-state (application &key interactions pending-input
                                                 (usage (client-hub-usage (application-client-hub application))))
@@ -237,6 +248,7 @@
                           :activities       (application-client--activities application)
                           :interactions     interactions
                           (application-status-state application))))
+        (setf (getf state :completion-revision) (application-client--completion-revision application))
         (when pending-input
           (setf (getf state :pending-input) pending-input))
         state))))

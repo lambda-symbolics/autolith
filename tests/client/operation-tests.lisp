@@ -102,6 +102,22 @@
                        "a registered tool is admissible while idle")
           (test-assert (not (find "auth" items :key #'name :test #'equal))
                        "a terminal-owned command is not offered for native invocation"))
+        (dotimes (index 65)
+          (tool-registry-register registry
+                                  (make-instance 'application-operation-test-tool
+                                                 :namespace   "page"
+                                                 :name        (format nil "item~D" index)
+                                                 :description "Test completion paging."
+                                                 :parameters  (tool-object-schema (json-object) nil))))
+        (let* ((fields '(:input "(PAGE.)" :cursor 6))
+               (first  (application-client-dispatch application ':complete fields))
+               (next   (application-client-dispatch application ':complete
+                                                    (list* :offset (getf first :next-offset) fields))))
+          (test-assert (and (= 64 (length (getf first :items)))
+                            (equal (getf first :revision) (getf next :revision))
+                            (equal (mapcar #'name (getf next :items)) '("(page.item64)"))
+                            (null (getf next :next-offset)))
+                       "Completion offsets count matches after cursor and case filtering."))
         (test-call-with-function-replacements
          (list (list 'application-input-controller-busy-p (constantly t)))
          (lambda ()
