@@ -88,7 +88,7 @@
 
 (-> test-conversation-input-history-streaming () null)
 (defun test-conversation-input-history-streaming ()
-  "Test recall, search and rebuild stream the sidecar instead of holding every input."
+  "Test that recall, search and rebuild stream the sidecar instead of holding every input."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
            (identity     (conversation-pathname conversation))
@@ -129,11 +129,11 @@
                              conversation
                              (lambda (input)
                                (incf visited)
-                               (when (search "(progn 1 " input)
+                               (when (search "(progn 39 " input)
                                  (return-from found t))))
                             nil)
-                          "a search finds an old input")
-             (test-assert (= visited 2) "a search stops at its first match"))
+                          "a search finds the input before two repeats")
+             (test-assert (= visited 3) "a search stops at the newest match"))
            (delete-file sidecar)
            (let ((loaded (conversation-load identity)))
              (test-assert (equal (conversation-input-history-page loaded :limit 2)

@@ -4,12 +4,11 @@
 
 (-> conversation-map-input-history (conversation function) null)
 (defun conversation-map-input-history (conversation function)
-  "Call FUNCTION with each editable input of CONVERSATION, oldest first.
+  "Call FUNCTION with each editable input of CONVERSATION, newest first.
 
-Inputs stream from the maintained sidecar, or from authoritative records when
-cache maintenance fails. FUNCTION runs under the conversation's append and
-source locks, so it must not append to CONVERSATION; it may leave early with
-a nonlocal exit."
+Read the sidecar or fall back to authoritative records if maintenance fails.
+FUNCTION runs under the append and source locks. It may leave early with a
+nonlocal exit, but must not append to CONVERSATION."
   (with-recursive-lock-held ((conversation-append-lock conversation))
     (call-with-file-lock
      (conversation-picker-source-lock-pathname (conversation-pathname conversation))
@@ -28,15 +27,17 @@ a nonlocal exit."
                     (error ()
                       (setf (conversation-input-history-loaded-p conversation) nil)))))
            (if cached-p
-               (log-map (lambda (record)
-                          (when (eq (first record) ':input)
-                            (funcall function (getf (rest record) :source))))
-                        pathname)
-               (conversation--map-storage-records
+               (sexp-store:log-map-reverse
+                (lambda (record)
+                  (when (eq (first record) ':input)
+                    (funcall function (getf (rest record) :source))))
+                pathname)
+               (conversation--map-storage-records-reverse
                 (conversation-pathname conversation)
                 (lambda (record)
                   (when-let ((input (conversation-input-history--record-input record)))
-                    (funcall function input))))))))))
+                    (funcall function input)))
+                :source-locked-p t)))))))
   nil)
 
 (-> conversation-input-history-page
@@ -57,7 +58,7 @@ CONVERSATION-INPUT-HISTORY-PAGE or CONVERSATION-MAP-INPUT-HISTORY when only
 part of a long history is needed."
   (let ((inputs nil))
     (conversation-map-input-history conversation (lambda (input) (push input inputs)))
-    (nreverse inputs)))
+    inputs))
 
 (-> conversation--note-input-history (conversation list) null)
 (defun conversation--note-input-history (conversation record)
