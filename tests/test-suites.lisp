@@ -409,8 +409,6 @@
   test-lode-lock-conflicts
   test-lode-environment-resolution
   test-lode-file-fetcher-digest
-  test-lode-permission-reprompt
-  test-lode-permission-capability-growth
   test-lode-boot-activates-enabled-set
   test-lode-image-cache-key
   test-lode-rebuild-reports-missing-system

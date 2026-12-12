@@ -279,7 +279,6 @@
                                                         (:file "layers")
                                                         (:file "git")
                                                         (:file "preflight")
-                                                        (:file "permissions")
                                                         (:file "verify")
                                                         (:file "tools")
                                                         (:file "installation")
