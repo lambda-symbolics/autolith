@@ -125,9 +125,10 @@
 
 (-> world-terminal--queued-input-p (list) boolean)
 (defun world-terminal--queued-input-p (command)
-  "Return true when client COMMAND is input that waits its turn: every action but cancelling."
-  (and (eq (first command) ':input)
-       (not (eq (getf (rest command) :action) ':escape))))
+  "Return true for submissions and editor actions that wait in the input queue."
+  (or (eq (first command) ':submit)
+      (and (eq (first command) ':input)
+           (not (eq (getf (rest command) :action) ':escape)))))
 
 (-> world-terminal--client-geometry (application list) null)
 (defun world-terminal--client-geometry (application arguments)
@@ -254,10 +255,17 @@ a thread. Input may run a command that asks this client a question, so it
 runs beside the reader through INPUTS, in the order it arrived. Each command
 is this call's own, however many the reader takes meanwhile."
   (flet ((reply ()
-           (channel-client-enqueue
-            client (world-terminal--client-reply session command
-                                             :attachment (channel-client-attachment client)
-                                             :watching-p (channel-client-watches-p client)))))
+           (let ((*application-input-picker-available-p*
+                   (when (or (eq (first command) ':submit)
+                             (and (eq (first command) ':input)
+                                  (eq (getf (nthcdr 3 command) :action) ':submit)))
+                     (lambda ()
+                       (and (channel-client-controls-p client)
+                            (not (channel-client-closed-p client)))))))
+             (channel-client-enqueue
+              client (world-terminal--client-reply session command
+                                                   :attachment (channel-client-attachment client)
+                                                   :watching-p (channel-client-watches-p client))))))
     (cond
       ((assoc (first command) *application-client-methods*)
        (make-thread #'reply :name "Autolith client operation"))

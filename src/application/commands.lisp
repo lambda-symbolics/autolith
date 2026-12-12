@@ -562,10 +562,16 @@ if notices are disabled."
      (sanitize-text preview :single-line-p t)
      *conversation-preview-width*)))
 
+(defvar *application-picker-configuration* nil
+  "Prospective configuration used only to build picker choices.")
+
+(defvar *application-picker-external-event-function* nil
+  "Poll for interruption before reading a picker event.")
+
 (-> application--effort-items (application) list)
 (defun application--effort-items (application)
   "Return picker items for the active model's supported reasoning efforts."
-  (let* ((configuration (application-configuration application))
+  (let* ((configuration (or *application-picker-configuration* (application-configuration application)))
          (current       (config :reasoning-effort configuration)))
     (loop for effort in
           (configuration--reasoning-efforts-for
@@ -716,7 +722,7 @@ combination."
 (defun application--model-items (application &key provider)
   "Return distinct model/provider picker items, optionally filtered by PROVIDER."
   (when provider (provider-model-selections :provider provider))
-  (let* ((configuration    (application-configuration application))
+  (let* ((configuration    (or *application-picker-configuration* (application-configuration application)))
          (current          (configuration-model-registration configuration))
          (current-provider (and current (provider-registration-name current)))
          (credentialed     (unless provider
@@ -776,24 +782,32 @@ combination."
     (application-present application (application-models-entry application failures :provider provider)))
   nil)
 
-(-> application-set-model (application string &key (:provider (option string))) null)
-(defun application-set-model (application model &key provider)
-  "Select MODEL from PROVIDER, preserving provider identity in durable state."
+(-> application--model-configuration
+    (configuration string &key (:provider (option string))) configuration)
+(defun application--model-configuration (configuration model &key provider)
+  "Resolve MODEL and PROVIDER and prepare their configuration without installing it."
   (multiple-value-bind (identifier registration)
       (provider-resolve-model model :provider provider)
     (unless registration
       (provider--selection-error
        model provider :reason ':unsupported-model
        :message               (format nil "Unknown model ~S. Use (models) to list available models." model)))
-    (let ((configuration
-            (configuration-copy
-             (application-configuration application)
-             :model          identifier
-             :model-provider (provider-registration-name registration))))
-      (application--install-configuration application configuration)
-      (configuration-persist configuration :model-provider)
-      (configuration-persist configuration :model)
-      (application--persist-model-selection application configuration))))
+    (configuration-copy configuration :model          identifier
+                                      :model-provider (provider-registration-name registration))))
+
+(-> application--install-model-configuration (application configuration) null)
+(defun application--install-model-configuration (application configuration)
+  "Install CONFIGURATION and persist the selected model and provider."
+  (application--install-configuration application configuration)
+  (configuration-persist configuration :model-provider)
+  (configuration-persist configuration :model)
+  (application--persist-model-selection application configuration))
+
+(-> application-set-model (application string &key (:provider (option string))) null)
+(defun application-set-model (application model &key provider)
+  "Select MODEL from PROVIDER, preserving provider identity in durable state."
+  (application--install-model-configuration
+   application (application--model-configuration (application-configuration application) model :provider provider)))
 
 
 ;;;; -- Private Replay Skips --
@@ -1191,16 +1205,17 @@ INITIAL-VALUE, SEARCH-P, SEARCH-KEY, and ON-EVENT to TERMINAL-UI-SELECT."
         (return nil))
       (terminal-ui-select
        ui
-       :title           title
-       :items           items
-       :hint            hint
-       :visible-count   visible-count
-       :initial-name    initial-name
-       :initial-value   initial-value
-       :search-p        search-p
-       :search-key      search-key
-       :on-event        on-event
-       :resize-callback #'application-pending-terminal-size))))
+       :title                   title
+       :items                   items
+       :hint                    hint
+       :visible-count           visible-count
+       :initial-name            initial-name
+       :initial-value           initial-value
+       :search-p                search-p
+       :search-key              search-key
+       :on-event                on-event
+       :external-event-function *application-picker-external-event-function*
+       :resize-callback         #'application-pending-terminal-size))))
 
 (-> application--channel-remove-confirm-items (list) list)
 (defun application--channel-remove-confirm-items (item)
@@ -1477,7 +1492,7 @@ searches every task directory."
 
 Use ITEMS for the choices if supplied. Return two NIL values if no model is
 selected."
-  (let* ((configuration (application-configuration application))
+  (let* ((configuration (or *application-picker-configuration* (application-configuration application)))
          (registration  (configuration-model-registration configuration))
          (items         (or items (application--model-items application :provider provider)))
          (selection
@@ -1493,7 +1508,7 @@ selected."
 (-> application--pick-reasoning-effort (application) (option string))
 (defun application--pick-reasoning-effort (application)
   "Prompt for one supported reasoning effort and return the selected name."
-  (let ((configuration (application-configuration application)))
+  (let ((configuration (or *application-picker-configuration* (application-configuration application))))
     (application--pick-identifier
      application
      :title        "pick the reasoning effort"
@@ -2125,6 +2140,12 @@ ALLOW-DIRTY-P permits uncommitted source changes and marks the generation dirty.
   (and (not (application--setting-do-not-track-p setting))
        (member (setting-scope setting) '(:durable :session)) t))
 
+(defvar *application-picker-setting-edits* nil
+  "Alist of staged setting values for the settings picker.")
+
+(defvar *application-picker-accept-setting* nil
+  "When bound, accept a setting name and typed value for later application.")
+
 (-> application--setting-configuration (application keyword) configuration)
 (defun application--setting-configuration (application name)
   "Return the configuration that owns the effective value of NAME."
@@ -2133,15 +2154,24 @@ ALLOW-DIRTY-P permits uncommitted source changes and marks the generation dirty.
         (telemetry-consent-configuration configuration)
         configuration)))
 
+(-> application--picker-setting-configuration (application keyword) configuration)
+(defun application--picker-setting-configuration (application name)
+  "Use projected options for NAME unless a separate configuration owns it."
+  (if (and *application-picker-configuration*
+           (not (member name '(:telemetry-enabled-p :telemetry-diagnostics-p))))
+      *application-picker-configuration*
+      (application--setting-configuration application name)))
+
 (-> application--setting-state (application setting) (values t (option keyword) list boolean))
 (defun application--setting-state (application setting)
   "Return SETTING's effective value, source, options and adjustability."
   (let* ((name          (setting-name setting))
-         (configuration (application--setting-configuration application name)))
+         (configuration (application--picker-setting-configuration application name))
+         (edit          (assoc name *application-picker-setting-edits*)))
     (if (application--setting-do-not-track-p setting)
         (values nil ':environment (setting-options setting configuration) nil)
-        (values (configuration-setting-value configuration setting)
-                (configuration-setting-source configuration name)
+        (values (if edit (rest edit) (configuration-setting-value configuration setting))
+                (if edit ':pending (configuration-setting-source configuration name))
                 (setting-options setting configuration)
                 (application--setting-adjustable-p setting)))))
 
@@ -2153,6 +2183,8 @@ ALLOW-DIRTY-P permits uncommitted source changes and marks the generation dirty.
       (case source
         (:environment
          (if (application--setting-do-not-track-p setting) "DO_NOT_TRACK=1" "environment"))
+        (:pending
+         "pending")
         (:override
          "explicit")
         (:durable
@@ -2345,10 +2377,13 @@ The current value and its source sit in aligned columns of their own."
                                    :search-p     t
                                    :usage        "Usage: (settings :NAME VALUE)"
                                    :empty-notice "This setting offers no choices.")))
-                 (application-apply-setting
-                  application name
-                  (setting-parse setting option (application--setting-configuration application name)))
-                 (application--present-setting-value application name)))
+                  (let ((value (setting-parse setting option
+                                              (application--picker-setting-configuration application name))))
+                    (if *application-picker-accept-setting*
+                        (funcall *application-picker-accept-setting* name value)
+                        (progn
+                          (application-apply-setting application name value)
+                          (application--present-setting-value application name))))))
               (t
                (application-present
                 application

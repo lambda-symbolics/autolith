@@ -141,6 +141,9 @@ Return values, status, condition report, restart names, and selected restart nam
             (outcome-restart-names outcome)
             (outcome-selected-restart-name outcome))))
 
+(defvar *application-lisp-submission-function* nil
+  "A typed operation to run in place of reading and evaluating submitted Lisp.")
+
 (-> application-lisp-evaluate
     (string &key (:restart-selector (option function))
                  (:application (option application)))
@@ -172,9 +175,14 @@ journaling or provider conversation projection."
                         debugger-selected-restart-name)
                 (application-lisp-call-with-debugger
                  (lambda ()
-                   (when application
-                     (application-operation-install-bindings application))
-                   (eval (self-read-form source)))
+                     (if *application-lisp-submission-function*
+                        (let ((function                               *application-lisp-submission-function*)
+                              (*application-lisp-submission-function* nil))
+                          (funcall function))
+                        (progn
+                          (when application
+                            (application-operation-install-bindings application))
+                          (eval (self-read-form source)))))
                  :application      application
                  :source           source
                  :operation-kind   ':lisp
@@ -616,33 +624,10 @@ Autolith diagnosis may propose validated executable recoveries."
        (application-lisp--select-restart application condition restarts))
      :debug-condition-p debug-condition-p)))
 
-(-> application-run-lisp-input
-    (application string &key (:interactive-p boolean))
-    keyword)
-(defun application-run-lisp-input (application source &key (interactive-p t))
-  "Evaluate local Lisp SOURCE and retain bounded context for later requests.
-
-INTERACTIVE-P permits command pickers and restart selection. Present completed
-evaluation results before durable retention so a persistence failure cannot
-conceal local side effects. The persistence failure still propagates to the
-caller."
-  (application-present application (application-lisp--source-entry source))
-  (application-set-local-activity application "evaluating local Lisp")
-  (let* ((evaluation
-           (unwind-protect
-                (let ((*application-local-user-evaluation-p*               t)
-                      (*application-command-interactive-p*                 interactive-p)
-                      (*application-user-operation-recording-suppressed-p* t))
-                  (application-lisp-evaluate
-                   source
-                   :application application
-                   :restart-selector
-                   (and interactive-p
-                        (lambda (condition restarts)
-                          (application-lisp--select-restart
-                           application condition restarts)))))
-             (application-set-local-activity application nil)))
-         (result-entry (application-lisp--result-entry evaluation))
+(-> application-lisp--finish-input (application string application-lisp-evaluation) keyword)
+(defun application-lisp--finish-input (application source evaluation)
+  "Present and durably retain the final outcome of local Lisp SOURCE."
+  (let* ((result-entry (application-lisp--result-entry evaluation))
          (status       (application-lisp-evaluation-status evaluation))
          (result       (terminal--spans-text result-entry)))
     (application-present application result-entry)
@@ -659,6 +644,33 @@ caller."
        ':aborted)
       (:error
        ':failed))))
+
+(-> application-run-lisp-input
+    (application string &key (:interactive-p boolean))
+    keyword)
+(defun application-run-lisp-input (application source &key (interactive-p t))
+  "Evaluate local Lisp SOURCE and retain bounded context for later requests.
+
+INTERACTIVE-P permits command pickers and restart selection. Present completed
+evaluation results before durable retention so a persistence failure cannot
+conceal local side effects. The persistence failure still propagates to the
+caller."
+  (application-present application (application-lisp--source-entry source))
+  (application-set-local-activity application "evaluating local Lisp")
+  (let ((evaluation
+          (unwind-protect
+               (let ((*application-local-user-evaluation-p*               t)
+                     (*application-command-interactive-p*                 interactive-p)
+                     (*application-user-operation-recording-suppressed-p* t))
+                 (application-lisp-evaluate
+                  source
+                  :application      application
+                  :restart-selector (and interactive-p
+                                         (lambda (condition restarts)
+                                           (application-lisp--select-restart
+                                            application condition restarts)))))
+            (application-set-local-activity application nil))))
+    (application-lisp--finish-input application source evaluation)))
 
 (-> application-lisp--value-columns ((option application)) (integer 1))
 (defun application-lisp--value-columns (application)

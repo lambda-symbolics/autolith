@@ -1639,7 +1639,7 @@ Each transcript event takes a line of its own."
                  "Wait for a transcript event that shows TEXT and return whether one came."
                  (not (null (funcall await ':append
                                      (lambda (event)
-                                       (search text (test-world-terminal--event-text event)))))))
+                                        (search text (test-world-terminal--event-text event)))))))
 
                (refusal (connection command &rest arguments)
                  "Return the message COMMAND is refused with, or NIL when the channel takes it."
@@ -1691,7 +1691,6 @@ Each transcript event takes a line of its own."
                                 "a watching client may ask for the channel's state and input history"))
                  (multiple-value-bind (connection seen await)
                      (test-world-terminal--present session :rows 31 :columns 91)
-                   (declare (ignore seen))
                    (setf control connection)
                    (test-assert (and (terminal-interactive-p terminal)
                                      (application-terminal-attached-p application)
@@ -1708,6 +1707,57 @@ Each transcript event takes a line of its own."
                                                (work-items))
                                        (list (list ':message "remote")))
                                 "a controlling client's submission uses the ordinary input queue")
+                   (application-input-controller--next-work controller)
+                   (dolist (command '((:submit :text "(effort)")
+                                      (:input :action :submit :text "(effort)")))
+                     (let ((earlier   (funcall seen))
+                           (reply     nil)
+                           (submitter nil)
+                           (reader    nil))
+                       (unwind-protect
+                            (progn
+                              (setf submitter
+                                    (make-thread
+                                     (lambda ()
+                                       (setf reply (apply #'world-terminal-client-call control command)))
+                                     :name "submit a picker"))
+                              (test-assert
+                               (funcall await ':modal
+                                        (lambda (event)
+                                          (and (getf (rest event) :open-p)
+                                               (not (member event earlier)))))
+                               "the wire submission opens its picker during the active turn")
+                              (if (eq (first command) ':submit)
+                                  (test-assert (getf (world-terminal-client-call control ':event :event ':escape)
+                                                     :accepted-p)
+                                               "the connection answers its picker before its submit reply")
+                                  (setf reader
+                                        (make-thread
+                                         (lambda ()
+                                           (application-input-controller-call-with-reader-paused
+                                            controller
+                                            (lambda ()
+                                              (terminal-ui-append-finalized ui ':handoff "prompt took input"))))
+                                         :name "take input for a turn prompt")))
+                              (when reader
+                                (test-assert (shows-p await "prompt took input")
+                                             "a turn prompt takes input without waiting for a choice"))
+                              (join-thread submitter)
+                              (setf submitter nil)
+                              (test-assert (and (getf reply (if reader ':handled-p ':busy-p))
+                                                (application-input-controller-busy-p controller))
+                                           "the submission returns before the active turn ends"))
+                         (when submitter
+                           (world-terminal-client-close control)
+                           (join-thread submitter))
+                         (when reader (join-thread reader)))))
+                   (test-assert
+                    (equal (mapcar (lambda (record) (getf (rest record) :status))
+                                   (deque->list (conversation-user-operation-records
+                                                 (application-conversation application))))
+                           '(:ok :aborted))
+                    "the explicit dismissal and prompt preemption each record one outcome")
+                   (application-input-controller--finish-work controller)
                    (world-terminal-client-call control ':geometry :rows 44 :columns 120)
                    (test-assert (and (= (terminal-rows terminal) 44) (= (terminal-columns terminal) 120))
                                 "a controlling client's new pane size lays the channel out again")

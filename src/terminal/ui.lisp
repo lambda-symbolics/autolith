@@ -3712,21 +3712,23 @@ transcript widgets and URLs do nothing."
           t)
         nil)))
 
+(defvar *terminal-ui-exclusive-input-owner* nil
+  "The UI whose presentation has already acquired input for its next modal call.")
+
 (defgeneric terminal-ui-call-with-exclusive-input (ui function &key status-kind)
   (:documentation
    "Call FUNCTION while it alone reads UI's terminal input, returning its values."))
 
 (defmethod terminal-ui-call-with-exclusive-input ((ui terminal-ui) function &key (status-kind ':question))
-  "Call FUNCTION while it alone reads UI's terminal input, returning its values.
+  "Call FUNCTION under STATUS-KIND after taking ownership of input.
 
-Modal pickers and other direct event readers take ownership here when they
-open, so the work that reached them never has to give up responsive input in
-advance. Publish the blocked status before ownership changes, so a paused
-reader still shows why it waits. Without an installed owner the thunk simply runs."
-  (terminal-ui-call-with-blocked-status
-   ui status-kind
-   (lambda ()
-     (funcall (terminal-ui-exclusive-input-function ui) function))))
+Reuse ownership when the presentation took it before opening the modal."
+  (flet ((run ()
+           (let ((*terminal-ui-exclusive-input-owner* nil))
+             (terminal-ui-call-with-blocked-status ui status-kind function))))
+    (if (eq ui *terminal-ui-exclusive-input-owner*)
+        (run)
+        (funcall (terminal-ui-exclusive-input-function ui) #'run))))
 
 (-> terminal-ui--safe-editor-event (t) t)
 (defun terminal-ui--safe-editor-event (event)
