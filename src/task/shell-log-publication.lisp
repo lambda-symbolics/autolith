@@ -4,18 +4,18 @@
 
 (defclass shell-log-publication ()
   ((configuration :initarg :configuration :reader shell-log-publication-configuration
-                  :documentation "Configuration used to serialize scope registration.")
+                  :documentation "Configuration of the operation that opened this boundary.")
    (owner :initform (current-thread) :reader shell-log-publication-owner
           :documentation "Thread responsible for this publication boundary.")
    (open-p :initform t :accessor shell-log-publication-open-p
            :documentation "Whether the boundary still owns its registered artifacts.")
    (artifacts :initform nil :accessor shell-log-publication-artifacts
-              :documentation "Captures registered under the shell-log lock."))
+              :documentation "Captures registered under the publication scope lock."))
   (:documentation "Internal ownership through evidence recording and durable publication."))
 
 (-> shell-log--publication-live-p (shell-log-publication) boolean)
 (defun shell-log--publication-live-p (publication)
-  "Require an open boundary and its actual live publishing thread."
+  "Test whether PUBLICATION is open and its owner thread is alive. Hold the scope lock."
   (and (shell-log-publication-open-p publication)
        (thread-alive-p (shell-log-publication-owner publication)) t))
 
@@ -25,8 +25,9 @@
   (let ((capture-owner (shell-log-artifact-capture-owner artifact)))
     (or (and capture-owner (thread-alive-p capture-owner) t)
         (not (null (some #'thread-alive-p (shell-log-artifact-native-owners artifact))))
-        (not (null (some #'shell-log--publication-live-p
-                         (shell-log-artifact-publications artifact)))))))
+        (with-lock-held (*shell-log-publication-lock*)
+          (not (null (some #'shell-log--publication-live-p
+                           (shell-log-artifact-publications artifact))))))))
 
 (-> shell-log--release-unowned (shell-log-artifact) null)
 (defun shell-log--release-unowned (artifact)
@@ -55,11 +56,11 @@ Call with the shell-log lock held."
 (defun shell-log--finish-publication (publication)
   "Close one boundary, retaining captures still owned by another live boundary."
   (when publication
-    (setf (shell-log-publication-open-p publication) nil)
     (let ((artifacts
-            (with-shell-log-lock ((shell-log-publication-configuration publication))
+            (with-lock-held (*shell-log-publication-lock*)
               (prog1 (shell-log-publication-artifacts publication)
-                (setf (shell-log-publication-artifacts publication) nil)))))
+                (setf (shell-log-publication-open-p publication) nil
+                      (shell-log-publication-artifacts publication) nil)))))
       (dolist (artifact artifacts)
         (with-shell-log-lock ((shell-log-artifact-configuration artifact))
           (setf (shell-log-artifact-publications artifact)
@@ -71,7 +72,8 @@ Call with the shell-log lock held."
 (defun shell-log-call-with-publication (configuration function)
   "Keep output through FUNCTION's evidence/publication boundary.
 Nested calls reuse live boundaries; supervised jobs add independent boundaries."
-  (if (some #'shell-log--publication-live-p *shell-log-publications*)
+  (if (with-lock-held (*shell-log-publication-lock*)
+        (some #'shell-log--publication-live-p *shell-log-publications*))
       (funcall function)
       (let* ((publication              (make-instance 'shell-log-publication :configuration configuration))
              (*shell-log-publications* (list publication))

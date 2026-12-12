@@ -6,6 +6,15 @@
 (defun test-shell-log-publication-owners ()
   "Keep closed captures across dead capture threads and overlapping boundaries."
   (with-test-configuration (configuration)
+    (let ((*shell-log-lock*         (make-lock "empty shell publication fixture"))
+          (*shell-log-publications* nil)
+          (publication              nil))
+      (with-lock-held (*shell-log-lock*)
+        (shell-log-call-with-publication
+         configuration
+         (lambda () (setf publication (first *shell-log-publications*)))))
+      (test-assert (and publication (not (shell-log-publication-open-p publication)))
+                   "An empty publication closes while the shell log lock is held"))
     (let* ((*shell-log-active*               (make-hash-table :test #'equal))
            (*shell-log-capture-byte-limit*   32)
            (*shell-log-retention-byte-limit* 32)

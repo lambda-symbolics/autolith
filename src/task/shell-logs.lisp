@@ -23,6 +23,9 @@
 (defvar *shell-log-lock* (make-lock "shell log artifacts")
   "Serialize reservation, manifest publication and pruning.")
 
+(defvar *shell-log-publication-lock* (make-lock "shell log publication scopes")
+  "Guard publication scope state. Release before taking the shell log lock.")
+
 (defparameter *shell-log-locked-root* nil
   "Private data root serialized by the current dynamic scope, or NIL.")
 
@@ -854,10 +857,11 @@ capture."
                    (platform-make-private *platform* (merge-pathnames "owner.lock" directory))
                    (shell-log--write-manifest artifact)
                    (sb-sys:without-interrupts
-                    (setf (shell-log-artifact-publications artifact)
-                          (remove-if-not #'shell-log--publication-live-p *shell-log-publications*))
-                    (dolist (publication (shell-log-artifact-publications artifact))
-                      (push artifact (shell-log-publication-artifacts publication)))
+                     (with-lock-held (*shell-log-publication-lock*)
+                       (setf (shell-log-artifact-publications artifact)
+                             (remove-if-not #'shell-log--publication-live-p *shell-log-publications*))
+                       (dolist (publication (shell-log-artifact-publications artifact))
+                         (push artifact (shell-log-publication-artifacts publication))))
                     (setf (gethash (namestring directory) *shell-log-active*) (cons artifact lease)
                           published-p t)
                     (when receive
