@@ -174,10 +174,10 @@
   (make-command
    :name        "client"
    :description "launch a trusted program with the local world endpoint and access token on standard input"
-   :usage       "-- PROGRAM [ARG ...]"
+   :usage       "[--immutable] -- PROGRAM [ARG ...]"
    :handler     (lambda (command)
                   (declare (ignore command))
-                  (error 'configuration-error :message "Use client -- PROGRAM [ARG ...]."))))
+                  (error 'configuration-error :message "Use client [--immutable] -- PROGRAM [ARG ...]."))))
 
 (-> main--launch-client-program (list list integer) integer)
 (defun main--launch-client-program (arguments locator version)
@@ -206,12 +206,16 @@
         (ignore-errors (uiop:terminate-process process :urgent t))
         (uiop:wait-process process)))))
 
-(-> main--run-independent-client (list configuration) integer)
-(defun main--run-independent-client (arguments configuration)
-  "Verify the local server. Pass the server locator to the selected client and return the client exit status."
-  (let* ((locator (world-startup-ensure-locator configuration))
+(-> main--run-independent-client (list configuration &key (:immutable-p boolean)) integer)
+(defun main--run-independent-client (arguments configuration &key immutable-p)
+  "Verify the local server and pass its endpoint to the client program in ARGUMENTS.
+If IMMUTABLE-P is true, require an immutable server. Return the client exit status."
+  (let* ((locator (world-startup-ensure-locator configuration :immutable-p immutable-p))
          (status  (world-startup--locator-status locator)))
     (unless (and status (not (getf status :stopping-p))
                  (equal (getf status :server-id) (getf locator :server-id)))
       (error 'configuration-error :message "Could not verify the local world endpoint."))
+    (when (and immutable-p (not (eq (getf locator :immutable-p) t)))
+      (error 'configuration-error
+             :message "Could not verify that the local world is immutable. Stop it and retry."))
     (main--launch-client-program arguments locator 1)))

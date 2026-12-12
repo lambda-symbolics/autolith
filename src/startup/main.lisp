@@ -1576,11 +1576,13 @@ release and exits without starting a session.
 (defun main-dispatch (arguments)
   "Dispatch validated Autolith ARGUMENTS inside the active process."
   (when (equal (first arguments) "client")
-    (let ((program (rest arguments)))
+    (let* ((immutable-p (equal (second arguments) "--immutable"))
+           (program     (if immutable-p (rest (rest arguments)) (rest arguments))))
       (when (equal (first program) "--")
         (unless (rest program)
           (error 'configuration-error :message "client requires a program after --."))
-        (uiop:quit (main--run-independent-client (rest program) (main--world-configuration))))))
+        (uiop:quit (main--run-independent-client (rest program) (main--world-configuration)
+                                                 :immutable-p immutable-p)))))
   (setf arguments (main--normalize-update-arguments arguments))
   (cond
     ((and (= (length arguments) 3)

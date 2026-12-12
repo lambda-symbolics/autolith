@@ -38,8 +38,12 @@ an invalid frame, including invalid UTF-8 or an unknown keyword.
 
 * Handshake and requests
 
-Start a trusted client with =autolith client -- PROGRAM [ARG ...]=. In the
-client, read one frame from standard input, then expect EOF. For example:
+Start a trusted client with =autolith client [--immutable] -- PROGRAM [ARG ...]=.
+Use =--immutable= before =--= to require an immutable world. If no server is
+running, a new one starts in immutable mode. If the running server is mutable
+or the mode is unknown, the command fails before the client starts.
+
+In the client, read one frame from standard input, then expect EOF. For example:
 
 #+begin_src lisp
 (:endpoint :host "127.0.0.1" :port 49152 :token "example" :version 1 :server-id "w1")

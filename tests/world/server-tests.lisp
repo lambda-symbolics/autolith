@@ -69,50 +69,86 @@
 
 (-> test-world-independent-client-launch () null)
 (defun test-world-independent-client-launch ()
-  "Verify the endpoint frame on the child's standard input, its exact arguments, and its exit status."
-  (world-server-tests--call
-   (lambda (server configuration root)
-     (let ((program (merge-pathnames "independent-client.lisp" root)))
-       (with-open-file (stream program :direction ':output :if-exists ':error)
-         (write
-          '(handler-case
-               (let* ((stdin (loop for stream = *standard-input* then (symbol-value (synonym-stream-symbol stream))
-                                   until (not (typep stream 'synonym-stream))
-                                   finally (return stream)))
-                      (input (sb-sys:make-fd-stream (sb-sys:fd-stream-fd stdin)
+  "Test that the client CLI can require an immutable world before it launches the client."
+  (with-test-configuration (configuration root)
+    (let ((program (merge-pathnames "independent-client.lisp" root)))
+      (with-open-file (stream program :direction ':output :if-exists ':error)
+        (write
+         '(handler-case
+              (let* ((stdin (loop for stream = *standard-input* then (symbol-value (synonym-stream-symbol stream))
+                                  until (not (typep stream 'synonym-stream))
+                                  finally (return stream)))
+                     (input (sb-sys:make-fd-stream (sb-sys:fd-stream-fd stdin)
                                                    :input t :element-type '(unsigned-byte 8)))
-                      (size  (loop with value = 0
-                                   repeat 4
-                                   do (setf value (+ (ash value 8) (read-byte input)))
-                                   finally (return value))))
-                 (unless (<= 1 size 4096) (sb-ext:exit :code 11))
-                 (let ((data (make-array size :element-type '(unsigned-byte 8))))
-                   (unless (and (= size (read-sequence data input)) (eq :eof (read-byte input nil :eof)))
-                     (sb-ext:exit :code 11))
-                   (let* ((*read-eval* nil)
-                          (frame       (read-from-string (sb-ext:octets-to-string data :external-format :utf-8)))
-                          (endpoint    (rest frame)))
-                     (sb-ext:exit
-                      :code (if (and (equal (rest sb-ext:*posix-argv*) '("two words" "literal;arg"))
-                                     (eq (first frame) :endpoint)
-                                     (= (length endpoint) 10)
-                                     (equal (getf endpoint :host) "127.0.0.1")
-                                     (typep (getf endpoint :port) '(integer 1 65535))
-                                     (plusp (length (getf endpoint :token)))
-                                     (= (getf endpoint :version) 1)
-                                     (plusp (length (getf endpoint :server-id))))
-                                75
-                                12)))))
-             (error () (sb-ext:exit :code 13)))
-          :stream stream :readably t))
-       (test-assert
-        (= 75 (main--run-independent-client
-               (list (namestring sb-ext:*runtime-pathname*) "--script" (namestring program)
-                     "two words" "literal;arg")
-               configuration))
-        "The child received the endpoint frame, EOF and exact arguments.")
-       (test-assert (world-server-running-p (world-server-configuration server))
-                    "The independently launched client leaves the world running."))))
+                     (size  (loop with value = 0
+                                  repeat 4
+                                  do (setf value (+ (ash value 8) (read-byte input)))
+                                  finally (return value))))
+                (unless (<= 1 size 4096) (sb-ext:exit :code 11))
+                (let ((data (make-array size :element-type '(unsigned-byte 8))))
+                  (unless (and (= size (read-sequence data input)) (eq :eof (read-byte input nil :eof)))
+                    (sb-ext:exit :code 11))
+                  (let* ((*read-eval* nil)
+                         (frame       (read-from-string (sb-ext:octets-to-string data :external-format :utf-8)))
+                         (endpoint    (rest frame)))
+                    (sb-ext:exit
+                     :code (if (and (equal (rest sb-ext:*posix-argv*)
+                                           '("two words" "literal;arg" "--immutable"))
+                                    (eq (first frame) :endpoint)
+                                    (= (length endpoint) 10)
+                                    (equal (getf endpoint :host) "127.0.0.1")
+                                    (typep (getf endpoint :port) '(integer 1 65535))
+                                    (plusp (length (getf endpoint :token)))
+                                    (= (getf endpoint :version) 1)
+                                    (plusp (length (getf endpoint :server-id))))
+                               75
+                               12)))))
+            (error () (sb-ext:exit :code 13)))
+         :stream stream :readably t))
+      (flet ((run-client (configuration &rest options)
+               "Run the client CLI for CONFIGURATION and return the exit code."
+               (catch 'client-exit
+                 (test-call-with-function-replacements
+                  (list (list 'main--world-configuration (lambda () configuration))
+                        (list 'uiop:quit (lambda (status &key urgent)
+                                           (declare (ignore urgent))
+                                           (throw 'client-exit status))))
+                  (lambda ()
+                    (main-dispatch
+                     (append '("client") options
+                             (list "--" (namestring sb-ext:*runtime-pathname*) "--script" (namestring program)
+                                   "two words" "literal;arg" "--immutable"))))))))
+        (test-assert
+         (eq t (catch 'cold-start
+                 (test-call-with-function-replacements
+                  (list (list 'world-startup-spawn-fresh
+                              (lambda (configuration &key immutable-p permission-mode)
+                                (declare (ignore configuration permission-mode))
+                                (throw 'cold-start immutable-p))))
+                  (lambda () (run-client configuration "--immutable")))))
+         "An explicit immutable request starts a new world in immutable mode.")
+        (world-server-tests--call-with-server
+         configuration
+         (lambda (server)
+           (test-assert (= 75 (run-client configuration))
+                        "The child received the endpoint frame, EOF and exact arguments.")
+           (test-assert (handler-case (progn (run-client configuration "--immutable") nil)
+                          (configuration-error () t))
+                        "An explicit immutable request rejects a running mutable world.")
+           (test-assert (world-server-running-p (world-server-configuration server))
+                        "The independently launched client leaves the world running.")))
+        (let ((immutable (configuration-copy configuration :immutable-p t)))
+          (world-server-tests--call-with-server
+           immutable
+           (lambda (server)
+             (test-assert (= 75 (run-client configuration "--immutable"))
+                          "A client can join a world that was started in immutable mode.")
+             (let ((locator (world-server-locator server)))
+               (remf locator :immutable-p)
+               (image-daemon:handoff-ticket-write (world-startup--locator-pathname immutable) locator))
+             (test-assert (handler-case (progn (run-client configuration "--immutable") nil)
+                            (configuration-error () t))
+                          "An explicit immutable request rejects a locator without a mode.")))))))
   nil)
 
 (-> test-world-server-endpoint-recovery () null)

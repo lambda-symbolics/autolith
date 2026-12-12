@@ -555,7 +555,8 @@ Cut off pending checkpoint output and join the mux even if FUNCTION fails."
     (world-server--listener-start server runtime)
     (world-startup-publish-endpoint (world-server-configuration server)
                                     (list :host "127.0.0.1" :port (world-server-port server)
-                                          :token credential :server-id (world-server-identity server))))
+                                          :token credential :server-id (world-server-identity server)
+                                          :immutable-p (config :immutable-p (world-server-configuration server)))))
   nil)
 
 (-> world-server-mux-identity (world-server) list)
