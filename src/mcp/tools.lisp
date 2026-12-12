@@ -1227,18 +1227,6 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
 (defparameter *mcp-fallback-target* nil
   "The exact MCP tool that the request authorized for the current facade call.")
 
-(defmethod tool-storm-guard-exempt-p ((tool mcp-resource-tool))
-  "Exempt MCP discovery and resource reads from the mutating-call storm guard."
-  t)
-
-(defmethod tool-storm-guard-exempt-p ((tool mcp-refresh-tool))
-  "Guard MCP registry refresh because it mutates active discovery state."
-  nil)
-
-(defmethod tool-storm-guard-exempt-p ((tool mcp-provider-tool))
-  "Honor the user's trusted read-only classification for one MCP provider tool."
-  (mcp-provider-tool-trusted-read-only-p tool))
-
 (defmethod tool-display-namespace ((tool mcp-provider-tool))
   "Label TOOL with the configured server name rather than its wire namespace."
   (mcp-server-runtime-name (mcp-provider-tool-runtime tool)))

@@ -16,10 +16,6 @@
                  :documentation "Optional registry-owned reusable shell pool."))
   (:documentation "Run one external command in an authorized directory."))
 
-(defmethod tool-storm-guard-exempt-p ((tool fs-view-image-tool))
-  "Exempt local image inspection from the mutating-call storm guard."
-  t)
-
 (defmethod tool-execution-policy ((tool shell-run-tool))
   "Serialize shell commands because they may mutate shared workspace state."
   (declare (ignore tool))

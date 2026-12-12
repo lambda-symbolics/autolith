@@ -164,23 +164,6 @@ Every thread hop must carry the identity to continue quarantined work.")
 (defparameter *agent-maximum-concurrent-tool-workers* 8
   "Maximum worker threads executing independent calls from one provider batch.")
 
-(defparameter *agent-tool-storm-identical-call-limit* 16
-  "Withhold this many matching non-read-only calls within one user turn.")
-
-(defparameter *agent-tool-storm-signature-window-size* 8
-  "Maximum recent non-read-only call signatures retained by the storm guard.")
-
-(defstruct (agent-tool-storm-state
-            (:constructor agent-tool-storm-state-create ()))
-  "Per-user-turn state for tool storm and retry diagnosis.
-
-Repetition counts cover the whole turn, while the signature window only
-needs the few most recent calls to recognize an oscillation."
-  (signatures nil :type list)
-  (repetitions (make-hash-table :test #'equalp) :type hash-table)
-  (consecutive-withholds 0 :type (integer 0))
-  (failures (make-hash-table :test #'equalp) :type hash-table))
-
 
 ;;;; -- Agent Conditions --
 
@@ -938,56 +921,6 @@ knowledge of which store invariant a response broke."
     (error ()
       nil)))
 
-(-> agent--tool-storm-note-call
-    (agent-tool-storm-state list string)
-    (option string))
-(defun agent--tool-storm-note-call (state signature tool-name)
-  "Record SIGNATURE in STATE and return a mechanics message when it storms."
-  (let* ((history        (agent-tool-storm-state-signatures state))
-         (repetitions    (agent-tool-storm-state-repetitions state))
-         (identical-p
-           (>= (gethash signature repetitions 0)
-               (1- *agent-tool-storm-identical-call-limit*)))
-         (history-length (length history))
-         (oscillation-p
-           (and (>= history-length 3)
-                (let ((a (nth (- history-length 3) history))
-                      (b (nth (- history-length 2) history))
-                      (c (nth (1- history-length) history)))
-                  (and (equalp a c)
-                       (equalp signature b)
-                       (not (equalp a b))))))
-         (reason
-           (cond
-             (identical-p
-              (format nil
-                      "Autolith withheld repeated call ~A after ~D matching calls this turn. Reassess the approach before choosing another mutating action."
-                      tool-name
-                      (1- *agent-tool-storm-identical-call-limit*)))
-             (oscillation-p
-              (format nil
-                      "Autolith withheld call ~A because the recent mutating calls formed an A-B-A-B oscillation. Reassess the approach before retrying."
-                      tool-name)))))
-    (incf (gethash signature repetitions 0))
-    (setf history (append history (list signature)))
-    (when (> (length history) *agent-tool-storm-signature-window-size*)
-      (setf history
-            (subseq history
-                    (- (length history)
-                       *agent-tool-storm-signature-window-size*))))
-    (setf (agent-tool-storm-state-signatures state) history
-          (agent-tool-storm-state-consecutive-withholds state)
-          (if reason
-              (1+ (agent-tool-storm-state-consecutive-withholds state))
-              0))
-    (when (and reason
-               (> (agent-tool-storm-state-consecutive-withholds state) 1))
-      (setf reason
-            (format nil "~A This is the ~:R consecutive withheld call."
-                    reason
-                    (agent-tool-storm-state-consecutive-withholds state))))
-    reason))
-
 (-> agent--mcp-request-targets (agent keyword &key (:tool-allowlist list)) list)
 (defun agent--mcp-request-targets (agent mode &key tool-allowlist)
   "Capture the exact active MCP tools that this request can call."
@@ -1032,10 +965,13 @@ knowledge of which store invariant a response broke."
       (find name targets :key #'tool-canonical-name :test #'string=))))
 
 (-> agent--tool-call-plans
-    (agent list &key (:storm-state (option agent-tool-storm-state)) (:mcp-mode (option keyword)) (:mcp-targets list))
+    (agent list &key
+           (:tool-failures (option hash-table))
+           (:mcp-mode (option keyword))
+           (:mcp-targets list))
     list)
-(defun agent--tool-call-plans (agent calls &key storm-state mcp-mode mcp-targets)
-  "Return CALLS annotated with tools, request authority, and execution guards."
+(defun agent--tool-call-plans (agent calls &key tool-failures mcp-mode mcp-targets)
+  "Return CALLS annotated with tools, request authority, and execution barriers."
   (let ((barrier-seen-p nil)
         (plans          nil)
         (registry       (agent-tool-registry agent)))
@@ -1060,22 +996,6 @@ knowledge of which store invariant a response broke."
                         (not (eq mcp-mode ':fallback)))))
              (tool      (or fallback-target exact-tool))
              (blocked-p barrier-seen-p)
-             (call-signature
-               (and storm-state
-                    tool
-                    (null argument-error)
-                    (agent--tool-call-signature call)))
-             (storm-signature
-               (and call-signature
-                    (not blocked-p)
-                    (not (tool-storm-guard-exempt-p tool))
-                    call-signature))
-             (withheld-reason
-               (and storm-signature
-                    (agent--tool-storm-note-call
-                     storm-state
-                     storm-signature
-                     (function-call-canonical-name call))))
              (persistence
                (if blocked-p
                    ':next-response
@@ -1092,12 +1012,9 @@ knowledge of which store invariant a response broke."
                     :persistence       persistence
                     :blocked-p         blocked-p
                     :argument-error    argument-error
-                    :signature         call-signature
-                    :storm-state       storm-state
-                    :withheld-reason   withheld-reason)
+                    :tool-failures     tool-failures)
               plans)
         (when (and tool
-                   (null withheld-reason)
                    (tool-provider-round-trip-barrier-p tool))
           (setf barrier-seen-p t))))
     (nreverse plans)))
@@ -1282,9 +1199,6 @@ knowledge of which store invariant a response broke."
                 (cond
                   (terminal-p
                    (mission--stopped-tool-result mission-context))
-                  ((getf plan :withheld-reason)
-                   (tool-mechanics (getf plan :withheld-reason)
-                                   :code ':storm-withheld))
                   (argument-error
                    (tool-mechanics argument-error :code ':invalid-arguments))
                   ((agent--mcp-plan-denied-p (agent-tool-registry agent) plan)
@@ -1319,27 +1233,32 @@ knowledge of which store invariant a response broke."
 (-> agent--tool-retry-output (list tool-result) string)
 (defun agent--tool-retry-output (plan result)
   "Return RESULT text with a changed prior failure diagnosis for the same PLAN."
-  (let* ((state     (getf plan :storm-state))
-         (signature (getf plan :signature))
-         (content   (tool-result-content result))
-         (category  (tool-result-category result)))
+  (let* ((failures (getf plan :tool-failures))
+         (content  (tool-result-content result))
+         (category (tool-result-category result))
+         (signature
+           (and failures
+                (getf plan :tool)
+                (not (getf plan :argument-error))
+                (or (eq category ':failure)
+                    (and (eq category ':success)
+                         (plusp (hash-table-count failures))))
+                (agent--tool-call-signature (getf plan :call)))))
     (cond
-      ((and state signature (eq category ':failure))
-       (multiple-value-bind (previous present-p)
-           (gethash signature (agent-tool-storm-state-failures state))
-         (setf (gethash signature (agent-tool-storm-state-failures state))
-               content)
+      ((null signature)
+       content)
+      ((eq category ':success)
+       (remhash signature failures)
+       content)
+      (t
+       (multiple-value-bind (previous present-p) (gethash signature failures)
+         (setf (gethash signature failures) content)
          (if (and present-p (not (string= previous content)))
              (bounded-string
               (format nil
                       "~A~%Previous failure for this exact call: ~A"
                       content previous))
-             content)))
-      ((and state signature (eq category ':success))
-       (remhash signature (agent-tool-storm-state-failures state))
-       content)
-      (t
-       content))))
+             content))))))
 
 (-> agent--complete-tool-executions
     (agent list &key (:observer agent-observer) (:tool-round integer))
@@ -2296,7 +2215,7 @@ REQUEST-NUMBER counts provider requests already issued in this turn, including
 compaction before the user message."
     (let ((*task-unfinished-work-agent* agent)
           (*context-prepared-delivery*  nil)
-          (storm-state                  (agent-tool-storm-state-create))
+          (tool-failures                (make-hash-table :test #'equalp))
           (tool-rounds                  0)
           (tool-calls                   0)
           (maximum-output-tokens        (agent--configured-max-output-tokens agent))
@@ -2497,9 +2416,9 @@ compaction before the user message."
                         ;; Preserve the original submission arguments for envelope validation.
                         (unless submission-p
                           (setf call-plans (agent--tool-call-plans agent calls
-                                                                  :storm-state storm-state
-                                                                  :mcp-mode    mcp-mode
-                                                                  :mcp-targets mcp-targets)))
+                                                                  :tool-failures tool-failures
+                                                                  :mcp-mode      mcp-mode
+                                                                  :mcp-targets   mcp-targets)))
                         (setf persistence-started-p t)
                         (agent--persist-provider-result agent result
                                                         :request-number request-number

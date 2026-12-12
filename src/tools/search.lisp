@@ -32,10 +32,6 @@
   ()
   (:documentation "Search indexed workspace file contents."))
 
-(defmethod tool-storm-guard-exempt-p ((tool search-tool))
-  "Exempt indexed workspace discovery from the mutating-call storm guard."
-  t)
-
 (-> search--validated-library-path (configuration) pathname)
 (defun search--validated-library-path (configuration)
   "Return CONFIGURATION's private fff library path after clifff verifies the pinned revision.

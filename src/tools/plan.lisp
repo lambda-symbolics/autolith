@@ -14,10 +14,6 @@
   ()
   (:documentation "A tool for replacing the current workspace plan."))
 
-(defmethod tool-storm-guard-exempt-p ((tool plan-list-tool))
-  "Exempt current-plan inspection from the mutating-call storm guard."
-  t)
-
 (defmethod tool-execution-policy ((tool plan-update-tool))
   "Serialize plan replacement with other tool calls in the provider batch."
   (declare (ignore tool))

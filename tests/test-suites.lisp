@@ -1388,8 +1388,6 @@
   test-agent-duplicate-call-identity
   test-agent-repeated-call-identifiers
   test-agent-refused-item-keeps-usage
-  test-agent-tool-storm-guard
-  test-agent-tool-storm-guard-defaults
   test-agent-tool-retry-guidance
   test-agent-tool-failures
   test-agent-provider-failure-persistence

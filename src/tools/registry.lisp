@@ -642,54 +642,6 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
   (declare (ignore tool))
   (json-decode source))
 
-(defgeneric tool-storm-guard-exempt-p (tool)
-  (:documentation
-   "Return true when repeated calls to TOOL must remain available to the model."))
-
-(defmethod tool-storm-guard-exempt-p ((tool tool))
-  "Guard ordinary tools against repeated and oscillating call storms."
-  nil)
-
-(defmethod tool-storm-guard-exempt-p ((tool resource-read-tool))
-  "Exempt revision-gated resource reads from the mutating-call storm guard."
-  t)
-
-(defmethod tool-storm-guard-exempt-p ((tool web-run-tool))
-  "Exempt read-only web lookup from the mutating-call storm guard."
-  t)
-
-(defmethod tool-storm-guard-exempt-p ((tool lisp-describe-tool))
-  "Exempt disposable-worker description from the mutating-call storm guard."
-  t)
-
-(defmethod tool-storm-guard-exempt-p ((tool lisp-source-tool))
-  "Exempt source inspection from the mutating-call storm guard."
-  t)
-
-(defmethod tool-storm-guard-exempt-p ((tool lisp-apropos-tool))
-  "Exempt active-image name search from the mutating-call storm guard."
-  t)
-
-(defmethod tool-storm-guard-exempt-p ((tool lisp-repls-tool))
-  "Exempt worker-pool inspection from the mutating-call storm guard."
-  t)
-
-(defmethod tool-storm-guard-exempt-p ((tool lisp-images-tool))
-  "Exempt saved-worker image inspection from the mutating-call storm guard."
-  t)
-
-(defmethod tool-storm-guard-exempt-p ((tool self-status-tool))
-  "Exempt active-image status inspection from the mutating-call storm guard."
-  t)
-
-(defmethod tool-storm-guard-exempt-p ((tool self-diff-tool))
-  "Exempt active-image diff inspection from the mutating-call storm guard."
-  t)
-
-(defmethod tool-storm-guard-exempt-p ((tool self-generations-tool))
-  "Exempt generation inspection from the mutating-call storm guard."
-  t)
-
 (defgeneric tool-conversation-persistence (tool)
   (:documentation
    "Return how TOOL's call and result participate in conversation persistence."))
