@@ -2162,24 +2162,35 @@ the version the client says it is, when it says one."
 
 (-> test-world-client-script () null)
 (defun test-world-client-script ()
-  "Test piped input runs in a new channel of the world server, one submission after another, then closes it."
-  (world-server-tests--call
-   (lambda (server configuration root)
-     (let ((output (make-string-output-stream)))
-       (world-client-run-script
-        (configuration-copy configuration :working-directory (world-tests--workspace root "a"))
-        :input  (make-string-input-stream (format nil "(status)~%~%(status)~%"))
-        :output output)
-       (let ((text (get-output-stream-string output)))
-          (test-assert (and (= 2 (test-substring-count "› (status)" text))
-                           (= 2 (test-substring-count "conversation" text)))
-                      (format nil "each submission is echoed and followed by its output: ~A" text)))
-       (test-assert (task-tests--wait-until
-                     (lambda ()
-                       (null (with-lock-held ((world-server-lock server))
-                               (copy-list (world-server-hosts server)))))
-                     10)
-                    "the channel started for the script closes after it"))))
+  "Test piped input runs in a new channel of the world server, one submission after another, then closes it.
+
+Pending onboarding neither delays the script nor counts as seen."
+  (with-test-configuration (configuration root)
+    (let ((configuration (configuration-copy configuration :onboarding-p t)))
+      (world-server-tests--call-with-server
+       configuration
+       (lambda (server)
+         (let ((output  (make-string-output-stream))
+               (started (get-internal-real-time)))
+           (world-client-run-script
+            (configuration-copy configuration :working-directory (world-tests--workspace root "a"))
+            :input  (make-string-input-stream (format nil "(status)~%~%(status)~%"))
+            :output output)
+           (test-assert (< (/ (- (get-internal-real-time) started) internal-time-units-per-second)
+                           (/ *application-onboarding-client-wait-seconds* 2))
+                        "the script does not wait for a client to present pending onboarding")
+           (let ((text (get-output-stream-string output)))
+             (test-assert (and (= 2 (test-substring-count "› (status)" text))
+                               (= 2 (test-substring-count "conversation" text)))
+                          (format nil "each submission is echoed and followed by its output: ~A" text)))
+           (test-assert (not (null (onboarding-state-pending configuration (onboarding-pages configuration))))
+                        "the onboarding lessons stay pending for an interactive session")
+           (test-assert (task-tests--wait-until
+                         (lambda ()
+                           (null (with-lock-held ((world-server-lock server))
+                                   (copy-list (world-server-hosts server)))))
+                         10)
+                        "the channel started for the script closes after it"))))))
   nil)
 
 (-> world-server--channels-of (cons) list)
