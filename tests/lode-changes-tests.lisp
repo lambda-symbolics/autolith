@@ -152,3 +152,12 @@
     (dolist (name '("reload" "define" "diff" "discard" "commit" "rollback"))
       (test-assert (tool-registry-find registry "lode" name)
                    (format nil "the lode.~A tool is registered" name)))))
+
+
+(-> test-lode-change-commands-register () null)
+(defun test-lode-change-commands-register ()
+  "Test that the lode change commands are registered."
+  (dolist (name '("lode.reload" "lode.define" "lode.diff"
+                  "lode.discard" "lode.commit" "lode.rollback"))
+    (test-assert (application-command-find name)
+                 (format nil "the ~A command is registered" name))))

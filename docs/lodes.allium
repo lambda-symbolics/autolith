@@ -594,7 +594,8 @@ surface LodeTools {
         -- lode.deactivate rejects a lode that is not active.
 }
 
--- The prompt commands: lodes and lode.info.
+-- The prompt commands: lodes, lode.info, lode.reload, lode.define,
+-- lode.diff, lode.discard, lode.commit and lode.rollback.
 
 surface LodeCommands {
     facing person: Person
@@ -611,11 +612,22 @@ surface LodeCommands {
     provides:
         ShowLodes(person)
         ShowLodeInfo(person, name)
+        ReloadLode(person, name)
+        DefineLodeChange(person, name, package, form)
+        ShowLodeChanges(person, name)
+        DiscardLodeChange(person, name)
+        CommitLodeChanges(person, name, title)
+        RollbackLodeChanges(person, name)
 
     @guarantee LodesListsDeclarations
         -- The lodes command takes no argument and shows the
         -- declared lode systems joined with their registered
         -- ASDF load state, the same listing as lode.list.
+    @guarantee ChangeCommandsUseTheChangeLayer
+        -- The lode.reload, lode.define, lode.diff, lode.discard,
+        -- lode.commit and lode.rollback commands call the same
+        -- operations as the model tools. They present the result to
+        -- the person.
     @guidance
         -- The lode.info command takes one system name. Without a
         -- system name it prints a usage line that points to the
