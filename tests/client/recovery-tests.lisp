@@ -544,6 +544,18 @@
                                (not (terminal-ui-context-estimated-p ui)) (equal "thinking" (terminal-ui-status ui))
                                (= 10 (terminal-ui-status-worked-seconds ui)))
                           "A live measurement replaces the estimate alongside the timed activity.")
+             (deliver ':transcript '(:op :insert :records ((:id (:record 1) :order (1 0) :kind :thought
+                                                            :data (:text "Check" :start 0 :end 5 :active-p t)))))
+             (deliver ':transcript '(:op :append :id (:record 1) :offset 5 :text " versions" :retain-from 0))
+             (test-assert (and (null (channel-record-test--contents ui))
+                               (some (lambda (row) (search "Check versions" (terminal-ui--raw-spans-text row)))
+                                     (terminal-ui-preview-rows ui)))
+                          "Live reasoning appears in the prompt preview, outside the transcript.")
+             (deliver ':transcript (list :op ':insert :records (list (channel-record-test--record 2 "Reply" :active-p t))))
+             (let ((chunks (channel-record-test--contents ui)))
+               (test-assert (and (null (terminal-ui-preview-rows ui)) (= 2 (length chunks))
+                                 (search "Check versions" (first chunks)) (search "Reply" (second chunks)))
+                            "The first reply moves the summary into the transcript ahead of the reply."))
              (terminal-ui-call-with-judgment
               ui "local command"
               (lambda ()

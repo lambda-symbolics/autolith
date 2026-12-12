@@ -27,6 +27,7 @@ Callers hold the lock of UI while they read or update this state."
   (unmatched nil :type list)
   (resident (make-hash-table :test #'equal) :type hash-table :read-only t)
   (streams (make-hash-table :test #'equal) :type hash-table :read-only t)
+  (preview nil :type (option terminal-channel-block))
   (older-evicted-p nil :type boolean))
 
 (-> terminal-channel-records--earlier-p (list list) boolean)
@@ -113,7 +114,7 @@ Callers hold the lock of UI while they read or update this state."
 
 (-> terminal-channel-records--entry (application terminal-channel-block integer) list)
 (defun terminal-channel-records--entry (application block width)
-  "Lay out a message, streamed reasoning or notice at WIDTH."
+  "Lay out a message, reasoning summary or notice at WIDTH."
   (let* ((*application-transcript-layout-columns* width)
          (record                                  (terminal-channel-block-record block))
          (data                                    (getf record :data))
@@ -121,10 +122,7 @@ Callers hold the lock of UI while they read or update this state."
          (active                                  (getf data :active-p)))
     (case (getf record :kind)
       (:thought
-       (if active
-           (loop for row in (application--reasoning-preview-rows application source)
-                 append (append row (list (terminal-span ':plain (string #\Newline)))))
-           (application--reasoning-summary-entry application source)))
+       (application--reasoning-summary-entry application source))
       (:message
        (let* ((user-p (eq (getf data :role) ':user))
               (name   (or (getf data :author) (if user-p "user" *world-agent-name*)))
@@ -281,6 +279,16 @@ Callers hold the lock of UI while they read or update this state."
       (setf (gethash (getf record :id) (terminal-channel-records-streams renderer)) block))
     block))
 
+(-> terminal-channel-records--flush-preview (terminal-channel-records) null)
+(defun terminal-channel-records--flush-preview (renderer)
+  "Place the current reasoning summary in the transcript before the first reply."
+  (when-let ((block (shiftf (terminal-channel-records-preview renderer) nil)))
+    (let ((ui (terminal-channel-records-ui renderer))
+          (id (getf (terminal-channel-block-record block) :id)))
+      (setf (gethash id (terminal-channel-records-resident renderer)) block)
+      (terminal-ui-fullscreen--apply-presentations ui (list (terminal-channel-records--presentation renderer block)))))
+  nil)
+
 (-> terminal-channel-records--insert (terminal-channel-records list &key (:quiet-p boolean)) null)
 (defun terminal-channel-records--insert (renderer records &key quiet-p)
   "Insert ordered, previously unseen RECORDS and print script output unless QUIET-P."
@@ -291,7 +299,12 @@ Callers hold the lock of UI while they read or update this state."
         (unless (or (gethash id resident) (gethash id (terminal-channel-records-streams renderer)))
           (let ((block (terminal-channel-records--track renderer record)))
             (cond
+              ((and (typep ui 'fullscreen-terminal-ui) (eq (getf record :kind) ':thought)
+                    (getf (getf record :data) :active-p))
+               (setf (terminal-channel-records-preview renderer) block))
               ((typep ui 'fullscreen-terminal-ui)
+               (when (eq (application-transcript--stream-kind record) ':message)
+                 (terminal-channel-records--flush-preview renderer))
                (when-let ((presentation (terminal-channel-records--presentation renderer block)))
                  (let ((key (getf (third presentation) :call-key)))
                    (if (and (eq (getf record :kind) ':tool-result)
@@ -401,6 +414,10 @@ For script output, omit characters that were already printed from a stream."
                      (terminal-channel-records--script-overlaps streams event)))
          (replaced (remove-if-not (lambda (id) (gethash id resident)) removed)))
     (dolist (id removed)
+      (when (and (terminal-channel-records-preview renderer)
+                 (eq (gethash id streams) (terminal-channel-records-preview renderer)))
+        (setf (terminal-channel-records-preview renderer) nil)
+        (push id replaced))
       (remhash id streams))
     (cond
       ((not (typep ui 'fullscreen-terminal-ui))
@@ -415,6 +432,8 @@ For script output, omit characters that were already printed from a stream."
          (dolist (id replaced)
            (remhash id resident))
          (let ((items (append records (mapcar #'terminal-channel-block-record (terminal-channel-records--blocks renderer)))))
+           (when-let ((preview (shiftf (terminal-channel-records-preview renderer) nil)))
+             (push (terminal-channel-block-record preview) items))
            (clrhash resident)
            (clrhash streams)
            (terminal-channel-records--reset-viewport renderer)
@@ -427,8 +446,14 @@ For script output, omit characters that were already printed from a stream."
 (defun terminal-channel-records--publish (renderer)
   "Paint the updated transcript of an active fullscreen view."
   (let ((ui (terminal-channel-records-ui renderer)))
-    (when (and (typep ui 'fullscreen-terminal-ui) (terminal-ui-started-p ui))
-      (terminal-ui--paint-live ui)))
+    (when (typep ui 'fullscreen-terminal-ui)
+      (setf (terminal-ui-preview-rows ui)
+            (when-let ((block (terminal-channel-records-preview renderer)))
+              (application--reasoning-preview-rows
+               (terminal-channel-records-application renderer)
+               (terminal-channel-records--text (terminal-channel-block-record block)))))
+      (when (terminal-ui-started-p ui)
+        (terminal-ui--paint-live ui))))
   nil)
 
 (-> terminal-channel-records-reset (terminal-channel-records list list) null)
@@ -441,6 +466,7 @@ output."
     (clrhash (terminal-channel-records-resident renderer))
     (clrhash (terminal-channel-records-streams renderer))
     (setf (terminal-channel-records-older-evicted-p renderer) nil
+          (terminal-channel-records-preview renderer) nil
           (terminal-channel-records-unmatched renderer) nil)
     (when (typep ui 'fullscreen-terminal-ui)
       (terminal-channel-records--reset-viewport renderer))
