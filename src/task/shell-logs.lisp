@@ -303,22 +303,27 @@ Disable measurement until resource resolution has checked ancestor ownership."
 
 (-> shell-log--sync-evidence (pathname) hash-table)
 (defun shell-log--sync-evidence (identity)
-  "Index exact delivery in IDENTITY's active segment, never the full history."
+  "Return an index of delivery records from the active segment for locked IDENTITY."
   (let ((index  (make-hash-table :test #'equal))
         (active (conversation-storage-active-pathname identity)))
     (when active
-      (conversation--map-segment-records
-       identity active (lambda (record) (shell-log--note-sync-evidence index record))))
+      (conversation--map-storage-records-reverse
+       identity (lambda (record) (shell-log--note-sync-evidence index record))
+       :segment active :source-locked-p t))
     index))
 
-(-> shell-log--cached-sync-evidence (pathname) hash-table)
-(defun shell-log--cached-sync-evidence (identity)
-  "Return IDENTITY's delivery index, reading its active segment once per prune."
-  (if *shell-log-sync-evidence-cache*
-      (let ((key (namestring identity)))
-        (values (ensure-gethash key *shell-log-sync-evidence-cache*
-                                (shell-log--sync-evidence identity))))
-      (shell-log--sync-evidence identity)))
+(-> shell-log--cached-sync-evidence (configuration pathname boolean) hash-table)
+(defun shell-log--cached-sync-evidence (configuration identity source-locked-p)
+  "Return the cached index for IDENTITY or read it from the active segment."
+  (flet ((scan ()
+           (if source-locked-p
+               (shell-log--sync-evidence identity)
+               (call-with-file-lock
+                (shell-log--safe-path configuration (conversation-picker-source-lock-pathname identity))
+                (lambda () (shell-log--sync-evidence identity))))))
+    (if *shell-log-sync-evidence-cache*
+        (values (ensure-gethash (namestring identity) *shell-log-sync-evidence-cache* (scan)))
+        (scan))))
 
 (-> shell-log--sync-receipt-pathname (pathname list) pathname)
 (defun shell-log--sync-receipt-pathname (identity key)
@@ -525,8 +530,8 @@ Receipt publication failure vetoes rotation; partial receipts are already true."
      (conversation-pathname conversation) (conversation-identifier conversation)
      (shell-log--sync-evidence (conversation-pathname conversation)))))
 
-(-> shell-log--sync-delivered-p (configuration list) boolean)
-(defun shell-log--sync-delivered-p (configuration metadata)
+(-> shell-log--sync-delivered-p (configuration list &key (:source-locked-p boolean)) boolean)
+(defun shell-log--sync-delivered-p (configuration metadata &key source-locked-p)
   "Require exact-owner durable tool or mission-gate evidence for terminal sync logs.
 Match execution, artifact and originating provider call, including stale manifests.
 Read one preserved receipt or the active segment, never the historical transcript."
@@ -553,7 +558,7 @@ Read one preserved receipt or the active segment, never the historical transcrip
                         (or (shell-log--sync-receipt-p configuration identity metadata)
                             (member (or call-id ':goal)
                                     (gethash (list execution artifact)
-                                             (shell-log--cached-sync-evidence identity))
+                                             (shell-log--cached-sync-evidence configuration identity source-locked-p))
                                     :test #'equal))
                         t))
                (error ()
@@ -569,16 +574,39 @@ Read one preserved receipt or the active segment, never the historical transcrip
   (let ((time (getf metadata :delivered-at)))
     (and (integerp time) (plusp time))))
 
-(-> shell-log--delivered-p (configuration list) boolean)
-(defun shell-log--delivered-p (configuration metadata)
+(-> shell-log--delivered-p (configuration list &key (:source-locked-p boolean)) boolean)
+(defun shell-log--delivered-p (configuration metadata &key source-locked-p)
   "Require existing exact-owner synchronous evidence or a durable completion receipt."
-  (or (shell-log--sync-delivered-p configuration metadata)
+  (or (shell-log--sync-delivered-p configuration metadata :source-locked-p source-locked-p)
       (let ((receipts (task--owner-receipts configuration (getf metadata :root-conversation)
                                            (getf metadata :completion-owner-conversation)
-                                           :cache *shell-log-receipt-cache*)))
+                                           :cache           *shell-log-receipt-cache*
+                                           :source-locked-p source-locked-p)))
         (and receipts
              (gethash (task-completion--receipt (getf metadata :execution-id)) receipts)
              t))))
+
+(-> shell-log--delivery-cleared-p (configuration list) boolean)
+(defun shell-log--delivery-cleared-p (configuration metadata)
+  "Return true if delivery is proven or no publication is pending for METADATA.
+Return NIL if the source lock is busy."
+  ;; We already hold the artifact lock. To remove an owner we take the source lock first.
+  (let* ((root     (getf metadata :root-conversation))
+         (owner    (getf metadata :completion-owner-conversation))
+         (identity (and (every #'shell-log--component-p (list root owner))
+                        (shell-log--owner-identity configuration root owner)))
+         (lock     (and identity (conversation-storage-occupied-p identity)
+                        (shell-log--safe-path configuration (conversation-picker-source-lock-pathname identity)))))
+    (or (and lock
+             (sb-sys:without-interrupts
+               (let ((lease (handler-case (lease-acquire lock)
+                              (file-lock-error ()
+                                (return-from shell-log--delivery-cleared-p nil)))))
+                 (unwind-protect
+                      (sb-sys:with-local-interrupts
+                        (shell-log--delivered-p configuration metadata :source-locked-p t))
+                   (lease-release lease)))))
+        (not (shell-log--publication-pending-p configuration metadata)))))
 
 (-> shell-log--prunable-p (configuration pathname list) boolean)
 (defun shell-log--prunable-p (configuration directory metadata)
@@ -590,8 +618,7 @@ Read one preserved receipt or the active segment, never the historical transcrip
        (not (and *shell-log-evidence-pins*
                  (gethash (namestring directory) *shell-log-evidence-pins*)))
        (or (shell-log--delivery-recorded-p metadata)
-           (shell-log--delivered-p configuration metadata)
-           (not (shell-log--publication-pending-p configuration metadata)))
+           (shell-log--delivery-cleared-p configuration metadata))
        t))
 
 (-> shell-log-persist-owner-delivery
@@ -642,7 +669,7 @@ never holds the artifact lock."
                            (getf metadata :job-id) (getf metadata :captures)
                            (not (shell-log--delivery-recorded-p metadata))
                            (not (shell-log--active-p directory))
-                           (shell-log--delivered-p configuration metadata))
+                           (shell-log--delivered-p configuration metadata :source-locked-p t))
                   (setf (getf metadata :delivered-at) (get-universal-time))
                   (shell-log--write-manifest
                    (make-instance 'shell-log-artifact :configuration configuration

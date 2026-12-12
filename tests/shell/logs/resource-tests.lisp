@@ -321,7 +321,7 @@
                     (test-assert (and finished (null failure))
                                  "Rotation publishes committed receipts without waiting on the shell-log lock"))
                   (test-call-with-function-replacements
-                   (list (list 'conversation--map-segment-records
+                   (list (list 'conversation--map-storage-records-reverse
                                (lambda (&rest arguments)
                                  (declare (ignore arguments))
                                  (error "A preserved receipt must not scan transcript segments."))))
@@ -1070,6 +1070,11 @@
              (test-assert (not (shell-log-tests--receipt-prunable configuration artifact))
                           "A wrong execution receipt is not delivery")
              (shell-log-tests--receipt-append owner receipt)
+             (call-with-file-lock
+              (conversation-picker-source-lock-pathname (conversation-pathname owner))
+              (lambda ()
+                (test-assert (not (shell-log-tests--receipt-prunable configuration artifact))
+                             "Defer pruning while the source lock is busy")))
              (test-assert (shell-log-tests--receipt-prunable configuration artifact)
                           "The exact late receipt permits closed capture pruning")
              (setf (getf (shell-log-artifact-metadata artifact) :state) :active)

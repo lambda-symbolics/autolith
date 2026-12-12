@@ -226,8 +226,8 @@ matches signal a TASK-ERROR naming the candidates."
       (setf (gethash receipt index) t))))
 
 (-> task--owner-receipts
-    (configuration t t &key (:cache (option hash-table))) (option hash-table))
-(defun task--owner-receipts (configuration root owner &key cache)
+    (configuration t t &key (:cache (option hash-table)) (:source-locked-p boolean)) (option hash-table))
+(defun task--owner-receipts (configuration root owner &key cache source-locked-p)
   "Index detached receipts from one fully validated physical owner segment.
 Version-2 checkpoint headers restate all preceding identifiers; v1 uses its
 identity file. Publish nothing until the complete selected segment validates.
@@ -245,16 +245,19 @@ CACHE, when supplied, belongs to one caller snapshot, including negative reads."
                                                   (conversation-storage-directory-pathname identity))
                             (when-let ((active (conversation-storage-active-pathname identity)))
                               (task--safe-owner-path configuration active)
+                              (unless source-locked-p
+                                (task--safe-owner-path configuration (conversation-picker-source-lock-pathname identity)))
                               (let* ((header       (conversation--peek-segment-header active))
                                      (conversation (conversation--from-header identity active header))
                                      (found        (task--receipt-index (conversation-pending-input-identifiers conversation))))
-                                (conversation--map-segment-records
-                                 identity active
+                                (conversation--map-storage-records-reverse
+                                 identity
                                  (lambda (record)
                                    (when (eq (first record) :message)
                                      (let ((receipt (getf (rest record) :pending-input-identifier)))
                                        (when (non-empty-string-p receipt)
-                                         (setf (gethash receipt found) t))))))
+                                         (setf (gethash receipt found) t)))))
+                                 :segment active :source-locked-p source-locked-p)
                                 found)))
                         (error () nil))))
                 (when cache (setf (gethash key cache) result))

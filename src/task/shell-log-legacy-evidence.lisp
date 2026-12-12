@@ -66,7 +66,8 @@ set has no resolution. A proven empty set is an entry with a NIL value."
         (when (and digest (fact-source-digest-p digest))
           (push (getf item :id) (gethash (list (getf (rest source) :name) digest) requests)))))
     (when (and (plusp (hash-table-count requests))
-               (conversation--map-storage-records
+               (shell-log--safe-path configuration (conversation-picker-source-lock-pathname identity))
+               (conversation--map-storage-records-reverse
                 identity
                 (lambda (record)
                   (when (eq (first record) ':tool-result)
@@ -167,7 +168,7 @@ original transcript becomes available or an owner lease is released."
                               (incf count (shell-log-legacy-evidence--commit
                                            configuration evidence resolved :identity identity :stamp stamp)))))
                      (conversation-lease-release lease))))
-             ((or conversation-error file-error) () nil)))
+             ((or conversation-error file-error file-lock-error shell-log-error) () nil)))
          groups)))
     (let* ((base      (knowledge-base-read configuration))
            (remaining (knowledge--log-evidence (knowledge-base-pathname base) ':legacy
