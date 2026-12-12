@@ -361,6 +361,38 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
+(-> application-tests--call-with-choices (application function function) null)
+(defun application-tests--call-with-choices (application select function)
+  "Call FUNCTION with an admitted client for APPLICATION.
+For each interaction, call SELECT with the offered choices and answer by label."
+  (let* ((hub                             (application-client-hub application))
+         (*application-interaction-owner* "owner")
+         (*application-client-route*      (interaction-tests--route *application-interaction-owner*))
+         (await                           (symbol-function 'application-interaction-await)))
+    (flet ((choose (interaction)
+             "Answer INTERACTION with the identifier of the selected choice."
+             (let* ((descriptor (application-interaction-descriptor interaction))
+                    (choices    (getf (getf descriptor :content) :choices))
+                    (label      (funcall select choices))
+                    (choice     (find label choices :key (lambda (item) (getf item :label)) :test #'equal)))
+               (unless (and choice (eq ':accepted (interaction-tests--answer
+                                                   application descriptor ':choose :value (getf choice :id))))
+                 (error "Could not select ~S in ~S." label choices))
+               (funcall await interaction))))
+      (with-lock-held ((client-hub-lock hub))
+        (push *application-client-route* (client-hub-routes hub)))
+      (unwind-protect
+           (test-call-with-function-replacements
+            (list (list 'application-interaction-await #'choose)
+                  (list 'world-mux-route-publish
+                        (lambda (route topic &key cursor data operation-id)
+                          (declare (ignore route topic cursor data operation-id))
+                          t)))
+            function)
+        (with-lock-held ((client-hub-lock hub))
+          (setf (client-hub-routes hub) (remove *application-client-route* (client-hub-routes hub)))))))
+  nil)
+
 (-> test-command-permission-modes () null)
 (defun test-command-permission-modes ()
   "Test session permission commands and fail-closed command authorization."
@@ -580,68 +612,39 @@
                   (test-assert
                    (application--command-sandbox-available-p)
                    "optional sandbox capabilities do not disable auto containment")))
-               (let ((authorization-item-names nil))
-                (test-call-with-function-replacements
-                 (list
-                  (list 'sandbox-supported-p
-                        (lambda (&optional capability)
-                          (declare (ignore capability))
-                          nil))
-                  (list 'application-input-controller
-                        (lambda (ignored)
-                          (declare (ignore ignored))
-                          ':test-controller))
-                  (list 'terminal-interactive-p
-                        (lambda (ignored)
-                          (declare (ignore ignored))
-                          t))
-                  (list 'application-input-controller-call-with-reader-paused
-                        (lambda (ignored function)
-                          (declare (ignore ignored))
-                          (funcall function)))
-                  (list 'terminal-ui-select
-                        (lambda (ignored &key items &allow-other-keys)
-                          (declare (ignore ignored))
-                          (setf authorization-item-names
-                                (mapcar (lambda (item) (getf item ':name)) items))
-                          ':once)))
-                 (lambda ()
-                   (test-assert
-                    (eq (application-authorize-command
-                         application "git status" root)
-                        ':full-access)
-                    "sandbox availability separates cached auto decisions")
-                   (test-assert
-                    (eq (application-authorize-command
-                         application "printf saved" root)
-                        ':full-access)
-                    "auto mode reclassifies saved commands without a sandbox")
-                   (setf (application-permission-mode application) ':ask)
-                   (test-assert
-                    (eq (application-authorize-command
-                         application "git log" root)
-                        ':full-access)
-                    "manual once approval grants full access")
-                   (test-assert
-                    (equal authorization-item-names
-                           '("auto" "once" "always" "full" "deny"))
-                    "the manual command picker retains full-access approvals without a sandbox")
-                   (test-assert
-                    (eq (application--apply-command-authorization-choice
-                         application "git log" root :choice ':once)
-                        ':full-access)
-                    "once grants full access without changing session mode")
-                   (test-assert
-                    (eq (application-permission-mode application) ':ask)
-                    "once preserves manual permission mode")
-                   (test-assert
-                    (eq (application--apply-command-authorization-choice
-                         application "git log" root :choice ':always)
-                        ':full-access)
-                    "always grants full access when the sandbox is unavailable")
-                   (test-assert
-                    (permissions-allowed-p state "git log" root)
-                    "always persists the exact full-access approval"))))
+               (let ((controller (application-input-controller-create application :start-reader-p nil)))
+                 (unwind-protect
+                      (test-call-with-function-replacements
+                       (list (list 'sandbox-supported-p
+                                   (lambda (&optional capability)
+                                     (declare (ignore capability))
+                                     nil)))
+                       (lambda ()
+                         (test-assert (eq (application-authorize-command application "git status" root) ':full-access)
+                                      "Sandbox availability separates cached auto decisions.")
+                         (test-assert (eq (application-authorize-command application "printf saved" root) ':full-access)
+                                      "Auto mode reclassifies saved commands without a sandbox.")
+                         (setf (application-permission-mode application) ':ask)
+                         (application-tests--call-with-choices
+                          application
+                          (lambda (choices)
+                            (test-assert (equal (mapcar (lambda (item) (getf item :id)) choices)
+                                                '("auto" "once" "always" "full" "deny"))
+                                         "The approval choices exclude sandbox access if it is unavailable.")
+                            "once")
+                          (lambda ()
+                            (test-assert (eq (application-authorize-command application "git log" root) ':full-access)
+                                         "Manual approval grants full access for one command.")))
+                         (test-assert (and (eq (application-permission-mode application) ':ask)
+                                           (not (permissions-allowed-p state "git log" root)))
+                                      "A single approval preserves manual mode without saving the command.")
+                         (test-assert (eq (application--apply-command-authorization-choice
+                                           application "git log" root :choice ':always)
+                                          ':full-access)
+                                      "Permanent approval grants full access without a sandbox.")
+                         (test-assert (permissions-allowed-p state "git log" root)
+                                      "Permanent approval saves the exact command.")))
+                   (application-input-controller-stop controller)))
                (setf (application-permission-mode application) ':ask)
                (test-call-with-function-replacements
                 (list
@@ -3346,7 +3349,7 @@
                                (null (terminal-ui-compaction-started-at ui))
                                (null (terminal-ui-status ui)))
                           "manual compaction failure clears every live indicator"))
-           (terminal-ui-set-compacting ui t)
+           (application-set-compacting application t)
            (let ((failure nil))
              (handler-case
                  (application--run-turn application "failing turn")
@@ -3354,7 +3357,8 @@
                  (setf failure condition)))
              (test-assert failure
                           "turn execution preserves its provider failure")
-             (test-assert (and (not (terminal-ui-compacting-p ui))
+             (test-assert (and (not (application-compacting-p application))
+                               (not (terminal-ui-compacting-p ui))
                                (null (terminal-ui-compaction-started-at ui))
                                (null (terminal-ui-status ui)))
                           "turn unwind cleanup removes stale compaction state")))
@@ -4167,13 +4171,14 @@
              (let ((events nil))
                (flet ((record (event)
                         "Record the picker or effect and whether it ran during the turn."
-                        (push (list event (application-input-controller-turn-active-p controller)) events)))
+                        (push (list event (application-input-controller-turn-active-p controller)) events)
+                        nil))
                  (test-call-with-function-replacements
                   (list (list 'application--pick-model
-                              (lambda (candidate &key provider)
-                                (declare (ignore candidate provider))
+                              (lambda (candidate &key provider items)
+                                (declare (ignore candidate provider items))
                                 (record ':model-picker)
-                                "gpt-5.6-luna"))
+                                (values "gpt-5.6-luna" "chatgpt")))
                         (list 'application-set-model
                               (lambda (candidate model &key provider)
                                 (declare (ignore candidate model provider))
@@ -4191,7 +4196,7 @@
                               (lambda (candidate &key &allow-other-keys)
                                 (declare (ignore candidate))
                                 (record ':permissions-picker)
-                                "ask"))
+                                (values "ask" ':accepted)))
                         (list 'application-permissions-command
                               (lambda (candidate choice)
                                 (declare (ignore candidate))
@@ -4966,19 +4971,16 @@
            (ui           (terminal-ui-create :terminal terminal))
            (conversation (conversation-create configuration))
            (application  (make-instance 'application :configuration configuration :conversation conversation :ui ui))
-           (controller   (application-input-controller-create application))
+           (controller   (application-input-controller-create application :start-reader-p nil))
            (calls        0))
-      (setf (terminal-interactive-p terminal) t)
       (unwind-protect
-           (test-call-with-function-replacements
-             (list (list 'application--pick-reasoning-effort
-                        (lambda (application)
-                           (declare (ignore application))
-                           (test-assert
-                            (string= (config :model *application-picker-configuration*) "gpt-5.6-luna")
-                            "the effort picker offers values for the queued explicit model")
-                           (incf calls)
-                           (if (= calls 1) "low" "high"))))
+           (application-tests--call-with-choices
+            application
+            (lambda (choices)
+              (declare (ignore choices))
+              (test-assert (string= (config :model *application-picker-configuration*) "gpt-5.6-luna")
+                           "The effort picker uses the queued model.")
+              (if (= (incf calls) 1) "low" "high"))
             (lambda ()
               (application-input-controller--enqueue controller ':message "active turn")
               (application-input-controller--next-work controller)
@@ -7780,28 +7782,17 @@
              (test-assert
               (string= (getf preferences :reasoning-effort) "low")
               "switching models preserves the global effort default"))
-           (let ((model-installed-before-effort-p nil))
-             (setf (scripted-terminal-events terminal)
-                   (list :history-next :submit)
-                   (slot-value terminal 'read-callback)
-                   (lambda ()
-                     (setf model-installed-before-effort-p
-                           (or model-installed-before-effort-p
-                               (string=
-                                (config :model
-                                 (application-configuration application))
-                                "gpt-5.6-luna")))))
-             (unwind-protect
-                  (with-terminal-ui (active-ui ui)
-                    (test-assert
-                     (eq (application-run-lisp-input application
-                                              "(model \"gpt-5.6-luna\")")
-                         ':continue)
-                     "an explicit model change continues after choosing its effort"))
-               (setf (slot-value terminal 'read-callback) nil))
-             (test-assert
-              model-installed-before-effort-p
-              "model commands install the selection before prompting for effort"))
+           (with-terminal-ui (active-ui ui)
+             (application-tests--call-with-choices
+              application
+              (lambda (choices)
+                (declare (ignore choices))
+                (test-assert (string= (config :model (application-configuration application)) "gpt-5.6-luna")
+                             "The selected model is active before the effort prompt.")
+                "medium")
+              (lambda ()
+                (test-assert (eq (application-run-lisp-input application "(model \"gpt-5.6-luna\")") ':continue)
+                             "An interactive model change continues after the effort selection."))))
            (test-assert
             (and (string= (config :model
                            (application-configuration application))
