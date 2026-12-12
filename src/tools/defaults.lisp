@@ -1131,7 +1131,7 @@ socket."
            (tool-object-schema (json-object) nil)))
     (default-tools--register-papercut registry)
     (lode-register-tools registry)
-      (lode-change-register-tools registry)
+    (lode-change-register-tools registry)
     (default-tools--register-agenda registry)
     (default-tools--register-plan registry
                                   :knowledge-p (knowledge-active-p configuration))

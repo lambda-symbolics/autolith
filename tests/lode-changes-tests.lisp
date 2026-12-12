@@ -37,8 +37,8 @@
                      "the base handler is installed")
         (lode-change-stage configuration
                            "lode-basic"
-                           "(defun lode-basic::echo (arguments) \"changed\")"
-                           "lode-basic"
+                           :source   "(defun lode-basic::echo (arguments) \"changed\")"
+                           :package  "lode-basic"
                            :registry registry)
         (test-assert (string= "changed" (lode-changes-tests--echo registry))
                      "the change replaces the tool handler")
@@ -67,8 +67,8 @@
         (lode-changes-tests--activate configuration registry)
         (lode-change-stage configuration
                            "lode-basic"
-                           "(defun lode-basic::echo (arguments) \"changed\")"
-                           "lode-basic"
+                           :source   "(defun lode-basic::echo (arguments) \"changed\")"
+                           :package  "lode-basic"
                            :registry registry)
         (let ((identifier (lode-change-commit configuration
                                               "lode-basic"
@@ -98,8 +98,8 @@
         (lode-changes-tests--activate configuration registry)
         (lode-change-stage configuration
                            "lode-basic"
-                           "(defun lode-basic::echo (arguments) \"changed\")"
-                           "lode-basic"
+                           :source   "(defun lode-basic::echo (arguments) \"changed\")"
+                           :package  "lode-basic"
                            :registry registry)
         (lode-change-commit configuration "lode-basic" :title "test change")
         (let ((parent (lode-change-rollback configuration
@@ -135,11 +135,11 @@
         (lode-deactivate run :registry registry)
         (test-assert (handler-case
                          (progn
-                           (lode-change-stage configuration
-                                              "lode-basic"
-                                              "(defun lode-basic::x () 1)"
-                                              "lode-basic"
-                                              :registry registry)
+                            (lode-change-stage configuration
+                                               "lode-basic"
+                                               :source   "(defun lode-basic::x () 1)"
+                                               :package  "lode-basic"
+                                               :registry registry)
                            nil)
                        (lode-change-error () t))
                      "an inactive lode is rejected")))))

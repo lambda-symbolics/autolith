@@ -1,3 +1,4 @@
 git cheque https://github.com/lambda-symbolics/cheque.git
+git lisp-layout https://github.com/lambda-symbolics/lisp-layout.git :ref b84839768ac1dfe96fc0ab26bde7f11380a47beb
 git trivial-glob https://github.com/fukamachi/trivial-glob.git :ref 0c2675d9452ed164970f2fc4a0e41784ebee819a
 git mallet https://github.com/fukamachi/mallet.git :ref 553c9092239e8a215dfb88650cc8facd2569be2b
