@@ -460,7 +460,9 @@
            (setf (conversation-working-seconds conversation) 37
                  (conversation-last-activity-at conversation) (get-universal-time))
            (let* ((summary
-                    (conversation-append-summary conversation (make-continuation :intent "Portable checkpoint.")))
+                    (conversation-append-summary
+                     conversation (make-continuation :intent "Portable checkpoint.")
+                     :recovery '(:outcome :completed :stages ((:tier :metadata)))))
                   (summary-sequence (getf (rest summary) :seq))
                   (pathnames        (conversation-storage-pathnames identity))
                   (active           (conversation-log-pathname conversation))
