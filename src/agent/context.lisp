@@ -53,6 +53,9 @@ The caller may already hold the extension registry transaction lock."
   (make-lock "Autolith context contributor invocation")
   "The lock serializing user-extensible contributor function calls.")
 
+(defvar *context-built-in-invocation-locks* (make-hash-table :test #'equal :weakness ':value)
+  "Per-conversation locks for built-in contributors, indexed under *CONTEXT-LOCK*.")
+
 (defvar *context-request-contributions* nil
   "Dynamically supplied contributions for exactly one provider request.")
 
@@ -625,29 +628,36 @@ new retained history here; admission replaces temporary context when encoding."
                                                   ':next-request))
                                             contributions)))))
 
+(-> context--built-in-invocation-lock (conversation) t)
+(defun context--built-in-invocation-lock (conversation)
+  "Return the lock serializing built-in contributors for CONVERSATION."
+  (let ((identifier (conversation-identifier conversation)))
+    (with-lock-held (*context-lock*)
+      (or (gethash identifier *context-built-in-invocation-locks*)
+          (setf (gethash identifier *context-built-in-invocation-locks*)
+                (make-lock "Autolith built-in context invocation"))))))
+
 (-> context--invoke-contributors
     (request-context list)
     (values list list))
 (defun context--invoke-contributors (request registrations)
-  "Invoke REGISTRATIONS serially for REQUEST, returning values and failures."
+  "Invoke REGISTRATIONS in order for REQUEST, returning contributions and failures."
   (let ((contributions nil)
         (failures      nil))
-    (with-lock-held (*context-contributor-invocation-lock*)
-      (dolist (registration registrations)
-        (let ((identifier (getf registration :identifier))
-              (function   (getf registration :function))
-              (source     (getf registration :source)))
+    (dolist (registration registrations)
+      (let* ((identifier (getf registration :identifier))
+             (function   (getf registration :function))
+             (source     (getf registration :source))
+             (lock       (if (eq source ':built-in)
+                             (context--built-in-invocation-lock (request-context-conversation request))
+                             *context-contributor-invocation-lock*)))
+        (with-lock-held (lock)
           (handler-case
               (setf contributions
                     (append contributions
-                            (context--normalize-result
-                             (funcall function request)
-                             identifier
-                             source)))
+                            (context--normalize-result (funcall function request) identifier source)))
             (error (condition)
-              (push (cons identifier
-                          (bounded-string (format nil "~A" condition)
-                                          :limit 500))
+              (push (cons identifier (bounded-string (format nil "~A" condition) :limit 500))
                     failures))))))
     (values contributions (nreverse failures))))
 
