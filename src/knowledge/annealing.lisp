@@ -216,6 +216,9 @@
          (workspace  (getf properties :workspace))
          (state      (copy-list (annealing--state base workspace)))
          (objects    (getf state :objects))
+         (replay     (and (eq base (first *annealing-replay-credits*)) (rest *annealing-replay-credits*)))
+         (lower      0)
+         (upper      nil)
          (index      nil)
          (saved      nil))
     (labels ((object-index ()
@@ -241,11 +244,31 @@
                    (setf (getf state :objects) objects))
                  (push key saved)))
 
+             (eligible-p (kind entry response-time)
+               ;; The same entries qualify throughout [LOWER, UPPER). Compactions credit all.
+               (when (if (eq kind ':rule) (getf entry :active) (not (getf entry :retired-p)))
+                 (let ((time (or (annealing--entry-time kind entry) 0)))
+                   (if (and response-time (> time response-time))
+                       (progn
+                         (setf upper (if upper (min time upper) time))
+                         nil)
+                       (progn
+                         (setf lower (max time lower))
+                         t)))))
+
              (credit (turns &optional response-time)
+               (when-let ((prior (and replay (gethash workspace replay))))
+                 (destructuring-bind (token head count start end) prior
+                   ;; Definitions change the graph token. Reviews replace the list head.
+                   ;; Only the freshly saved prefix belongs to this unpublished fold.
+                   (when (and (eq token (knowledge-base-graph-token base)) (eq head objects)
+                              (if response-time
+                                  (and (<= start response-time) (or (null end) (< response-time end)))
+                                  (null end)))
+                     (loop for object in objects repeat count do (incf (getf object :turns) turns))
+                     (return-from credit nil))))
                (loop for (kind . entry) in (annealing--entries base workspace)
-                     when (and (if (eq kind ':rule) (getf entry :active) (not (getf entry :retired-p)))
-                               (or (not response-time)
-                                   (<= (or (annealing--entry-time kind entry) 0) response-time)))
+                     when (eligible-p kind entry response-time)
                        do (let* ((key      (list kind (getf entry :id)))
                                  (revision (annealing--revision kind entry))
                                  (prior    (gethash key (object-index)))
@@ -295,7 +318,11 @@
                              collect object
                              and do (remhash key index))
                      (when (plusp (hash-table-count index))
-                       (remove-if-not (lambda (object) (gethash (annealing--key object) index)) objects)))))
+                       (remove-if-not (lambda (object) (gethash (annealing--key object) index)) objects))))
+        (when (and replay (member (first record) '(:annealing-turn :annealing-compacted)))
+          ;; Credit visits each (kind, id) once, so every saved key contributes one object.
+          (setf (gethash workspace replay)
+                (list (knowledge-base-graph-token base) (getf state :objects) (length saved) lower upper))))
       (setf (gethash workspace (knowledge-base-annealing-table base)) state)))
   nil)
 

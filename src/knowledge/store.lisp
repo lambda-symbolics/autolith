@@ -723,6 +723,9 @@ into the copy leaves BASE, which readers may still be using, unchanged."
 (defvar *annealing-replay-revisions* nil
   "A table of annealing revisions by entry identity, or NIL outside a full replay.")
 
+(defvar *annealing-replay-credits* nil
+  "The unpublished base and its table of reusable turn credits by workspace during a full replay.")
+
 (-> knowledge--fold-from (pathname knowledge-base integer)
     (values knowledge-base integer boolean))
 (defun knowledge--fold-from (pathname base position)
@@ -731,7 +734,8 @@ into the copy leaves BASE, which readers may still be using, unchanged."
 Return BASE, the position after the last complete record, and whether an
 incomplete final record remains. Position zero starts with the header."
   (let* ((header-p                     (zerop position))
-         (*annealing-replay-revisions* (and header-p (make-hash-table :test #'eq :weakness ':key))))
+         (*annealing-replay-revisions* (and header-p (make-hash-table :test #'eq :weakness ':key)))
+         (*annealing-replay-credits*   (and header-p (cons base (make-hash-table :test #'equal)))))
     (multiple-value-bind (next incomplete-p)
         (sexp-store:log-map
          (lambda (form)

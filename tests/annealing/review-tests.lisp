@@ -302,6 +302,40 @@
 (-> test-annealing-due-lifecycle () null)
 (defun test-annealing-due-lifecycle ()
   "Test that turn credit and redefinition age survive review and replay."
+  (with-test-configuration (configuration)
+    (let ((workspace (knowledge--workspace configuration))
+          (source    "(lambda nil \"Return a value.\" 1)"))
+      (flet ((turn (sequence time)
+               "Record one response, possibly older than the last definition."
+               (list :annealing-turn :workspace workspace :conversation "sample" :sequence sequence :time time))
+
+             (compare-batch (&rest records)
+               "Compare the complete ordered review state after an append and a cold replay."
+               (let* ((before (annealing--state (knowledge-base-read configuration) workspace))
+                      (saved  (copy-tree before)))
+                 (knowledge-transact configuration
+                                     (lambda (base)
+                                       (declare (ignore base))
+                                       (values records nil t)))
+                 (let ((after (annealing--state (knowledge-base-read configuration) workspace)))
+                   (test-assert (equal before saved) "An append leaves the prior snapshot untouched.")
+                   (test-assert (equal after (annealing--state (knowledge-tests--reread configuration) workspace))
+                                "Cold and incremental credit agree, including object order.")
+                   after))))
+        (compare-batch (procedure--definition-record workspace "early" source :now 10)
+                       (procedure--definition-record workspace "later" source :now 20))
+        (compare-batch (turn 1 10) (turn 2 19) (turn 2 20) (turn 3 20) (turn 4 21))
+        (let* ((state  (compare-batch (turn 5 15) (turn 6 10)))
+               (review (copy-list (annealing--object-state state "later"))))
+          (setf (getf review :turns) 0
+                (getf review :reviewed-at) 22)
+          (compare-batch (list :annealing-reviewed :workspace workspace :time 22
+                               :traces nil :objects (list review))
+                         (turn 7 15) (turn 8 16)
+                         (list :annealing-compacted :workspace workspace :conversation "sample"
+                               :sequence 1 :turns 3 :time 23)))
+        (compare-batch (turn 9 23) (procedure--retirement-record workspace "later" 24)
+                       (turn 10 24) (turn 11 25)))))
   (with-test-configuration (base root)
     (let* ((configuration          (configuration-copy base :working-directory root :annealing-p t))
            (workspace              (knowledge--workspace configuration))
