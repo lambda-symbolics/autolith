@@ -1977,7 +1977,7 @@ the version the client says it is, when it says one."
                (failure      (make-condition 'world-server-test-interruption))
                (original     (symbol-function 'conversation-lease-release))
                (find-index   (symbol-function 'conversation-picker-search-find))
-               (map-records  (symbol-function 'conversation--map-storage-records))
+               (map-records  (symbol-function 'conversation--map-storage-records-reverse))
                (retry-p      nil)
                (queries      0)
                (scans        0))
@@ -1994,7 +1994,7 @@ the version the client says it is, when it says one."
                               (funcall original candidate)))
                       (list 'conversation-picker-search-find
                             (lambda (pathname) (incf queries) (funcall find-index pathname)))
-                      (list 'conversation--map-storage-records
+                      (list 'conversation--map-storage-records-reverse
                             (lambda (&rest arguments) (incf scans) (apply map-records arguments))))
                 (lambda ()
                   (world-server-close server identifier)

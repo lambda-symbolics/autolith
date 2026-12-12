@@ -455,6 +455,12 @@ not yet been told that work from the previous process is gone.")
            t)
     (type-error () nil)))
 
+(-> conversation--combine-usage-totals (list list) list)
+(defun conversation--combine-usage-totals (older newer)
+  "Sum the token counts and retain cache reporting from either interval."
+  (append (mapcar #'+ (subseq older 0 5) (subseq newer 0 5))
+          (list (or (sixth older) (sixth newer)))))
+
 (-> conversation-usage (conversation) list)
 (defun conversation-usage (conversation)
   "Return lifetime usage without reading history once initialized.
@@ -465,8 +471,9 @@ ordinary append protocol. Failed scans or checkpoint writes can be retried."
   (or (with-recursive-lock-held ((conversation-append-lock conversation))
         (conversation-usage-totals conversation))
       (with-lock-held ((conversation--usage-lock conversation))
-        (let ((boundary nil)
-              (scanned  (list 0 0 0 0 0 nil)))
+        (let ((boundary     nil)
+              (checkpoint-p nil)
+              (scanned      (list 0 0 0 0 0 nil)))
           (unwind-protect
                (progn
                  (with-recursive-lock-held ((conversation-append-lock conversation))
@@ -482,17 +489,20 @@ ordinary append protocol. Failed scans or checkpoint writes can be retried."
                                       (cons path (platform-path-status *platform* path)))
                                     (conversation-storage-pathnames
                                      (conversation-pathname conversation)))))))
-                 (conversation-map-records
+                 (conversation-map-records-reverse
                   conversation
                   (lambda (record)
-                    (when (< (getf (rest record) :seq) boundary)
-                      (setf scanned (conversation-usage-totals-after-record scanned record)))))
+                    (when (and (not checkpoint-p) (eq (first record) :provider)
+                               (< (getf (rest record) :seq) boundary))
+                      (let ((checkpoint (getf (getf (rest record) :metadata) :usage-checkpoint)))
+                        (if (conversation--usage-totals-p checkpoint)
+                            (setf scanned      (conversation--combine-usage-totals checkpoint scanned)
+                                  checkpoint-p t)
+                            (setf scanned (conversation-usage-totals-after-record scanned record)))))))
                  (with-recursive-lock-held ((conversation-append-lock conversation))
                    (or (conversation-usage-totals conversation)
                        (let* ((since  (conversation--usage-since conversation))
-                              (totals (append (mapcar #'+ (subseq scanned 0 5)
-                                                       (subseq since 0 5))
-                                              (list (or (sixth scanned) (sixth since))))))
+                              (totals (conversation--combine-usage-totals scanned since)))
                          (conversation-append-record
                           conversation
                           (list :provider :metadata (list :usage-checkpoint totals)))
@@ -767,35 +777,37 @@ a crash may leave one that a later lease acquisition can reuse safely."
 
 ;;;; -- Durable Projection --
 
-(-> conversation--activity-after-record
-    (list &key (:working-seconds (integer 0))
+(-> conversation--record-activity (list) cons)
+(defun conversation--record-activity (record)
+  "Return the activity kind and timestamp without retaining RECORD's payload."
+  (let ((properties (rest record)))
+    (cond
+      ;; A migration checkpoint records accounting, not new provider work.
+      ((and (eq (first record) :provider)
+            (conversation--usage-totals-p (getf (getf properties :metadata) :usage-checkpoint)))
+       (cons :checkpoint nil))
+      ((and (eq (first record) :message) (eq (getf properties :role) :user)
+            (not (getf properties :automatic-p)))
+       (cons :user (getf properties :time)))
+      ((eq (first record) :fork)
+       (cons :fork (getf properties :time)))
+      (t
+       (cons :work (getf properties :time))))))
+
+(-> conversation--activity-after-event
+    (cons &key (:working-seconds (integer 0))
                (:user-turn-count (integer 0))
                (:last-activity-at (option timestamp)))
     (values (integer 0) (integer 0) (option timestamp)))
-(defun conversation--activity-after-record
-    (record &key (working-seconds 0) (user-turn-count 0) last-activity-at)
-  "Return activity values after applying durable RECORD to a picker summary."
-  ;; A migration checkpoint records accounting, not new provider work.
-  (when (and (eq (first record) :provider)
-             (conversation--usage-totals-p
-              (getf (getf (rest record) :metadata) :usage-checkpoint)))
-    (return-from conversation--activity-after-record
-      (values working-seconds user-turn-count last-activity-at)))
-  (let ((time (and (consp record) (getf (rest record) :time)))
-        (user-message-p
-          (and (consp record)
-               (eq (first record) ':message)
-               (eq (getf (rest record) :role) ':user)
-               (not (getf (rest record) :automatic-p)))))
-    ;; Older logs in this format may contain a copy marker. It records no work.
+(defun conversation--activity-after-event
+    (event &key (working-seconds 0) (user-turn-count 0) last-activity-at)
+  "Return working seconds, user turns and last activity after one chronological EVENT."
+  (let ((time (rest event)))
     (when (typep time 'timestamp)
-      (when (and last-activity-at
-                 (not user-message-p)
-                 (not (eq (first record) ':fork))
-                 (> time last-activity-at))
+      (when (and last-activity-at (eq (first event) :work) (> time last-activity-at))
         (incf working-seconds (- time last-activity-at)))
       (setf last-activity-at (max (or last-activity-at 0) time)))
-    (when user-message-p
+    (when (eq (first event) :user)
       (incf user-turn-count))
     (values working-seconds user-turn-count last-activity-at)))
 
@@ -887,8 +899,8 @@ the participants it mentions."
 (defun conversation--note-activity (conversation record)
   "Project RECORD's activity and startup metadata into CONVERSATION."
   (multiple-value-bind (working-seconds user-turn-count last-activity-at)
-      (conversation--activity-after-record
-       record
+      (conversation--activity-after-event
+       (conversation--record-activity record)
        :working-seconds  (conversation-working-seconds conversation)
        :user-turn-count  (conversation-user-turn-count conversation)
        :last-activity-at (conversation-last-activity-at conversation))
@@ -2099,7 +2111,7 @@ copied."
 (defun conversation-image-artifacts-repair (conversation)
   "Scan archival reachability outside the append lock, then merge and publish roots."
   (let ((names (make-hash-table :test #'equal)))
-    (conversation-map-records
+    (conversation-map-records-reverse
      conversation
      (lambda (record)
        (conversation-maintenance-check)
@@ -2847,26 +2859,53 @@ translating a condition signaled by the record visitor."
   (conversation--map-storage-records
    (conversation-pathname conversation) function))
 
-(-> conversation--map-storage-records-reverse (pathname function) (values boolean integer))
-(defun conversation--map-storage-records-reverse (pathname function)
-  "Visit PATHNAME's durable records newest first, buffering one validated segment."
+(-> conversation--map-storage-records-reverse
+    (pathname function &key (:segment (option pathname)) (:source-locked-p boolean))
+    (values boolean integer))
+(defun conversation--map-storage-records-reverse (pathname function &key segment source-locked-p)
+  "Visit validated records newest first. Supply SEGMENT to read only that file.
+With SOURCE-LOCKED-P the caller holds the writer lock, so stream directly."
   (let ((identity (conversation-storage-identity-pathname pathname)))
     (conversation--call-with-record-mapper
      function
      (lambda (visit)
-       (multiple-value-bind (incomplete-p count next)
-           (apply #'sexp-store:segments-map-reverse visit
-                  (conversation-storage-pathnames identity)
-                  (conversation--segment-options identity))
-         (declare (ignore next))
-         (values incomplete-p count))))))
+       (let ((options      (conversation--segment-options identity))
+             (segments     nil)
+             (boundary     nil)
+             (incomplete-p nil)
+             (count        0))
+         (labels ((read-segment (path visitor)
+                    (multiple-value-bind (position tail-p records start)
+                        (apply #'sexp-store:segment-map-reverse visitor path
+                               :expected-next-sequence boundary options)
+                      (declare (ignore position))
+                      (unless boundary
+                        (setf incomplete-p tail-p))
+                      (incf count records)
+                      (setf boundary start)))
+
+                  (read-active (visitor)
+                    (setf segments (if segment (list segment) (reverse (conversation-storage-pathnames identity))))
+                    (when segments
+                      (read-segment (pop segments) visitor))))
+           (if source-locked-p
+               (read-active visit)
+               (let ((active nil))
+                 (call-with-file-lock
+                  (conversation-picker-source-lock-pathname identity)
+                  (lambda () (read-active (lambda (record) (push record active)))))
+                 (mapc visit (nreverse active))))
+           (dolist (path segments)
+             (read-segment path visit))
+           (values incomplete-p count)))))))
 
 (-> conversation-map-records-reverse (conversation function) (values boolean integer))
 (defun conversation-map-records-reverse (conversation function)
-  "Call FUNCTION for durable records newest first, buffering one validated segment.
+  "Visit durable records newest first, buffering only the active segment.
 
-A nonlocal callback exit leaves older segments unread. Return the active
-segment's incomplete-tail flag and the number of records visited."
+Release the source lock before calling FUNCTION or opening sealed segments.
+A nonlocal exit leaves older segments unread. Return the active segment's
+incomplete-tail flag and the number of records visited."
   (conversation--map-storage-records-reverse (conversation-pathname conversation) function))
 
 
@@ -3043,35 +3082,31 @@ test one."
   "Return true when CONVERSATION durably records pending-input IDENTIFIER."
   (and (gethash identifier (conversation-pending-input-identifier-index conversation)) t))
 
-(-> conversation--map-picker-records (pathname function) (values boolean integer))
-(defun conversation--map-picker-records (pathname function)
-  "Map only PATHNAME's active checkpoint chunk, or its legacy storage."
-  (let* ((identity (conversation-storage-identity-pathname pathname))
-         (active   (conversation-storage-active-pathname identity))
-         (header   (and active (conversation--peek-segment-header active))))
-    (if (eql (getf (rest header) :version) 2)
-        (progn
-          (funcall function header)
-          (multiple-value-bind (position incomplete-p count start next)
-              (conversation--map-segment-records identity active function)
-            (declare (ignore position start next))
-            (values incomplete-p count)))
-        (conversation--map-storage-records identity function))))
+(-> conversation--map-picker-records
+    (pathname function &key (:source-locked-p boolean)) (values boolean integer))
+(defun conversation--map-picker-records (pathname function &key source-locked-p)
+  "Visit the active header, then the active records newest first."
+  (let ((active (conversation-storage-active-pathname pathname)))
+    (unless active
+      (return-from conversation--map-picker-records (values nil 0)))
+    (when-let ((header (conversation--peek-segment-header active)))
+      (funcall function header))
+    (conversation--map-storage-records-reverse
+     pathname function :segment active :source-locked-p source-locked-p)))
 
-(-> conversation-picker-metadata-scan (pathname)
+(-> conversation-picker-metadata-scan (pathname &key (:source-locked-p boolean))
     (option conversation-picker-metadata))
-(defun conversation-picker-metadata-scan (pathname)
-  "Rebuild resume-picker metadata from the active checkpoint chunk or legacy storage."
+(defun conversation-picker-metadata-scan (pathname &key source-locked-p)
+  "Rebuild picker metadata from the active checkpoint chunk or legacy storage."
   (let ((working-seconds      0)
         (user-turn-count      0)
-        (title
-          (let* ((header
-                   ; mallet:suppress no-ignore-errors -- picker metadata treats an unreadable header as untitled
-                   (ignore-errors (conversation-peek-header pathname)))
-                 (candidate (and header (getf (rest header) :title))))
-            (and (conversation-title-valid-p candidate) candidate)))
-        (search-message-count 0)
         (last-activity-at     nil)
+        (activity             nil)
+        (header-title         nil)
+        (title                nil)
+        (first-prompt         nil)
+        (search-message-count 0)
+        (header-preview       nil)
         (preview              nil))
     (handler-case
         (multiple-value-bind
@@ -3082,42 +3117,35 @@ test one."
                 (conversation--map-picker-records
                  pathname
                  (lambda (record)
-                   (multiple-value-setq
-                       (working-seconds user-turn-count last-activity-at)
-                     (conversation--activity-after-record
-                      record
-                      :working-seconds  working-seconds
-                      :user-turn-count  user-turn-count
-                      :last-activity-at last-activity-at))
-                   (case (first record)
-                     (:conversation
-                      (when (eql (getf (rest record) :version) 2)
-                        (setf working-seconds (getf (rest record) :working-seconds)
-                              user-turn-count (getf (rest record) :user-turn-count)
-                              last-activity-at (getf (rest record) :last-activity-at)
-                              search-message-count
-                              (getf (rest record) :picker-search-message-count)
-                              preview (getf (rest record) :picker-preview)))
-                      (let ((candidate (getf (rest record) :title)))
-                        (when (conversation-title-valid-p candidate)
-                          (setf title candidate))))
-                     (:message
-                      (when (and (null title)
-                                 (= user-turn-count 1)
-                                 (eq (getf (rest record) :role) ':user)
-                                 (not (getf (rest record) :automatic-p))
-                                 (stringp (getf (rest record) :content)))
-                        (setf title
-                              (conversation-title-derive
-                               (getf (rest record) :content)))))
-                     (:title
-                      (let ((candidate (getf (rest record) :value)))
-                        (when (conversation-title-valid-p candidate)
-                          (setf title candidate)))))
-                   (when-let ((record-preview
-                                (conversation--record-preview record)))
-                     (incf search-message-count)
-                     (setf preview record-preview))))
+                   (let ((properties (rest record)))
+                     (if (eq (first record) :conversation)
+                         (progn
+                           (when (conversation-title-valid-p (getf properties :title))
+                             (setf header-title (getf properties :title)))
+                           (when (eql (getf properties :version) 2)
+                             (setf working-seconds      (getf properties :working-seconds)
+                                   user-turn-count      (getf properties :user-turn-count)
+                                   last-activity-at     (getf properties :last-activity-at)
+                                   search-message-count (getf properties :picker-search-message-count)
+                                   header-preview       (getf properties :picker-preview))))
+                         (let ((event (conversation--record-activity record)))
+                           (push event activity)
+                           (when (and (eq (first event) :user) (zerop user-turn-count))
+                             (setf first-prompt (getf properties :content)))
+                           (when (and (null title) (eq (first record) :title)
+                                      (conversation-title-valid-p (getf properties :value)))
+                             (setf title (getf properties :value)))
+                           (when-let ((message (conversation--record-preview record)))
+                             (incf search-message-count)
+                             (unless preview
+                               (setf preview message)))))))
+                 :source-locked-p source-locked-p)
+              ;; Timestamps can go backwards. Apply the same running maximum as live appends.
+              (dolist (event activity)
+                (multiple-value-setq (working-seconds user-turn-count last-activity-at)
+                  (conversation--activity-after-event event :working-seconds  working-seconds
+                                                            :user-turn-count  user-turn-count
+                                                            :last-activity-at last-activity-at)))
               (when (plusp record-count)
                 (multiple-value-bind
                     (final-segment final-size final-write-date)
@@ -3134,9 +3162,11 @@ test one."
                                    :source-revision      initial-revision
                                    :working-seconds      working-seconds
                                    :user-turn-count      user-turn-count
-                                   :title                title
+                                   :title                (or title header-title
+                                                             (and (stringp first-prompt)
+                                                                  (conversation-title-derive first-prompt)))
                                    :search-message-count search-message-count
-                                   :preview              preview
+                                   :preview              (or preview header-preview)
                                    :incomplete-tail-p    incomplete-tail-p)))))))
       (error ()
         nil))))
@@ -3153,17 +3183,17 @@ test one."
            (conversation-picker-metadata-pathname pathname)
            :lock-pathname (conversation-picker-source-lock-pathname pathname)
            :build         (lambda ()
-                            (setf metadata (conversation-picker-metadata-scan pathname)))
+                            (setf metadata (conversation-picker-metadata-scan pathname :source-locked-p t)))
            :encode        #'conversation-picker-metadata-record
            :source-token  (lambda () (conversation-picker-metadata-source-token pathname))
            :value-token   #'conversation-picker-metadata-token))
         metadata)))
 
 (-> conversation-picker-search-scan
-    (pathname)
+    (pathname &key (:source-locked-p boolean))
     (option conversation-picker-search-index))
-(defun conversation-picker-search-scan (pathname)
-  "Scan PATHNAME's segments once for complete durable user and assistant text."
+(defun conversation-picker-search-scan (pathname &key source-locked-p)
+  "Collect durable user and assistant text. Pass SOURCE-LOCKED-P during sidecar rebuild."
   (let ((messages      nil)
         (message-count 0))
     (handler-case
@@ -3173,12 +3203,13 @@ test one."
           (let ((initial-search-revision
                   (conversation-picker-search-revision-read pathname)))
             (multiple-value-bind (incomplete-tail-p record-count)
-                (conversation--map-storage-records
+                (conversation--map-storage-records-reverse
                  pathname
                  (lambda (record)
                    (when-let ((message (conversation--record-preview record)))
                      (incf message-count)
-                     (push message messages))))
+                     (push message messages)))
+                 :source-locked-p source-locked-p)
               (declare (ignore incomplete-tail-p))
               (when (plusp record-count)
                 (multiple-value-bind
@@ -3194,7 +3225,7 @@ test one."
                      'conversation-picker-search-index
                      :source-revision initial-search-revision
                      :message-count   message-count
-                     :messages        (nreverse messages))))))))
+                     :messages        messages)))))))
       (error ()
         nil))))
 
@@ -3213,7 +3244,7 @@ test one."
                  (conversation-picker-search-pathname pathname)
                  :lock-pathname (conversation-picker-source-lock-pathname pathname)
                  :build         (lambda ()
-                                  (setf index (conversation-picker-search-scan pathname)))
+                                  (setf index (conversation-picker-search-scan pathname :source-locked-p t)))
                  :encode        #'conversation-picker-search-index-record
                  :source-token  (lambda () (conversation-picker-search-revision-read pathname))
                  :value-token   #'conversation-picker-search-index-source-revision))

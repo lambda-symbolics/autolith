@@ -616,6 +616,11 @@
            (conversation-append-user-message conversation "before checkpoint")
            (conversation-append-summary conversation (make-continuation :intent "checkpoint"))
            (conversation-append-user-message conversation "after checkpoint")
+           (let ((sequences nil))
+             (conversation--map-storage-records-reverse
+              identity (lambda (record) (push (getf (rest record) :seq) sequences))
+              :segment (conversation-log-pathname conversation))
+             (test-assert (equal sequences '(2 3)) "an exact segment starts at its checkpoint"))
            (test-assert
             (block found
               (conversation-map-records-reverse
@@ -2134,13 +2139,13 @@ process without releasing the lease, exercising kernel cleanup."
              (identity     (conversation-pathname conversation))
              (path         (conversation-log-pathname conversation))
              (before       (platform-path-status *platform* path))
-             (map-function (symbol-function 'conversation-map-records))
+             (map-function (symbol-function 'conversation-map-records-reverse))
              (scans        0))
         (test-assert (null (conversation-usage-totals conversation))
                      "old headers do not claim complete lifetime totals")
         (conversation-append-provider-metadata conversation '(:usage (("input_tokens" 2))))
         (test-call-with-function-replacements
-         (list (list 'conversation-map-records
+         (list (list 'conversation-map-records-reverse
                      (lambda (&rest arguments)
                        (incf scans)
                        (apply map-function arguments))))
@@ -2154,7 +2159,7 @@ process without releasing the lease, exercising kernel cleanup."
                 (< (- (platform-file-status-size after) (platform-file-status-size before)) 2048))
            "migration appends a bounded checkpoint without replacing history"))
         (test-call-with-function-replacements
-         (list (list 'conversation-map-records
+         (list (list 'conversation-map-records-reverse
                      (lambda (&rest arguments)
                        (declare (ignore arguments))
                        (error "Initialized usage must not scan history."))))
@@ -2175,7 +2180,7 @@ process without releasing the lease, exercising kernel cleanup."
   (dolist (outcome '(:success :error :throw))
     (with-test-configuration (configuration)
       (let* ((conversation   (test-conversation--legacy-usage configuration))
-             (map-function   (symbol-function 'conversation-map-records))
+             (map-function   (symbol-function 'conversation-map-records-reverse))
              (entered        (sb-thread:make-semaphore :count 0))
              (release        (sb-thread:make-semaphore :count 0))
              (second-started (sb-thread:make-semaphore :count 0))
@@ -2185,7 +2190,7 @@ process without releasing the lease, exercising kernel cleanup."
         (unwind-protect
              (test-call-with-function-replacements
               (list
-               (list 'conversation-map-records
+               (list 'conversation-map-records-reverse
                      (lambda (&rest arguments)
                        (let ((first-p (= (incf scans) 1)))
                          (when first-p
@@ -2334,10 +2339,10 @@ process without releasing the lease, exercising kernel cleanup."
   "Reject replacing a migration source instead of publishing totals for another file."
   (with-test-configuration (configuration)
     (let* ((conversation (test-conversation--legacy-usage configuration))
-           (map-function (symbol-function 'conversation-map-records))
+           (map-function (symbol-function 'conversation-map-records-reverse))
            (path         (conversation-log-pathname conversation)))
       (test-call-with-function-replacements
-       (list (list 'conversation-map-records
+       (list (list 'conversation-map-records-reverse
                    (lambda (&rest arguments)
                      (prog1 (apply map-function arguments)
                        (sexp-store:log-write
@@ -2384,6 +2389,8 @@ process without releasing the lease, exercising kernel cleanup."
                      (list :message :seq 4 :time 1500 :role ':user
                            :content "next" :wire-json message-json)
                      (list :provider-item :seq 5 :time 1520
+                           :wire-json reasoning-json)
+                     (list :provider-item :seq 6 :time 1501
                            :wire-json reasoning-json)))
              (log-append pathname record))
            (multiple-value-bind (working-seconds user-turn-count)
@@ -2408,7 +2415,7 @@ process without releasing the lease, exercising kernel cleanup."
              (test-call-with-function-replacements
               (list
                (list
-                'sexp-store:segment-map
+                'sexp-store:segment-map-reverse
                 (lambda (&rest arguments)
                   (declare (ignore arguments))
                   (error "A valid picker cache must avoid a log scan."))))
@@ -2521,16 +2528,16 @@ process without releasing the lease, exercising kernel cleanup."
            (log-append pathname
                        (list :message :seq 1 :time 1000 :role ':user
                              :content "first"))
-           (let ((map-records-function (symbol-function 'sexp-store:segment-map)))
+           (let ((map-records-function (symbol-function 'conversation--map-storage-records-reverse)))
              (test-assert
               (null
                (test-call-with-function-replacements
                 (list
                  (list
-                  'sexp-store:segment-map
-                  (lambda (function mapped-pathname &rest arguments)
+                  'conversation--map-storage-records-reverse
+                  (lambda (&rest arguments)
                     (multiple-value-prog1
-                        (apply map-records-function function mapped-pathname arguments)
+                        (apply map-records-function arguments)
                       (log-append pathname
                                   (list :message :seq 2 :time 1010 :role ':user
                                         :content "second"))))))
@@ -2541,6 +2548,7 @@ process without releasing the lease, exercising kernel cleanup."
              (test-assert
               (and metadata
                    (= (conversation-picker-metadata-user-turn-count metadata) 2)
+                   (string= (conversation-picker-metadata-title metadata) (conversation-title-derive "first"))
                    (string= (conversation-picker-metadata-preview metadata)
                             "second"))
               "a later picker scan rebuilds metadata from the complete log"))
@@ -2549,7 +2557,7 @@ process without releasing the lease, exercising kernel cleanup."
                                         :identifier "metadata-rotation"))
                   (identity  (conversation-pathname conversation))
                   (map-records-function
-                   (symbol-function 'sexp-store:segment-map))
+                   (symbol-function 'conversation--map-storage-records-reverse))
                   (file-identity-function
                    (symbol-function 'conversation--file-identity))
                   (rotated-p nil))
@@ -2571,10 +2579,10 @@ process without releasing the lease, exercising kernel cleanup."
                     (declare (ignore mapped-pathname))
                     0))
                  (list
-                  'sexp-store:segment-map
-                  (lambda (function mapped-pathname &rest arguments)
+                  'conversation--map-storage-records-reverse
+                  (lambda (&rest arguments)
                     (multiple-value-prog1
-                        (apply map-records-function function mapped-pathname arguments)
+                        (apply map-records-function arguments)
                       (unless rotated-p
                         (setf rotated-p t)
                         (conversation-append-summary
@@ -2606,12 +2614,12 @@ process without releasing the lease, exercising kernel cleanup."
                "Find the index and return how many source scans it required."
                (let ((count 0)
                      (map-records-function
-                      (symbol-function 'sexp-store:segment-map)))
+                      (symbol-function 'sexp-store:segment-map-reverse)))
                  (values
                   (test-call-with-function-replacements
                    (list
                     (list
-                     'sexp-store:segment-map
+                     'sexp-store:segment-map-reverse
                      (lambda (function mapped-pathname &rest arguments)
                        (incf count)
                        (apply map-records-function function mapped-pathname arguments))))
@@ -2743,21 +2751,22 @@ process without releasing the lease, exercising kernel cleanup."
                         expected))
                   "a stale search revision rebuilds both chunks once"))
                (let ((map-records-function
-                      (symbol-function 'sexp-store:segment-map))
+                      (symbol-function 'conversation--map-storage-records-reverse))
                      (appended-p nil))
                  (test-assert
                   (null
                    (test-call-with-function-replacements
                     (list
                      (list
-                      'sexp-store:segment-map
-                      (lambda (function mapped-pathname &rest arguments)
-                        (multiple-value-prog1
-                            (apply map-records-function function mapped-pathname arguments)
-                          (unless appended-p
-                            (setf appended-p t)
-                            (conversation-append-user-message
-                             loaded "racing message"))))))
+                      'conversation--map-storage-records-reverse
+                      (lambda (source visit &rest arguments)
+                        (apply map-records-function source
+                               (lambda (record)
+                                 (unless appended-p
+                                   (setf appended-p t)
+                                   (conversation-append-user-message loaded "racing message"))
+                                 (funcall visit record))
+                               arguments))))
                     (lambda ()
                       (conversation-picker-search-scan pathname))))
                   "a searchable append racing a scan rejects the stale snapshot"))

@@ -64,7 +64,7 @@ The plist counts :REQUESTS, recalled :FACTS and :CHANGES, model
 :TOOL-CALLS, :ESTIMATED-RECALL-TOKENS from the recalled text, and the
 :REQUEST-TOKENS those requests used in total."
   (let ((requests 0) (facts 0) (changes 0) (tool-calls 0) (characters 0) (tokens 0))
-    (conversation-map-records
+    (conversation-map-records-reverse
      conversation
      (lambda (record)
        (when-let ((knowledge (and (eq (first record) :provider)
