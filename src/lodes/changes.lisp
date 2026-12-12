@@ -375,6 +375,21 @@ recorded tool handler also replaces the handler in the definition record."
         parent))))
 
 
+(-> lode-change-report (configuration (or string symbol)) string)
+(defun lode-change-report (configuration system)
+  "Return the selected change set and the pending changes of SYSTEM as text."
+  (let* ((name    (lode-change--name system))
+         (current (lode-change-current configuration name))
+         (pending (lode-change-pending configuration name)))
+    (with-output-to-string (stream)
+      (format stream "Current change set: ~:[none~;~A~].~%" current current)
+      (format stream "Pending changes: ~D.~%" (length pending))
+      (dolist (change pending)
+        (format stream "  ~A~%  package: ~A~%  form: ~A~%"
+                (getf change ':id)
+                (getf change ':package)
+                (getf change ':form))))))
+
 ;;;; -- Reload --
 
 (-> lode-reload
@@ -502,20 +517,9 @@ previous definitions and signals LODE-CHANGE-ERROR."
                          (arguments hash-table))
   "List the current change set and the pending changes of one lode."
   (declare (ignore tool))
-  (let* ((system        (tool-argument arguments "system" :required t))
-         (configuration (tool-context-configuration context))
-         (name          (string-downcase (string system)))
-         (current       (lode-change-current configuration name))
-         (pending       (lode-change-pending configuration name)))
-    (tool-success
-     (with-output-to-string (stream)
-       (format stream "Current change set: ~:[none~;~A~].~%" current current)
-       (format stream "Pending changes: ~D.~%" (length pending))
-       (dolist (change pending)
-         (format stream "  ~A~%  package: ~A~%  form: ~A~%"
-                 (getf change ':id)
-                 (getf change ':package)
-                 (getf change ':form)))))))
+  (let ((system (tool-argument arguments "system" :required t)))
+    (tool-success (lode-change-report (tool-context-configuration context)
+                                      system))))
 
 (defmethod tool-execute ((tool lode-discard-tool)
                          (context tool-context)
