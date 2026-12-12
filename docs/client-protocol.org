@@ -553,6 +553,14 @@ part of the record is visible.
 | =:tool-call= | =:name=, =:arguments= and =:call-id= |
 | =:tool-result= | =:call-id= of the matching call, =:status= and =:text= |
 
+For Lisp =:output= records, check =:name= in =:data=:
+
+- Display ="stdout"= as captured output.
+- For ="value"=, use =:format :lisp= for Lisp values and =:format :plain=
+  for tool reports.
+- Display ="handoff"= with the styles of a notice.
+- Distinguish ="no-values"= from ="aborted"= and ="error"=.
+
 For =:notice= records, check =:name= in =:data=:
 
 - For ="job-completion"=, match =:job-id= to the earlier tool result.
@@ -560,6 +568,8 @@ For =:notice= records, check =:name= in =:data=:
   invocation is outside the visible history, display a separate notice.
 - For ="continuation"=, display the hint in =:text=.
 - For ="yield"=, display the number of pending jobs in =:live-job-count=.
+- For ="operation"=, display =:label= above the summary in =:text=.
+- For ="idle-subscription"=, link =:author= to =:participant-id=.
 
 For styled notices, look for ="styles"= in the association list under
 =:details=. Each pair contains an exclusive end offset in characters and a
@@ -585,8 +595,8 @@ code and links. Display labels without a binding as ordinary text.
 
 If you submit =(status)= as Lisp with =:submit=, look for the source in an
 =:input= record and the status text in a separate =:notice= record. These
-records have no operation ID. If you use =:invoke=, display the command
-name locally. You receive the notice without an input record.
+records have no operation ID. If you use =:invoke=, you receive the notice
+without an input record. Display the command heading from the first notice.
 
 Cache misses appear as =:notice= records with =:severity :warning= in =:data=.
 For tool results, look for =:details= in =:data=. Display =:text= if the

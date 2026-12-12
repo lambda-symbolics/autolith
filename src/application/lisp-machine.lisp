@@ -477,13 +477,13 @@ of restart names and the selected restart name."
 (defun application-lisp--publish-output (application evaluation)
   "Publish captured output from EVALUATION in the transcript of APPLICATION.
 Publish the rendered values on success or the message on failure or cancellation."
-  (flet ((output (format text)
-           "Publish TEXT as one output record in FORMAT."
-           (application-transcript-local application :kind ':output
-                                                   :data   (application-transcript--text format text))))
+  (flet ((output (name format text)
+           "Publish TEXT in FORMAT with NAME identifying the part of the evaluation."
+           (application-transcript-local
+            application :kind ':output :data (application-transcript--text format text :name name))))
     (let ((text (application-lisp-evaluation-output evaluation)))
       (when (non-empty-string-p text)
-        (output ':plain text)))
+        (output "stdout" ':plain text)))
     (case (application-lisp-evaluation-status evaluation)
       (:ok
        (let ((values (application-lisp-evaluation-values evaluation)))
@@ -492,16 +492,17 @@ Publish the rendered values on success or the message on failure or cancellation
                    for kind in (application-lisp-evaluation-value-kinds evaluation)
                    do (case kind
                         (:handoff
-                         (output ':plain (terminal--spans-text value)))
+                         (application-transcript-local
+                          application :kind ':output :data (list* :name "handoff" (application-transcript--notice value))))
                         (:text
-                         (output ':plain value))
+                         (output "value" ':plain value))
                         (otherwise
-                         (output ':lisp value))))
-             (output ':plain "No values."))))
+                         (output "value" ':lisp value))))
+             (output "no-values" ':plain "No values."))))
       (:aborted
-       (output ':plain (or (application-lisp-evaluation-condition evaluation) "Evaluation aborted.")))
+       (output "aborted" ':plain (or (application-lisp-evaluation-condition evaluation) "")))
       (:error
-       (output ':plain (or (application-lisp-evaluation-condition evaluation) "Evaluation failed.")))))
+       (output "error" ':plain (or (application-lisp-evaluation-condition evaluation) "Evaluation failed.")))))
   nil)
 
 (-> application-lisp--finish-input (application string application-lisp-evaluation) keyword)

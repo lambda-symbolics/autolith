@@ -114,6 +114,30 @@ Callers hold the lock of UI while they read or update this state."
                                 (not (uiop:string-prefix-p "@" participant-id)))
                        (list (list (subseq label 1) ':legend-accent participant-id)))))))
 
+(-> terminal-channel-records-lisp-entry (list string) list)
+(defun terminal-channel-records-lisp-entry (record text)
+  "Return the local Lisp presentation of sanitized TEXT from one input or output RECORD."
+  (let* ((data   (getf record :data))
+         (name   (getf data :name))
+         (lisp-p (eq (getf data :format) ':lisp)))
+    (cond
+      ((eq (getf record :kind) ':input)
+       (when lisp-p (application-lisp--source-entry text)))
+      ((equal name "stdout")
+       (application-lisp--output-spans text))
+      ((equal name "handoff")
+       (terminal-channel-records--notice-spans (getf data :text) (getf data :details)))
+      ((or (equal name "value") lisp-p)
+       (application-lisp--result-entry
+        (application-lisp-evaluation-create :status ':ok :output "" :values (list text)
+                                            :value-kinds (list (if lisp-p ':lisp ':text)))))
+      ((equal name "no-values")
+       (application-lisp--result-entry (application-lisp-evaluation-create :status ':ok :output "")))
+      ((member name '("aborted" "error") :test #'equal)
+       (application-lisp--result-entry
+        (application-lisp-evaluation-create :status (if (equal name "aborted") ':aborted ':error)
+                                            :output "" :condition (when (plusp (length text)) text)))))))
+
 (-> terminal-channel-records--entry (application terminal-channel-block integer) list)
 (defun terminal-channel-records--entry (application block width)
   "Lay out a message, reasoning summary or notice at WIDTH."
@@ -123,6 +147,8 @@ Callers hold the lock of UI while they read or update this state."
          (source                                  (sanitize-text (terminal-channel-records--text record)))
          (active                                  (getf data :active-p)))
     (case (getf record :kind)
+      ((:input :output)
+       (or (terminal-channel-records-lisp-entry record source) (list (terminal-span ':plain source))))
       (:thought
        (application--reasoning-summary-entry application source))
       (:message
@@ -194,6 +220,17 @@ Callers hold the lock of UI while they read or update this state."
          (text   (getf data :text))
          (fields (list :time (getf record :time) :seq (first (getf record :order)))))
     (cond
+      ((equal name "operation")
+       (list* :message :role ':user :operation-request
+              (list :operation (sanitize-text (getf data :label) :single-line-p t)
+                    :summary   (sanitize-text text))
+              fields))
+      ((equal name "idle-subscription")
+       (list* :message :role ':user :operation-request
+              (list :message (list :event       ':idle-subscription
+                                   :sender      (getf data :participant-id)
+                                   :sender-name (getf data :author)))
+              fields))
       ((equal name "job-completion")
        (let* ((outcome (find (getf data :status) *application-transcript-job-outcomes*
                              :key #'string-downcase :test #'equal))

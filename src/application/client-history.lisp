@@ -149,19 +149,21 @@
          (text    (if (stringp summary) summary "")))
     (if message
         (let ((author (getf message :sender-name))
-              (sender (getf message :sender)))
-          (values ':message
-                  (append (application-transcript--text ':markdown text :role ':user)
+              (sender (getf message :sender))
+              (idle-p (eq (getf message :event) ':idle-subscription)))
+          (values (if idle-p ':notice ':message)
+                  (append (if idle-p
+                              (application-transcript--text ':plain text :name "idle-subscription")
+                              (application-transcript--text ':markdown text :role ':user))
                           (when (stringp author)
                             (list :author (subseq author 0 (min 256 (length author)))))
                           (when (stringp sender)
                             (list :participant-id (subseq sender 0 (min 256 (length sender))))))))
         (let ((label (getf request :operation)))
           (values ':notice
-                  (application-transcript--text ':plain text :label
-                                               (if (stringp label)
-                                                   (subseq label 0 (min 256 (length label)))
-                                                   "Operation")))))))
+                  (application-transcript--text
+                   ':plain text :name "operation"
+                   :label             (if (stringp label) (subseq label 0 (min 256 (length label))) "Operation")))))))
 
 (-> application-transcript--detail (t keyword &optional t) t)
 (defun application-transcript--detail (fields key &optional default)
@@ -367,7 +369,7 @@
           (case (getf record :kind)
             (:tool-call
              (setf (getf data :arguments) ':null))
-            ((:tool-result :notice)
+            ((:tool-result :notice :output)
              (remf data :details)))
           (setf (getf data :truncated-p) t
                 (getf copy :data) data)

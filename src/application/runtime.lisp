@@ -2854,7 +2854,7 @@ A channel message shows its sender and channel instead of an operation."
                  (not (null entry)))
         (push (entry-text) *application-command-presentation-text*)))
     (when (and entry transcript-p)
-      (application-transcript-local application :kind ':notice :data (application-transcript--notice entry)))
+      (application-transcript-local application :kind ':notice :data (application-transcript--notice presented-entry)))
     (if (null ui)
         (progn
           (when invocation

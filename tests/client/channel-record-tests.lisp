@@ -146,10 +146,87 @@
                      "Clicking the call inserts the original arguments at the cursor."))))
   nil)
 
+(-> channel-record-test--local-operations () null)
+(defun channel-record-test--local-operations ()
+  "Test that a second view shows the same command heading, Lisp prompt and results as the first."
+  (with-test-configuration (configuration)
+    (let* ((conversation (conversation-create configuration))
+           (application  (make-instance 'application :configuration configuration :conversation conversation :ui nil))
+           (invocation   (application-operation--command-invocation (application-command-find "status") nil))
+           (terminal     (make-instance 'recording-terminal :columns 80 :rows 24 :styled-p t)))
+      (application-command--call-with-presentation
+       invocation (lambda ()
+                    (application-present application (list (terminal-span ':plain "ready")))
+                    (application-present application (list (terminal-span ':plain "next")))))
+      (application-transcript-local
+       application :kind ':input :data (application-transcript--text ':lisp "(search.content :query \"x\")"))
+      (application-lisp--publish-output
+       application (application-lisp-evaluation-create
+                    :status      ':ok
+                    :output      "progress"
+                    :values      (list "matches" "T" (list (terminal-span ':notice "↪ job")))
+                    :value-kinds '(:text :lisp :handoff)))
+      (dolist (status '(:ok :aborted :error))
+        (application-lisp--publish-output
+         application (application-lisp-evaluation-create :status status :output "" :condition "stopped")))
+      (with-terminal-ui (ui (terminal-ui-create :terminal terminal :fullscreen-p t))
+        (let ((renderer (terminal-channel-records-create ui))
+              (records  (getf (application-client-history-load conversation :application application) :records)))
+          (terminal-channel-records-reset renderer nil nil)
+          (terminal-channel-records-apply renderer (list :op ':insert :records records))
+          (let ((live (channel-record-test--contents ui)))
+            (test-assert (and (= 10 (length live))
+                              (every #'search '("› (status)" "next" "* (search.content" "· output" "⇒ matches" "⇒ T"
+                                                "↪ job" "⇒ no values" "! aborted" "! error") live)
+                              (not (search "⇒" (seventh live)))
+                              (search "└ ready" (first live)) (not (search "›" (second live)))
+                              (search "progress" (fourth live)))
+                         "Only the first command result has a heading. Lisp values and conditions have distinct markers.")
+            (terminal-channel-records-reset renderer records nil)
+            (test-assert (equal live (channel-record-test--contents ui)) "Both views show the same results.")
+            (dolist (style '(:lisp-prompt :syntax-number :success :failure))
+              (test-assert (loop with viewport = (fullscreen-terminal-ui-viewport ui)
+                                 for index below (clinedi:transcript-viewport-row-count viewport)
+                                 thereis (search (terminal-style-sequence style)
+                                                 (clinedi:transcript-viewport-row-display viewport index)))
+                           (format nil "The second view includes the ~A style." style))))))))
+  nil)
+
+(-> channel-record-test--operation-history () null)
+(defun channel-record-test--operation-history ()
+  "Test that reopened history shows public operation summaries and links idle notices to the sender."
+  (with-test-configuration (configuration)
+    (let ((conversation (conversation-create configuration))
+          (terminal     (make-instance 'recording-terminal :columns 80 :rows 24 :styled-p t)))
+      (conversation-append-user-message conversation "private request"
+                                        :operation-request '(:operation "inspect" :summary "public summary"))
+      (conversation-append-user-operation conversation :kind ':lisp :source "(private)" :status ':ok :result "private")
+      (conversation-append-user-message
+       conversation "private delivery"
+       :operation-request '(:operation "channel" :summary "done"
+                            :message (:event :idle-subscription :sender "bfirst1" :sender-name "Lee")))
+      (with-terminal-ui (ui (terminal-ui-create :terminal terminal :fullscreen-p t))
+        (terminal-ui-connect-transcript-actions ui)
+        (let* ((renderer (terminal-channel-records-create ui))
+               (records  (getf (application-client-history-load conversation) :records)))
+          (test-assert (and (= 2 (length records)) (not (search "private" (prin1-to-string records))))
+                       "History omits private requests, delivery text and local operation logs.")
+          (terminal-channel-records-reset renderer (rest records) nil)
+          (test-assert (and (search "◇ @Lee" (first (channel-record-test--contents ui)))
+                            (equal '(:open-mention "bfirst1") (terminal-ui-fullscreen--click-action ui 4 1)))
+                       "The idle notice links to the sender by ID.")
+          (terminal-channel-records-prepend renderer (list (first records)))
+          (let ((entry (first (channel-record-test--contents ui))))
+            (test-assert (and (search "▸ inspect" entry) (search "public summary" entry))
+                         "The earlier page shows the operation name and public summary."))))))
+  nil)
+
 (-> test-terminal-channel-record-history () null)
 (defun test-terminal-channel-record-history ()
   "Test that history recovers the exclusive cursor and preserves the visible row when it fits."
   (channel-record-test--tool-outcomes)
+  (channel-record-test--local-operations)
+  (channel-record-test--operation-history)
   (let* ((ui                                      (terminal-ui-create :terminal    (make-instance 'recording-terminal :columns 40 :rows 10)
                                                                      :fullscreen-p t))
          (renderer                                (terminal-channel-records-create ui))

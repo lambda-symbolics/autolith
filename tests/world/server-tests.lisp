@@ -1664,21 +1664,25 @@ the version the client says it is, when it says one."
 
 (-> test-world-client-script () null)
 (defun test-world-client-script ()
-  "Submit two consecutive commands over one script subscription and print each result."
+  "Test that a script echoes each submission once and distinguishes Lisp output from values."
   (world-server-tests--call
    (lambda (server configuration root)
      (declare (ignore configuration))
      (world-server-tests--call-with-mux
       server
       (lambda (connection)
-        (let ((output (make-string-output-stream)))
+        (let ((output (make-string-output-stream))
+              (input  (format nil "(status)~%~%(status)~%(progn (princ 17) (values 23 29))~%")))
           (world-client-run-script connection :directory (world-tests--workspace root "a")
-                                              :input     (make-string-input-stream (format nil "(status)~%~%(status)~%"))
+                                              :input     (make-string-input-stream input)
                                               :output    output)
           (let ((text (get-output-stream-string output)))
             (test-assert (and (= 2 (test-substring-count "› (status)" text))
-                              (= 2 (test-substring-count "conversation" text)))
-                         "each script submission is echoed and followed by its output")))))))
+                              (= 2 (test-substring-count "conversation" text))
+                              (= 1 (test-substring-count "› (progn" text))
+                              (= 1 (test-substring-count "* (progn" text))
+                              (search (format nil "· output~%17~%⇒ 23~%⇒ 29") text))
+                         "The script echoes all three submissions and prints the captured output before both values.")))))))
   nil)
 
 (-> test-world-server-checkpoint-quiescence () null)
