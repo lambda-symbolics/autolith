@@ -599,7 +599,7 @@
                       (declare (ignore fields))
                       (test-assert (> (length events) 1) "A durable page partitions into bounded transport batches.")
                       (test-assert (every (lambda (event)
-                                             (< (length (image-daemon:daemon-packet-string (application-client-value event))) 8192))
+                                              (< (length (image-daemon:daemon-packet-string event)) 8192))
                                           events)
                                    "Every durable page batch fits the actual packet serializer."))
                     (let ((before (conversation-next-sequence conversation)))

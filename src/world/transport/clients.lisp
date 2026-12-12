@@ -24,7 +24,7 @@
 ;;;   (:evaluated :id N :evaluation ID :succeeded-p BOOLEAN :text TEXT)
 ;;;   (:mode :id N :value MODE)
 ;;;   (:state :id N)
-;;;   (:invoke :id N :arguments ENCODED-NATIVE-ARGUMENTS)
+;;;   (:invoke :id N :operation NAME :arguments ARGUMENTS)
 ;;;
 ;;; A client that says :presents-p when it attaches, with the :rows and
 ;;; :columns of its pane, renders the channel itself: it receives the
@@ -104,17 +104,21 @@
              ;; A terminal shows the channel from now on.
              (application-sync-window-title application)
              (application-world-attached application))
-           ;; A client of another version may send what this one cannot read:
-           ;; an undecodable packet is skipped and a malformed command dropped.
            (loop for command = (handler-case (daemon-read-decodable-packet stream)
                                  (error ()
                                    nil))
                  while (and command (not (channel-client-closed-p client)))
-                 do (when (world-terminal-message-p command)
-                      (application-clients-note-controller application client)
-                      (world-terminal--run-client-command session command
-                                                      :client client
-                                                      :inputs inputs))))
+                 do (cond
+                      ((world-terminal-message-p command :request-p t)
+                       (application-clients-note-controller application client)
+                       (world-terminal--run-client-command session command
+                                                           :client client
+                                                           :inputs inputs))
+                      ((and (consp command) (consp (rest command))
+                            (consp (nthcdr 2 command)) (eq (second command) ':id)
+                            (typep (third command) '(integer 0 *)))
+                       (channel-client-enqueue client (list :reply :id (third command)
+                                                            :error "Invalid client request fields."))))))
       (client-input-queue-close inputs)
       (channel-client-close client)))
   nil)
@@ -287,19 +291,17 @@ whatever would change the channel."
                    :message    "A client that only watches a channel sends it nothing."
                    :operation  ':client
                    :session-id (image-daemon:daemon-runtime-identifier session)))
-          (let* ((native-p  (assoc (first packet) *application-client-methods*))
-                 (arguments (nthcdr 3 packet))
-                 (decoded   (if native-p
-                                (progn
-                                  (unless (and (= (length arguments) 2) (eq (first arguments) ':arguments))
-                                    (application-client-wire--reject))
-                                  (application-client-wire-decode (second arguments)))
-                                arguments))
-                 (fields    (world-terminal--client-command session (first packet) decoded
-                                                            :attachment attachment)))
-            (when native-p
-              (setf (getf fields :result) (application-client-wire-encode (getf fields :result))))
-            (list* :reply :id identifier :ok t fields)))
+          (let ((arguments (nthcdr 3 packet))
+                (method    (assoc (first packet) *application-client-methods*)))
+            (when (and method (not (world-terminal-method-data-p arguments)))
+              (error 'world-terminal-error :operation ':client
+                                           :message   "Invalid client method arguments."))
+            (list* :reply :id identifier :ok t
+                   (if method
+                       (list :result (apply #'application-client-run
+                                            (channel-endpoint-application session) (first packet) arguments))
+                       (world-terminal--client-command session (first packet) arguments
+                                                       :attachment attachment)))))
       (error (condition)
         (list :reply :id identifier
               :error (bounded-string (princ-to-string condition) :limit 1000))))))
@@ -366,8 +368,6 @@ whatever would change the channel."
            nil))
         (:state
          (list :state (world-terminal-status-snapshot session)))
-        (:client-state
-         (list :result (application-client-run application :client-state)))
         (:input
          (let ((action (getf arguments :action))
                (text   (getf arguments :text))
@@ -416,28 +416,6 @@ whatever would change the channel."
             application :conversation    (getf arguments :conversation)
                         :before-sequence (getf arguments :before-sequence)
                         :record-limit    limit)))
-        (:settings
-         (list :result (application-client-run application :settings)))
-        (:set-setting
-         (list :result (apply #'application-client-run application :set-setting arguments)))
-        (:models
-         (list :result (application-client-run application :models)))
-        (:operations
-         (list :result (application-client-run application :operations)))
-        (:invoke
-         (list :result (apply #'application-client-run application :invoke arguments)))
-        (:conversations
-         (list :result (apply #'application-client-run application :conversations arguments)))
-        (:jobs
-         (list :result (apply #'application-client-run application :jobs arguments)))
-        (:job
-         (list :result (apply #'application-client-run application :job arguments)))
-        (:job-transcript
-         (list :result (apply #'application-client-run application :job-transcript arguments)))
-        (:job-cancel
-         (list :result (apply #'application-client-run application :job-cancel arguments)))
-        (:resource
-         (list :result (apply #'application-client-run application :resource arguments)))
         (otherwise
          (refuse (format nil "Unknown client command ~S." command)))))))
 
@@ -659,9 +637,14 @@ channel and incarnation of ENTRY in the greeting before initializing the connect
     (world-terminal-client-connection keyword &key (:identifier integer) (:arguments list)) null)
 (defun world-terminal-client--write (connection command &key identifier arguments)
   "Write COMMAND with IDENTIFIER and ARGUMENTS, disconnecting when the transport fails."
-  (let* ((native-p (assoc command *application-client-methods*))
-         (payload  (if native-p (list :arguments (application-client-wire-encode arguments)) arguments))
-         (frame    (image-daemon:daemon-packet-string (list* command :id identifier payload))))
+  (let* ((packet (list* command :id identifier arguments))
+         (frame  (progn
+                   (unless (and (world-terminal-message-p packet :request-p t)
+                                (or (not (assoc command *application-client-methods*))
+                                    (world-terminal-method-data-p arguments)))
+                     (error 'world-terminal-error :operation ':client
+                                                  :message   "Invalid client request fields."))
+                   (image-daemon:daemon-packet-string packet))))
     (handler-case (world-terminal-client--write-frame connection frame)
       (error (condition)
         (world-terminal-client--disconnect connection)
@@ -689,10 +672,7 @@ Each call owns one pending reply entry, removed on every exit."
                    (reply
                     (when (getf (rest reply) :error)
                        (error 'world-terminal-error :message (getf (rest reply) :error) :operation ':client))
-                    (let ((fields (rest reply)))
-                      (when (assoc command *application-client-methods*)
-                        (setf (getf fields :result) (application-client-wire-decode (getf fields :result))))
-                      (return fields)))
+                    (return (rest reply)))
                    ((world-terminal-client-connection-closed-p connection)
                     (error 'world-terminal-request-interrupted
                           :message      "The client connection closed before the reply arrived. The request's execution outcome is unknown."

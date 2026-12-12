@@ -50,7 +50,7 @@ subsequent events after its bounded history snapshot."
                                :channel         identifier
                                :new-p           (null identifier)
                                :permission-mode (acp-service-permission-mode service)
-                               :mcp-servers     (and servers (mapcar #'acp-extension--native-value servers)))
+                               :mcp-servers     (mapcar #'acp-extension--copy servers))
           (world-terminal-error (condition)
             (error 'agentcomms:acp-state-error :message (autolith-error-message condition))))
       (let ((session     (make-instance 'acp-session
@@ -290,11 +290,8 @@ its way, answers with a typed :CONDITION outcome; a closed service refuses."
                  (handler-case (acp-extension-result ':ok :value (funcall (second entry) session params))
                    (acp-extension-unavailable (condition)
                      (acp-extension-result ':unsupported :report (acp-extension-unavailable-reason condition))))
-                (let ((outcome (acp-extension-call session (second entry) params)))
-                  (acp-extension-result (getf outcome :outcome)
-                                        :value          (getf outcome :value)
-                                        :report         (getf outcome :report)
-                                        :condition-type (getf outcome :condition-type)))))
+                 (let ((command (second entry)))
+                   (acp-extension--server-result command (acp-extension-call session command params)))))
          (error (condition)
            (acp-extension-result ':condition
                                  :report         (princ-to-string condition)

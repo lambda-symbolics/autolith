@@ -6,8 +6,9 @@
 (defun application-client-catalog--operation-schema (operation)
   "Return OPERATION's native argument schema."
   (if (typep operation 'application-tool-operation)
-      (or (tool-parameters (application-operation-backend operation))
-          (list :type :object))
+      (if-let ((schema (tool-parameters (application-operation-backend operation))))
+        (application-client--json-data schema)
+        '(:object ("type" "object")))
       (list :type  :list
             :items (list :type :any))))
 
@@ -44,19 +45,41 @@
                             operation (not busy-p) busy-p))
                          (application-operation-list application)))))
 
-(-> application-client-invoke (application t list) list)
-(defun application-client-invoke (application operation-name arguments)
-  "Invoke a registered operation with native ARGUMENTS."
-  (let* ((name      (etypecase operation-name
-                      (string
-                       operation-name)
-                      (symbol
-                       (string-downcase (symbol-name operation-name)))))
-         (operation (application-client-operation-find application name))
-         (decoded   (if (typep operation 'application-command-operation)
-                        (application-operation--command-invocation
-                         (application-operation-backend operation) arguments)
-                        arguments)))
-      (multiple-value-bind (result delivery)
-          (application-client-operation-invoke application operation decoded)
-        (list :result result :delivery delivery))))
+(-> application-client-invoke (application &key (:operation (or string symbol)) (:arguments list))
+    (values (option list) (option string) &optional))
+(defun application-client-invoke (application &key operation (arguments nil arguments-p))
+  "Invoke a named operation and return the native result and delivery status.
+Return NIL as the first value if the operation settled without a sendable result."
+  (unless (and operation arguments-p)
+    (error 'application-client-unavailable :reason "An invocation requires an operation and arguments."))
+  (let* ((name    (etypecase operation
+                    (string
+                     operation)
+                    (symbol
+                     (string-downcase (symbol-name operation)))))
+         (backend (application-client-operation-find application name))
+         (decoded (if (typep backend 'application-command-operation)
+                      (let* ((command   (application-operation-backend backend))
+                             (arguments (mapcar #'application-client--command-value arguments)))
+                        (when (and (eq (application-command-definition-name command)
+                                       'application--builtin-settings-command)
+                                   (rest arguments)
+                                   (typep (first arguments) '(or string symbol)))
+                          (setf (second arguments)
+                                (application-client--setting-value (first arguments) (second arguments))))
+                        (application-operation--command-invocation command arguments))
+                      (progn
+                        (unless (evenp (length arguments))
+                          (error 'application-client-unavailable :reason "Tool arguments require key and value pairs."))
+                        (loop for (key value) on arguments by (partial #'nthcdr 2)
+                              append (list key (if (application-client--structured-data-p value)
+                                                   (cl-llm-provider-api:output-sexp->json value)
+                                                   value)))))))
+    (multiple-value-bind (result delivery)
+        (application-client-operation-invoke application backend decoded)
+      (values (handler-case
+                  (list :result   (application-client--json-data result :preserve-nil-p t)
+                        :delivery delivery)
+                (error ()
+                  nil))
+              delivery))))

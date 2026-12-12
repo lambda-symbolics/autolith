@@ -72,17 +72,29 @@
                     (member field '(:accepted :complete :truncated))
                     (and (eq field ':value) (equal (getf parent :type) "boolean")))
                 (if (and item (not (argo:json-false-p item))) t (argo:json-false)))
-               ((and (eq field ':argument-schema) (consp item) (eq (getf item :type) ':list))
-                (agentcomms:json-object "type" "array" "items" (agentcomms:json-object)))
-               ((member field '(:items :options :choices :aliases :descendant-ids :shell-logs :updates))
+               ((and (eq field ':argument-schema) (member (getf parent :kind) '(:tool :command)))
+                (if (eq (getf parent :kind) ':tool)
+                    (cl-llm-provider-api:output-sexp->json item)
+                    (agentcomms:json-object "type" "array" "items" (agentcomms:json-object))))
+               ((and (eq field ':updates) (equal (getf parent :format) "acp-session-update"))
+                (map 'vector #'cl-llm-provider-api:output-sexp->json item))
+               ((and (eq field ':value) (eq (getf parent :name) ':keybinds))
+                (map 'vector (lambda (row)
+                               (destructuring-bind (action keys description) row
+                                 (vector (symbol-name action) (encode keys) description)))
+                     item))
+               ((or (member field '(:items :options :choices :aliases :descendant-ids :shell-logs))
+                    (and (eq field ':value) (eq (getf parent :name) ':extra-skill-roots)))
                 (map 'vector (lambda (member)
                                (if (and (eq field ':options) (equal (getf parent :type) "boolean"))
                                    (if member t (argo:json-false))
                                    (encode member)))
                      item))
+               ((and (eq field ':next-offset) (eq item ':null))
+                ':null)
                ((null item)
                 nil)
-               ((or (argo:json-false-p item) (eq item ':json-false))
+               ((argo:json-false-p item)
                 (argo:json-false))
                ((eq item ':null)
                 nil)
@@ -127,6 +139,8 @@
                                    (encode member)))
                            item)
                   object))
+               ((application-client--structured-data-p item)
+                (cl-llm-provider-api:output-sexp->json item))
                ((plist-p item)
                 (let ((object (agentcomms:json-object)))
                  (loop for (key member) on item by (partial #'nthcdr 2)
@@ -139,43 +153,35 @@
                 item))))
     (encode (acp-extension--copy value))))
 
-(-> acp-extension--native-value (t &key (:command-p boolean) (:preserve-booleans-p boolean)) t)
-(defun acp-extension--native-value (value &key command-p preserve-booleans-p)
-  "Decode JSON, using explicit keyword tags for commands and readable false markers for replay."
-  (labels ((decode (item)
-             (cond
-               ((null item)
-                (unless command-p ':null))
-               ((argo:json-false-p item)
-                (when preserve-booleans-p ':json-false))
-               ((and command-p (hash-table-p item) (nth-value 1 (gethash "keyword" item)))
-                (let ((name (gethash "keyword" item)))
-                  (unless (and (= 1 (hash-table-count item)) (non-empty-string-p name))
-                    (agentcomms:acp-invalid-params "A keyword value requires exactly one nonempty string member."))
-                  (intern (string-upcase name) :keyword)))
-               ((hash-table-p item)
-                (let ((object (make-hash-table :test #'equal)))
-                  (maphash (lambda (key member) (setf (gethash key object) (decode member))) item)
-                  object))
-               ((and (vectorp item) (not (stringp item)))
-                (map 'vector #'decode item))
-               (t
-                item))))
-    (decode (acp-extension--copy value))))
-
 (-> acp-extension-result (keyword &key (:value t) (:report (option string))
                                      (:condition-type (option string))) hash-table)
 (defun acp-extension-result (outcome &key value report condition-type)
   "Construct a typed ACP outcome without retaining a condition or executable form."
   (agentcomms:json-object
    "outcome" (string-downcase (symbol-name outcome))
-   "value" (when (eq outcome ':ok) (acp-extension-value value))
+   "value" (when (member outcome '(:ok :result-unavailable)) (acp-extension-value value))
    "report" (when report (subseq report 0 (min 2000 (length report))))
    "conditionType" condition-type))
 
+(-> acp-extension--server-result (keyword list) hash-table)
+(defun acp-extension--server-result (command outcome)
+  "Encode a native outcome as an ACP reply."
+  (destructuring-bind (&key outcome value report condition-type) outcome
+    (handler-case
+        (acp-extension-result outcome :value value :report report :condition-type condition-type)
+      (error (condition)
+        (unless (and (eq outcome ':ok)
+                     (eq (third (assoc command *application-client-methods*)) ':mutation))
+          (error condition))
+        (let ((fallback (application-client--result-unavailable
+                         (when (eq command ':invoke) (getf value :delivery)))))
+          (acp-extension-result (getf fallback :outcome)
+                                :value  (getf fallback :value)
+                                :report (getf fallback :report)))))))
+
 (-> acp-extension--arguments (keyword hash-table &optional (option keyword)) list)
 (defun acp-extension--arguments (command params &optional operation-kind)
-  "Decode one extension request to the native handler's actual argument list."
+  "Decode extension parameters as named native arguments."
   (flet ((field (name &optional type required-p)
            (if type
                (agentcomms:acp-field params name :type type :required-p required-p)
@@ -187,40 +193,37 @@
       ((:client-state :settings :models :operations)
        nil)
       (:set-setting
-       (let* ((name  (intern (string-upcase (field "name" ':string t)) :keyword))
-              (value (acp-extension--native-value (field "value" nil t))))
-         (list name (if (eq value ':null) nil value))))
+       (list :name  (field "name" ':string t)
+             :value (application-client--json-data (field "value" nil t))))
       (:invoke
        (let ((name      (field "operation" ':string t))
              (arguments (field "arguments")))
-         (list name
+         (list :operation name :arguments
                (ecase operation-kind
                  (:command
                   (unless (or (null arguments) (and (vectorp arguments) (not (stringp arguments))))
                     (agentcomms:acp-invalid-params "Command arguments must be an array."))
-                  (map 'list (lambda (value) (acp-extension--native-value value :command-p t)) arguments))
+                  (map 'list #'application-client--json-data arguments))
                  (:tool
                   (unless (or (null arguments) (hash-table-p arguments))
                     (agentcomms:acp-invalid-params "Tool arguments must be an object."))
                   (loop for key being the hash-keys of (or arguments (agentcomms:json-object))
                         using (hash-value value)
-                        append (list key (acp-extension--native-value value))))))))
+                         append (list key (application-client--json-data value))))))))
       (:conversations
        (list :cwd (field "cwd" ':string) :cursor (field "cursor") :limit (field "limit" ':integer)))
       (:jobs
        (list :cursor (field "cursor") :limit (field "limit" ':integer)))
-      (:job
-       (list (identifier)))
+      ((:job :job-cancel)
+       (list :job-id (identifier)))
       (:job-transcript
        (let ((output (or (field "output" ':string) "text")))
          (unless (member output '("text" "structured") :test #'string=)
            (agentcomms:acp-invalid-params "Transcript output must be text or structured."))
-         (list (identifier) :output (if (string= output "text") ':text ':structured)
+         (list :job-id (identifier) :output (if (string= output "text") ':text ':structured)
                :offset (or (field "offset" ':integer) 0) :limit (field "limit" ':integer))))
-      (:job-cancel
-       (list (identifier)))
       (:resource
-       (list (field "uri" ':string t)
+       (list :uri (field "uri" ':string t)
              :start-line (field "startLine" ':integer) :line-count (field "lineCount" ':integer)
              :byte-offset (field "byteOffset" ':integer) :byte-count (field "byteCount" ':integer))))))
 

@@ -118,7 +118,7 @@
         (with-terminal-ui (client (terminal-ui-create
                                    :terminal     (make-instance 'recording-terminal :columns 100 :rows 24)
                                    :fullscreen-p t))
-            (dolist (event (mapcar #'application-client-value (channel-presentation-replay presentation)))
+           (dolist (event (channel-presentation-replay presentation))
              (apply #'presentation-apply client (getf (rest event) :operation) (rest event)))
           (let ((viewport (fullscreen-terminal-ui-viewport client)))
             (test-assert (and (= 1 (clinedi:transcript-viewport-chunk-count viewport))

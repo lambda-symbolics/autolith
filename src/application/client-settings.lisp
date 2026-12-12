@@ -31,7 +31,15 @@
           :group         (setting-group setting)
           :type          (application-client--setting-type setting options)
           :options       options
-          :value         value
+          :value         (cond
+                           ((pathnamep value)
+                            (namestring value))
+                           ((eq (setting-name setting) ':extra-skill-roots)
+                            (mapcar (lambda (root) (if (pathnamep root) (namestring root) root)) value))
+                           ((eq (setting-name setting) ':keybinds)
+                            (terminal-keybinds-snapshot value))
+                           (t
+                            value))
           :source        source
           :scope         (setting-scope setting)
           :adjustable-p  adjustable-p
@@ -72,9 +80,38 @@
                              collect (application-client--model-item application registration model
                                                                     :stored-p stored-p))))))
 
-(-> application-client-set-setting (application symbol t) list)
-(defun application-client-set-setting (application name value)
+(-> application-client--setting-value ((or string symbol) t) t)
+(defun application-client--setting-value (name value)
+  "Restore the native value for setting NAME from a client value."
+  (cond
+    ((and (string-equal name "extra-skill-roots") (vectorp value) (not (stringp value)))
+     (coerce value 'list))
+    ((and (string-equal name "keybinds") (not (hash-table-p value)))
+     (let ((bindings (make-hash-table :test #'eq)))
+       (map nil
+            (lambda (row)
+              (destructuring-bind (action keys description) (coerce row 'list)
+                (let ((keyword (if (stringp action)
+                                   (or (find-symbol action '#:keyword)
+                                       (find-symbol (string-upcase action) '#:keyword))
+                                   action)))
+                  (unless (keywordp keyword)
+                    (error 'application-client-unavailable :reason "Unknown keybinding action."))
+                  (when (nth-value 1 (gethash keyword bindings))
+                    (error 'application-client-unavailable :reason "Duplicate keybinding action."))
+                  (setf (gethash keyword bindings)
+                        (cons (if (and (vectorp keys) (not (stringp keys))) (coerce keys 'list) keys)
+                              description)))))
+            value)
+       bindings))
+    (t
+     value)))
+
+(-> application-client-set-setting (application &key (:name (or string symbol)) (:value t)) list)
+(defun application-client-set-setting (application &key name (value nil value-p))
   "Apply one existing adjustable setting and return its complete native item."
+  (unless value-p
+    (error 'application-client-unavailable :reason "A setting change requires a value."))
   (let* ((configuration (application-configuration application))
          (setting       (find name (configuration-setting-list configuration)
                               :test (if (symbolp name) #'eq #'string-equal)
@@ -86,6 +123,11 @@
       (error 'application-client-unavailable :reason "The requested setting does not exist."))
     (unless (application--setting-adjustable-p setting)
       (error 'application-client-unavailable :reason "The requested setting is not adjustable."))
-    (application-apply-setting application (setting-name setting) value)
+    (let ((name  (setting-name setting))
+          (value (application-client--command-value value)))
+      (application-apply-setting application name
+                                 (if (and (typep setting 'pathname-setting) (stringp value))
+                                     (setting-parse setting value configuration)
+                                     (application-client--setting-value name value))))
     (application-clients-publish-state application)
     (application-client--setting-item application setting)))

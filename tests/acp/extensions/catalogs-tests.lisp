@@ -75,6 +75,33 @@
                       "keyword setting names and boolean values cross the ACP boundary")
          (acp-session-test-check-turns client '("invoke" "invoke" "invoke")
                                       '("end-turn" "end-turn" "end-turn"))
+         (let ((execute (symbol-function 'application-command-execute))
+               (path    (namestring root))
+               (result  (json-false)))
+           (test-call-with-function-replacements
+            (list (list 'application-command-execute
+                        (lambda (command application invocation)
+                          (values (funcall execute command application invocation) result))))
+            (lambda ()
+              (flet ((invoke ()
+                       (let ((response (agentcomms:client-agent-request
+                                        client "_autolith/invoke"
+                                        (agentcomms:json-object "sessionId" identifier "operation" "settings"
+                                                               "arguments" (vector "Extra-Skill-Roots" (vector path))))))
+                         (test-assert (equal "ok" (gethash "outcome" response)) "settings invocation succeeds")
+                         (gethash "result" (gethash "value" response)))))
+                (test-assert (json-false-p (invoke)) "an explicit scalar false command result encodes as false")
+                (setf result (vector (agentcomms:json-object "CamelCase" path "false" (json-false) "null" ':null)
+                                     (json-false)))
+                (let ((value (invoke)))
+                  (test-assert (and (vectorp value)
+                                    (equal path (gethash "CamelCase" (aref value 0)))
+                                    (json-false-p (gethash "false" (aref value 0)))
+                                    (null (gethash "null" (aref value 0) ':missing))
+                                    (json-false-p (aref value 1)))
+                               "structured results retain arrays, member name case, null and false"))
+                (test-assert (equal (list path) (config :extra-skill-roots (application-configuration application)))
+                             "the settings command accepts a mixed-case name and an array of roots")))))
          (dolist (request (list
                            (agentcomms:json-object "operation" "settings" "arguments" (agentcomms:json-object))
                            (agentcomms:json-object "operation" (tool-canonical-name tool) "arguments" #())

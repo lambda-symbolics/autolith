@@ -18,15 +18,23 @@ progress and subscriptions share that connection. A channel identifier routes a
 request to a channel. Opening a channel does not return another listener.
 
 Each frame contains one UTF-8 S-expression. Use proper lists, protocol keywords,
-strings, decimal integers, =t= and =nil=. A record is a property list with
-unique keyword keys. The schema of each field determines whether its value is a
-record, a sequence or an atom.
+strings, decimal integers, =t= and =nil=. Numeric fields also admit finite floats
+and exact ratios. Integers, numerators and denominators have at most 256 bits.
+A record is a property list with unique keyword keys.
+
+Use the method name as the first element of a request. Follow it with =:id= and
+the request number, then the named arguments. Use =:job-id= to select a job.
+
+Use ordinary lists for sequences. In fields that can contain arbitrary structured
+values, distinguish objects from arrays. For example, a tool argument can be
+=(:object ("items" (:array)) ("enabled" nil) ("cursor" :null))=. The three
+values in this example are an empty array, false and null.
 
 To resolve a mention, send the participant identifier from the mention. Match
 the reply by request identifier. Replies can arrive out of order.
 
 #+begin_src lisp
-(:request :id 7 :method :resolve :arguments (:participant-id "p42"))
+(:resolve :id 7 :participant-id "p42")
 (:reply :id 7 :result (:channel-id "c23" :path ":/work"))
 #+end_src
 

@@ -44,8 +44,8 @@
 (-> application-client--job-artifacts (list) list)
 (defun application-client--job-artifacts (record)
   "Expose the known transcript location as native artifact metadata."
-  (list :conversation (getf record :conversation-file)
-        :result       (getf record :artifact-path)
+  (list :conversation (when-let ((path (getf record :conversation-file))) (namestring path))
+        :result       (when-let ((path (getf record :artifact-path))) (namestring path))
         :shell-logs   (getf record :shell-log-references)))
 
 (-> application-client--job-row (list &key (:identifier (option string))
@@ -92,12 +92,12 @@
                                  (subseq jobs start end))
             :next-cursor (and (< end (length jobs)) end)))))
 
-(-> application-client-job (application string) list)
-(defun application-client-job (application identifier)
-  "Return one owned job row selected by IDENTIFIER."
+(-> application-client-job (application &key (:job-id (option string))) list)
+(defun application-client-job (application &key job-id)
+  "Return the owned job row selected by JOB-ID."
   (multiple-value-bind (found snapshot)
-        (application-client--find-job application identifier "job")
-    (application-client--job-row snapshot :identifier identifier
+      (application-client--find-job application job-id "job")
+    (application-client--job-row snapshot :identifier job-id
                                  :job                 (and (typep found 'session-job) found))))
 
 (-> application-client--job-transcript-path (t) (option pathname))
@@ -179,12 +179,12 @@ returning NIL stops projection but not counting. Return total, start and next."
                 :complete (= next total))))))
 
 (-> application-client-job-transcript
-    (application string &key (:output keyword) (:offset (option integer)) (:limit (option integer))) t)
-(defun application-client-job-transcript (application identifier
-                                           &key (output ':text) (offset 0) limit)
+    (application &key (:job-id (option string)) (:output keyword)
+                      (:offset (option integer)) (:limit (option integer))) t)
+(defun application-client-job-transcript (application &key job-id (output ':text) (offset 0) limit)
   "Return a bounded native text or structured window from an owned child transcript."
   (let* ((offset (or offset 0))
-         (job    (application-client--find-job application identifier "job-transcript")))
+         (job    (application-client--find-job application job-id "job-transcript")))
     (ecase output
       (:structured
        (let ((window-limit (or limit 100)))
@@ -198,10 +198,10 @@ returning NIL stops projection but not counting. Return total, start and next."
            (error 'application-client-unavailable :reason "Invalid transcript window."))
          (application-client--job-window job :offset offset :limit window-limit))))))
 
-(-> application-client-job-cancel (application string) list)
-(defun application-client-job-cancel (application identifier)
+(-> application-client-job-cancel (application &key (:job-id (option string))) list)
+(defun application-client-job-cancel (application &key job-id)
   "Cancel an owned job and its retained descendants."
-  (let ((job (application-client--find-job application identifier "job-cancel")))
+  (let ((job (application-client--find-job application job-id "job-cancel")))
     (unless (typep job 'session-job)
       (error 'application-client-unavailable :reason "Only live jobs can be cancelled."))
     (multiple-value-bind (accepted descendants) (session-job-cancel job ':user)

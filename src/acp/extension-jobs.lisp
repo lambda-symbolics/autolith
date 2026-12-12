@@ -1,55 +1,52 @@
-
 (in-package #:autolith)
 
 (defparameter *application-client-job-structured-response-limit*
   262144
-  "Maximum UTF-8 bytes in a structured job transcript's typed response envelope.")
+  "Maximum UTF-8 bytes in the ACP outcome for a structured job transcript.")
 
 (defmethod application-client--job-structured-window
            ((application application) job &key offset limit)
-  "Count the transcript once, retaining only byte-bounded requested ACP candidates."
+  "Count the transcript and admit a prefix by the UTF-8 size of the ACP response."
   (declare (ignore application))
-  (let ((candidates (make-array 0 :adjustable t :fill-pointer 0)))
-    (labels ((page (updates &key start next total)
-               "Build the exact response value for an admitted prefix."
-               (agentcomms:json-object
-                "format" "acp-session-update" "updates" updates "offset" start
-                "nextOffset" (if (= next total) ':null next) "total" total
-                "complete" (if (= next total) t (json-false))))
+  (let ((candidates nil) (array-bytes 2))
+    (labels ((page (updates &key start end total)
+               "Return the native response for a prefix ending at END."
+               (list :format "acp-session-update" :updates updates
+                     :offset start :next-offset (if (= end total) ':null end)
+                     :total total :complete (= end total)))
 
              (size (value)
-               "Measure the UTF-8 wire encoding, including JSON escaping."
+               "Return the UTF-8 size of the ACP JSON encoding of VALUE."
                (utf8-string-length (agentcomms:json-encode value))))
-      (multiple-value-bind (total start next)
+      (multiple-value-bind (total start)
           (application-client--transcript-page
-            (application-client--job-transcript-path job)
-           :offset offset :limit limit
+           (application-client--job-transcript-path job)
+           :offset    offset
+           :limit     limit
            :mapper    (lambda (conversation emit)
                         (acp-replay--map-records
                          conversation
                          (lambda (record turn-sequence)
-                           (when-let ((producer (acp-replay--record-producer record turn-sequence))) (funcall emit 1 producer)))))
+                           (when-let ((producer (acp-replay--record-producer record turn-sequence)))
+                             (funcall emit 1 producer)))))
            :collector (lambda (producer first last)
                         (declare (ignore first last))
-                        ;; The array alone is a lower bound for every final envelope.
-                        ;; Retain one failing candidate so exact admission owns rejection.
-                        (vector-push-extend (funcall producer) candidates)
-                        (<= (size candidates) *application-client-job-structured-response-limit*)))
-        (declare (ignore next))
-        (let ((cursor start) (count 0))
-          (loop repeat (length candidates)
-                do (let* ((end   (1+ cursor))
-                          (probe (page (subseq candidates 0 (1+ count))
-                                       :start start :next end :total total)))
-                     (cond
-                       ((<= (size (acp-extension-result ':ok :value probe))
-                            *application-client-job-structured-response-limit*)
-                        (incf count) (setf cursor end))
-                       ((zerop count)
-                        (agentcomms:acp-invalid-params
-                         "A structured transcript update exceeds the response limit."))
-                       (t
-                        (return)))))
-          (acp-extension--native-value
-           (page (subseq candidates 0 count) :start start :next cursor :total total)
-           :preserve-booleans-p t))))))
+                        (let* ((update (funcall producer))
+                               (bytes  (+ (size update) (if candidates 1 0))))
+                          (push (cons update bytes) candidates)
+                          ;; Keep the first candidate that exceeds the array budget.
+                          (<= (incf array-bytes bytes) *application-client-job-structured-response-limit*))))
+        (let ((cursor start) (bytes 0) (updates nil))
+          (loop for (update . added-bytes) in (nreverse candidates)
+                for end = (1+ cursor)
+                for envelope = (size (acp-extension-result
+                                      ':ok :value (page nil :start start :end end :total total)))
+                do (incf bytes added-bytes)
+                   (when (> (+ envelope bytes) *application-client-job-structured-response-limit*)
+                     (unless updates
+                       (agentcomms:acp-invalid-params
+                        "A structured transcript update exceeds the response limit."))
+                     (return))
+                   (push (application-client--json-data update) updates)
+                   (setf cursor end))
+          (page (nreverse updates) :start start :end cursor :total total))))))

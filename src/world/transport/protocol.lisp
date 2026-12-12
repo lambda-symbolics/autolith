@@ -41,25 +41,42 @@
 
 ;;;; -- Messages --
 
-(declaim (special *application-client-methods*))
-
-(-> world-terminal-message-p (t) boolean)
-(defun world-terminal-message-p (packet)
-  "Return true for a keyword message with property fields or native client arguments.
-
-Registered client requests carry a fixed :id prefix followed by Lisp arguments.
-
-Each side reads only the fields it knows, so a peer of another version may add some."
+(-> world-terminal-message-p (t &key (:request-p boolean)) boolean)
+(defun world-terminal-message-p (packet &key request-p)
+  "Recognize keyword messages with unique fields and a request's correlation ID."
   (and (consp packet)
        (keywordp (first packet))
-       (if (assoc (first packet) *application-client-methods*)
+       (plist-schema-p (rest packet) :keyword-keys-p t)
+       (or (not request-p)
            (and (eq (second packet) ':id)
                 (typep (third packet) '(integer 0 *))
-                (proper-list-p (nthcdr 3 packet)))
-           (values (record-check (rest packet)
-                                 :properties-p         t
-                                 :keyword-keys-p       t
-                                 :allow-duplicate-keys t)))))
+                (not (get-properties (rest packet) '(:allow-other-keys)))))))
+
+(-> world-terminal-method-data-p (t) boolean)
+(defun world-terminal-method-data-p (value)
+  "Recognize bounded trees of proper lists and portable atoms without copying them."
+  (let ((nodes 0) (characters 0))
+    (labels ((visit (item depth)
+               (when (and (<= depth 32) (<= (incf nodes) 16384))
+                 (typecase item
+                   (cons
+                    (loop for tail = item then (rest tail)
+                          while (consp tail)
+                          always (visit (first tail) (1+ depth))
+                          finally (return (null tail))))
+                   (string
+                    (<= (incf characters (length item)) 262144))
+                   (keyword
+                    (<= (incf characters (length (symbol-name item))) 262144))
+                   ((member t nil)
+                    t)
+                   (rational
+                    (and (<= (integer-length (numerator item)) 256)
+                         (<= (integer-length (denominator item)) 256)))
+                   (float
+                    (<= (- most-positive-double-float) item most-positive-double-float))))))
+      (not (null (handler-case (visit value 0)
+                   (arithmetic-error () nil)))))))
 
 
 ;;;; -- Client Capabilities --

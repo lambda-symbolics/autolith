@@ -50,9 +50,8 @@
             (waiter      nil))
         (labels ((invoke (name &optional input)
                    "Invoke NAME through the shared client parameter decoder and operation admission."
-                   (application-client-invoke application
-                                               (intern (string-upcase name) :keyword)
-                                               (if input (list input) nil)))
+                   (application-client-invoke application :operation name
+                                                          :arguments (when input (list input))))
 
                  (saved-mode ()
                    "Read the mode from private state, independently of live publication."

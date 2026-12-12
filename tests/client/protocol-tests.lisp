@@ -51,13 +51,16 @@
                 (test-assert (eq (first (getf (world-terminal-client-call connection ':state) :state))
                                  ':world-terminal-status)
                              "a state command answers with the channel's state")
-                (let* ((reply  (world-terminal-client-call connection ':invoke "permissions" '(:full)))
+                (let* ((reply  (world-terminal-client-call connection ':invoke
+                                                           :operation "permissions" :arguments '(:full)))
                        (result (getf reply :result)))
                   (test-assert (and (eq (getf result :outcome) ':ok)
                                     (null (getf (getf result :value) :result)))
-                               "native positional arguments and NIL success cross the channel")
-                  (test-assert (not (world-terminal-message-p '(:invoke :id "bad" "permissions" (:full))))
-                               "native frames reject a malformed fixed identifier prefix"))
+                               "a named invocation returns successful NIL across the channel"))
+                (test-assert (test-caught-error
+                              'world-terminal-error
+                              (lambda () (world-terminal-client-call connection ':job :id 42 :job-id "child")))
+                             "a job request cannot override its correlation ID")
                 (flet ((submission ()
                          "Identify one prompt from this attached client."
                          (list :id (make-identifier) :client (getf (rest greeting) :client-id) :source ':prompt)))

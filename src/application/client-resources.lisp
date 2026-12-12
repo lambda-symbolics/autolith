@@ -83,9 +83,9 @@
                            :truncated-p      (< next total))))))
 
 (-> application-client-resource
-    (application string &key (:start-line (option integer)) (:line-count (option integer))
-                             (:byte-offset (option integer)) (:byte-count (option integer))) list)
-(defun application-client-resource (application uri &key start-line line-count byte-offset byte-count)
+    (application &key (:uri (option string)) (:start-line (option integer)) (:line-count (option integer))
+                      (:byte-offset (option integer)) (:byte-count (option integer))) list)
+(defun application-client-resource (application &key uri start-line line-count byte-offset byte-count)
   "Return bounded structured content for the requested URI."
   (let ((context (application-tool-context application)))
     (unless (and (stringp uri) (plusp (length uri)))

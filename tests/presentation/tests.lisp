@@ -189,10 +189,10 @@
          (list (list 'render-source
                      (lambda (&rest arguments) (incf render-calls) (apply render arguments))))
          (lambda ()
-             (let* ((wire        (application-client-value (presentation-record->wire record 80)))
-                    (packet      (image-daemon:daemon-packet-string (list :ui :operation :records :presentations (list wire))))
-                    (back        (presentation-wire->record wire))
-                    (description (getf (third wire) :source-input)))
+           (let* ((wire        (presentation-record->wire record 80))
+                  (packet      (image-daemon:daemon-packet-string (list :ui :operation :records :presentations (list wire))))
+                  (back        (presentation-wire->record wire))
+                  (description (getf (third wire) :source-input)))
               (test-assert (and (zerop expanded-calls) (zerop render-calls))
                            "serialization and reconstruction never invoke the expanded layout or source renderer")
               (test-assert (and (presentation--source-input-p description)
@@ -268,7 +268,7 @@
                                    :name      (if header-p (format nil "command-~A~A" (make-string 45 :initial-element #\a) marker) "run")
                                    :arguments (json-encode (if header-p (json-object) (json-object "command" command))))))))
              (direct      (funcall (getf (third record) :entry-layout) 120))
-             (wire        (application-client-value (presentation-record->wire record 24)))
+             (wire        (presentation-record->wire record 24))
              (back        (presentation-wire->record wire))
              (ui          (fullscreen-test--ui (make-instance 'recording-terminal :columns 24 :rows 24))))
         (test-assert (and (null (getf (third record) :source-input))
@@ -309,7 +309,7 @@
   "Test styled text and records survive the wire, and what another version sent is tolerated."
   (let ((entry (list (terminal-span ':notice "· note ")
                      (termdown:make-widget ':code "(memory \"a\")" '(:insert "(memory \"a\")")))))
-      (let ((back (presentation-wire->entry (application-client-value (presentation-entry->wire entry)))))
+    (let ((back (presentation-wire->entry (presentation-entry->wire entry))))
        (test-assert (and (equal (first back) (first entry))
                          (termdown:widget-p (second back))
                          (equal (termdown:widget-action (second back)) '(:insert "(memory \"a\")")))
@@ -331,7 +331,7 @@
                                :expanded-entry-layout (constantly expanded)
                                :source-characters     (constantly 12)
                                :handoff               (list (terminal-span ':dim "handoff")))))
-         (wire     (application-client-value (presentation-record->wire record 80)))
+         (wire     (presentation-record->wire record 80))
          (back     (presentation-wire->record wire)))
     (test-assert (and (equal (first back) '(:conversation "c" 3))
                       (equal (second back) (second record))
@@ -341,21 +341,19 @@
                       (equal (funcall (getf (third back) :expanded-entry-layout) 40) expanded))
                  "a record's layouts travel as what they lay out, and its weight as a number")
     (test-assert (equal (second (presentation-wire->record
-                                   (application-client-value
-                                    (presentation-record->wire record 60 :lay-out-p t))))
+                                   (presentation-record->wire record 60 :lay-out-p t)))
                         (list (terminal-span ':tool "▸ at 60")))
                  "a record is laid out again for another width when asked")
     (test-assert (null (presentation-wire->record '(:not "a record")))
                  "what is no record is dropped"))
   (let ((schema (presentation-wire->record
-                   (application-client-value
-                    (presentation-record->wire
-                     (list '(:conversation "c" 4) nil
-                            (list :entry-kind ':tool-schemas :schema-names '("child" "job")
-                                 :schema-layout (lambda (names columns)
-                                                  (declare (ignore names columns))
-                                                  nil)))
-                     80)))))
+                   (presentation-record->wire
+                    (list '(:conversation "c" 4) nil
+                          (list :entry-kind ':tool-schemas :schema-names '("child" "job")
+                                :schema-layout (lambda (names columns)
+                                                 (declare (ignore names columns))
+                                                 nil)))
+                    80))))
     (test-assert (search "child, job"
                          (terminal--spans-text (funcall (getf (third schema) :entry-layout) 80)))
                  "the client lays tool schema names out itself"))
