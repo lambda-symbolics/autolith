@@ -32,7 +32,7 @@
 (defparameter *world-startup-wait-function*
   (lambda (configuration token old-pid &key alive-p)
     (world-startup--wait-for-fresh configuration token old-pid :alive-p alive-p))
-  "The authenticated discovery boundary returning a fresh world server's identifier.")
+  "Function to wait for the new world server. Return the verified locator or NIL.")
 
 
 ;;;; -- Private Records --
@@ -48,6 +48,78 @@
   (merge-pathnames
    (make-pathname :name session-id :type "log")
    (merge-pathnames "logs/" (world-endpoint-directory configuration))))
+
+(-> world-startup--locator-pathname (configuration) pathname)
+(defun world-startup--locator-pathname (configuration)
+  "Return the private locator file path for the image selection in CONFIGURATION."
+  (merge-pathnames "world.locator" (world-endpoint-directory configuration)))
+
+(-> world-startup-publish-endpoint (configuration list) null)
+(defun world-startup-publish-endpoint (configuration endpoint)
+  "Write the loopback locator record atomically to the private locator file."
+  (image-daemon:handoff-ticket-write (world-startup--locator-pathname configuration) endpoint)
+  nil)
+
+(-> world-startup-locator (configuration) (option list))
+(defun world-startup-locator (configuration)
+  "Read and validate the private locator record. This does not check whether the server responds."
+  (image-daemon:handoff-ticket-read
+   (world-startup--locator-pathname configuration)
+   :validate (lambda (record)
+               (and (plist-schema-p record :keyword-keys-p t)
+                    (equal "127.0.0.1" (getf record :host))
+                    (typep (getf record :port) '(integer 1 65535))
+                    (non-empty-string-p (getf record :token))
+                    (non-empty-string-p (getf record :server-id))))))
+
+(-> world-startup-connect
+    (configuration &key (:start-p boolean) (:permission-mode keyword) (:immutable-p boolean)
+                        (:capabilities list)) t)
+(defun world-startup-connect (configuration &key start-p (permission-mode ':ask) immutable-p capabilities)
+  "Connect to the local world. Start it only when requested."
+  (let ((locator (if start-p
+                     (world-startup-ensure-locator configuration :permission-mode permission-mode
+                                                                  :immutable-p    immutable-p)
+                     (and (world-server-running-p configuration)
+                          (world-startup-locator configuration)))))
+    (when locator (world-mux-connect locator :capabilities capabilities))))
+
+(-> world-startup-call (configuration keyword &key (:fields list)) t)
+(defun world-startup-call (configuration method &key fields)
+  "Call METHOD on the running local world, or return NIL if there is none."
+  (when-let ((connection (world-startup-connect configuration)))
+    (unwind-protect (world-mux-call connection method :fields fields)
+      (world-mux-close connection))))
+
+(-> world-startup-ensure-locator
+    (configuration &key (:permission-mode keyword) (:immutable-p boolean)) list)
+(defun world-startup-ensure-locator (configuration &key (permission-mode ':ask) immutable-p)
+  "Under the bootstrap lock, return the locator for the running server, starting a server if needed."
+  (configuration-ensure-directories configuration)
+  (let ((pathname (merge-pathnames "bootstrap.lock" (world-endpoint-directory configuration))))
+    (ensure-directories-exist pathname)
+    (ls-flock:with-file-lock (pathname)
+      (loop while (world-server-restarting-p configuration) do (sleep 0.05))
+      (if (world-server-running-p configuration)
+          (or (world-startup-locator configuration)
+              (error 'configuration-error :message "The running world has no compatible locator."))
+          (world-startup-spawn-fresh configuration :permission-mode permission-mode
+                                                   :immutable-p     immutable-p)))))
+
+(-> world-startup-status (configuration) (option list))
+(defun world-startup-status (configuration)
+  "Query authenticated status for the local world, or return NIL if unavailable."
+  (handler-case (world-startup-call configuration ':status)
+    ((or world-terminal-error world-mux-request-error world-mux-interrupted sb-bsd-sockets:socket-error) () nil)))
+
+(-> world-startup--locator-status (list) (option list))
+(defun world-startup--locator-status (locator)
+  "Return the portable status of the world identified by LOCATOR."
+  (handler-case
+      (let ((connection (world-mux-connect locator)))
+        (unwind-protect (world-mux-call connection ':status)
+          (world-mux-close connection)))
+    ((or world-terminal-error world-mux-request-error world-mux-interrupted sb-bsd-sockets:socket-error) () nil)))
 
 (-> world-startup--pathname (configuration string) pathname)
 (defun world-startup--pathname (configuration session-id)
@@ -86,10 +158,6 @@
      (:indicator :token :required t :validate non-empty-string-p)
      (:indicator :created-at :required t :validate world-startup--timestamp-p)
      (:indicator :state :required t :validate world-startup--state-p)
-     (:indicator :attach-expected-p :validate ,(lambda (value) (typep value 'boolean)))
-     (:indicator :styled-p :validate ,(lambda (value) (typep value 'boolean)))
-     (:indicator :rows :validate world-startup--positive-integer-p)
-     (:indicator :columns :validate world-startup--positive-integer-p)
      (:indicator :old-pid :required t :validate world-startup--positive-integer-p)
      (:indicator :replacement-pid :validate world-startup--optional-positive-integer-p))))
 
@@ -284,118 +352,58 @@ before any shell is involved."
 
 (-> world-startup-spawn-fresh
     (configuration &key (:permission-mode keyword) (:immutable-p boolean)
-                        (:attach-expected-p boolean)
-                        (:ready-function (option function))
-                        (:pristine-p boolean))
-    string)
+                        (:ready-function (option function)) (:pristine-p boolean)) list)
 (defun world-startup-spawn-fresh
-    (configuration &key (permission-mode ':ask) immutable-p pristine-p
-                        (attach-expected-p t) ready-function)
-  "Start a supervised world server and return its authenticated ready identifier.
+    (configuration &key (permission-mode ':ask) immutable-p pristine-p ready-function)
+  "Start an owned world server and return the authenticated locator.
 
-Call READY-FUNCTION with the identifier before releasing startup ownership.
-A nonlocal exit from that callback cancels the launch."
-  (multiple-value-bind (rows columns)
-      (terminal-current-size)
-    (let* ((created-at  (get-universal-time))
-           (launch-id   (daemon-random-nonce))
-           (token       (daemon-random-token))
-           (pathname    (world-startup--pathname configuration launch-id))
-           (record
-             (list :world-startup
-                   :version *world-startup-version*
-                   :launch-id         launch-id
-                   :token             token
-                   :created-at        created-at
-                   :state             ':pending
-                   :attach-expected-p (not (null attach-expected-p))
-                   :old-pid           (current-process-id)
-                   :replacement-pid   nil
-                   :rows              rows
-                   :columns           columns
-                   :styled-p          (not (null (terminal-environment-styling-p)))))
-           (completed-p nil)
-           (process     nil)
-           (session-id  nil))
-      (world-startup--write-record pathname record)
-      (unwind-protect
-           (progn
-             (setf process
-                    (funcall *world-startup-launch-function*
-                             configuration
-                             :session-id       launch-id
-                             :handoff-pathname pathname
-                             :permission-mode  permission-mode
-                             :immutable-p      immutable-p
-                             :pristine-p       pristine-p))
-             (setf session-id
-                   (funcall *world-startup-wait-function*
-                             configuration token (current-process-id)
-                             :alive-p (lambda () (world-startup--replacement-alive-p process pathname))))
-             (unless session-id
+Call READY-FUNCTION before releasing startup ownership. A nonlocal exit from
+that callback cancels only the launch started here."
+  (let* ((created-at  (get-universal-time))
+         (launch-id   (daemon-random-nonce))
+         (token       (daemon-random-token))
+         (pathname    (world-startup--pathname configuration launch-id))
+         (record      (list :world-startup :version *world-startup-version*
+                            :launch-id launch-id :token token :created-at created-at
+                            :state ':pending :old-pid (current-process-id) :replacement-pid nil))
+         (completed-p nil)
+         (process     nil))
+    (world-startup--write-record pathname record)
+    (unwind-protect
+         (progn
+           (setf process (funcall *world-startup-launch-function* configuration
+                                  :session-id       launch-id
+                                  :handoff-pathname pathname
+                                  :permission-mode  permission-mode
+                                  :immutable-p      immutable-p
+                                  :pristine-p       pristine-p))
+           (let ((locator (funcall *world-startup-wait-function* configuration token (current-process-id)
+                                  :alive-p (lambda () (world-startup--replacement-alive-p process pathname)))))
+             (unless locator
                (error 'world-terminal-error
-                      :message
-                      (format nil
-                               "The world server ended before publishing an endpoint. See ~A."
-                              (namestring
-                               (world-startup-log-pathname
-                                configuration launch-id)))
-                      :operation  ':spawn
-                      :session-id session-id))
-             (when ready-function
-               (funcall ready-function session-id))
+                      :message (format nil "The world server ended before publishing an endpoint. See ~A."
+                                       (world-startup-log-pathname configuration launch-id))
+                      :operation ':spawn :session-id launch-id))
+             (when ready-function (funcall ready-function locator))
              (platform-release-process *platform* process)
              (setf completed-p t)
-             session-id)
-        (unless completed-p
-          (when process
-            ; mallet:suppress no-ignore-errors -- best-effort stop of a failed launch before deleting its ticket
-            (ignore-errors
-              (funcall *world-startup-stop-function* process pathname)))
-          (image-daemon:handoff-ticket-delete pathname))))))
-
-(-> world-startup--ready-identifier (cons integer) (option string))
-(defun world-startup--ready-identifier (entry old-pid)
-  "Return the identifier of the new world server described by ENTRY if it answers."
-  (let* ((record     (rest entry))
-         (properties (rest record))
-         (pid        (getf properties :pid))
-         (identifier (getf properties :session-id)))
-    (when (and (image-daemon:daemon-registry-record-p record) (/= pid old-pid))
-      (handler-case
-          (let ((status (getf (rest (world-terminal-query-record entry ':status)) :status)))
-            (when (and (consp status) (eq (first status) ':world-status)
-                       (plist-schema-p (rest status) :keyword-keys-p t)
-                       (equal (getf (rest status) :session-id) identifier)
-                       (eql (getf (rest status) :pid) pid)
-                       (eql (getf (rest status) :created-at) (getf properties :created-at))
-                       (not (getf (rest status) :stopping-p)))
-              identifier))
-        (world-terminal-error ()
-          nil)))))
+             locator))
+      (unwind-protect
+           (when (and process (not completed-p))
+             (funcall *world-startup-stop-function* process pathname))
+        (image-daemon:handoff-ticket-delete pathname)))))
 
 (-> world-startup--wait-for-fresh
-    (configuration string integer &key (:alive-p (option function))) (option string))
+    (configuration string integer &key (:alive-p (option function))) (option list))
 (defun world-startup--wait-for-fresh (configuration token old-pid &key alive-p)
-  "Resolve a private launch TOKEN while its replacement or the world server is alive.
-
-Two terminals starting at once both spawn a server, and only one takes the
-world's lease. Accept the endpoint that answers even when the client's own
-replacement has ended after losing that race. ALIVE-P reports whether any
-process belonging to this launch is still alive."
+  "Wait for a locator matching TOKEN and an authenticated status with a new PID and no pending shutdown."
   (loop
-    (let* ((entries   (image-daemon:daemon-registry-discover (world-endpoint-directory configuration)))
-           (preferred (find token entries :test #'equal
-                                          :key  (lambda (entry) (world-terminal--record-token (rest entry)))))
-           (identifier
-             (or (and preferred (world-startup--ready-identifier preferred old-pid))
-                 (loop for entry in entries
-                       thereis (and (not (eq entry preferred))
-                                    (world-startup--ready-identifier entry old-pid))))))
-      (when identifier (return identifier)))
-    (when (and alive-p (not (funcall alive-p))
-               (not (world-server-running-p configuration)))
-      (return nil))
+    (when-let ((locator (world-startup-locator configuration)))
+      (when (and (equal token (getf locator :token)) (world-server-running-p configuration))
+        (when-let ((status (world-startup--locator-status locator)))
+          (unless (or (eql (getf status :pid) old-pid) (getf status :stopping-p))
+            (return locator)))))
+    (unless (and alive-p (funcall alive-p)) (return nil))
     (sleep 0.05)))
 
 (-> world-startup--signal-pid (integer boolean) null)
@@ -513,13 +521,10 @@ process belonging to this launch is still alive."
                  :operation ':handoff))
         (sleep 0.05)))))
 
-(-> world-startup-finish-startup ((option application)) null)
-(defun world-startup-finish-startup (application)
-  "Delete the consumed startup handoff after APPLICATION, or the world server, publishes its endpoint."
-  (declare (ignore application))
-  (when-let ((pathname
-               (and *world-startup-record*
-                    (or (getf (rest *world-startup-record*) :pending-pathname)
-                        (getf (rest *world-startup-record*) :pathname)))))
-    (image-daemon:handoff-ticket-delete pathname))
+(-> world-startup-finish-startup () null)
+(defun world-startup-finish-startup ()
+  "Erase the in-memory ticket. The launching process owns the ticket file."
+  (when *world-startup-record*
+    (setf (getf (rest *world-startup-record*) :token) nil
+          *world-startup-record* nil))
   nil)

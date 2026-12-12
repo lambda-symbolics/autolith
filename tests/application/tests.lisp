@@ -755,53 +755,19 @@
 
 (-> test-end-of-input-open-instruction () null)
 (defun test-end-of-input-open-instruction ()
-  "Test EOF presents one reopen command for durable conversations."
-  (with-test-configuration (configuration)
-    (labels ((exit-output (conversation events &key reason)
-               "Run CONVERSATION through EVENTS and verify its actual exit REASON."
-               (let* ((terminal    (make-instance 'queued-recording-terminal :columns 80))
-                      (application
-                        (make-instance 'application :configuration configuration
-                                                    :conversation  conversation
-                                                    :provider      nil
-                                                    :tool-registry (make-instance 'tool-registry)
-                                                    :worker        nil
-                                                    :agent         nil
-                                                    :ui            (terminal-ui-create :terminal terminal))))
-                 (setf (queued-recording-terminal-events terminal) events)
-                 ;; Boot linger can consume queued EOF before the controller reads it.
-                 (let ((actual-reason
-                         (handler-case
-                             (sb-ext:with-timeout 10
-                               (application-serve application :boot-screen-p nil))
-                           (sb-ext:timeout ()
-                             (error "The direct terminal did not exit through ~S within 10 seconds."
-                                    reason)))))
-                   (test-assert (eq actual-reason reason)
-                                (format nil "The direct terminal exits through ~S" reason)))
-                 (recording-terminal-output terminal)))
-
-             (occurrences (text substring)
-               "Count nonoverlapping SUBSTRING occurrences in TEXT."
-               (loop for start = 0 then (+ position (length substring))
-                     for position = (search substring text :start2 start)
-                     while position count position)))
-      (dolist (case '((:end-of-input (:end-of-input))))
-        (destructuring-bind (reason events) case
-          (let* ((durable (conversation-create configuration
-                                               :identifier (format nil "resume-~(~A~)" reason)))
-                 (empty   (conversation-create configuration
-                                               :identifier (format nil "discard-~(~A~)" reason)))
-                 (command (channel-open-command (conversation-identifier durable))))
-            (conversation-append-user-message durable "keep this conversation")
-            (let ((output (exit-output durable (copy-tree events) :reason reason)))
-              (test-assert (= 1 (occurrences output command))
-                           (format nil "Direct ~S prints the exact reopen command once" reason)))
-            (let ((output (exit-output empty (copy-tree events) :reason reason)))
-              (test-assert (not (search (channel-open-command (conversation-identifier empty)) output))
-                           (format nil "Direct ~S gives no reopen command for an empty channel" reason))
-              (test-assert (not (conversation-storage-occupied-p (conversation-pathname empty)))
-                           (format nil "Direct ~S does not persist an empty conversation" reason))))))))
+  "Report how to reopen the last attached channel when the terminal input ends."
+  (let* ((channel "bresume")
+         (command (channel-open-command channel))
+         (output  (with-output-to-string (*error-output*)
+                    (world-terminal-relay-exit nil ':controller :session-id channel)))
+         (start   (search command output)))
+    (test-assert start "EOF after attachment reports the exact reopen command")
+    (when start
+      (test-assert (null (search command output :start2 (+ start (length command))))
+                   "The client reports the reopen command once"))
+    (test-assert (string= "" (with-output-to-string (*error-output*)
+                               (world-terminal-relay-exit nil ':controller)))
+                 "EOF before attaching reports no reopen command"))
   nil)
 
 (-> test-detach-control-event-dispatch () null)
@@ -935,7 +901,8 @@
               (declare (ignore arguments))
               (error "notice rendering failed")))
       (list 'application-input-controller--interrupt-main-for-turn-cancellation
-            (lambda (observed-controller)
+            (lambda (observed-controller delivery)
+              (declare (ignore delivery))
               (test-assert (eq observed-controller controller)
                            "cancellation interrupts the requesting controller")
               (incf interrupt-count))))
@@ -973,7 +940,8 @@
             (list
              (list
               'application-input-controller--interrupt-main-for-turn-cancellation
-              (lambda (observed-controller)
+              (lambda (observed-controller delivery)
+                (declare (ignore delivery))
                 (test-assert (eq observed-controller controller)
                              "Escape interrupts the active controller")
                 (incf interrupt-count))))
@@ -1000,12 +968,28 @@
   (world-server-tests--call-with-server
    (application-configuration application)
    (lambda (server)
-     (let ((host (make-instance 'world-host :application application)))
+     (let ((host (make-instance 'world-host :application application))
+           (ui   (application-ui application)))
        (setf (application-world-server application) server
              (world-host-thread host) (current-thread))
        (with-lock-held ((world-server-lock server))
          (push host (world-server-hosts server)))
-       (world-server--host server host :boot-screen-p nil)
+       (if (typep (terminal-ui-terminal ui) 'recording-terminal)
+           (let ((note-ready (fdefinition 'world-server--note-ready)))
+             (test-call-with-function-replacements
+              (list
+               (list 'world-server--note-ready
+                     (lambda (ready-server ready-host)
+                       (funcall note-ready ready-server ready-host)
+                       (when (and (eq ready-server server)
+                                  (eq ready-host host)
+                                  (eq (application-ui application) ui)
+                                  (eq (world-host-state host) ':ready))
+                         ;; This fixture supplies input through its terminal, not a client route.
+                         (application-input-controller--start-reader
+                          (application-input-controller application))))))
+              (lambda () (world-server--host server host :resume-p t))))
+           (world-server--host server host :resume-p t))
        (when (world-host-failure host)
          (error (world-host-failure host))))))
   nil)

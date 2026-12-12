@@ -47,6 +47,64 @@
   (world-restart-tests--handoff)
   (world-restart-tests--reader-replacement)
   (world-restart-tests--failed-recovery)
+  (world-restart-tests--checkpoint-credentials)
+  nil)
+
+(-> world-restart-tests--checkpoint-credentials () null)
+(defun world-restart-tests--checkpoint-credentials ()
+  "Test that both checkpoint checks refuse literal ACP MCP credentials in another channel."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (world-server-tests--call-with-mux
+      server
+      (lambda (connection)
+        (let* ((channel     (world-client-open connection :directory root :new-p t))
+               (other-id    (world-client-open connection :directory root :new-p t))
+               (application (world-host-application (world-server--find-host server channel)))
+               (other       (world-host-application (world-server--find-host server other-id)))
+               (registry    (application-tool-registry other))
+               (binding     (tool-registry-runtime-binding registry ':mcp))
+               (runtime     (world-server-runtime server))
+               (sentinel    "fixture-value")
+               (declarations
+                 (list (agentcomms:acp-mcp-server-stdio
+                        "checkpoint-stdio" "unused"
+                        :environment (list (agentcomms:acp-env-variable "DEMO" sentinel)))
+                       (agentcomms:acp-mcp-server-http
+                        "checkpoint-http" "https://example.invalid/mcp"
+                        :headers (list (agentcomms:acp-http-header "X-Demo" sentinel))))))
+          (dolist (declaration declarations)
+            (let* ((registration (make-instance 'mcp-server-registration
+                                                :configuration (acp-mcp--server declaration)
+                                                :source        ':runtime))
+                   (manager      (make-instance 'mcp-manager :configuration configuration
+                                                 :runtimes                  (mapcar #'funcall
+                                                                                    (mcp-manager--server-factories
+                                                                                     configuration (list registration)))))
+                   (save-ran-p   nil))
+              (unwind-protect
+                   (progn
+                     (mcp-tool-registry-bind-manager registry manager)
+                     (test-assert
+                      (eq ':busy (handler-case (world-mux-call connection ':checkpoint :channel-id channel)
+                                   (world-mux-request-error (condition)
+                                     (world-mux-request-error-code condition))))
+                      "The checkpoint request is refused while another channel holds literal ACP credentials.")
+                     (test-assert
+                      (eq ':busy
+                          (handler-case
+                              (world-server-call-quiesced
+                               server application
+                               (lambda ()
+                                 (funcall *checkpoint-thread-quiescer* (lambda () (setf save-ran-p t)))))
+                            (world-mux-request-error (condition)
+                              (world-mux-request-error-code condition))))
+                      "The save boundary checks credentials after channel admission has drained.")
+                     (test-assert (and (not save-ran-p)
+                                       (eq runtime (world-server-runtime server))
+                                       (world-mux-call connection ':status))
+                                  "The refusal skips the save and the existing connection can still query the world."))
+                (tool-registry-bind-runtime registry ':mcp binding)))))))))
   nil)
 
 (-> world-restart-tests--failed-recovery () null)
@@ -64,6 +122,7 @@
              (secondary              (make-condition 'checkpoint-error :message "Recovery failed" :stage ':save :pathname nil))
              (reclaim                (symbol-function 'world-server--restart-reclaim-leases))
              (unmark                 (symbol-function 'world-server--restart-unmark))
+             (stop                   (symbol-function 'world-server-stop))
              (*world-server-restart* nil)
              (*active-application*   nil)
              (events                 nil)
@@ -72,7 +131,11 @@
         (unwind-protect
              (test-call-with-function-replacements
               (list
-               (list 'world-server--runtime-stop (lambda (server) (declare (ignore server)) nil))
+               (list 'world-server--runtime-stop
+                     (lambda (server &key reconnect-id except function)
+                       (declare (ignore server reconnect-id except))
+                       (when function (funcall function))
+                       nil))
                (list 'management-repl-call-quiesced
                      (lambda (server thunk) (declare (ignore server)) (funcall thunk)))
                (list 'slynk-call-quiesced (lambda (thunk) (funcall thunk)))
@@ -82,7 +145,9 @@
                (list 'world-server--resume-channels
                      (lambda (&rest arguments) (declare (ignore arguments)) (push :channels events)))
                (list 'world-server-stop
-                     (lambda (server &rest options) (declare (ignore server options)) (error secondary)))
+                       (lambda (server &rest options)
+                         (apply stop server options)
+                         (error secondary)))
                (list 'world-server--restart-reclaim-leases
                      (lambda (server leases &key restart)
                        (when (eq stage ':reclaim) (error secondary))
@@ -265,28 +330,6 @@
           (world-server--restart-unmark configuration)))))
   nil)
 
-(-> world-restart-tests--submit (cons string &key (:until function)) list)
-(defun world-restart-tests--submit (entry text &key until)
-  "Submit TEXT to ENTRY's channel as a structured client and return its events, oldest first, once UNTIL accepts them or a minute passed."
-  (let* ((lock       (make-lock "Autolith restart test events"))
-         (events     nil)
-         (connection (world-terminal-client-connect
-                      entry :name           "restart test"
-                            :approves-p     nil
-                            :event-function (lambda (event)
-                                              (with-lock-held (lock)
-                                                (push event events))))))
-    (flet ((events ()
-             "Return the events so far, oldest first."
-             (with-lock-held (lock)
-               (reverse events))))
-      (unwind-protect
-           (progn
-             (world-terminal-client-call connection ':submit :text text)
-             (task-tests--wait-until (lambda () (funcall until (events))) 60)
-             (events))
-        (world-terminal-client-close connection)))))
-
 (-> world-restart-tests--record-state (pathname list) list)
 (defun world-restart-tests--record-state (pathname keys)
   "Read only small stage records and return their whitelisted scalar fields."
@@ -356,29 +399,56 @@
                            (limited (uiop:subdirectories
                                      (merge-pathnames "generations/" (config :data-root configuration))))))))))
 
-(-> world-restart-tests--checkpoint (configuration cons &key (:process t)) list)
-(defun world-restart-tests--checkpoint (configuration entry &key process)
-  "Return the resumed world and channel entries after marker removal, events, and timeout diagnostics when unavailable."
-  (let* ((channel (getf (rest (rest entry)) :session-id))
-         (old-pid (getf (rest (rest (world-client-entry configuration))) :pid))
-         (events  (world-restart-tests--submit
-                   entry "(checkpoint)"
-                   :until (lambda (events) (find ':closed events :key #'first))))
-         (world   nil)
-         (resumed nil))
-    (if (task-tests--wait-until
-         (lambda ()
-           (setf world   (world-client-entry configuration)
-                 resumed (world-terminal--find-record-or-nil configuration channel))
-           (and world resumed
-                (/= (getf (rest (rest world)) :pid) old-pid)
-                (eql (getf (rest (rest resumed)) :pid) (getf (rest (rest world)) :pid))
-                ;; Endpoints precede process services and marker removal.
-                (not (probe-file (world-server-restart-pathname configuration)))))
-         180)
-        (list world resumed events)
-        (list nil nil events
-              (world-restart-tests--diagnostics configuration old-pid process)))))
+(-> world-restart-tests--checkpoint
+    (configuration world-mux-connection &key (:channel-id string) (:process t))
+    (values (option list) string))
+(defun world-restart-tests--checkpoint (configuration connection &key channel-id process)
+  "Request one checkpoint for CHANNEL-ID. Return the restarted world status, or NIL on timeout.
+The second value is the operation ID, even if the request lost its reply."
+  (let* ((before         (world-mux-call connection ':status))
+         (old-pid        (getf before :pid))
+         (old-transition (getf before :transition-id))
+         (status         nil))
+    (check-type old-pid (integer 1))
+    (let* ((ticket (world-mux-begin-call connection ':checkpoint :channel-id channel-id))
+           (transition
+             (handler-case
+                 (progn (world-mux-await-call connection ticket) nil)
+               (world-mux-interrupted (condition)
+                 (or (world-mux-interrupted-reconnect-id condition) (error condition)))))
+           (restarted-p
+             (task-tests--wait-until
+              (lambda ()
+                (unless (probe-file (world-server-restart-pathname configuration))
+                  (setf status (world-startup-status configuration))
+                  (let ((pid        (getf status :pid))
+                        (identifier (getf status :transition-id)))
+                    (and (typep pid '(integer 1))
+                         (not (eql pid old-pid))
+                         (non-empty-string-p identifier)
+                         (not (equal identifier old-transition))
+                         (or (null transition) (equal identifier transition))))))
+              180)))
+      (test-assert restarted-p
+                   (if restarted-p
+                       "A new process served the world after the checkpoint."
+                       (format nil "The world did not restart after the checkpoint.~%~S~%~A"
+                               (world-restart-tests--diagnostics configuration old-pid process)
+                               (world-restart-tests--logs configuration))))
+      (values (when restarted-p status) (world-mux-ticket-operation-id ticket)))))
+
+(-> world-restart-tests--check-checkpoint-receipt (world-mux-connection string string) null)
+(defun world-restart-tests--check-checkpoint-receipt (connection channel operation-id)
+  "Check that the checkpoint receipt survives reconnect and that a duplicate returns it."
+  (let* ((fields  (list :operation-id operation-id))
+         (receipt (world-mux-call connection ':operation-status :fields fields))
+         (result  (getf (getf receipt :outcome) :result)))
+    (test-assert (and (eq (getf receipt :status) ':settled) (non-empty-string-p (getf result :message)))
+                 (format nil "The checkpoint request has a successful receipt after reconnect: ~S." receipt))
+    (when result
+      (test-assert (equal (world-mux-call connection ':checkpoint :channel-id channel :fields fields) result)
+                   "The duplicate checkpoint request returned the original receipt.")))
+  nil)
 
 (-> world-restart-tests--logs (configuration) string)
 (defun world-restart-tests--logs (configuration)
@@ -400,16 +470,14 @@
     (conversation-in-use ()
       t)))
 
-(-> world-restart-tests--start (configuration pathname) null)
-(defun world-restart-tests--start (configuration root)
-  "Start CONFIGURATION's world server under the Lisp launcher, which supervises restarts as on Windows, with a channel for ROOT.
-
-The executable user init gives the server the Windows checkpoint behavior and
-skips the repository check."
+(-> world-restart-tests--start (configuration) list)
+(defun world-restart-tests--start (configuration)
+  "Start an owned world server under the Lisp launcher and return the locator."
   (configuration-ensure-directories configuration)
   (with-open-file (stream (configuration-user-init-path configuration)
                           :direction ':output :if-exists ':supersede
                           :external-format ':utf-8)
+    ;; Select the Windows checkpoint behavior and skip the source check in this fixture.
     (write-string "(setf (config :onboarding-p) nil
         (config :telemetry-enabled-p) nil)
 (defmethod platform-supports-p :around (platform (capability (eql :restartable-image-saver)))
@@ -435,9 +503,7 @@ skips the repository check."
                  (list (sbcl-command) "--noinform"
                        "--no-userinit" "--no-sysinit" "--script"
                        (namestring (merge-pathnames "script/launcher.lisp" source-root))))))
-   (lambda ()
-     (world-client-open configuration :directory (namestring root))))
-  nil)
+   (lambda () (world-startup-spawn-fresh configuration))))
 
 (define-condition world-restart-test-cleanup-error (error)
   ((failures :initarg       :failures
@@ -462,9 +528,7 @@ skips the repository check."
       (let ((stopped-p
               (and launches
                    (attempt (lambda ()
-                              (when-let ((world (world-client-entry configuration)))
-                                (handler-case (world-terminal-query-record world ':stop)
-                                  (world-terminal-error () nil))))))))
+                              (eq (getf (world-startup-call configuration ':stop) :status) ':stopped))))))
         (dolist (launch launches)
           (let* ((process  (first launch))
                  (pathname (rest launch))
@@ -528,14 +592,12 @@ skips the repository check."
                                                 (declare (ignore arguments))
                                                 owned)))
         (test-call-with-function-replacements
-         (list (list 'world-client-entry (lambda (configuration)
-                                           (declare (ignore configuration))
-                                           (when stop-p (list ticket))))
-               (list 'world-terminal-query-record
-                     (lambda (entry operation)
-                       (declare (ignore entry))
-                       (push operation events)
-                       (list ':ok)))
+         (list (list 'world-startup-call
+                     (lambda (configuration operation &key fields)
+                       (declare (ignore configuration fields))
+                       (when stop-p
+                         (push operation events)
+                         (list :status ':stopped))))
                (list 'world-startup--replacement-alive-p
                      (lambda (process pathname)
                        (declare (ignore process pathname))
@@ -577,7 +639,7 @@ skips the repository check."
 (defun test-world-server-restart-cleanup-failures ()
   "Test that failed cleanup preserves the root and any error from the body."
   (with-test-configuration (configuration root)
-    (dolist (stage '(:lookup :probe :reap :wait :release))
+    (dolist (stage '(:stop :probe :reap :wait :release))
       (dolist (body-fails-p '(nil t))
         (let* ((first-launch   (list ':first))
                (faulty-launch  (list ':faulty))
@@ -600,17 +662,12 @@ skips the repository check."
                      (when (and (eq process faulty-launch) (eq operation stage))
                        (error cleanup-error))))
             (test-call-with-function-replacements
-             (list (list 'world-client-entry
-                         (lambda (configuration)
-                           (declare (ignore configuration))
-                           (when (eq stage ':lookup)
-                             (error cleanup-error))
+             (list (list 'world-startup-call
+                         (lambda (configuration operation &key fields)
+                           (declare (ignore configuration fields))
+                           (record operation faulty-launch)
                            (when (member stage '(:probe :wait))
-                             (list ticket))))
-                   (list 'world-terminal-query-record
-                         (lambda (entry operation)
-                           (declare (ignore entry operation))
-                           (list ':ok)))
+                             (list :status ':stopped))))
                    (list 'world-startup--replacement-alive-p
                          (lambda (process pathname)
                            (declare (ignore pathname))
@@ -654,30 +711,49 @@ skips the repository check."
                               "failed cleanup retains the root and releases the other reaped launch")))))))))
   nil)
 
-(-> world-restart-tests--check-resumed-runtime (list) null)
-(defun world-restart-tests--check-resumed-runtime (entry)
-  "Check native timer teardown identity and timer scheduling in the resumed server."
-  (let ((events
-          (world-restart-tests--submit
-           entry
-           "(progn
-  (let ((symbol (find-symbol \"ITIMER-EMULATION-DEINIT\" \"SB-IMPL\")))
-    (assert (if (and symbol (fboundp symbol))
-                (and (functionp *world-restart-test-native-itimer*)
-                     (eq (symbol-function symbol) *world-restart-test-native-itimer*))
-                (null *world-restart-test-native-itimer*))))
-  (let ((timer (sb-ext:make-timer (lambda () nil))))
-    (unwind-protect
-         (progn (sb-ext:schedule-timer timer 3600)
-                (assert (sb-ext:timer-scheduled-p timer)))
-      (sb-ext:unschedule-timer timer)))
-  (+ 40 2))"
-           :until (lambda (events) (find ':work-finished events :key #'first)))))
-    (test-assert (find-if (lambda (event)
-                           (and (eq (first event) ':present)
-                                (search "42" (getf (rest event) :text))))
-                         events)
-                 (format nil "The resumed core retains native teardown and can schedule timers: ~S" events)))
+(-> world-restart-tests--check-resumed-runtime
+    (world-mux-connection world-mux-route &key (:iteration (integer 1)) (:events function)) null)
+(defun world-restart-tests--check-resumed-runtime (connection route &key iteration events)
+  "Check the timer teardown and scheduling of the resumed server through ROUTE."
+  (let* ((text       (format nil "(progn
+   (let ((symbol (find-symbol \"ITIMER-EMULATION-DEINIT\" \"SB-IMPL\")))
+     (assert (if (and symbol (fboundp symbol))
+                 (and (functionp *world-restart-test-native-itimer*)
+                      (eq (symbol-function symbol) *world-restart-test-native-itimer*))
+                 (null *world-restart-test-native-itimer*))))
+   (let ((timer (sb-ext:make-timer (lambda () nil))))
+     (unwind-protect
+          (progn (sb-ext:schedule-timer timer 3600)
+                 (assert (sb-ext:timer-scheduled-p timer)))
+       (sb-ext:unschedule-timer timer)))
+   (+ 4100 ~D))" iteration))
+         (reply      (world-mux-call connection ':submit :channel-id (world-mux-route-channel-id route)
+                                                        :route       route
+                                                        :fields      (list :text text)))
+         (identifier (getf reply :submission-id))
+         (outcome    nil)
+         (expected   (format nil "~D" (+ 4100 iteration))))
+    (check-type identifier string)
+    (task-tests--wait-until
+     (lambda ()
+       (loop for event in (funcall events)
+             for fields = (rest event)
+             for data = (getf fields :data)
+             when (and (eq (getf fields :topic) ':work-finished)
+                       (equal identifier (getf data :submission-id)))
+               return (setf outcome (getf data :outcome))))
+     60)
+    (test-assert (eq outcome ':done)
+                 (format nil "The resumed server completed submission ~A: ~S." identifier outcome))
+    (test-assert
+     (loop for event in (funcall events)
+           for fields = (rest event)
+           thereis (and (eq (getf fields :topic) ':transcript)
+                        (some (lambda (record)
+                                (and (eq (getf record :kind) ':output)
+                                     (equal (getf (getf record :data) :text) expected)))
+                              (getf (getf fields :data) :records))))
+     (format nil "The resumed server returned ~A in the live transcript after scheduling a timer." expected)))
   nil)
 
 (-> world-restart-tests--call-with-roots (function) t)
@@ -709,45 +785,57 @@ skips the repository check."
 
 (-> test-world-server-restart-checkpoint () null)
 (defun test-world-server-restart-checkpoint ()
-  "Test a world server that cannot fork restarts from its saved heap under its launcher, twice, and serves its channel again."
+  "Test that a launcher restarts the world from two saved heaps and that one route works after both restarts."
   (with-platform-capability (':detached-sessions "a launcher-supervised world server restart")
     (world-restart-tests--call-with-roots
      (lambda (configuration root launch-process)
-       (world-restart-tests--start configuration root)
-       (let* ((entry   (first (world-terminal-endpoint-records configuration)))
-              (channel (getf (rest (rest entry)) :session-id))
-              (token   (getf (rest (rest entry)) :token)))
-         (destructuring-bind (world resumed events &optional diagnostics)
-             (world-restart-tests--checkpoint configuration entry
-                                              :process (funcall launch-process))
-           (test-assert (and world resumed)
-                        (format nil "a new process serves the world and the channel after the checkpoint~%~S~%~S~%~A"
-                                events diagnostics (world-restart-tests--logs configuration)))
-           (when (and world resumed)
-             (test-assert (equal (getf (rest (rest resumed)) :token) token)
-                          "the channel keeps the token its clients hold")
-             (test-assert (directory (merge-pathnames "generations/*/autolith.core"
-                                                      (config :data-root configuration)))
-                          "the launcher published the saved heap as a generation")
-             (let* ((marker-present    (not (null (probe-file (world-server-restart-pathname configuration)))))
-                    (world-running     (not (null (world-server-running-p configuration))))
-                    (conversation-held (world-restart-tests--conversation-held-p configuration channel))
-                    (ready             (and (not marker-present) world-running conversation-held)))
-               (test-assert
-                ready
-                (if ready
-                    "the restarted server holds the world and the conversation, and removed its marker"
-                    (format nil "the restarted server holds the world and the conversation, and removed its marker~%marker-present=~S world-running=~S conversation-held=~S~%~A"
-                            marker-present world-running conversation-held (world-restart-tests--logs configuration)))))
-             (world-restart-tests--check-resumed-runtime resumed)
-             ;; The heap was saved holding locks of a thread that
-             ;; is gone; a second checkpoint needs them again.
-             (destructuring-bind (again again-resumed again-events &optional diagnostics)
-                 (world-restart-tests--checkpoint configuration resumed
-                                                  :process (funcall launch-process))
-               (test-assert (and again again-resumed)
-                            (format nil "the restarted server checkpoints and restarts again~%~S~%~S~%~A"
-                                    again-events diagnostics (world-restart-tests--logs configuration)))
-               (when again-resumed
-                 (world-restart-tests--check-resumed-runtime again-resumed)))))))))
+       (let* ((cores      (merge-pathnames "generations/*/autolith.core" (config :data-root configuration)))
+              (lock       (make-lock "Autolith restart test observations"))
+              (events     nil)
+              (ready      nil)
+              (connection (world-mux-connect (world-restart-tests--start configuration))))
+         (unwind-protect
+              (multiple-value-bind (channel started-p incarnation) (world-client-open connection :directory root)
+                (declare (ignore started-p))
+                (let ((route
+                        (world-mux-subscribe
+                         connection :channel-id     channel
+                                    :topics         '(:work-finished :transcript)
+                                    :fields         (list :incarnation incarnation)
+                                    :event-function (lambda (event)
+                                                      (with-lock-held (lock) (push event events)))
+                                    :ready-function (lambda (cut connection-id)
+                                                      (with-lock-held (lock)
+                                                        (setf ready (cons connection-id (getf cut :status))))))))
+                  (dotimes (index 2)
+                    (let ((old-id    (with-lock-held (lock) (first ready)))
+                          (old-cores (directory cores))
+                          (renewed   nil))
+                      (multiple-value-bind (status operation-id)
+                          (world-restart-tests--checkpoint configuration connection :channel-id channel
+                                                                                   :process     (funcall launch-process))
+                        (unless status (return))
+                        (test-assert (set-difference (directory cores) old-cores :test #'equal)
+                                     "The launcher published a new saved core.")
+                        (test-assert (and (world-server-running-p configuration)
+                                          (world-restart-tests--conversation-held-p configuration channel))
+                                     "The restarted server holds the world and conversation leases.")
+                        (task-tests--wait-until
+                         (lambda ()
+                           (with-lock-held (lock)
+                             (unless (equal old-id (first ready))
+                               (setf renewed ready))))
+                         60)
+                        (test-assert (and renewed (member (rest renewed) '(:resumed :reset-required)))
+                                     (format nil "The route reached a new ready cut after checkpoint ~D: ~S."
+                                             (1+ index) (rest renewed)))
+                        (unless renewed (return))
+                        (let ((rejoined (world-mux-call connection ':status :connection-id (first renewed))))
+                          (test-assert (equal (getf rejoined :transition-id) (getf status :transition-id))
+                                       "The logical connection rejoined the process that took over the world."))
+                        (world-restart-tests--check-checkpoint-receipt connection channel operation-id)
+                        (world-restart-tests--check-resumed-runtime
+                         connection route :iteration (1+ index)
+                                          :events    (lambda () (with-lock-held (lock) (copy-list events)))))))))
+           (world-mux-close connection))))))
   nil)

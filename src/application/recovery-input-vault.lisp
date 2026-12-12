@@ -755,9 +755,9 @@ When CREATE-P is false, only an existing capture for the snapshot is updated."
        application
        (append
         (if failure
-            (application-failure-line
+            (terminal-failure-line
              (format nil "vault storage error: ~A; new submissions are blocked. " failure))
-            (application-notice-line
+            (terminal-notice-line
              (format nil "~D follow-up or steering message~:P saved to the vault: "
                      (application-recovery-input-vault--input-count captures))))
         (list (terminal-span ':code "(vault)")
@@ -820,7 +820,7 @@ When CREATE-P is false, only an existing capture for the snapshot is updated."
       (setf (application-recovery-input-vault-failure application) condition)
       (application-present
        application
-       (append (application-failure-line (format nil "could not read vault: ~A" condition))
+       (append (terminal-failure-line (format nil "could not read vault: ~A" condition))
                (list (terminal-span ':plain (string #\Newline)))
                (application-recovery-input-vault--actions :restore-p nil)))))
   nil)

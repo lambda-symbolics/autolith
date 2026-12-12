@@ -1,0 +1,279 @@
+(in-package #:autolith)
+
+;;;; -- Semantic Interaction Tests --
+
+(-> interaction-tests--route (string &key (:approves-p boolean)) world-mux-route)
+(defun interaction-tests--route (principal &key (approves-p t))
+  "Return a test subscription of PRINCIPAL with the given approval role."
+  (make-world-mux-route :principal  principal
+                        :connection (make-world-mux-connection :capabilities '(:interactions :protected-interactions))
+                        :topics     '(:interaction-opened :interaction-updated :interaction-settled)
+                        :fields     (list :approves-p approves-p)))
+
+(-> interaction-tests--answer (application list keyword &key (:value t) (:principal string) (:route t)) keyword)
+(defun interaction-tests--answer
+    (application descriptor action &key (value ':null) (principal "owner") (route *application-client-route*))
+  "Return the status or error code for an answer to DESCRIPTOR."
+  (handler-case
+      (getf (application-interaction-answer application principal
+                                            :route          route
+                                            :interaction-id (getf descriptor :id)
+                                            :revision       (getf descriptor :revision)
+                                            :action         action
+                                            :value          value)
+            :status)
+    (application-interaction-error (condition)
+      (application-interaction-error-code condition))))
+
+(-> interaction-tests--run (function) null)
+(defun interaction-tests--run (function)
+  "Call FUNCTION with an application, a topic waiter, and a route setter."
+  (with-test-configuration (configuration)
+    (let* ((application                (make-instance 'application :configuration configuration))
+           (hub                        (application-client-hub application))
+           (owner                      (interaction-tests--route "owner"))
+           (approver                   (interaction-tests--route "approver"))
+           (*application-client-route* owner)
+           (available                  (sb-thread:make-semaphore))
+           (events                     (make-deque)))
+      (setf (client-hub-routes hub) (list owner))
+      (test-call-with-function-replacements
+       (list (list 'application-interaction-publish-locked
+                   (lambda (application topic data
+                            &key operation-id audience interaction-kind owner route retain-p protected-p)
+                     (declare (ignore application operation-id interaction-kind owner route))
+                     (deque-push-back events (list topic data audience retain-p protected-p))
+                     (sb-thread:signal-semaphore available)
+                     nil)))
+       (lambda ()
+         (flet ((event (topic)
+                  "Return the publication of TOPIC and its delivery metadata."
+                  (unless (sb-thread:wait-on-semaphore available :timeout 5)
+                    (error "No interaction publication arrived for ~A." topic))
+                  (with-lock-held ((client-hub-lock hub))
+                    (destructuring-bind (actual data audience retain-p protected-p) (deque-pop-front events)
+                      (test-assert (eq actual topic) "the interaction publication is in protocol order")
+                      (values data audience retain-p protected-p))))
+
+                (admit (identifiers)
+                  "Replace the admitted routes with those for IDENTIFIERS."
+                  (with-lock-held ((client-hub-lock hub))
+                    (setf (client-hub-routes hub)
+                          (loop for identifier in identifiers
+                                collect (if (equal identifier "owner") owner approver)))
+                    (application-interactions-admission-changed-locked application))))
+           (funcall function application #'event #'admit))))))
+  nil)
+
+(-> interaction-tests--produce (application function function) list)
+(defun interaction-tests--produce (application producer client)
+  "Return values of PRODUCER after CLIENT answers on a separate thread."
+  (let ((result nil)
+        (worker nil)
+        (route  *application-client-route*))
+    (unwind-protect
+         (progn
+           (setf worker
+                 (make-thread
+                  (lambda ()
+                    (let ((*application-interaction-owner* "owner")
+                          (*application-client-route*      route))
+                      (setf result (multiple-value-list (funcall producer)))))
+                  :name "Semantic interaction producer"))
+           (funcall client)
+           (join-thread worker)
+           result)
+      (application-interactions-cancel application)
+      (when (and worker (thread-alive-p worker))
+        (join-thread worker)))))
+
+(-> test-semantic-interaction-claims () null)
+(defun test-semantic-interaction-claims ()
+  "Test that only the first valid answer from the owner route claims a revision.
+Test that disconnect preserves an accepted durable answer and discards a protected answer."
+  (interaction-tests--run
+   (lambda (application event admit)
+     (let* ((hub    (application-client-hub application))
+            (dialog (application-interaction-open
+                     application :owner "owner" :kind ':onboarding :title "Example"
+                     :actions       '((:id :submit) (:id :cancel) (:id :impossible))
+                     :answer-schema '((:action :submit :schema (:type :string :max-length 3))
+                                      (:action :cancel :schema (:type :null))
+                                      (:action :impossible :schema (:type :string :enum nil)))))
+            (opened (funcall event ':interaction-opened)))
+       (test-assert (eq ':conflict (interaction-tests--answer application opened ':cancel :principal "other"))
+                    "another principal cannot claim this revision")
+       (let ((sibling (interaction-tests--route "owner")))
+         (with-lock-held ((client-hub-lock hub))
+           (push sibling (client-hub-routes hub)))
+         (test-assert (eq ':conflict (interaction-tests--answer application opened ':cancel :route sibling))
+                      "an eligible sibling route cannot claim this revision"))
+       (test-assert (eq ':invalid-arguments (interaction-tests--answer application opened ':submit :value "long"))
+                    "invalid answers do not claim the revision")
+       (test-assert (eq ':invalid-arguments (interaction-tests--answer application opened ':impossible :value "x"))
+                    "an explicit empty enumeration accepts no value")
+       (test-assert (eq ':accepted (interaction-tests--answer application opened ':submit :value "yes"))
+                    "the first valid answer claims the revision")
+       (test-assert (eq ':conflict (interaction-tests--answer application opened ':cancel))
+                    "the same revision cannot be answered twice")
+       (test-assert (equal (funcall event ':interaction-settled)
+                           (list :id (getf opened :id) :revision 1 :status ':accepted))
+                    "settlement does not contain the answer")
+       (funcall admit nil)
+       (test-assert (equal '(:submit "yes" :accepted) (multiple-value-list (application-interaction-await dialog)))
+                    "an admitted durable acknowledgement survives disconnect")
+       (test-assert (not (application-interaction-revise dialog :title "Later"))
+                    "an acknowledged interaction cannot reopen after disconnect")
+       (funcall admit '("owner"))
+       (let ((protected (application-interaction-open
+                         application :owner "owner" :kind ':onboarding :title "Protected"
+                         :protected-p t :actions '((:id :submit))
+                         :answer-schema '((:action :submit :schema (:type :string))))))
+         (multiple-value-bind (descriptor audience retain-p protected-p) (funcall event ':interaction-opened)
+           (test-assert (and (getf descriptor :protected-p) (equal audience '("owner")) (not retain-p) protected-p)
+                        "protected descriptors use private nonretained delivery")
+           (with-lock-held ((client-hub-lock hub))
+            (test-assert (null (application-interactions-snapshot-locked
+                                application "owner" :route *application-client-route*))
+                         "a protected interaction is absent even from its owner snapshot"))
+           (test-assert (eq ':accepted (interaction-tests--answer application descriptor ':submit :value "example"))
+                        "the owner can answer a protected interaction")
+           (multiple-value-bind (data audience retain-p protected-p) (funcall event ':interaction-settled)
+             (test-assert (and (equal data (list :id (getf descriptor :id) :revision 1 :status ':accepted))
+                               (equal audience '("owner")) (not retain-p) protected-p)
+                          "a protected settlement is private and contains no answer")))
+         (funcall admit nil)
+         (test-assert (equal '(nil nil :disconnected) (multiple-value-list (application-interaction-await protected)))
+                      "disconnect discards a protected answer that the producer has not taken")))))
+  nil)
+
+(-> test-semantic-approval-admission () null)
+(defun test-semantic-approval-admission ()
+  "Test that eligible approvers can see and answer a shared approval.
+Test that losing the last approver denies an unanswered approval."
+  (interaction-tests--run
+   (lambda (application event admit)
+     (flet ((approve ()
+              "Ask for a shared approval."
+              (application-select-approval application :kind ':command :title "Approve" :entry "Example"
+                                           :items '((:name "Allow" :value :allow)))))
+       (test-assert
+        (equal '(:allow)
+               (interaction-tests--produce
+                application #'approve
+                (lambda ()
+                  (let* ((descriptor (funcall event ':interaction-opened))
+                         (hub        (application-client-hub application)))
+                    (with-lock-held ((client-hub-lock hub))
+                      (test-assert (equal (list descriptor) (application-interactions-snapshot-locked
+                                                             application "approver" :route (interaction-tests--route "approver")))
+                                   "a new eligible approver can see the descriptor before route commit")
+                      (test-assert (not (application-interactions-snapshot-locked
+                                         application "owner" :route (interaction-tests--route "owner" :approves-p nil)))
+                                   "a sibling without approval authority cannot see it"))
+                    (funcall admit '("approver"))
+                    (test-assert (eq ':conflict (interaction-tests--answer application descriptor ':choose :value "allow"))
+                                 "a departed approver cannot settle the revision")
+                    (let ((route (with-lock-held ((client-hub-lock hub)) (first (client-hub-routes hub)))))
+                      (test-assert (eq ':accepted (interaction-tests--answer application descriptor ':choose
+                                                                            :principal "approver" :route route :value "allow"))
+                                   "another admitted approver can settle it"))
+                    (funcall event ':interaction-settled)
+                    (funcall admit nil)))))
+        "the producer obtains the native selected value")
+       (funcall admit '("owner"))
+       (test-assert (equal '(nil)
+                           (interaction-tests--produce
+                            application #'approve
+                            (lambda ()
+                              (funcall event ':interaction-opened)
+                              (funcall admit nil))))
+                    "loss of the last approver denies an unanswered approval"))))
+  nil)
+
+(-> test-semantic-picker-revisions () null)
+(defun test-semantic-picker-revisions ()
+  "Test that search revises a bounded picker and that a current choice returns a native value.
+Test that preemption returns without a choice."
+  (interaction-tests--run
+   (lambda (application event admit)
+     (declare (ignore admit))
+     (let ((items (loop for index below 40 collect (list :name  (format nil "Entry ~D" index)
+                                                         :value (format nil "value-~D" index)))))
+       (flet ((produce ()
+                "Select one entry from the test catalogue."
+                (application--pick-identifier application :items items :search-p t)))
+         (test-assert
+          (equal '("value-39" :accepted)
+                 (interaction-tests--produce
+                  application #'produce
+                  (lambda ()
+                    (let ((opened (funcall event ':interaction-opened)))
+                      (test-assert (= 32 (length (getf (getf opened :content) :choices)))
+                                   "the first page is bounded")
+                      (test-assert (eq ':accepted (interaction-tests--answer application opened ':search :value "39"))
+                                   "the search answer is accepted")
+                      (funcall event ':interaction-settled)
+                      (let* ((updated (funcall event ':interaction-updated))
+                             (choices (getf (getf updated :content) :choices)))
+                        (test-assert (and (equal (getf opened :id) (getf updated :id))
+                                          (= 2 (getf updated :revision)) (= 1 (length choices)))
+                                     "search opens the filtered page under the same identity")
+                        (test-assert (eq ':conflict (interaction-tests--answer application opened ':cancel))
+                                     "a stale revision cannot dismiss the current picker")
+                        (test-assert (eq ':accepted (interaction-tests--answer application updated ':choose
+                                                                              :value (getf (first choices) :id)))
+                                     "an opaque choice identifies the selected entry"))))))
+          "the picker returns the native value")
+         (funcall event ':interaction-settled)
+         (test-assert (equal '(nil :preempted)
+                             (interaction-tests--produce
+                              application #'produce
+                              (lambda ()
+                                (funcall event ':interaction-opened)
+                                (application-interactions-cancel application :owner "owner" :reason ':preempted))))
+                      "preemption wakes the picker without applying a choice")
+         (funcall event ':interaction-settled)))))
+  nil)
+
+(-> test-semantic-restart-arguments () null)
+(defun test-semantic-restart-arguments ()
+  "Test that supplied arguments reach a live restart and that cancelling skips invocation."
+  (interaction-tests--run
+   (lambda (application event admit)
+     (declare (ignore admit))
+     (dolist (cancel-p '(nil t))
+       (let ((result
+               (interaction-tests--produce
+                application
+                (lambda ()
+                  (let ((owner sb-thread:*current-thread*))
+                    (application-lisp-call-with-ui-debugger
+                     application
+                     (lambda ()
+                       (restart-case (error "Restart argument probe")
+                         (use-value (value)
+                            (list value (eq owner sb-thread:*current-thread*)))))
+                     :return-values-p t)))
+                (lambda ()
+                  (let* ((opened (funcall event ':interaction-opened))
+                         (choice (find "use-value" (getf (getf opened :content) :choices)
+                                       :test #'equal :key (lambda (item) (getf item :label)))))
+                    (test-assert (eq ':accepted (interaction-tests--answer application opened ':choose
+                                                                          :value (getf choice :id)))
+                                 "the live restart can be chosen by its public identifier")
+                    (funcall event ':interaction-settled)
+                    (let ((arguments (funcall event ':interaction-updated)))
+                      (test-assert (and (equal (getf arguments :id) (getf opened :id))
+                                        (= 2 (getf arguments :revision)))
+                                   "the argument form is the next revision of the restart dialog")
+                      (test-assert (eq ':accepted (if cancel-p
+                                                      (interaction-tests--answer application arguments ':cancel)
+                                                      (interaction-tests--answer application arguments ':submit :value "42")))
+                                   "the argument form accepts the selected action")))))))
+         (funcall event ':interaction-settled)
+         (if cancel-p
+             (test-assert (eq ':aborted (second result)) "dismissing arguments aborts the operation")
+             (test-assert (and (eq ':ok (second result)) (equal '((42 t)) (first result)))
+                          "the chosen restart runs with its argument on the owner thread"))))))
+  nil)

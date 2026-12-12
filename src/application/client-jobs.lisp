@@ -1,12 +1,5 @@
 (in-package #:autolith)
 
-(defgeneric application-client--job-structured-window (application job &key offset limit)
-  (:documentation "Project a structured transcript through the installed frontend format adapter.")
-  (:method (application job &key offset limit)
-    "Reject structured transcript formats without an installed adapter."
-    (declare (ignore application job offset limit))
-    (error 'application-client-unavailable :reason "No structured transcript adapter is installed.")))
-
 ;;;; -- Client Job Queries --
 
 (defparameter *application-client-job-transcript-limit* 65536
@@ -14,21 +7,20 @@
 
 (-> application-client--job-orchestrator (application) task-orchestrator)
 (defun application-client--job-orchestrator (application)
-  "Return APPLICATION's task orchestrator."
+  "Return the task orchestrator for APPLICATION."
   (or (application--task-orchestrator application)
       (error 'application-client-unavailable :reason "The task runtime is unavailable.")))
 
 (-> application-client--find-job (application string string)
     (values (or session-job list) list))
 (defun application-client--find-job (application identifier tool-name)
-  "Return the owned live job or durable record wrapper, and its canonical snapshot."
+  "Return the owned live job or a durable result wrapper, followed by the job snapshot."
   (multiple-value-bind (snapshot job)
       (task-query-job (application-client--job-orchestrator application)
                       (application-agent application)
                       :identifier identifier :tool-name tool-name :execution-alias-p nil)
     (unless snapshot
-      (error 'task-error :message (format nil "No visible job named ~A exists." identifier)
-             :tool-name tool-name :task-id identifier))
+      (world-mux-reject ':not-found "No visible job has that identifier."))
     (values (or job (list :durable (getf snapshot :result))) snapshot)))
 
 (-> application-client--job-usage (t) list)
@@ -37,13 +29,13 @@
   (when (and usage
              (or (hash-table-p usage)
                  (and (proper-list-p usage) (every #'consp usage))))
-    (list :input  (conversation--usage-field usage "input_tokens")
-          :output (conversation--usage-field usage "output_tokens")
-          :cached (conversation--usage-field usage "cached_input_tokens"))))
+    (list :input  (application-client--usage-field usage "input_tokens")
+          :output (application-client--usage-field usage "output_tokens")
+          :cached (application-client--usage-field usage "cached_input_tokens"))))
 
 (-> application-client--job-artifacts (list) list)
 (defun application-client--job-artifacts (record)
-  "Expose the known transcript location as native artifact metadata."
+  "Return the conversation path, result path and shell log references from RECORD."
   (list :conversation (when-let ((path (getf record :conversation-file))) (namestring path))
         :result       (when-let ((path (getf record :artifact-path))) (namestring path))
         :shell-logs   (getf record :shell-log-references)))
@@ -65,23 +57,13 @@
           :activity        (or (getf progress :current-tool)
                                (and job (getf (session-job-live-activity job) :description))))))
 
-(-> application-client-jobs (application &key (:cursor (option (or integer string)))
-                                             (:limit (option integer))) list)
-(defun application-client-jobs (application &key cursor (limit 100))
+(-> application-client-jobs (application &key (:cursor (option integer)) (:limit (option integer))) list)
+(defun application-client-jobs (application &key cursor limit)
   "Return owned jobs in stable order with bounded offset paging."
-  (let* ((limit  (or limit 100))
-         (offset (cond ((null cursor)
-                        0)
-                       ((integerp cursor)
-                        cursor)
-                       ((stringp cursor)
-                        (handler-case (parse-integer cursor :junk-allowed nil)
-                          (error ()
-                            (error 'application-client-unavailable :reason "Invalid jobs cursor."))))
-                       (t
-                        (error 'application-client-unavailable :reason "Invalid jobs cursor.")))))
+  (let ((limit  (or limit 100))
+        (offset (or cursor 0)))
     (unless (and (<= 0 offset) (<= 1 limit 200))
-      (error 'application-client-unavailable :reason "Invalid jobs page bounds."))
+      (world-mux-reject ':invalid-arguments "Invalid jobs page bounds."))
     (let* ((jobs  (task-orchestrator-list-visible-jobs
                    (application-client--job-orchestrator application)
                    (application-agent application)))
@@ -102,24 +84,22 @@
 
 (-> application-client--job-transcript-path (t) (option pathname))
 (defun application-client--job-transcript-path (job)
-  "Return the owned job's recorded transcript identity, when present."
+  "Return the recorded transcript pathname if the transcript exists."
   (let* ((record (if (consp job) (second job) (getf (session-job-snapshot job) :result)))
          (path   (getf record :conversation-file)))
     (when (and path (conversation-storage-occupied-p (pathname path)))
       (pathname path))))
 
-(defparameter *application-client-job-structured-limit* 200
-  "Maximum ACP updates returned by one structured job transcript request.")
-
 (-> application-client--transcript-page
     ((option pathname) &key (:offset integer) (:limit integer) (:mapper function) (:collector function))
     (values integer integer integer))
 (defun application-client--transcript-page (path &key offset limit mapper collector)
-  "Count semantic extents while projecting only the requested page.
+  "Return the total transcript extent, the page start and the next offset.
 
-MAPPER receives the header-only conversation and an emitter taking an extent and
-lazy producer. COLLECTOR receives that producer and relative overlap bounds;
-returning NIL stops projection but not counting. Return total, start and next."
+Call MAPPER with the header-only conversation and an emitter that takes an extent
+and a lazy producer. For each overlap, call COLLECTOR with the producer and the
+bounds relative to the extent. If COLLECTOR returns NIL, count the remaining
+extents without calling COLLECTOR again."
   (let ((total 0) (next offset) (collect-p t))
     (when path
       (funcall mapper (conversation-replay-load-identity (conversation-storage-identity-pathname path))
@@ -136,7 +116,7 @@ returning NIL stops projection but not counting. Return total, start and next."
 
 (-> application-client--job-window (t &key (:offset integer) (:limit integer)) list)
 (defun application-client--job-window (job &key offset limit)
-  "Render readable records while retaining only the requested character range."
+  "Return readable transcript text for the requested character range."
   (let ((path   (application-client--job-transcript-path job))
         (stream (make-string-output-stream)))
     (labels ((map-text (conversation emit)
@@ -146,7 +126,7 @@ returning NIL stops projection but not counting. Return total, start and next."
                             (funcall emit (length value) (lambda () value))))
 
                         (line (label value)
-                          "Emit one labeled entry without concatenating its body."
+                           "Emit the label, value and newline as separate spans if VALUE is non-NIL."
                           (when value
                             (text label) (text value) (text (string #\Newline)))))
                  (conversation-replay--map-records
@@ -178,31 +158,143 @@ returning NIL stops projection but not counting. Return total, start and next."
                 :offset start :next-offset next :total total
                 :complete (= next total))))))
 
+(defparameter *application-client-job-forward-byte-limit* (* 1024 1024)
+  "Maximum encoded bytes for a forward structured job page and envelope.")
+
+(-> application-client--job-structured-record (list integer function) null)
+(defun application-client--job-structured-record (record turn-sequence emit)
+  "Describe one visible durable job record without constructing unrequested content."
+  (let ((fields (rest record)))
+    (case (first record)
+      (:message
+       (unless (getf fields :automatic-p)
+         (funcall emit ':message
+                  (lambda ()
+                    (list :role (if (eq (getf fields :role) ':user) ':user ':assistant)
+                          :text (getf fields :content))))))
+      (:side-status
+       (funcall emit ':notice
+                (lambda ()
+                  (list :text (format nil "~{~A~}" (mapcar #'terminal-span-text (getf fields :spans)))))))
+      (:provider-item
+       (let* ((item (json-decode (getf fields :wire-json)))
+              (type (json-get item "type")))
+         (cond
+           ((equal type "message")
+            (when-let ((text (response-item-assistant-text item)))
+              (funcall emit ':message (lambda () (list :role ':assistant :text text)))))
+           ((equal type "reasoning")
+            (when-let ((text (response-item-reasoning-summary item)))
+              (funcall emit ':thought (lambda () (list :text text)))))
+           ((equal type "function_call")
+            (funcall emit ':tool-call
+                     (lambda ()
+                       (list :call-id       (json-get item "call_id")
+                             :name          (function-call-canonical-name item)
+                             :arguments     (json-get item "arguments")
+                             :turn-sequence turn-sequence)))))))
+      (:tool-result
+       (funcall emit ':tool-result
+                (lambda ()
+                  (list :call-id       (getf fields :call-id)
+                        :status        (if (member (getf fields :status) '(:ok :success)) ':ok ':error)
+                        :output        (getf fields :output)
+                        :turn-sequence turn-sequence))))))
+  nil)
+
+(-> application-client--job-map-structured (conversation function) null)
+(defun application-client--job-map-structured (conversation emit)
+  "Emit one logical row per visible durable record in CONVERSATION."
+  (let ((turn-sequence 0))
+    (conversation-replay--map-records
+     conversation
+     (lambda (record)
+       (let ((sequence (getf (rest record) :seq)))
+         (when (and (eq (first record) ':message)
+                    (eq (getf (rest record) :role) ':user))
+           (setf turn-sequence sequence))
+         (application-client--job-structured-record
+          record turn-sequence
+          (lambda (kind producer)
+            (funcall emit 1
+                     (lambda ()
+                       (list :kind kind :order (list sequence 0) :data (funcall producer)))))))))))
+
+(-> application-client--job-record-charge (list integer) (option integer))
+(defun application-client--job-record-charge (record remaining)
+  "Return a conservative byte charge for RECORD or NIL if the record exceeds the budget."
+  (when (> remaining 4)
+    (let ((*world-frame-octet-limit* (- remaining 4)))
+      (handler-case (length (world-frame-encode (list record)))
+        (world-frame-error (condition)
+          (unless (eq (world-frame-error-reason condition) ':size)
+            (error condition)))))))
+
+(-> application-client--job-forward-window (t &key (:offset integer) (:limit integer)) list)
+(defun application-client--job-forward-window (job &key offset limit)
+  "Return a chronological page and the total count of visible records in the transcript of JOB."
+  (let ((records   nil)
+        (remaining (- (min *application-client-job-forward-byte-limit* (world-frame--octet-limit)) 512)))
+    (multiple-value-bind (total start next)
+        (application-client--transcript-page
+         (application-client--job-transcript-path job)
+         :offset    offset
+         :limit     limit
+         :mapper    #'application-client--job-map-structured
+         :collector (lambda (producer first last)
+                      (declare (ignore first last))
+                      (let* ((record (funcall producer))
+                             (charge (application-client--job-record-charge record remaining)))
+                        (cond
+                          (charge
+                           (decf remaining charge)
+                           (push record records)
+                           t)
+                          ((null records)
+                           (world-mux-reject ':invalid-arguments "A structured transcript record exceeds the response limit."))
+                          (t
+                           nil)))))
+      (list :records (nreverse records) :offset start :next-offset next :total total :complete (= next total)))))
+
 (-> application-client-job-transcript
     (application &key (:job-id (option string)) (:output keyword)
-                      (:offset (option integer)) (:limit (option integer))) t)
-(defun application-client-job-transcript (application &key job-id (output ':text) (offset 0) limit)
-  "Return a bounded native text or structured window from an owned child transcript."
-  (let* ((offset (or offset 0))
-         (job    (application-client--find-job application job-id "job-transcript")))
-    (ecase output
+                      (:offset (option integer)) (:before list) (:limit (option integer))) t)
+(defun application-client-job-transcript (application &key job-id (output ':text) offset before limit)
+  "Return a text window, forward record window, or backward cursor page for an owned job."
+  (let ((job (application-client--find-job application job-id "job-transcript")))
+    (case output
       (:structured
-       (let ((window-limit (or limit 100)))
-         (unless (and (<= 0 offset) (<= 1 window-limit *application-client-job-structured-limit*))
-           (error 'application-client-unavailable :reason "Invalid structured transcript window."))
-         (application-client--job-structured-window application job
-                                                      :offset offset :limit window-limit)))
+       (if offset
+           (let ((limit (or limit 100)))
+             (unless (and (null before) (<= 0 offset) (<= 1 limit 200))
+               (world-mux-reject ':invalid-arguments "Use a nonnegative offset and a limit from 1 to 200. Omit :before."))
+             (application-client--job-forward-window job :offset offset :limit limit))
+           (let ((limit (or limit 64)))
+             (unless (<= 1 limit 128)
+               (world-mux-reject ':invalid-arguments "Use a limit from 1 to 128 for a backward transcript page."))
+             (if-let ((path (application-client--job-transcript-path job)))
+               (application-client-history-load
+                (conversation-replay-load-identity (conversation-storage-identity-pathname path))
+                :before before :limit limit)
+               (list :records nil :next-cursor nil :more-p nil)))))
       (:text
-       (let ((window-limit (or limit 4096)))
-         (unless (and (<= 0 offset) (<= 1 window-limit *application-client-job-transcript-limit*))
-           (error 'application-client-unavailable :reason "Invalid transcript window."))
-         (application-client--job-window job :offset offset :limit window-limit))))))
+       (let ((offset (or offset 0))
+             (limit  (or limit 4096)))
+         (unless (and (null before) (<= 0 offset) (<= 1 limit *application-client-job-transcript-limit*))
+             (world-mux-reject ':invalid-arguments
+                               (format nil "Use a nonnegative offset and a limit from 1 to ~D. Omit :before."
+                                       *application-client-job-transcript-limit*)))
+         (application-client--job-window job :offset offset :limit limit)))
+      (otherwise
+       (world-mux-reject ':invalid-arguments "Choose text or structured transcript output.")))))
 
 (-> application-client-job-cancel (application &key (:job-id (option string))) list)
 (defun application-client-job-cancel (application &key job-id)
-  "Cancel an owned job and its retained descendants."
+  "Request cancellation of the owned live job and the retained descendants of that job."
   (let ((job (application-client--find-job application job-id "job-cancel")))
     (unless (typep job 'session-job)
-      (error 'application-client-unavailable :reason "Only live jobs can be cancelled."))
+      (world-mux-reject ':conflict "The job is no longer live."))
     (multiple-value-bind (accepted descendants) (session-job-cancel job ':user)
-      (list :accepted (not (null accepted)) :descendant-ids descendants))))
+      (list :accepted       (not (null accepted))
+            :state          (getf (session-job-snapshot job) :state)
+            :descendant-ids descendants))))

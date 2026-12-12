@@ -25,29 +25,38 @@ ACTION is one of
   which move a queued follow-up between the queue and the composer,
   and :END-OF-INPUT, which ends the session."))
 
-(-> terminal-ui-defer-lisp-submission-p (terminal-ui (or string user-message-input)) boolean)
-(defun terminal-ui-defer-lisp-submission-p (ui input)
-  "Keep incomplete Lisp INPUT in UI's composer, or refuse its image attachments, and return true then."
-  (let* ((text    (user-message-input-text input))
-         (async-p (input-async-lisp-p text))
-         (source  (if async-p
-                      (subseq text (input-async-lisp-prefix-length text))
-                      text)))
-    (when (or async-p (input-lisp-p text))
-      (cond
-        ((user-message-input-image-pathnames input)
-         (terminal-ui-append-finalized
-          ui (list ':lisp-input-refusal (make-identifier))
-          (application-failure-line "local Lisp input cannot include image attachments"))
-         (terminal-ui-set-input ui input)
-         t)
-        ((application-lisp-input-incomplete-p source)
-         (terminal-ui-set-input
-          ui (application-lisp-input-with-text
-              input (concatenate 'string text (string #\Newline))))
-         t)
-        (t
-         nil)))))
+(defgeneric input-port-complete-type (port text)
+  (:documentation "Return the type of TEXT and whether it is complete as two values."))
+
+(defmethod input-port-complete-type ((port t) text)
+  "Use the local Lisp reader to classify the input of a direct terminal."
+  (let ((async-p (input-async-lisp-p text)))
+    (if (or async-p (input-lisp-p text))
+        (values ':lisp
+                (not (application-lisp-input-incomplete-p
+                      (if async-p (subseq text (input-async-lisp-prefix-length text)) text))))
+        (values ':message t))))
+
+(-> terminal-ui-defer-lisp-submission-p (terminal-ui (or string user-message-input) &optional t) boolean)
+(defun terminal-ui-defer-lisp-submission-p (ui input &optional port)
+  "Return true if submission is deferred. Show a refusal and restore INPUT if
+it contains both Lisp and image attachments. Otherwise add a newline to incomplete Lisp."
+  (let ((text (user-message-input-text input)))
+    (multiple-value-bind (type complete-p) (input-port-complete-type port text)
+      (when (eq type ':lisp)
+        (cond
+          ((user-message-input-image-pathnames input)
+           (terminal-ui-append-finalized
+            ui (list ':lisp-input-refusal (make-identifier))
+            (terminal-failure-line "Lisp input cannot include image attachments."))
+           (terminal-ui-set-input ui input)
+           t)
+          ((not complete-p)
+           (terminal-ui-set-input ui (application-lisp-input-with-text
+                                      input (concatenate 'string text (string #\Newline))))
+           t)
+          (t
+           nil))))))
 
 (defgeneric terminal-ui-dispatch-event (ui port event)
   (:documentation "Apply terminal EVENT to UI, with PORT for session input.
@@ -80,8 +89,13 @@ Extensions may specialize on their action keywords in the terminal process."))
          ((:cleared :edit-queue :end-of-input)
           (input-port-apply port action))
          ((:submit :queue)
-          (unless (terminal-ui-defer-lisp-submission-p ui payload)
-            (input-port-apply port action payload)))
+          (handler-case
+              (unless (or (terminal-ui-defer-lisp-submission-p ui payload port)
+                          (input-port-apply port action payload))
+                (terminal-ui-set-input ui payload))
+            (autolith-error (condition)
+              (terminal-ui-set-input ui payload)
+              (terminal-ui-set-notice ui (autolith-error-message condition) :duration-seconds 4))))
          (:cycle-queue
           (input-port-apply port action payload))))))
   nil)

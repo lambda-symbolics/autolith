@@ -2,117 +2,106 @@
 
 ;;;; -- World Change Feed --
 
-(defclass world-change-feed ()
-  ((lock :initform (make-lock "Autolith world change feed") :reader world-change-feed-lock
-         :documentation "Serializes subscriptions, revision increments and snapshot publication.")
-   (revision :initform 0 :accessor world-change-feed-revision :type (integer 0)
-             :documentation "The latest world or hosted-state invalidation.")
-   (closed-p :initform nil :accessor world-change-feed-closed-p :type boolean
-             :documentation "Whether shutdown has permanently ended admission to this feed.")
-   (clients :initform nil :accessor world-change-feed-clients :type list
-            :documentation "Read-only notification transports, with bounded daemon-owned output queues.")
-   (registration :initform nil :accessor world-change-feed-registration :type list
-                 :documentation "The process-local change listener, removed at shutdown.")
-   (snapshot-lock :initform (make-lock "Autolith world snapshots") :reader world-change-feed-snapshot-lock
-                  :documentation "Serializes snapshot construction without blocking invalidations.")
-   (snapshot :initform nil :accessor world-change-feed-snapshot :type list
-             :documentation "The hosted snapshots shared by clients within one revision.")
-   (snapshot-revision :initform nil :accessor world-change-feed-snapshot-revision :type (option integer)
-                      :documentation "The revision represented by SNAPSHOT, or NIL before observation."))
-  (:documentation "A world's reactive invalidations and shared runtime snapshot cache."))
+(defstruct world-change-feed
+  "A volatile world event journal and atomic subscription cut."
+  (lock (make-lock "Autolith world change feed"))
+  (epoch (daemon-random-token))
+  (revision 0)
+  (cursor 0)
+  (journal (make-world-mux-queue))
+  routes
+  closed-p)
 
-(defclass world-change-transport (image-daemon:attachment) ()
-  (:documentation "A read-only change feed over an endpoint-owned stream."))
-
-(defmethod image-daemon:attachment-release-transport ((transport world-change-transport))
-  "Shut down TRANSPORT and leave stream closure to the endpoint request owner."
-  (image-daemon:attachment-shutdown transport))
-
-(defmethod image-daemon:attachment-packet-string ((transport world-change-transport) event)
-  "Encode EVENT for the binary world attachment queue."
-  (declare (ignore transport))
-  (world-frame-queue-string event))
-
-(-> world-change-feed-start (world-change-feed configuration) null)
-(defun world-change-feed-start (feed configuration)
-  "Listen for CONFIGURATION's committed changes until FEED is closed."
-  (setf (world-change-feed-registration feed)
-        (world-change-listen configuration (lambda (domains) (world-change-feed-publish feed domains))))
+(-> world-change-feed-event (world-change-feed keyword &key (:data t) (:operation-id (option string))) null)
+(defun world-change-feed-event (feed topic &key data operation-id)
+  "Record one world event and publish it to matching routes at the same cut."
+  (with-lock-held ((world-change-feed-lock feed))
+    (unless (world-change-feed-closed-p feed)
+      (when (eq topic ':world-changed)
+        (incf (world-change-feed-revision feed)))
+      (let* ((cursor  (incf (world-change-feed-cursor feed)))
+             (row     (append (list :topic topic :cursor cursor :data data)
+                              (when operation-id (list :operation-id operation-id))))
+             (journal (world-change-feed-journal feed))
+             (size    (handler-case (length (world-frame-encode row))
+                        (world-frame-error () nil))))
+        (if (and size (<= size (* 256 1024)))
+            (loop until (world-mux--queue-add journal (list (make-world-mux-item :size size :payload row))
+                                              :frame-limit 64 :octet-limit (* 256 1024))
+                  do (world-mux--queue-pop journal))
+            (setf (world-change-feed-journal feed) (make-world-mux-queue)))
+        (dolist (route (world-change-feed-routes feed))
+          (world-mux-route-publish route topic :cursor cursor :data data :operation-id operation-id)))))
   nil)
 
-(-> world-change-feed-publish (world-change-feed list) null)
-(defun world-change-feed-publish (feed domains)
-  "Advance FEED once and queue an invalidation without computing runtime snapshots."
-  (let ((retired nil))
-    (with-lock-held ((world-change-feed-lock feed))
-      (let ((event (list :world-changed :revision (incf (world-change-feed-revision feed)) :domains domains)))
-        (dolist (client (world-change-feed-clients feed))
-          (unless (eq (image-daemon:attachment-try-send client event) ':accepted)
-            (push client retired)))
-        (when retired
-          (setf (world-change-feed-clients feed)
-                (set-difference (world-change-feed-clients feed) retired :test #'eq)))))
-    (dolist (client retired)
-      (image-daemon:attachment-shutdown client)))
-  nil)
+(-> world-change-feed-publish (world-change-feed list &key (:channel-id (option string))) null)
+(defun world-change-feed-publish (feed domains &key channel-id)
+  "Publish the invalidated world catalogue DOMAINS, optionally scoped to CHANNEL-ID."
+  (world-change-feed-event feed ':world-changed
+                           :data (append (list :domains domains) (when channel-id (list :channel-id channel-id)))))
+
+(-> world-change-feed-subscribe (world-change-feed world-mux-route &key (:epoch (option string))
+                                                                       (:cursor (option integer))) boolean)
+(defun world-change-feed-subscribe (feed route &key epoch cursor)
+  "Subscribe ROUTE to world changes.
+
+For a retained cursor in the current epoch, replay the requested events after
+that cursor. Otherwise send a snapshot of the current revision. In both cases,
+send :subscription-ready at the current cursor before delivering live events."
+  (with-lock-held ((world-change-feed-lock feed))
+    (when (world-change-feed-closed-p feed)
+      (world-mux-reject ':busy "The world change feed is closed."))
+    (let* ((current (world-change-feed-cursor feed))
+           (rows    (world-mux-queue-head (world-change-feed-journal feed)))
+           (oldest  (if rows (getf (world-mux-item-payload (first rows)) :cursor) (1+ current)))
+           (resume  (and epoch (equal epoch (world-change-feed-epoch feed)) (<= (1- oldest) cursor current)))
+           (cut     (list :status          (cond (resume
+                                                  ':resumed)
+                                                 (epoch
+                                                  ':reset-required)
+                                                 (t
+                                                  ':fresh))
+                          :epoch (world-change-feed-epoch feed) :cursor (if resume cursor current)
+                          :snapshot        (unless resume (list :revision (world-change-feed-revision feed)))
+                          :record-sequence 0))
+           (replay  (when resume
+                      (loop for item in rows
+                            for row = (world-mux-item-payload item)
+                            when (and (> (getf row :cursor) cursor)
+                                      (member (getf row :topic) (world-mux-route-topics route)))
+                              collect row))))
+      (when (world-mux-route-commit
+             route cut :replay replay :ready-cursor current
+                       :cleanup-function (lambda (reason)
+                                           (declare (ignore reason))
+                                           (with-lock-held ((world-change-feed-lock feed))
+                                             (setf (world-change-feed-routes feed)
+                                                   (cl:delete route (world-change-feed-routes feed) :test #'eq)))))
+        (push route (world-change-feed-routes feed))
+        t))))
 
 (-> world-change-feed-close (world-change-feed) null)
 (defun world-change-feed-close (feed)
-  "Remove FEED's listener and release every subscribed transport."
-  (when-let ((registration (shiftf (world-change-feed-registration feed) nil)))
-    (world-change-unlisten registration))
-  (let ((clients (with-lock-held ((world-change-feed-lock feed))
-                   (setf (world-change-feed-closed-p feed) t)
-                   (shiftf (world-change-feed-clients feed) nil))))
-    (dolist (client clients)
-      (image-daemon:attachment-close client)))
+  "Close feed admission and retire every world route."
+  (let ((routes (with-lock-held ((world-change-feed-lock feed))
+                  (setf (world-change-feed-closed-p feed) t
+                        (world-change-feed-journal feed) (make-world-mux-queue))
+                  (shiftf (world-change-feed-routes feed) nil))))
+    (dolist (route routes)
+      (world-mux-route-retire route ':closed)))
   nil)
-
-(-> world-change-feed-serve (world-change-feed &key (:socket t) (:stream stream) (:transport-lock t)) null)
-(defun world-change-feed-serve (feed &key socket stream transport-lock)
-  "Subscribe before the greeting, then serve read-only invalidations until disconnection."
-  (let ((client (make-instance 'world-change-transport :socket socket
-                               :stream                         (make-instance 'world-frame-output-stream :stream stream)
-                               :mode ':read-only :transport-lock transport-lock)))
-    (unwind-protect
-         (block nil
-           (with-lock-held ((world-change-feed-lock feed))
-             (when (world-change-feed-closed-p feed)
-               (return))
-             (image-daemon:attachment-send client
-                                          (list :attached :revision (world-change-feed-revision feed)))
-             (push client (world-change-feed-clients feed)))
-           (image-daemon:attachment-start client)
-           ;; A subscriber has no commands. Closing or writing ends its subscription.
-           (world-frame-read stream))
-      (with-lock-held ((world-change-feed-lock feed))
-       (setf (world-change-feed-clients feed) (cl:delete client (world-change-feed-clients feed) :test #'eq)))
-      (image-daemon:attachment-close client)))
-  nil)
-
-(-> world-change-feed-observe (world-change-feed function) list)
-(defun world-change-feed-observe (feed function)
-  "Return one shared snapshot per revision, computing FUNCTION outside the notification lock."
-  (with-lock-held ((world-change-feed-snapshot-lock feed))
-    (let ((revision (with-lock-held ((world-change-feed-lock feed))
-                      (world-change-feed-revision feed))))
-      (if (eql revision (world-change-feed-snapshot-revision feed))
-          (world-change-feed-snapshot feed)
-          (let ((snapshot (funcall function)))
-            (with-lock-held ((world-change-feed-lock feed))
-              (when (= revision (world-change-feed-revision feed))
-                (setf (world-change-feed-snapshot feed) snapshot
-                      (world-change-feed-snapshot-revision feed) revision)))
-            snapshot)))))
 
 (-> world-change--relay (configuration list) null)
 (defun world-change--relay (configuration domains)
-  "Notify the serving process after a durable write, without turning a failed notice into a failed write."
+  "Relay committed catalogue invalidations to the serving host when present."
   (handler-case
-      (when-let ((entry (world-client-entry configuration)))
-        (world-terminal-query-record entry ':changed (list :domains domains)))
-    (autolith-error ()
-      nil))
+      (when-let ((endpoint (world-startup-locator configuration)))
+        (let ((connection (world-mux-connect endpoint)))
+          (unwind-protect
+               (world-mux-call connection ':changed :channel-id *world-change-channel-id*
+                                                   :fields      (list :domains domains))
+            (world-mux-close connection))))
+    (autolith-error () nil))
   nil)
 
 (setf *world-change-relay-function* #'world-change--relay)

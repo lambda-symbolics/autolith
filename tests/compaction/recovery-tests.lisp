@@ -1171,26 +1171,17 @@
      :owned-p owned-p))
   nil)
 
-(-> test-compaction-owner-acp-idle () null)
-(defun test-compaction-owner-acp-idle ()
-  "Use the shared idle owner and channel-to-ACP outcome adapter, then accept later input."
-  (dolist (owned-p '(nil t))
-    (compaction-owner-test--matrix-checks
-     (compaction-owner-test--matrix-snapshot :entry :acp-idle :owned-p owned-p :reuse-p t)))
-  nil)
-
 
 ;;;; -- Unpublishable Compaction --
 
 (-> compaction-owner-test--no-fit
-    (application compaction-owner-test-provider keyword
-     &key (:entry keyword) (:session t) (:client t)) null)
-(defun compaction-owner-test--no-fit (application provider phase &key entry session client)
+    (application compaction-owner-test-provider keyword &key (:entry keyword)) null)
+(defun compaction-owner-test--no-fit (application provider phase &key entry)
   "Exercise pre-dispatch and postpaid refusal through shared channel owners."
-  (declare (ignore client))
   (setf (config :compaction-threshold-percent (application-configuration application)) 35)
   (let* ((conversation                     (application-conversation application))
-         (controller                       (or (application-input-controller application)
+         (previous-controller              (application-input-controller application))
+         (controller                       (or previous-controller
                                                (make-instance 'application-input-controller
                                                               :application application :main-thread (current-thread))))
          (*idle-compaction-clock-function* (lambda () 1180))
@@ -1200,7 +1191,7 @@
       (:before
        (conversation-append-user-message conversation (make-string 600000 :initial-element #\a))
        (conversation-append-provider-item conversation (agent-test-message "Protected exchange completed."))
-       (conversation-append-user-message conversation (make-string (if (eq entry :acp-completion) 600000 1000) :initial-element #\b)))
+       (conversation-append-user-message conversation (make-string (if (eq entry :completion) 600000 1000) :initial-element #\b)))
       (:after
        (conversation-append-user-message conversation "Older large response.")
        (conversation-append-provider-item conversation (agent-test-message (make-string 190000 :initial-element #\h)))
@@ -1209,7 +1200,7 @@
                        (conversation-append-user-message conversation (make-string 600000 :initial-element #\n))))))
     (setf (application-input-controller application) controller)
     (change-class (terminal-ui-terminal (application-ui application)) 'waiting-recording-terminal)
-    (when (member entry '(:terminal :acp))
+    (when (eq entry :terminal)
       (setf (config :prompt-cache-retention-seconds (application-configuration application)) 300)
       (idle-compaction-tests--prime application))
     (when (eq entry :wakeup)
@@ -1219,11 +1210,14 @@
             (gethash application *mission-schedule-services*) service)
       (application-mission-schedule-add application :id "no-fit" :content "Perform scheduled work." :at 100 :interval 10)
       (setf ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
-    (when (eq entry :acp-queue)
-      (channel-subscription-submit session "Actual queued ACP input." :source ':queue)
-      (channel-subscription-submit session "Remaining queued ACP input." :source ':queue))
-    (when (eq entry :acp-completion)
-      (setf completion-id (compaction-owner-test--ready-completion application)))
+    (case entry
+      (:prompt
+       (compaction-owner-test--admit-input controller "Actual explicit input."))
+      (:queue
+       (compaction-owner-test--admit-input controller "Actual queued input.")
+       (compaction-owner-test--admit-input controller "Remaining queued input."))
+      (:completion
+       (setf completion-id (compaction-owner-test--ready-completion application))))
     (test-call-with-function-replacements
      (list (list 'agent--note-compaction-request
                  (lambda (agent observer &rest arguments)
@@ -1247,14 +1241,12 @@
                        (application--run-goal-continuations application))
                       (:wakeup
                        (application-operation-call application "mission-wakeup" ticket))
-                      ((:terminal :acp :acp-queue :acp-completion)
-                       (compaction-owner-test--run-next controller))
-                      (:acp-prompt
-                       (acp-session-prompt session "Actual explicit ACP input."))))
+                      ((:terminal :prompt :queue :completion)
+                       (compaction-owner-test--run-next controller))))
             (serious-condition (condition) (setf escaped condition)))))))
     (let* ((records (conversation-records-newest conversation 100))
            (loaded  (conversation-load (conversation-pathname conversation))))
-      (test-assert (null escaped) "A local context refusal is explained, not a channel or ACP crash.")
+      (test-assert (null escaped) "The channel presents local context refusal without raising it to the caller.")
       (test-assert (not (find :summary records :key #'first)) "No invalid checkpoint is published.")
       (test-assert (not (find :turn-aborted records :key #'first)) "A local refusal is not a failed model turn.")
       (test-assert (find-if (lambda (record) (and (eq :side-status (first record))
@@ -1267,8 +1259,6 @@
       (test-assert (= (if (eq phase :after) 1 0) (length (compaction-owner-input-snapshots provider)))
                    "Only an admitted summary incurs usage.")
       (compaction-owner-test--settled application (if (eq phase :after) 150 0))
-      (when (eq entry :acp-prompt)
-        (test-assert (eq :end-turn result) "A local refusal completes the ACP submission without -32603."))
       (when (eq entry :turn)
         (test-assert (eq :failed result) "The shared inference owner stops successful finalization on refusal."))
       (when service
@@ -1283,12 +1273,10 @@
             (test-assert (= count (length (compaction-owner-input-snapshots provider))) "A settled wakeup cannot repeat paid work.")))))
     (when (eq entry :continuation)
       (test-assert (= 1 (getf (application-goal application) :continuations 0)) "Refusal stops after one continuation."))
-    (when (member entry '(:terminal :acp))
+    (when (eq entry :terminal)
       (test-assert (null (application-idle-compaction-episode application)) "Idle maintenance consumes its episode once."))
     (test-assert (not (application-input-controller-active-p controller)) "The channel releases work ownership.")
-    (when session
-      (test-assert (not (channel-subscription-submission-active-p session)) "The ACP adapter releases prompt ownership."))
-    (unless session (setf (application-input-controller application) nil)))
+    (setf (application-input-controller application) previous-controller))
   nil)
 
 (-> test-compaction-owner-no-fit-product-boundaries () null)
@@ -1301,57 +1289,45 @@
        :owned-p t)))
   nil)
 
-(-> test-compaction-owner-no-fit-acp () null)
-(defun test-compaction-owner-no-fit-acp ()
-  "Explain both no-fit phases through the shared channel idle owner."
+
+;;;; -- Prompt and Continuation Refusals --
+
+(-> compaction-owner-test--turn-refusal (keyword) null)
+(defun compaction-owner-test--turn-refusal (entry)
+  "Test that channel work finalizes once per refusal."
   (dolist (phase '(:before :after))
     (compaction-owner-test--matrix-fixture
-     (lambda (application provider session events)
-       (declare (ignore events))
-       (compaction-owner-test--no-fit application provider phase :entry :acp :session session))
-     :acp-p t :owned-p t))
-  nil)
-
-
-;;;; -- ACP Prompt and Continuation Refusals --
-
-(-> compaction-owner-test--acp-turn-refusal (keyword) null)
-(defun compaction-owner-test--acp-turn-refusal (entry)
-  "Finalize actual channel queue and job owners, and the ACP prompt adapter, once per refusal."
-  (dolist (phase '(:before :after))
-    (compaction-owner-test--matrix-fixture
-     (lambda (application provider session events)
+     (lambda (application provider events)
        (let ((agent (application-agent application)))
          (unwind-protect
               (progn
-                (compaction-owner-test--no-fit application provider phase :entry entry :session session)
+                (compaction-owner-test--no-fit application provider phase :entry entry)
                 (test-assert (= 1 (count :work-finished (first events) :key #'first))
                              "Refusal publishes exactly one terminal channel work event.")
-                (test-assert (null (acp-session-turn session)) "The ACP turn closes once.")
-                (test-assert (eq :end-turn (acp-session-last-outcome session)) "The ACP observer does not classify refusal as -32603.")
                 (test-assert (application-input-controller-queued-work-paused-p (application-input-controller application))
                              "Refusal pauses automatic queued work.")
-                (test-assert (null (task-completion-pending agent)) "Delivered completion work cannot repeat."))
-           (when (eq entry :acp-completion)
+                (when (eq entry :completion)
+                  (test-assert (null (task-completion-pending agent)) "Delivered completion work cannot repeat.")))
+           (when (eq entry :completion)
              (task-orchestrator-close (task-completion--runtime agent))))))
-     :acp-p t :owned-p t))
+     :owned-p t))
   nil)
 
 (-> test-compaction-owner-no-fit-acp-prompt () null)
 (defun test-compaction-owner-no-fit-acp-prompt ()
-  "Return a plain protocol refusal for real explicit ACP prompts."
-  (compaction-owner-test--acp-turn-refusal :acp-prompt)
+  "Test that local refusal finalizes the work and returns a normal ACP response."
+  (compaction-owner-test--turn-refusal ':prompt)
   (compaction-owner-test--wire-refusal))
 
-(-> test-compaction-owner-no-fit-acp-queue () null)
-(defun test-compaction-owner-no-fit-acp-queue ()
-  "Consume queued ACP input once when recovery cannot fit."
-  (compaction-owner-test--acp-turn-refusal :acp-queue))
+(-> test-compaction-owner-no-fit-queue () null)
+(defun test-compaction-owner-no-fit-queue ()
+  "Test that recovery consumes queued input once if the context cannot fit."
+  (compaction-owner-test--turn-refusal ':queue))
 
-(-> test-compaction-owner-no-fit-acp-completion () null)
-(defun test-compaction-owner-no-fit-acp-completion ()
-  "Deliver a real job once without crashing its automatic ACP continuation."
-  (compaction-owner-test--acp-turn-refusal :acp-completion))
+(-> test-compaction-owner-no-fit-completion () null)
+(defun test-compaction-owner-no-fit-completion ()
+  "Test that the channel delivers a completed job once if recovery cannot fit."
+  (compaction-owner-test--turn-refusal ':completion))
 
 
 ;;;; -- Paid Summary Arrival and Terminal Ownership --
@@ -1572,76 +1548,44 @@
   nil)
 
 
-;;;; -- Actual ACP and Idle Owner Matrix --
+;;;; -- Channel Owner Matrix --
 
-(-> compaction-owner-test--matrix-fixture (function &key (:acp-p boolean) (:owned-p boolean)) null)
-(defun compaction-owner-test--matrix-fixture (function &key acp-p owned-p)
-  "Run shared channel owners and the ACP outcome adapter with inert channel transport."
+(-> compaction-owner-test--matrix-fixture (function &key (:owned-p boolean)) null)
+(defun compaction-owner-test--matrix-fixture (function &key owned-p)
+  "Call FUNCTION with the application, provider and recorded channel events."
   (compaction-owner-test--fixture
    (lambda (application provider)
-     (let* ((configuration   (application-configuration application))
-            (controller      (make-instance 'application-input-controller
-                                            :application application :main-thread (current-thread)))
-            (service         (make-instance 'acp-service :configuration configuration))
-            (session         (when acp-p
-                               (make-instance 'acp-session :service service
-                                              :identifier           (conversation-identifier (application-conversation application))
-                                              :configuration        configuration)))
-            (events          (list nil))
-            (queued-boundary nil)
-            (publish         (symbol-function 'application-clients-publish)))
+     (let ((controller      (make-instance 'application-input-controller
+                                           :application application :main-thread (current-thread)))
+           (events          (list nil))
+           (queued-boundary nil)
+           (publish         (symbol-function 'application-clients-publish)))
        (change-class (terminal-ui-terminal (application-ui application)) 'waiting-recording-terminal)
        (setf (application-input-controller application) controller)
        (task-augment-tool-registry (agent-tool-registry (application-agent application)))
-       (when session
-         (setf (acp-session-update-buffer session)
-               (agentcomms:make-agent-update-buffer service (channel-subscription-identifier session))))
        (unwind-protect
             (test-call-with-function-replacements
-             (list
-              (list 'application-clients-publish
-                    (lambda (owner event)
-                      (funcall publish owner event)
-                      (when (eq owner application)
-                        (push event (first events))
-                        ;; Admit a real command boundary behind one mission turn so
-                        ;; unrelated successful goal expansion is deferred.
-                        (when (and (eq :work-started (first event))
-                                   (member (getf (rest event) :kind) '(:message :job-completion))
-                                   (mission-goal-p (application-goal application))
-                                   (deque-empty-p (application-input-controller-work-items controller)))
-                          (setf queued-boundary (list :command "/status"))
-                          (application-input-controller-enqueue-work controller queued-boundary))
-                        (when (and (eq :work-finished (first event)) queued-boundary)
-                          (test-assert (eq queued-boundary
-                                           (first (deque->list (application-input-controller-work-items controller))))
-                                       "Successful mission expansion yields to queued channel work.")
-                          (deque-pop-front (application-input-controller-work-items controller))
-                          (setf queued-boundary nil
-                                (application-deferred-goal-continuation application) nil)
-                          (application-input-controller--persist-pending controller))
-                        (when (and session (member (first event) '(:work-started :work-finished)))
-                          (channel-subscription-event session event)))))
-              (list 'acp-extension-notify
-                    (lambda (recipient kind &optional data)
-                      (declare (ignore recipient))
-                      (push (list :extension kind data) (first events))))
-              (list 'channel-subscription-call
-                    (lambda (recipient command &rest arguments)
-                      (test-assert (eq recipient session) "The editor addresses its channel session.")
-                      (ecase command
-                        (:submit
-                         (application-input-controller--queue-input
-                          controller
-                          (user-message-input-create :text       (getf arguments :text)
-                                                     :submission (getf arguments :submission)))
-                         (when (eq ':prompt (getf (getf arguments :submission) :source))
-                           (compaction-owner-test--run-next controller))
-                         (list :busy-p nil))
-                        (:cancel
-                         (application-input-controller--request-active-turn-cancellation
-                          controller :pause-queued-work-p t))))))
-             (lambda () (funcall function application provider session events)))
+             (list (list 'application-clients-publish
+                         (lambda (owner event &rest options)
+                           (apply publish owner event options)
+                           (when (eq owner application)
+                             (push event (first events))
+                             ;; Defer mission expansion behind pending channel work.
+                             (when (and (eq :work-started (first event))
+                                        (member (getf (rest event) :kind) '(:message :job-completion))
+                                        (mission-goal-p (application-goal application))
+                                        (deque-empty-p (application-input-controller-work-items controller)))
+                               (setf queued-boundary (list ':command "/status"))
+                               (application-input-controller-enqueue-work controller queued-boundary))
+                             (when (and (eq :work-finished (first event)) queued-boundary)
+                               (test-assert (eq queued-boundary
+                                                (first (deque->list (application-input-controller-work-items controller))))
+                                            "Successful mission expansion yields to queued channel work.")
+                               (deque-pop-front (application-input-controller-work-items controller))
+                               (setf queued-boundary nil
+                                     (application-deferred-goal-continuation application) nil)
+                               (application-input-controller--persist-pending controller))))))
+             (lambda () (funcall function application provider events)))
          (setf (application-input-controller application) nil))))
    :owned-p owned-p :large-p t)
   nil)
@@ -1651,17 +1595,17 @@
           (:reuse-p boolean) (:cancel-before-refusal-p boolean)) list)
 (defun compaction-owner-test--matrix-snapshot
     (&key entry owned-p arrival-p image-p reuse-p cancel-before-refusal-p)
-  "Observe shared channel work, durable recovery and ACP outcome translation without old ACP owners."
+  "Observe channel work, durable recovery and later explicit input."
   (let ((snapshot nil))
     (compaction-owner-test--matrix-fixture
-     (lambda (application provider session wire)
+     (lambda (application provider published-events)
        (let* ((conversation                     (application-conversation application))
               (configuration                    (application-configuration application))
               (controller                       (application-input-controller application))
               (note-original                    (symbol-function 'agent--note-compaction-request))
               (fit-original                     (symbol-function 'agent--validate-compaction-projection))
               (*idle-compaction-clock-function* (lambda () 1180))
-              (summaries 0) (events nil) (failure nil) (result nil) (completion-id nil))
+              (summaries 0) (events nil) (failure nil) (completion-id nil))
          (setf (compaction-owner-results provider)
                (list (agent-test-result "matrix-summary" (list (agent-test-checkpoint-call))
                                         :usage (json-object "input_tokens" 100 "output_tokens" 50))
@@ -1672,14 +1616,17 @@
             conversation (json-object "type" "message" "role" "user" "content"
                                       (json-array (json-object "type" "input_text" "text" "Synthetic image review.")
                                                   (json-object "type" "input_image" "image_url" "https://example.invalid/synthetic.png" "detail" "high")))))
-         (when (member entry '(:terminal-idle :acp-idle))
-           (setf (config :prompt-cache-retention-seconds configuration) 300)
-           (idle-compaction-tests--prime application))
-         (when (eq entry :acp-queue)
-           (channel-subscription-submit session "Matrix claimed queued input." :source ':queue)
-           (channel-subscription-submit session "Matrix unclaimed queued tail." :source ':queue))
-         (when (eq entry :acp-completion)
-           (setf completion-id (compaction-owner-test--ready-completion application)))
+         (case entry
+           (:idle
+            (setf (config :prompt-cache-retention-seconds configuration) 300)
+            (idle-compaction-tests--prime application))
+           (:prompt
+            (compaction-owner-test--admit-input controller "Matrix actual client input."))
+           (:queue
+            (compaction-owner-test--admit-input controller "Matrix claimed queued input.")
+            (compaction-owner-test--admit-input controller "Matrix unclaimed queued tail."))
+           (:completion
+            (setf completion-id (compaction-owner-test--ready-completion application))))
          (unwind-protect
               (test-call-with-function-replacements
                (list
@@ -1708,9 +1655,7 @@
                           (apply fit-original arguments)))))
                (lambda ()
                  (handler-case
-                     (setf result (if (eq entry :acp-prompt)
-                                      (acp-session-prompt session "Matrix actual client input.")
-                                      (compaction-owner-test--run-next controller)))
+                     (compaction-owner-test--run-next controller)
                    (serious-condition (condition) (setf failure condition)))
                  (let* ((records (conversation-records-newest conversation 200))
                         (loaded  (conversation-load (conversation-pathname conversation)))
@@ -1718,7 +1663,7 @@
                    (setf snapshot
                          (list :entry entry :owned-p owned-p
                                :arrival-size (when arrival-p 600000) :image-p image-p :summaries summaries
-                               :events (reverse events) :failure (and failure (type-of failure)) :result result
+                               :events (reverse events) :failure (and failure (type-of failure))
                                :flags                   (copy-list (compaction-owner-compaction-flags provider))
                                :checkpoint-p            (not (null (find :summary records :key #'first)))
                                :aborted-p               (not (null (find :turn-aborted records :key #'first)))
@@ -1733,16 +1678,13 @@
                                :ui-compacting-p         (terminal-ui-compacting-p (application-ui application))
                                :controller-active-p     (application-input-controller-active-p controller)
                                :paused-p                (application-input-controller-queued-work-paused-p controller)
-                               :prompt-active-p         (and session (channel-subscription-submission-active-p session))
-                               :turn-open-p             (and session (acp-session-turn session))
                                :episode-p               (not (null (application-idle-compaction-episode application)))
-                               :finished-count          (count :work-finished (first wire) :key #'first)
-                               :protocol-outcome        (and session (acp-session-last-outcome session))
+                               :finished-count          (count :work-finished (first published-events) :key #'first)
                                :queued-input-count      (count "Matrix claimed queued input." (conversation-input-history loaded) :test #'equal)
                                :queue-tail-in-history-p (member "Matrix unclaimed queued tail." (conversation-input-history loaded) :test #'equal)
-                               :queue-tail-pending-p    (and (eq entry :acp-queue) (not (deque-empty-p (application-input-controller-work-items controller))))
+                               :queue-tail-pending-p    (and (eq entry :queue) (not (deque-empty-p (application-input-controller-work-items controller))))
                                :queue-reloaded-tail-p
-                               (and (eq entry :acp-queue)
+                               (and (eq entry :queue)
                                     (let ((reopened (make-instance 'application-input-controller :application application :main-thread nil)))
                                       (application-input-controller--load-pending reopened)
                                       (equal '("Matrix unclaimed queued tail.")
@@ -1752,14 +1694,13 @@
                                :automatic-work-p        (or (application-input-controller-pending-work-p controller)
                                                             (application-job-completions--take-work controller)))))
                  (when reuse-p
-                   (let ((before  (length (compaction-owner-input-snapshots provider)))
-                         (history (conversation-input-history conversation))
-                         (later-failure nil) (later-result nil) (conditions nil))
+                    (let ((before        (length (compaction-owner-input-snapshots provider)))
+                          (history       (conversation-input-history conversation))
+                          (later-failure nil)
+                          (conditions    nil))
                      (setf (compaction-owner-results provider)
                            (list (agent-test-result "matrix-later-answer" (list (agent-test-message "Matrix later ordinary answer."))
                                                     :usage (json-object "input_tokens" 20 "output_tokens" 10))))
-                     ;; Explicit input resumes paused work; automatic dispatch never clears this pause.
-                     (setf (application-input-controller-queued-work-paused-p controller) nil)
                      (let ((request-original (symbol-function 'provider-check-request-context)))
                        (test-call-with-function-replacements
                         (list (list 'provider-check-request-context
@@ -1768,15 +1709,13 @@
                                                        (lambda (condition) (push (type-of condition) conditions))))
                                         (apply request-original arguments)))))
                         (lambda ()
-                          (handler-case
-                           (setf later-result (if session
-                                                  (acp-session-prompt session "Matrix later explicit input.")
-                                                  (application--run-message-input application "Matrix later explicit input."
-                                                                                  :tools-p nil :goal-continuations-p nil)))
-                           (serious-condition (condition) (setf later-failure condition))))))
+                           (handler-case
+                               (progn
+                                 (compaction-owner-test--admit-input controller "Matrix later explicit input.")
+                                 (compaction-owner-test--run-next controller))
+                             (serious-condition (condition) (setf later-failure condition))))))
                      (setf (getf snapshot :later-failure) (and later-failure (type-of later-failure))
                             (getf snapshot :later-failure-message) (and later-failure (princ-to-string later-failure))
-                           (getf snapshot :later-result) later-result
                            (getf snapshot :later-context-conditions) conditions
                            (getf snapshot :later-opens) (- (length (compaction-owner-input-snapshots provider)) before)
                            (getf snapshot :later-role) (first (compaction-owner-compaction-flags provider))
@@ -1785,23 +1724,20 @@
                            (getf snapshot :window) (config :context-window configuration)
                            (getf snapshot :later-owner-clean-p)
                            (and (not (application-input-controller-active-p controller))
-                                (or (null session) (not (channel-subscription-submission-active-p session)))
                                 (zerop (getf (application-goal application) :requests-outstanding 0))
                                 (zerop (getf (application-goal application) :tokens-reserved 0))))))))
            (when completion-id (task-orchestrator-close (task-completion--runtime (application-agent application)))))))
-     :acp-p (not (eq entry :terminal-idle)) :owned-p owned-p)
+     :owned-p owned-p)
     snapshot))
 
 (-> compaction-owner-test--matrix-checks (list) null)
 (defun compaction-owner-test--matrix-checks (snapshot)
-  "Assert shared owner cleanup, publication or local refusal and protocol outcomes."
-  (test-assert (null (getf snapshot :failure)) "A local refusal never escapes as a channel or ACP crash.")
+  "Assert that the channel releases ownership and publishes a checkpoint or a local refusal."
+  (test-assert (null (getf snapshot :failure)) "A local refusal does not escape as a channel crash.")
   (test-assert (not (getf snapshot :aborted-p)) "A local refusal is not recorded as a crashed model turn.")
   (test-assert (= 1 (getf snapshot :finished-count)) "Channel work finalizes exactly once.")
-  (dolist (key '(:controller-active-p :prompt-active-p :turn-open-p :ui-compacting-p))
+  (dolist (key '(:controller-active-p :ui-compacting-p))
     (test-assert (not (getf snapshot key)) (format nil "The owner releases ~A." key)))
-  (when (getf snapshot :protocol-outcome)
-    (test-assert (eq :end-turn (getf snapshot :protocol-outcome)) "A local refusal is a normal ACP outcome, never -32603."))
   (if (getf snapshot :arrival-size)
       (progn
         (compaction-owner-test--paid-snapshot-checks snapshot)
@@ -1810,19 +1746,19 @@
       (progn
         (test-assert (getf snapshot :checkpoint-p) "Fitting recovery publishes a durable checkpoint.")
         (test-assert (= 1 (getf snapshot :summaries)) "The projection uses one checkpoint request.")
-        (unless (member (getf snapshot :entry) '(:terminal-idle :acp-idle))
+        (unless (eq (getf snapshot :entry) :idle)
           (test-assert (getf snapshot :answer-p) "The original user or completion turn receives its ordinary answer."))))
   (when (getf snapshot :owned-p)
     (dolist (key '(:outstanding :reserved :unknown))
       (test-assert (zerop (getf snapshot key)) (format nil "The request releases ~A." key))))
-  (when (member (getf snapshot :entry) '(:terminal-idle :acp-idle))
+  (when (eq (getf snapshot :entry) :idle)
     (test-assert (not (getf snapshot :episode-p)) "Idle maintenance consumes its episode once."))
-  (when (eq :acp-queue (getf snapshot :entry))
+  (when (eq (getf snapshot :entry) :queue)
     (test-assert (= 1 (getf snapshot :queued-input-count)) "The claimed queued prompt is durable once.")
     (test-assert (not (getf snapshot :queue-tail-in-history-p)) "The unclaimed tail is not persisted as executed input.")
     (test-assert (getf snapshot :queue-tail-pending-p) "The queue retains its unclaimed tail.")
     (test-assert (getf snapshot :queue-reloaded-tail-p) "Pending-state reload retains exactly the unclaimed tail."))
-  (when (eq :acp-completion (getf snapshot :entry))
+  (when (eq (getf snapshot :entry) :completion)
     (test-assert (getf snapshot :completion-delivered-p) "The genuine job completion has a durable delivery receipt."))
   (when (getf snapshot :window)
     (test-assert (getf snapshot :later-owner-clean-p) "Later explicit work releases ownership and reservations.")
@@ -1844,10 +1780,10 @@
           (test-assert (getf snapshot :later-answer-p) "The later ordinary answer is durable."))))
   nil)
 
-(-> test-compaction-owner-acp-matrix () null)
-(defun test-compaction-owner-acp-matrix ()
-  "Exercise actual client, claimed queue and completed-job owners."
-  (dolist (entry '(:acp-prompt :acp-queue :acp-completion))
+(-> test-compaction-owner-channel-matrix () null)
+(defun test-compaction-owner-channel-matrix ()
+  "Exercise explicit input, the queue and completed jobs through the channel owner."
+  (dolist (entry '(:prompt :queue :completion))
     (dolist (owned-p '(nil t))
       (dolist (arrival-p '(nil t))
         (compaction-owner-test--matrix-checks
@@ -1856,12 +1792,11 @@
 
 (-> test-compaction-owner-idle-matrix () null)
 (defun test-compaction-owner-idle-matrix ()
-  "Run terminal and ACP due episodes through real idle owners on all ownership cells."
-  (dolist (entry '(:terminal-idle :acp-idle))
-    (dolist (owned-p '(nil t))
-      (dolist (arrival-p '(nil t))
-        (compaction-owner-test--matrix-checks
-         (compaction-owner-test--matrix-snapshot :entry entry :owned-p owned-p :arrival-p arrival-p :reuse-p t)))))
+  "Run due idle episodes through the shared owner and submit later input."
+  (dolist (owned-p '(nil t))
+    (dolist (arrival-p '(nil t))
+      (compaction-owner-test--matrix-checks
+       (compaction-owner-test--matrix-snapshot :entry ':idle :owned-p owned-p :arrival-p arrival-p :reuse-p t))))
   nil)
 
 (-> test-compaction-owner-image-and-reuse () null)
@@ -1870,7 +1805,7 @@
   (dolist (image-p '(nil t))
     (dolist (arrival-p '(nil t))
       (compaction-owner-test--matrix-checks
-       (compaction-owner-test--matrix-snapshot :entry ':acp-prompt :owned-p t
+       (compaction-owner-test--matrix-snapshot :entry ':prompt :owned-p t
                                              :arrival-p arrival-p :image-p image-p :reuse-p t))))
   nil)
 
@@ -1915,7 +1850,7 @@
   "Give recorded channel cancellation precedence over final-fit idle refusal."
   (dolist (cancel-p '(nil t))
     (let ((snapshot (compaction-owner-test--matrix-snapshot
-                     :entry :acp-idle :owned-p t :arrival-p t :cancel-before-refusal-p cancel-p)))
+                     :entry ':idle :owned-p t :arrival-p t :cancel-before-refusal-p cancel-p)))
       (test-assert (= 1 (getf snapshot :summaries)) "The paid summary completed before final validation.")
       (test-assert (= 150 (getf snapshot :paid)) "Paid usage settles once.")
       (test-assert (eq :active (getf snapshot :mission-status)) "The mission retains its active authority.")
@@ -1925,8 +1860,6 @@
                       (null (getf snapshot :failure))) "Recorded cancellation wins over refusal.")
       (test-assert (eq (not cancel-p) (getf snapshot :notice-p)) "Cancellation emits no spurious refusal notice.")
       (test-assert (not (getf snapshot :controller-active-p)) "Cancellation releases channel ownership.")
-      (test-assert (not (getf snapshot :prompt-active-p)) "The ACP prompt adapter retains no owner.")
-      (test-assert (not (getf snapshot :turn-open-p)) "The ACP observer closes the turn.")
       (test-assert (= 1 (getf snapshot :finished-count)) "Cancellation finalizes channel work once.")
       (test-assert (not (getf snapshot :episode-p)) "The idle episode is consumed once.")
       (test-assert (not (getf snapshot :aborted-p)) "Idle cancellation does not fabricate a failed model turn.")
@@ -1986,6 +1919,14 @@
                    "No usage remains outstanding, reserved, or unknown.")))
   nil)
 
+(-> compaction-owner-test--admit-input (application-input-controller string) null)
+(defun compaction-owner-test--admit-input (controller text)
+  "Deliver TEXT through the controller's durable message admission path."
+  (test-assert (application-input-controller-admit-world-message
+                controller text (format nil "compaction fixture: ~A" text) :prefer-steering-p nil)
+               "The channel controller admits the fixture message.")
+  nil)
+
 (-> compaction-owner-test--run-next (application-input-controller) null)
 (defun compaction-owner-test--run-next (controller)
   "Dispatch and finalize one genuinely selected channel work item."
@@ -2009,7 +1950,7 @@
 
 (-> compaction-owner-test--wire-refusal () null)
 (defun compaction-owner-test--wire-refusal ()
-  "Return local admission refusal over a served ACP connection without an RPC error."
+  "Test that a local admission refusal completes and replays over ACP."
   (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "144000")
                           ("AUTOLITH_CONTEXT_OUTPUT_RESERVE" "8192")
                           ("AUTOLITH_AUTOCOMPACT_THRESHOLD" "35"))
@@ -2021,7 +1962,8 @@
         (acp-session-test--call-with-client
          configuration
          (lambda (service client)
-           (let* ((identifier   (agentcomms:client-new-session client (namestring (test-configuration-root configuration))))
+           (let* ((root         (test-configuration-root configuration))
+                  (identifier   (agentcomms:client-new-session client (namestring root)))
                   (session      (acp-service--session service identifier))
                   (application  (acp-session-test--application session))
                   (conversation (application-conversation application)))
@@ -2045,17 +1987,26 @@
                                "A local refusal returns a normal ACP prompt response."))))
              (test-assert (test-object-contains-string-p (acp-session-test-updates client) "context admission refused")
                           "The ACP client receives the local refusal explanation.")
-             (let ((updates nil))
-               (acp-replay-map-updates conversation (lambda (update) (push update updates)))
-               (test-assert (= 1 (count-if (lambda (update)
-                                            (test-object-contains-string-p update "context admission refused"))
-                                         updates))
-                            "ACP replay includes the persisted refusal exactly once."))
              (test-assert (null (compaction-owner-compaction-flags provider))
                           "Neither summary nor answer crosses transport after preflight refusal.")
              (test-assert (not (find :turn-aborted (conversation-records-newest conversation 100) :key #'first))
                           "Wire refusal does not append a failed model turn.")
-             (test-assert (= 2 (length (acp-session-test-turn-events client)))
-                          "The served ACP turn starts and finalizes exactly once.")))
+             (let ((turns (acp-session-test-turn-events client)))
+               (test-assert (equal '("running" "idle")
+                                   (mapcar (lambda (payload) (agentcomms:json-get payload "state")) turns))
+                            "The served ACP turn starts and finalizes exactly once.")
+               (let ((epoch (agentcomms:json-get (first turns) "epoch")))
+                 (test-assert (and (integerp epoch)
+                                   (eql epoch (agentcomms:json-get (second turns) "epoch")))
+                              "The idle notification closes the running epoch.")))
+             (unless (world-channel-find (world-load configuration) identifier)
+               (world-channel-register configuration identifier :workspace (world-workspace-name root)))
+             (agentcomms:client-close-session client identifier)
+             (setf (acp-session-test-updates client) nil)
+             (agentcomms:client-load-session client identifier (namestring root))
+             (test-assert (= 1 (count-if (lambda (update)
+                                          (test-object-contains-string-p update "context admission refused"))
+                                        (acp-session-test-updates client)))
+                          "ACP load replays the persisted refusal exactly once.")))
          :provider provider))))
   nil)

@@ -1,145 +1,67 @@
 (in-package #:autolith)
 
-(-> test-world-terminal--write-startup-ticket (application channel-endpoint) pathname)
-(defun test-world-terminal--write-startup-ticket (application session)
-  "Publish a startup ticket for cancellation boundary tests."
-  (let ((conversation (application-conversation application)))
-    (unless (conversation-persisted-p conversation)
-      (conversation-append-record conversation (list :world-startup :launch-id nil))))
-  (let* ((configuration (application-configuration application))
-         (pathname
-          (world-startup--pathname configuration
-                                        (image-daemon:daemon-runtime-identifier
-                                         session)))
-         (record
-          (list :world-startup :launch-id (image-daemon:daemon-runtime-identifier session) :version
-           *world-startup-version* :token (image-daemon:daemon-runtime-token session) :created-at
-           (image-daemon:daemon-runtime-created-at session) :state ':pending :old-pid
-           (current-process-id) :replacement-pid nil)))
-    (world-startup--write-record pathname record)
+(-> test-world-startup--write-ticket (configuration) pathname)
+(defun test-world-startup--write-ticket (configuration)
+  "Publish a pending detached-launch ticket for CONFIGURATION."
+  (let* ((identifier (make-identifier))
+         (pathname   (world-startup--pathname configuration identifier)))
+    (world-startup--write-record
+     pathname (list :world-startup :version *world-startup-version*
+                    :launch-id identifier :token (daemon-random-token)
+                    :created-at (get-universal-time) :state ':pending
+                    :old-pid (current-process-id) :replacement-pid nil))
     pathname))
-
-;;;; -- World-Terminal Handoff Boundary Tests --
 
 (-> test-world-startup-cancellation () null)
 (defun test-world-startup-cancellation ()
-  "Test that timeout cancellation defeats delayed startup and reaps its process."
-  (with-platform-capability (':detached-sessions
-                             "handoff cancellation against a supervised process")
-    (test-world-terminal--handoff-cancellation))
-  nil)
-
-(-> test-world-terminal--handoff-cancellation () null)
-(defun test-world-terminal--handoff-cancellation ()
-  "Race a supervised replacement against handoff timeout and claim cancellation."
-  (let* ((configuration       (test-configuration))
-         (root                (test-configuration-root configuration))
-         (application         nil)
-         (session             nil)
-         (pathname            nil)
-         (process             nil)
-         (startup-thread      nil)
-         (startup-cancelled-p nil)
-         (claimed-pathname    nil)
-         (claim-thread        nil)
-         (claim-lock          (make-lock "Autolith claimed handoff race"))
-         (claim-entered-p     nil)
-         (release-claim-p     nil))
-    (unwind-protect
-         (progn
-           (configuration-ensure-directories configuration)
-           (setf application (values (test-world-terminal--leased-application configuration))
-                 session     (world-terminal-start application)
-                 pathname    (test-world-terminal--write-startup-ticket application session))
-           (let ((record (world-startup--read configuration pathname)))
-             (setf process
-                   (world-startup--launch-supervised
-                     :arguments       (list (namestring sb-ext:*runtime-pathname*)
-                                            "--noinform" "--non-interactive"
-                                            "--eval" "(sleep 30)")
-                    :handoff-pathname pathname
-                    :directory        (config :working-directory configuration)
-                    :output           (make-broadcast-stream))
-                   startup-thread
-                   (make-thread
-                    (lambda ()
-                      (sleep 0.1)
-                      (let ((*world-startup-setsid-function* (lambda () 0)))
-                        (setf startup-cancelled-p
-                              (handler-case
-                                  (progn
-                                    (world-startup-begin-startup record)
-                                    nil)
-                                (world-terminal-error () t)))))
-                    :name "Autolith delayed handoff startup"))
-             (test-assert
-              (world-startup--stop-replacement process pathname)
-              "timeout cancellation positively reaps the launched process")
-             (join-thread startup-thread)
-             (test-assert
-              (and startup-cancelled-p
-                   (not (platform-process-object-alive-p *platform* process))
-                   (probe-file
-                    (image-daemon:handoff-ticket-sibling pathname ':cancelled)))
-              "a delayed replacement cannot reclaim an invalidated handoff"))
-           (setf claimed-pathname
-                 (test-world-terminal--write-startup-ticket application session))
-           (let ((record
-                   (world-startup--read
-                    configuration claimed-pathname)))
-             (setf claim-thread
-                   (make-thread
-                    (lambda ()
-                      (let ((*world-startup-setsid-function*
-                              (lambda ()
-                                (with-lock-held (claim-lock)
-                                  (setf claim-entered-p t))
-                                (loop
-                                  (when (with-lock-held (claim-lock)
-                                          release-claim-p)
-                                    (return))
-                                  (sleep 0.01))
-                                0)))
-                        (world-startup-begin-startup record)))
-                    :name "Autolith claimed handoff race"))
-             (test-assert
-              (task-tests--wait-until
+  "Test that cancellation reaps a replacement and invalidates pending and claimed tickets."
+  (with-platform-capability (':detached-sessions "Cancellation of a supervised startup")
+    (with-test-configuration (configuration)
+      (configuration-ensure-directories configuration)
+      (let* ((pathname (test-world-startup--write-ticket configuration))
+             (record   (world-startup-selection configuration (namestring pathname)))
+             (process  nil))
+        (unwind-protect
+             (progn
+               (setf process
+                     (world-startup--launch-supervised
+                      :arguments        (list (namestring sb-ext:*runtime-pathname*)
+                                              "--noinform" "--non-interactive" "--eval" "(sleep 30)")
+                      :handoff-pathname pathname
+                      :directory        (config :working-directory configuration)
+                      :output           (make-broadcast-stream)))
+               (test-assert (world-startup--stop-replacement process pathname)
+                            "Cancellation reaps the supervised process.")
+               (test-assert (not (platform-process-object-alive-p *platform* process))
+                            "The replacement process has exited.")
+               (let* ((detached-p                      nil)
+                      (*world-startup-setsid-function* (lambda () (setf detached-p t) 0)))
+                 (test-assert
+                  (and (handler-case (progn (world-startup-begin-startup record) nil)
+                         (image-daemon:daemon-error (condition)
+                           (eq (image-daemon:daemon-error-operation condition) ':handoff)))
+                       (not detached-p)
+                       (probe-file (image-daemon:handoff-ticket-sibling pathname ':cancelled)))
+                  "If cancellation precedes the claim, the replacement cannot detach.")))
+          (when (and process (platform-process-object-alive-p *platform* process))
+            (platform-terminate-process-object *platform* process :force t)
+            (platform-wait-process *platform* process))
+          (image-daemon:handoff-ticket-delete pathname)))
+      (let* ((pathname               (test-world-startup--write-ticket configuration))
+             (record                 (world-startup-selection configuration (namestring pathname)))
+             (*world-startup-record* record)
+             (*world-startup-setsid-function*
                (lambda ()
-                 (with-lock-held (claim-lock) claim-entered-p))
-               2)
-              "replacement reaches the post-claim startup boundary")
-             (world-startup--cancel claimed-pathname)
-             (with-lock-held (claim-lock)
-               (setf release-claim-p t))
-             (join-thread claim-thread)
-             (test-assert
-              (and
-               (not (probe-file
-                     (image-daemon:handoff-ticket-sibling claimed-pathname ':claimed)))
-               (let ((*world-startup-record* record))
-                 (handler-case
-                     (progn
-                       (world-startup-assert-startup-active)
-                       nil)
-                   (world-terminal-error () t))))
-              "cancellation after atomic claim cannot be overwritten by PID acknowledgement")))
-      (when (and startup-thread (thread-alive-p startup-thread))
-        (ignore-errors (join-thread startup-thread)))
-      (when (and claim-thread (thread-alive-p claim-thread))
-        (with-lock-held (claim-lock)
-          (setf release-claim-p t))
-        (ignore-errors (join-thread claim-thread)))
-      (when (and process (platform-process-object-alive-p *platform* process))
-        (platform-terminate-process-object *platform* process :force t)
-        (platform-wait-process *platform* process))
-      (when pathname
-        (image-daemon:handoff-ticket-delete pathname))
-      (when claimed-pathname
-        (image-daemon:handoff-ticket-delete claimed-pathname))
-      (when application
-        (world-terminal-stop application)
-        (application-release-conversation-lease application))
-      (platform-delete-directory-tree *platform* root
-                                      :validate          t
-                                      :if-does-not-exist ':ignore)))
+                 (world-startup-assert-startup-active)
+                 (world-startup--cancel pathname)
+                 0)))
+        (unwind-protect
+             (progn
+               (world-startup-begin-startup record)
+               (test-assert
+                (handler-case (progn (world-startup-assert-startup-active) nil)
+                  (world-terminal-error (condition)
+                    (eq (image-daemon:daemon-error-operation condition) ':handoff)))
+                "If cancellation occurs during detachment, the replacement cannot proceed."))
+          (image-daemon:handoff-ticket-delete pathname)))))
   nil)

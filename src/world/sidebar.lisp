@@ -7,8 +7,8 @@
 ;;; other channel beneath it, grouped by workspace, with what runs there, who
 ;;; is attached, and what arrived since this client last looked. Channel unread
 ;;; and mention baselines are client-local and start at the current counts.
-;;; A started sidebar subscribes to world changes and gathers on its own thread.
-;;; The terminal takes the latest result without filesystem or endpoint reads.
+;;; Read catalogue pages on a dedicated sidebar thread. In the terminal, use
+;;; the latest complete observation without waiting for a request.
 
 (defparameter *world-sidebar-share* 22/100
   "The share of the terminal's columns the sidebar takes left of the channel.")
@@ -22,18 +22,12 @@
 (defparameter *world-sidebar-filter-character-limit* 64
   "The most characters the sidebar's filter keeps.")
 
-(defparameter *world-sidebar-repository-seconds* 30
-  "How long the sidebar trusts what Git said about a workspace before asking again.")
-
-(defparameter *world-sidebar-refresh-seconds* 1
-  "The retry delay after a failed subscription, and the unstarted panel's explicit observation interval.")
-
 (defclass world-sidebar ()
-  ((configuration
-    :initarg       :configuration
-    :reader        world-sidebar-configuration
-    :type          configuration
-    :documentation "The configuration whose world and server the sidebar shows.")
+  ((request-function
+    :initarg       :request-function
+    :reader        world-sidebar-request-function
+    :type          function
+    :documentation "Requests a decoded catalogue reply on the current connection.")
    (current
     :initform      nil
     :accessor      world-sidebar-current
@@ -80,19 +74,9 @@
     :documentation "The rows last rendered after the state they show, or NIL; a frame beside an unchanged sidebar reuses them.")
    (toggled
     :initform      (make-hash-table :test #'equal)
-    :reader        world-sidebar-toggled
+    :accessor      world-sidebar-toggled
     :type          hash-table
     :documentation "The tree nodes the person opened or closed, as :OPEN or :CLOSED, workspaces by path and channels by identifier.")
-   (pathnames
-    :initform      (make-hash-table :test #'equal)
-    :reader        world-sidebar-pathnames
-    :type          hash-table
-    :documentation "Active storage identities cached by the shared conversation locator.")
-   (repository-memo
-    :initform      nil
-    :accessor      world-sidebar-repository-memo
-    :type          list
-    :documentation "The observation time, saved channel identities and Git memo, as (TIME IDENTITIES MEMO), or NIL.")
    (filter
     :initform      ""
     :accessor      world-sidebar-filter
@@ -120,19 +104,14 @@
     :documentation "The number of tree rows in the last rendering.")
    (seen
     :initform      (make-hash-table :test #'equal)
-    :reader        world-sidebar-seen
+    :accessor      world-sidebar-seen
     :type          hash-table
     :documentation "Message counts by channel as of this client's last look, the unread baselines.")
    (mentions-seen
     :initform      (make-hash-table :test #'equal)
-    :reader        world-sidebar-mentions-seen
+    :accessor      world-sidebar-mentions-seen
     :type          hash-table
     :documentation "Mention counts by channel as of this client's last look.")
-   (refreshed-at
-    :initform      nil
-    :accessor      world-sidebar-refreshed-at
-    :type          (option real)
-    :documentation "The internal real time of the last refresh, or NIL before the first.")
    (last-success-at
     :initform      nil
     :accessor      world-sidebar-last-success-at
@@ -159,29 +138,48 @@
     :reader        world-sidebar-condition-variable
     :type          t
     :documentation "Wakes the gatherer for changes, disconnection or shutdown.")
-   (connection
-    :initform nil :accessor world-sidebar-connection :type (option world-terminal-client-connection)
-    :documentation "The world's read-only notification subscription, owned by the gathering thread.")
-   (connection-closed-p
-    :initform t :accessor world-sidebar-connection-closed-p :type boolean
-    :documentation "Whether the feed reader reported disconnection.")
-   (dirty-domains
-    :initform *world-change-domains* :accessor world-sidebar-dirty-domains :type list
-    :documentation "Domains not yet gathered; bursts coalesce under LOCK.")
-   (feed-revision
-    :initform nil :accessor world-sidebar-feed-revision :type (option integer)
-    :documentation "The latest revision received on the current subscription.")
+   (connected-p
+    :initform      nil
+    :accessor      world-sidebar-connected-p
+    :type          boolean
+    :documentation "Whether the owner has provided a connected request route.")
+   (connection-epoch
+    :initform      0
+    :accessor      world-sidebar-connection-epoch
+    :type          (integer 0)
+    :documentation "Distinguishes in-flight requests across connection changes.")
+   (dirty-p
+    :initform      nil
+    :accessor      world-sidebar-dirty-p
+    :type          boolean
+    :documentation "Whether the connection reported a change since the last read.")
+   (full-p
+    :initform      t
+    :accessor      world-sidebar-full-p
+    :type          boolean
+    :documentation "Whether the next read must ignore earlier revisions.")
    (gatherer
     :initform      nil
     :accessor      world-sidebar-gatherer
     :type          t
-    :documentation "The thread gathering entries, or NIL when the panel gathers as it refreshes.")
+    :documentation "The thread reading catalogue pages, or NIL when stopped.")
    (observation
     :initform nil :accessor world-sidebar-observation :type list
     :documentation "The latest (INPUTS TIME FAILURE), retained under LOCK for partial refreshes.")
-   (observation-pending-p
-    :initform nil :accessor world-sidebar-observation-pending-p :type boolean
-    :documentation "Whether the terminal has yet to accept OBSERVATION.")
+   (projection-pending-p
+    :initform      nil
+    :accessor      world-sidebar-projection-pending-p
+    :type          boolean
+    :documentation "Whether the latest observation needs projection on the gatherer.")
+   (prepared
+    :initform      nil
+    :accessor      world-sidebar-prepared
+    :documentation "The latest projected observation awaiting publication by the terminal.")
+   (view-revision
+    :initform      0
+    :accessor      world-sidebar-view-revision
+    :type          (integer 0)
+    :documentation "Distinguishes in-flight projections across view changes.")
    (stopping-p
     :initform      nil
     :accessor      world-sidebar-stopping-p
@@ -189,10 +187,10 @@
     :documentation "Whether the gatherer was asked to stop."))
   (:documentation "A client's view of the world's channels beside its own."))
 
-(-> world-sidebar-create (configuration &key (:clock-function function)) world-sidebar)
-(defun world-sidebar-create (configuration &key (clock-function #'get-internal-real-time))
-  "Return a sidebar of CONFIGURATION's world, timed by CLOCK-FUNCTION."
-  (make-instance 'world-sidebar :configuration configuration :clock-function clock-function))
+(-> world-sidebar-create (function &key (:clock-function function)) world-sidebar)
+(defun world-sidebar-create (request-function &key (clock-function #'get-internal-real-time))
+  "Return a sidebar using REQUEST-FUNCTION to read catalogue pages."
+  (make-instance 'world-sidebar :request-function request-function :clock-function clock-function))
 
 
 ;;;; -- Entries --
@@ -378,6 +376,21 @@
   (open-p nil :type boolean)
   (filtered-p nil :type boolean))
 
+(defstruct sidebar-projection
+  "The view and row data captured or prepared off the terminal thread."
+  (current nil :type (option string))
+  (filter "" :type string)
+  (toggled (make-hash-table :test #'equal) :type hash-table)
+  (seen (make-hash-table :test #'equal) :type hash-table)
+  (mentions-seen (make-hash-table :test #'equal) :type hash-table)
+  (inputs nil :type list)
+  (index nil :type (option sidebar-index))
+  (result #() :type vector)
+  (lines 0 :type (integer 0))
+  (positions nil :type (option hash-table))
+  (time nil :type (option real))
+  (failure nil :type (option string)))
+
 (-> sidebar-item-equal-p (sidebar-item sidebar-item) boolean)
 (defun sidebar-item-equal-p (left right)
   "Return whether two result items present the same entry."
@@ -436,158 +449,159 @@
 
 (-> world-sidebar-stop (world-sidebar) null)
 (defun world-sidebar-stop (sidebar)
-  "Stop SIDEBAR's gathering thread and wait for it; the panel gathers itself again afterwards."
-  (multiple-value-bind (thread connection)
-      (with-lock-held ((world-sidebar-lock sidebar))
-        (when-let ((thread (world-sidebar-gatherer sidebar)))
-          (setf (world-sidebar-stopping-p sidebar) t
-                (world-sidebar-connection-closed-p sidebar) t)
-          (sb-thread:condition-broadcast (world-sidebar-condition-variable sidebar))
-          (values thread (shiftf (world-sidebar-connection sidebar) nil))))
+  "Stop the worker for SIDEBAR. Withdraw the request route before calling this function."
+  (let ((thread (with-lock-held ((world-sidebar-lock sidebar))
+                  (setf (world-sidebar-stopping-p sidebar) t)
+                  (sb-thread:condition-broadcast (world-sidebar-condition-variable sidebar))
+                  (world-sidebar-gatherer sidebar))))
     (when thread
-      (when connection
-        (world-terminal-client-close connection))
       (sb-thread:join-thread thread :default nil))
     (with-lock-held ((world-sidebar-lock sidebar))
       (when (eq thread (world-sidebar-gatherer sidebar))
         (setf (world-sidebar-gatherer sidebar) nil
+              (world-sidebar-connected-p sidebar) nil
               (world-sidebar-observation sidebar) nil
-              (world-sidebar-observation-pending-p sidebar) nil
+              (world-sidebar-projection-pending-p sidebar) nil
+              (world-sidebar-prepared sidebar) nil
               (world-sidebar-inputs sidebar) nil
               (world-sidebar-index sidebar) nil
               (world-sidebar-result sidebar) #()
               (world-sidebar-result-lines sidebar) 0
               (world-sidebar-rendered sidebar) nil
-              (world-sidebar-actions sidebar) #()
-              (world-sidebar-refreshed-at sidebar) nil))))
+              (world-sidebar-actions sidebar) #()))))
   nil)
 
-(-> world-sidebar--invalidate (world-sidebar list) null)
-(defun world-sidebar--invalidate (sidebar event)
-  "Coalesce change domains, treating disconnection, missing revisions and gaps as full invalidations."
-  (when (member (first event) '(:world-changed :closed))
-    (with-lock-held ((world-sidebar-lock sidebar))
-      (let* ((closed-p (eq (first event) ':closed))
-             (revision (getf (rest event) :revision))
-             (previous (world-sidebar-feed-revision sidebar))
-             (domains  (if (and (not closed-p) (typep revision '(integer 0)) previous (= revision (1+ previous)))
-                           (world-change-domains (getf (rest event) :domains))
-                           *world-change-domains*)))
-        (setf (world-sidebar-feed-revision sidebar) (if (typep revision '(integer 0)) revision)
-              (world-sidebar-dirty-domains sidebar) (union domains (world-sidebar-dirty-domains sidebar)))
-        (when closed-p
-          (setf (world-sidebar-connection-closed-p sidebar) t)))
-      (sb-thread:condition-broadcast (world-sidebar-condition-variable sidebar))))
+(-> world-sidebar-invalidate (world-sidebar list) null)
+(defun world-sidebar-invalidate (sidebar domains)
+  "Request a refresh of SIDEBAR. NIL DOMAINS starts a new connection epoch and requests a full read."
+  (with-lock-held ((world-sidebar-lock sidebar))
+    (when (null domains)
+      (incf (world-sidebar-connection-epoch sidebar))
+      (setf (world-sidebar-connected-p sidebar) t
+            (world-sidebar-full-p sidebar) t
+            (world-sidebar-projection-pending-p sidebar) nil
+            (world-sidebar-prepared sidebar) nil))
+    (setf (world-sidebar-dirty-p sidebar) t)
+    (sb-thread:condition-broadcast (world-sidebar-condition-variable sidebar)))
   nil)
 
-(-> world-sidebar--close-feed (world-sidebar) null)
-(defun world-sidebar--close-feed (sidebar)
-  "Close SIDEBAR's subscription outside its state lock and reap the reader."
-  (when-let ((connection (with-lock-held ((world-sidebar-lock sidebar))
-                          (setf (world-sidebar-connection-closed-p sidebar) t)
-                          (shiftf (world-sidebar-connection sidebar) nil))))
-    (world-terminal-client-close connection))
-  nil)
-
-(-> world-sidebar--connect (world-sidebar) null)
-(defun world-sidebar--connect (sidebar)
-  "Subscribe before gathering, so a concurrent change requests another observation."
-  (world-sidebar--close-feed sidebar)
-  (let ((entry (or (world-client-entry (world-sidebar-configuration sidebar))
-                   (error 'world-terminal-error :operation ':watch-world
-                          :message                         "The world notification endpoint is unavailable."))))
-    (world-terminal-client-connect
-     entry :name "world sidebar" :operation ':watch-world :approves-p nil
-     :cancelled-p    (lambda () (world-sidebar-stopping-p sidebar))
-     :initialize-function
-     (lambda (connection)
-       (with-lock-held ((world-sidebar-lock sidebar))
-         (let ((revision (getf (rest (world-terminal-client-connection-attached connection)) :revision)))
-           (setf (world-sidebar-connection sidebar) connection
-                 (world-sidebar-connection-closed-p sidebar) nil
-                 (world-sidebar-feed-revision sidebar) (if (typep revision '(integer 0)) revision)
-                 (world-sidebar-dirty-domains sidebar) *world-change-domains*))))
-     :event-function (lambda (event) (world-sidebar--invalidate sidebar event))))
+(-> world-sidebar-disconnected (world-sidebar) null)
+(defun world-sidebar-disconnected (sidebar)
+  "Retain the last complete rows, mark live status unknown and await a connection."
+  (with-lock-held ((world-sidebar-lock sidebar))
+    (incf (world-sidebar-connection-epoch sidebar))
+    (setf (world-sidebar-connected-p sidebar) nil
+          (world-sidebar-observation sidebar)
+          (list (first (world-sidebar-observation sidebar)) nil "runtime-unavailable")
+          (world-sidebar-prepared sidebar) nil
+          (world-sidebar-projection-pending-p sidebar) t)
+    (sb-thread:condition-broadcast (world-sidebar-condition-variable sidebar)))
   nil)
 
 (-> world-sidebar--gather-loop (world-sidebar) null)
 (defun world-sidebar--gather-loop (sidebar)
-  "Gather once after subscription and after coalesced changes; retry a failed connection."
-  (unwind-protect
-       (loop
-         (when (world-sidebar-stopping-p sidebar)
-           (return))
-         (handler-case
-             (progn
-               (when (world-sidebar-connection-closed-p sidebar)
-                 (world-sidebar--connect sidebar))
-               (multiple-value-bind (domains previous)
-                   (with-lock-held ((world-sidebar-lock sidebar))
-                     (loop until (or (world-sidebar-stopping-p sidebar)
-                                     (world-sidebar-connection-closed-p sidebar)
-                                     (and (world-sidebar-visible-p sidebar) (world-sidebar-dirty-domains sidebar)))
-                           do (condition-wait (world-sidebar-condition-variable sidebar) (world-sidebar-lock sidebar)))
-                     (when (world-sidebar-stopping-p sidebar)
-                       (return))
-                     (when (world-sidebar-connection-closed-p sidebar)
-                       (error 'world-terminal-error :operation ':watch-world
-                                                    :message   "The world notification subscription disconnected."))
-                     (values (shiftf (world-sidebar-dirty-domains sidebar) nil)
-                             (first (world-sidebar-observation sidebar))))
-                 (let ((inputs (world-sidebar--gather sidebar :domains domains :previous previous))
-                       (time   (funcall (world-sidebar-clock-function sidebar))))
-                   (with-lock-held ((world-sidebar-lock sidebar))
-                     (setf (world-sidebar-observation sidebar) (list inputs time nil)
-                           (world-sidebar-observation-pending-p sidebar) t)))))
-           (error (condition)
-             (world-sidebar--close-feed sidebar)
-             (with-lock-held ((world-sidebar-lock sidebar))
-               (destructuring-bind (&optional inputs time failure) (world-sidebar-observation sidebar)
-                 (declare (ignore failure))
-                 (setf (world-sidebar-observation sidebar)
-                       (list inputs time (world-sidebar--failure-name condition))
-                       (world-sidebar-observation-pending-p sidebar) t))
-               (unless (world-sidebar-stopping-p sidebar)
-                 (condition-wait (world-sidebar-condition-variable sidebar)
-                                 (world-sidebar-lock sidebar) :timeout *world-sidebar-refresh-seconds*))))))
-    (world-sidebar--close-feed sidebar))
-  nil)
+  "Read pages and prepare rows without holding the terminal lock."
+  (loop with retry-epoch = nil
+        do (multiple-value-bind (epoch work previous)
+               (with-lock-held ((world-sidebar-lock sidebar))
+                 (loop
+                   (when (world-sidebar-stopping-p sidebar)
+                     (return-from world-sidebar--gather-loop nil))
+                   (when (world-sidebar-visible-p sidebar)
+                     (let ((epoch (world-sidebar-connection-epoch sidebar)))
+                       (when (shiftf (world-sidebar-projection-pending-p sidebar) nil)
+                         (return (values epoch ':project nil)))
+                       (when (world-sidebar-connected-p sidebar)
+                         (let* ((dirty-p (shiftf (world-sidebar-dirty-p sidebar) nil))
+                                (work    (cond (dirty-p
+                                                ':read)
+                                               ((eql epoch retry-epoch)
+                                                ':retry))))
+                           (when work
+                             (setf retry-epoch nil)
+                             (return (values epoch work (unless (world-sidebar-full-p sidebar)
+                                                          (first (world-sidebar-observation sidebar))))))))))
+                   (condition-wait (world-sidebar-condition-variable sidebar) (world-sidebar-lock sidebar))))
+             (ecase work
+               (:project
+                (world-sidebar--stage sidebar epoch))
+               ((:read :retry)
+                (multiple-value-bind (inputs failure)
+                    (handler-case (values (world-sidebar--read-catalogue sidebar epoch previous) nil)
+                      (error (condition) (values nil (world-sidebar--failure-name condition))))
+                  (let ((time (and inputs (funcall (world-sidebar-clock-function sidebar)))))
+                    (with-lock-held ((world-sidebar-lock sidebar))
+                      (when (and (eql epoch (world-sidebar-connection-epoch sidebar))
+                                 (not (world-sidebar-stopping-p sidebar))
+                                 (or inputs failure))
+                        (when inputs (setf (world-sidebar-full-p sidebar) nil))
+                        (when (and failure (eq work ':read))
+                          (setf retry-epoch epoch))
+                        (setf (world-sidebar-observation sidebar)
+                              (list (or inputs (first (world-sidebar-observation sidebar))) time failure)
+                              (world-sidebar-projection-pending-p sidebar) t))))))))))
 
 (-> world-sidebar--failure-name (condition) string)
 (defun world-sidebar--failure-name (condition)
   "Return a bounded condition class, never the failed response or its contents."
   (bounded-string (symbol-name (class-name (class-of condition))) :limit 80))
 
-(-> world-sidebar--mark-stale (world-sidebar &optional (option string) list) boolean)
-(defun world-sidebar--mark-stale (sidebar &optional failure (observed (world-sidebar-inputs sidebar)))
-  "Show the latest durable rows and keep selection while marking runtime observations unknown."
-  (let* ((inputs    (copy-list observed))
-         (changed-p (not (getf (world-sidebar-inputs sidebar) :runtime-unknown-p))))
-    (setf (getf inputs :runtime-unknown-p) t
-          (world-sidebar-failure sidebar) (or failure "runtime-unavailable"))
-    (or (world-sidebar--take sidebar inputs) changed-p)))
+(-> world-sidebar--stage (world-sidebar (integer 0)) null)
+(defun world-sidebar--stage (sidebar epoch)
+  "Prepare a complete observation against a snapshot of the terminal view."
+  (multiple-value-bind (view revision observation)
+      (with-lock-held ((world-sidebar-lock sidebar))
+        (unless (and (eql epoch (world-sidebar-connection-epoch sidebar))
+                     (not (world-sidebar-stopping-p sidebar)))
+          (return-from world-sidebar--stage nil))
+        (values (world-sidebar--view sidebar) (world-sidebar-view-revision sidebar)
+                (world-sidebar-observation sidebar)))
+    (destructuring-bind (observed time failure) observation
+      (let ((inputs     (if failure (list* :runtime-unknown-p t observed) observed))
+            (rejected-p nil))
+        (handler-case
+            (let ((candidate (copy-sidebar-projection view)))
+              (world-sidebar--prepare candidate inputs :prune-p (not failure))
+              (setf view candidate))
+          (error (condition)
+            (setf rejected-p t failure (world-sidebar--failure-name condition))
+            (let ((candidate (copy-sidebar-projection view)))
+              (handler-case
+                  (progn
+                    (world-sidebar--prepare candidate (list* :runtime-unknown-p t (sidebar-projection-inputs view)))
+                    (setf view candidate))
+                (error () nil)))))
+        (setf (sidebar-projection-time view) time
+              (sidebar-projection-failure view) failure)
+        (with-lock-held ((world-sidebar-lock sidebar))
+          (when (and (eql epoch (world-sidebar-connection-epoch sidebar))
+                     (not (world-sidebar-stopping-p sidebar)))
+            (when rejected-p
+              (setf (world-sidebar-full-p sidebar) t
+                    (world-sidebar-observation sidebar) (list (world-sidebar-inputs sidebar) nil failure)))
+            (if (eql revision (world-sidebar-view-revision sidebar))
+                (setf (world-sidebar-prepared sidebar) view)
+                (setf (world-sidebar-projection-pending-p sidebar) t)))))))
+  nil)
 
-(-> world-sidebar--accept (world-sidebar list &optional (option real)) boolean)
-(defun world-sidebar--accept (sidebar inputs &optional observed-at)
-  "Accept gathered INPUTS with their observation time, independently of local tree clicks."
-  (let ((changed-p (not (eql (getf (world-sidebar-inputs sidebar) :runtime-unknown-p)
-                             (getf inputs :runtime-unknown-p)))))
-    (if (getf inputs :runtime-unknown-p)
-        (setf (world-sidebar-failure sidebar) "runtime-unavailable")
-        (setf (world-sidebar-last-success-at sidebar)
-              (or observed-at (funcall (world-sidebar-clock-function sidebar)))
-              (world-sidebar-failure sidebar) nil))
-    (let ((previous (world-sidebar-inputs sidebar)))
-      (when (and (not (getf inputs :runtime-unknown-p))
-                 (or (getf previous :runtime-unknown-p)
-                     (not (eq (getf inputs :channels) (getf previous :channels)))
-                     (not (eq (getf inputs :groups) (getf previous :groups)))
-                     (not (eq (getf inputs :inbox) (getf previous :inbox)))))
-        (world-sidebar--prune-view-state sidebar inputs)))
-    (or (world-sidebar--take sidebar inputs) changed-p)))
+(-> world-sidebar--view (world-sidebar) sidebar-projection)
+(defun world-sidebar--view (sidebar)
+  "Capture the current view with references to the published, read-only data."
+  (make-sidebar-projection :current (world-sidebar-current sidebar) :filter (world-sidebar-filter sidebar)
+                           :toggled (world-sidebar-toggled sidebar) :seen (world-sidebar-seen sidebar)
+                           :mentions-seen (world-sidebar-mentions-seen sidebar) :inputs (world-sidebar-inputs sidebar)
+                           :index (world-sidebar-index sidebar) :result (world-sidebar-result sidebar)
+                           :lines (world-sidebar-result-lines sidebar)))
 
-(-> world-sidebar--prune-view-state (world-sidebar list) null)
-(defun world-sidebar--prune-view-state (sidebar inputs)
+(-> world-sidebar--copy-table (hash-table) hash-table)
+(defun world-sidebar--copy-table (table)
+  "Return a shallow copy of TABLE."
+  (let ((copy (make-hash-table :test (hash-table-test table) :size (hash-table-count table))))
+    (maphash (lambda (key value) (setf (gethash key copy) value)) table)
+    copy))
+
+(-> world-sidebar--prune-view-state (sidebar-projection list) null)
+(defun world-sidebar--prune-view-state (view inputs)
   "Drop counts and fold choices for channels and groups absent from a complete catalogue."
   (let ((live (make-hash-table :test #'equal)))
     (flet ((prune (table)
@@ -595,55 +609,83 @@
                         (declare (ignore value))
                         (unless (gethash key live) (remhash key table)))
                       table)))
-      (dolist (channel (getf inputs :channels))
-        (setf (gethash (channel-identifier channel) live) t))
-      (when (getf inputs :inbox)
-        (setf (gethash (channel-identifier (getf inputs :inbox)) live) t))
-      (prune (world-sidebar-seen sidebar))
-      (prune (world-sidebar-mentions-seen sidebar))
-      (dolist (group (getf inputs :groups))
-        (setf (gethash (world-repository-group-key group) live) t))
-      (prune (world-sidebar-toggled sidebar))))
+      (dolist (record (getf inputs :topology))
+        (case (getf record :kind)
+          ((:home :channel)
+           (setf (gethash (getf record :channel-id) live) t))))
+      (prune (sidebar-projection-seen view))
+      (prune (sidebar-projection-mentions-seen view))
+      (dolist (record (getf inputs :topology))
+        (when (eq (getf record :kind) ':workspace)
+          (setf (gethash (getf record :key) live) t)))
+      (setf (sidebar-projection-toggled view) (world-sidebar--copy-table (sidebar-projection-toggled view)))
+      (prune (sidebar-projection-toggled view))))
   nil)
 
 (-> world-sidebar--take (world-sidebar list) boolean)
 (defun world-sidebar--take (sidebar inputs)
-  "Publish INPUTS and the corresponding result, preserving selection by key.
+  "Reproject a local view edit using already accepted catalogue records."
+  (let ((view (world-sidebar--view sidebar)))
+    (world-sidebar--prepare view inputs)
+    (when (shiftf (world-sidebar-prepared sidebar) nil)
+      (setf (world-sidebar-projection-pending-p sidebar) t)
+      (sb-thread:condition-broadcast (world-sidebar-condition-variable sidebar)))
+    (world-sidebar--publish sidebar view)))
 
-The caller holds the sidebar lock when the gatherer is active."
-  (let* ((previous (world-sidebar-result sidebar))
-         (selected (world-sidebar--item sidebar (world-sidebar-selected sidebar)))
-         (current  (world-sidebar-current sidebar))
-         (index    (world-sidebar-index sidebar)))
-    (let* ((old-inputs (world-sidebar-inputs sidebar))
-           (topology   (and index
-                            (loop for key in '(:inbox :channels :groups :names)
-                                  always (eq (getf inputs key) (getf old-inputs key)))
-                            (sidebar-index-topology index))))
-      (unless (and topology (equal current (sidebar-index-current index))
-                   (loop for key in '(:statuses :pending :runtime-unknown-p)
-                         always (equal (getf inputs key) (getf old-inputs key))))
-        (setf index (world-sidebar--index sidebar (or topology (world-sidebar--topology inputs)) inputs))))
-    (multiple-value-bind (result lines) (world-sidebar--result sidebar index)
-      (setf (world-sidebar-inputs sidebar) inputs
-            (world-sidebar-index sidebar) index
-            (world-sidebar-result sidebar) result
-            (world-sidebar-result-lines sidebar) lines)
-      (unless (and (= (length result) (length previous))
-                   (every #'sidebar-item-equal-p result previous))
-        (setf (world-sidebar-selected sidebar)
-              (or (and selected
-                       (position (sidebar-node-key (sidebar-item-node selected)) result
-                                 :test #'equal
-                                 :key  (lambda (item) (sidebar-node-key (sidebar-item-node item)))))
-                  0))
-        (incf (world-sidebar-result-revision sidebar))
-        t))))
+(-> world-sidebar--prepare (sidebar-projection list &key (:prune-p boolean)) null)
+(defun world-sidebar--prepare (view inputs &key prune-p)
+  "Project INPUTS and prepare a selection lookup only when visible rows changed."
+  (let* ((old-inputs (sidebar-projection-inputs view))
+         (current    (sidebar-projection-current view))
+         (index      (sidebar-projection-index view))
+         (topology   (and index
+                          (eq (getf inputs :topology) (getf old-inputs :topology))
+                          (sidebar-index-topology index))))
+    (unless (and topology (equal current (sidebar-index-current index))
+                 (loop for key in '(:statuses :runtime-unknown-p)
+                       always (equal (getf inputs key) (getf old-inputs key))))
+      (setf (sidebar-projection-seen view) (world-sidebar--copy-table (sidebar-projection-seen view))
+            (sidebar-projection-mentions-seen view) (world-sidebar--copy-table (sidebar-projection-mentions-seen view)))
+      (when (and prune-p (or (not topology) (getf old-inputs :runtime-unknown-p)))
+        (world-sidebar--prune-view-state view inputs))
+      (setf (sidebar-projection-index view)
+            (world-sidebar--index view (or topology (getf inputs :projected-topology)
+                                           (world-sidebar--topology inputs)) inputs)))
+    (multiple-value-bind (result lines) (world-sidebar--result view (sidebar-projection-index view))
+      (let ((previous (sidebar-projection-result view)))
+        (unless (and (= (length result) (length previous)) (every #'sidebar-item-equal-p result previous))
+          (let ((positions (make-hash-table :test #'equal :size (length result))))
+            (loop for item across result for index from 0
+                  do (setf (gethash (sidebar-node-key (sidebar-item-node item)) positions) index))
+            (setf (sidebar-projection-positions view) positions))))
+      (setf (sidebar-projection-inputs view) inputs
+            (sidebar-projection-result view) result
+            (sidebar-projection-lines view) lines)))
+  nil)
+
+(-> world-sidebar--publish (world-sidebar sidebar-projection) boolean)
+(defun world-sidebar--publish (sidebar view)
+  "Install prepared rows and preserve the current selection by key under the sidebar lock."
+  (let ((selected (world-sidebar--item sidebar (world-sidebar-selected sidebar))))
+    (setf (world-sidebar-inputs sidebar) (sidebar-projection-inputs view)
+          (world-sidebar-index sidebar) (sidebar-projection-index view)
+          (world-sidebar-result sidebar) (sidebar-projection-result view)
+          (world-sidebar-result-lines sidebar) (sidebar-projection-lines view)
+          (world-sidebar-seen sidebar) (sidebar-projection-seen view)
+          (world-sidebar-mentions-seen sidebar) (sidebar-projection-mentions-seen view)
+          (world-sidebar-toggled sidebar) (sidebar-projection-toggled view))
+    (incf (world-sidebar-view-revision sidebar))
+    (when-let ((positions (sidebar-projection-positions view)))
+      (setf (world-sidebar-selected sidebar)
+            (if selected (gethash (sidebar-node-key (sidebar-item-node selected)) positions 0) 0))
+      (incf (world-sidebar-result-revision sidebar))
+      t)))
 
 (-> world-sidebar--toggle (world-sidebar sidebar-fold) null)
 (defun world-sidebar--toggle (sidebar node)
   "Open or close NODE, retaining the choice when the terminal switches channels."
   (with-lock-held ((world-sidebar-lock sidebar))
+    (setf (world-sidebar-toggled sidebar) (world-sidebar--copy-table (world-sidebar-toggled sidebar)))
     (setf (gethash (second (sidebar-entry-key node)) (world-sidebar-toggled sidebar))
           (if (sidebar-fold-open-p node) ':closed ':open))
     (world-sidebar--take sidebar (world-sidebar-inputs sidebar)))
@@ -665,7 +707,7 @@ The caller holds the sidebar lock when the gatherer is active."
   "Materialize SIDEBAR's complete gathered tree, including descendants of closed nodes."
   (with-lock-held ((world-sidebar-lock sidebar))
     (when-let ((index (world-sidebar-index sidebar)))
-      (let ((result (world-sidebar--result sidebar index :include-closed-p t)))
+      (let ((result (world-sidebar--result (world-sidebar--view sidebar) index :include-closed-p t)))
         (map 'list #'sidebar-item-entry result)))))
 
 (-> world-sidebar-entries (world-sidebar) list)
@@ -675,90 +717,75 @@ The caller holds the sidebar lock when the gatherer is active."
 
 (-> world-sidebar-agent-name (world-sidebar string) (option string))
 (defun world-sidebar-agent-name (sidebar identifier)
-  "Return the resident agent's display name for IDENTIFIER, when known.
-
-Use the sidebar's catalogue first. A command may open a channel the sidebar
-has not seen yet; check the durable world in that case."
-  (or (rest (assoc identifier (getf (world-sidebar-inputs sidebar) :names) :test #'equal))
-      (handler-case
-          (rest (assoc identifier
-                       (world-sidebar--names (world-load (world-sidebar-configuration sidebar)))
-                       :test #'equal))
-        (autolith-error ()
-          nil))))
+  "Look up the display name for the resident agent of IDENTIFIER in the catalogue."
+  (loop for record in (getf (world-sidebar-inputs sidebar) :topology)
+        when (and (eq (getf record :kind) ':channel) (equal (getf record :channel-id) identifier))
+          return (getf record :name)))
 
 (-> world-sidebar--topology (list) sidebar-topology)
 (defun world-sidebar--topology (inputs)
-  "Index catalogue order and workspace trees without runtime state."
-  (destructuring-bind (&key inbox channels groups names &allow-other-keys) inputs
-    (let ((by-id      (make-hash-table :test #'equal))
-          (name-by-id (make-hash-table :test #'equal)))
-      (loop for (identifier . name) in names
-            do (setf (gethash identifier name-by-id) name))
-      (labels ((channel-node (channel)
-                 "Index the display fields of CHANNEL."
-                 (let* ((identifier (channel-identifier channel))
-                        (name       (gethash identifier name-by-id))
-                        (title      (channel-title channel))
-                        (path       (world-sidebar--short-path (channel-workspace channel))))
-                   (setf (gethash identifier by-id)
-                         (make-sidebar-node
-                          :key       (list ':channel identifier)
-                          :fields    (list name (conversation-identifier-display identifier) title path)
-                          :arguments (list :identifier identifier :parent (channel-parent channel)
-                                           :name name :title title :path path :depth 0)))))
+  "Link the display rows from the server and index them by catalogue rank."
+  (let ((home       nil)
+        (workspaces nil)
+        (ancestors  nil)
+        (level      0)
+        (ranks      nil))
+    (dolist (record (getf inputs :topology))
+      (let ((identifier (getf record :channel-id))
+            (name       (getf record :name))
+            (path       (getf record :path)))
+        (case (getf record :kind)
+          (:home
+           (setf home (make-sidebar-node :type 'sidebar-home :key (list ':channel identifier)
+                                         :arguments (list :identifier identifier))))
+          (:workspace
+           (let* ((key  (getf record :key))
+                  (node (make-sidebar-node :type 'sidebar-workspace :key (list ':workspace key)
+                                           :arguments (list :key key :name name :path path))))
+             (push node workspaces)
+             (setf ancestors (list node) level 0)))
+          (:channel
+           (let* ((depth (getf record :depth))
+                  (title (getf record :title))
+                  (node  (make-sidebar-node
+                          :key (list ':channel identifier) :depth depth
+                          :fields    (list name (getf record :display-id) title path)
+                          :arguments (list :identifier identifier :parent (getf record :parent)
+                                           :name name :title title :path path :depth 0))))
+             (loop while (> level depth) do (pop ancestors) (decf level))
+             (unless (and ancestors (= level depth))
+               (error 'autolith-error :message "Invalid catalogue display depth."))
+             (push node (sidebar-node-children (first ancestors)))
+             (push node ancestors)
+             (incf level)
+             (push (cons (getf record :rank) node) ranks))))))
+    (setf workspaces (nreverse workspaces))
+    (when home
+      (setf (sidebar-node-children home) (reverse workspaces)))
+    (labels ((finish (node)
+               "Restore preorder and count the descendant channels of NODE."
+               (setf (sidebar-node-children node) (nreverse (sidebar-node-children node))
+                     (sidebar-node-nested node)
+                     (loop for child in (sidebar-node-children node)
+                           sum (+ (finish child) (if (eq (sidebar-node-type child) 'sidebar-channel) 1 0))))))
+      (if home
+          (finish home)
+          (mapc #'finish workspaces)))
+    (make-sidebar-topology :home home :workspaces workspaces
+                           :channels (mapcar #'rest (sort ranks #'< :key #'first)))))
 
-               (nest (node children)
-                 "Set the children and count the descendant channels of NODE."
-                 (setf (sidebar-node-children node) children
-                       (sidebar-node-nested node)
-                       (loop for child in children
-                             sum (+ (sidebar-node-nested child)
-                                    (if (eq (sidebar-node-type child) 'sidebar-channel) 1 0))))
-                 node)
-
-               (tree-node (tree depth)
-                 "Link the indexed nodes in TREE and assign their tree depths."
-                 (let ((node (gethash (channel-identifier (first tree)) by-id)))
-                   (setf (sidebar-node-depth node) depth)
-                   (nest node (loop for child in (rest tree) collect (tree-node child (1+ depth))))))
-
-               (group-node (group)
-                 "Index the workspace heading and channel trees of GROUP."
-                 (let* ((directory (world-repository-group-directory group))
-                        (key       (world-repository-group-key group))
-                        (node      (make-sidebar-node
-                                    :type      'sidebar-workspace
-                                    :key       (list ':workspace key)
-                                    :arguments (list :key key :name (world-workspace-leaf directory)
-                                                     :path (world-sidebar--short-path directory)))))
-                   (nest node (loop for tree in (world-channel-forest (world-repository-group-channels group))
-                                    collect (tree-node tree 0))))))
-        (let* ((ranked     (mapcar #'channel-node channels))
-               (workspaces (mapcar #'group-node (or groups (world-repository-workspace-groups channels nil))))
-               (home       (when inbox
-                             (let ((identifier (channel-identifier inbox)))
-                               (nest (make-sidebar-node :type      'sidebar-home
-                                                        :key       (list ':channel identifier)
-                                                        :arguments (list :identifier identifier))
-                                     workspaces)))))
-          (make-sidebar-topology :channels ranked :workspaces workspaces :home home))))))
-
-(-> world-sidebar--index (world-sidebar sidebar-topology list) sidebar-index)
-(defun world-sidebar--index (sidebar topology inputs)
+(-> world-sidebar--index (sidebar-projection sidebar-topology list) sidebar-index)
+(defun world-sidebar--index (view topology inputs)
   "Project runtime state onto fresh nodes and sum unread counts for all descendants."
-  (let ((current       (world-sidebar-current sidebar))
+  (let ((current       (sidebar-projection-current view))
         (unknown-p     (getf inputs :runtime-unknown-p))
         (status-by-id  (make-hash-table :test #'equal))
         (pending-by-id (make-hash-table :test #'equal))
         (projected     (make-hash-table :test #'eq)))
-    (loop for (identifier . count) in (getf inputs :pending)
-          do (setf (gethash identifier pending-by-id) count))
-    (unless unknown-p
-      (loop for status in (getf inputs :statuses)
-            for identifier = (getf status :session-id)
-            when (stringp identifier)
-              do (setf (gethash identifier status-by-id) status)))
+    (loop for status in (getf inputs :statuses)
+          for identifier = (getf status :channel-id)
+          do (setf (gethash identifier pending-by-id) (getf status :pending 0)
+                   (gethash identifier status-by-id) status))
     (labels ((channel-node (source)
                "Project SOURCE and update unread baselines, including those of folded channels."
                (let* ((node       (copy-sidebar-node source))
@@ -769,20 +796,20 @@ has not seen yet; check the durable world in that case."
                        (append (sidebar-node-arguments source)
                                (list :state              (cond (unknown-p
                                                                 ':unknown)
-                                                               (status
+                                                               ((keywordp (getf status :state))
                                                                 (getf status :state))
                                                                (t
                                                                 ':absent))
-                                     :waiting-for-jobs-p (and (getf status :waiting-for-input-p)
+                                     :waiting-for-jobs-p (and (not unknown-p) (getf status :waiting-for-input-p)
                                                               (getf status :waiting-for-jobs-p) t)
-                                     :attached-p         (and (getf status :terminal-attached-p) t)
+                                     :attached-p         (and (not unknown-p) (getf status :terminal-attached-p) t)
                                      :current-p          current-p
-                                     :unread             (world-sidebar--unread (world-sidebar-seen sidebar) identifier
-                                                                                :count       (getf status :message-count)
-                                                                                :caught-up-p current-p)
-                                     :mentions           (world-sidebar--unread (world-sidebar-mentions-seen sidebar) identifier
-                                                                                :count       (getf status :mention-count)
-                                                                                :caught-up-p current-p)
+                                      :unread            (world-sidebar--unread (sidebar-projection-seen view) identifier
+                                                                               :count       (getf status :message-count)
+                                                                               :caught-up-p current-p)
+                                      :mentions          (world-sidebar--unread (sidebar-projection-mentions-seen view) identifier
+                                                                               :count       (getf status :mention-count)
+                                                                               :caught-up-p current-p)
                                      :pending            (gethash identifier pending-by-id 0))))
                  (setf (gethash source projected) node)))
 
@@ -811,15 +838,15 @@ has not seen yet; check the durable world in that case."
                  (identifier (second (sidebar-node-key source))))
             (setf (sidebar-node-arguments node)
                   (list :identifier identifier :current-p (equal identifier current)
-                        :unread (or (rest (assoc identifier (getf inputs :pending) :test #'string=)) 0))
+                        :unread (gethash identifier pending-by-id 0))
                   roots (list (nest node roots)))))
         (make-sidebar-index :topology topology :current current :channels ranked :roots roots)))))
 
-(-> world-sidebar--result (world-sidebar sidebar-index &key (:include-closed-p boolean))
+(-> world-sidebar--result (sidebar-projection sidebar-index &key (:include-closed-p boolean))
     (values vector (integer 0)))
-(defun world-sidebar--result (sidebar index &key include-closed-p)
+(defun world-sidebar--result (view index &key include-closed-p)
   "Project INDEX into lightweight entries for navigation; return them and their total line count."
-  (let* ((filter     (world-sidebar-filter sidebar))
+  (let* ((filter     (sidebar-projection-filter view))
          (filtered-p (and (not include-closed-p) (plusp (length filter))))
          (line       0)
          (items      (make-array 0 :adjustable t :fill-pointer 0)))
@@ -840,7 +867,7 @@ has not seen yet; check the durable world in that case."
                (let* ((children (sidebar-node-children node))
                       (open-p   (and children
                                      (ecase (gethash (second (sidebar-node-key node))
-                                                     (world-sidebar-toggled sidebar) ':default)
+                                                     (sidebar-projection-toggled view) ':default)
                                        (:open
                                         t)
                                        (:closed
@@ -866,119 +893,103 @@ has not seen yet; check the durable world in that case."
                 do (visit root first-p))))
     (values items line)))
 
-(-> world-sidebar--gather
-    (world-sidebar &key (:domains list) (:previous list)) list)
-(defun world-sidebar--gather (sidebar &key (domains *world-change-domains*) previous)
-  "Refresh DOMAINS against the gatherer's latest observation, not the terminal's displayed rows."
-  (let* ((configuration (world-sidebar-configuration sidebar))
-         (complete-p    (or (null previous) (getf previous :runtime-unknown-p)))
-         (catalogue-p   (or complete-p (member ':catalogue domains) (member ':history domains)))
-         (inputs        (copy-list previous)))
-    (when (or catalogue-p (member ':status domains))
-      (multiple-value-bind (statuses known-p) (world-sidebar--statuses sidebar)
-        (setf (getf inputs :statuses) statuses
-              (getf inputs :runtime-unknown-p) (not known-p))))
-    (when catalogue-p
-      (let* ((world      (world-channel-catalogue configuration :statuses (getf inputs :statuses)))
-             (channels   (world-sidebar--channels sidebar world :complete-p (not (getf inputs :runtime-unknown-p))))
-             (memo       (world-sidebar--repository-memo sidebar channels))
-             (groups     (world-repository-groups channels nil :memo memo))
-             (remembered (handler-case (world-repository-remember configuration channels groups)
-                           (autolith-error () channels))))
-        (unless (eq remembered channels)
-          (setf channels remembered
-                groups (world-repository-groups channels nil :memo memo)))
-        (setf (getf inputs :inbox) (world-inbox-channel world)
-              (getf inputs :channels) channels
-              (getf inputs :groups) groups
-              (getf inputs :names) (world-sidebar--names world))))
-    (when (or complete-p (member ':inbox domains))
-      (setf (getf inputs :pending) (world-sidebar--pending configuration)))
-    inputs))
+(-> world-sidebar--read-catalogue (world-sidebar (integer 0) list) list)
+(defun world-sidebar--read-catalogue (sidebar epoch previous)
+  "Read one catalogue, restarting from full pages if a continuation expires."
+  (let ((offset            0)
+        (revision          (getf previous :revision))
+        (topology-revision (getf previous :topology-revision))
+        (status-only-p     (not (null previous)))
+        (topology          nil)
+        (statuses          nil)
+        (restarted-p       nil))
+    (loop
+      (unless (with-lock-held ((world-sidebar-lock sidebar))
+                (and (eql epoch (world-sidebar-connection-epoch sidebar))
+                     (not (world-sidebar-stopping-p sidebar))))
+        (return nil))
+      (let* ((reply   (funcall (world-sidebar-request-function sidebar) ':catalogue
+                               (list :revision revision :topology-revision topology-revision
+                                     :offset offset :status-only-p status-only-p)))
+             (kind    (getf reply :kind))
+             (next    (getf reply :next-offset))
+             (records (getf reply :records)))
+        (unless (and (member kind '(:full :status))
+                     (typep (getf reply :revision) '(integer 1))
+                     (typep (getf reply :topology-revision) '(integer 1))
+                     (eql offset (getf reply :offset))
+                     (or (null next) (and records (eql next (+ offset (length records))))))
+          (error 'autolith-error :message "Invalid catalogue page."))
+        (cond
+          ((getf reply :stale-p)
+           (unless (and (plusp offset) (not (eql revision (getf reply :revision)))
+                        (not (or next records (getf reply :unchanged-p))))
+             (error 'autolith-error :message "Invalid stale catalogue page."))
+           (when restarted-p
+             (error 'autolith-error :message "Catalogue changed twice before the read completed."))
+           (setf restarted-p t)
+           (setf offset 0 revision nil topology-revision nil status-only-p nil topology nil statuses nil))
+          ((getf reply :unchanged-p)
+           (unless (and (zerop offset) previous (not (or next records))
+                        (eql revision (getf reply :revision))
+                        (eql topology-revision (getf reply :topology-revision)))
+             (error 'autolith-error :message "Invalid unchanged catalogue page."))
+           (return previous))
+          (t
+           (unless (or (zerop offset)
+                       (and (eql revision (getf reply :revision))
+                            (eql topology-revision (getf reply :topology-revision))
+                            (eq kind (if status-only-p ':status ':full))))
+             (error 'autolith-error :message "Inconsistent catalogue page."))
+           (when (and (eq kind ':status)
+                      (not (and status-only-p previous
+                                (eql topology-revision (getf reply :topology-revision)))))
+             (error 'autolith-error :message "Status page has no matching catalogue topology."))
+           (setf revision (getf reply :revision)
+                 topology-revision (getf reply :topology-revision)
+                 status-only-p (eq kind ':status))
+           (dolist (record records)
+             (let ((record-kind (getf record :kind)))
+               (when (and status-only-p (not (eq record-kind ':status)))
+                 (error 'autolith-error :message "Topology record in a catalogue status page."))
+               (unless (world-sidebar--record-fields-p record-kind record)
+                 (error 'autolith-error :message "Invalid catalogue row fields."))
+               (ecase record-kind
+                 ((:home :workspace :channel)
+                  (push record topology))
+                 (:status
+                  (push record statuses))
+                 (:participant
+                  nil))))
+           (unless next
+             (return (let ((inputs (list :revision revision :topology-revision topology-revision
+                                         :topology (if status-only-p (getf previous :topology) (nreverse topology))
+                                         :statuses (nreverse statuses))))
+                       (setf (getf inputs :projected-topology)
+                             (if status-only-p (getf previous :projected-topology) (world-sidebar--topology inputs)))
+                       inputs)))
+           (setf offset next)))))))
 
-(-> world-sidebar--repository-memo (world-sidebar list) list)
-(defun world-sidebar--repository-memo (sidebar channels)
-  "Return cached Git metadata while its age and CHANNELS' saved identities permit it.
-
-A newly captured repository identity invalidates older Git observations before
-those observations can replace the durable pair. Channel presentation order is
-not part of that identity."
-  (let* ((now        (funcall (world-sidebar-clock-function sidebar)))
-         (identities (sort (loop for channel in channels
-                                 collect (list (channel-identifier channel) (channel-workspace channel)
-                                               (channel-repository-key channel)
-                                               (channel-repository-directory channel)))
-                           #'string< :key #'first))
-         (kept       (world-sidebar-repository-memo sidebar)))
-    (if (and kept
-             (equal identities (second kept))
-             (< (- now (first kept))
-                (* *world-sidebar-repository-seconds* internal-time-units-per-second)))
-        (third kept)
-        (third (setf (world-sidebar-repository-memo sidebar)
-                     (list now identities (world-repository-make-memo)))))))
-
-(-> world-sidebar--names (world) list)
-(defun world-sidebar--names (world)
-  "Return (CHANNEL-ID . NAME) pairs naming the agent that resides in each of WORLD's channels.
-
-An agent still called by its channel's identifier has no name worth showing."
-  (loop for participant in (world-participants world)
-        for residence = (participant-residence participant)
-        when (and (eq (participant-kind participant) ':agent)
-                  residence
-                  (not (string-equal (participant-name participant)
-                                     (conversation-identifier-display residence))))
-          collect (cons residence (participant-name participant))))
-
-(-> world-sidebar--channels (world-sidebar world &key (:complete-p boolean)) list)
-(defun world-sidebar--channels (sidebar world &key (complete-p t))
-  "Return catalogue channels except the inbox, newest history first.
-
-A newly hosted channel without durable history sorts by its creation time."
-  (let ((channels (remove-if #'channel-inbox-p (world-channels world)))
-        (active   (make-hash-table :test #'equal)))
-    (conversation-pathnames-for-ids (world-sidebar-configuration sidebar) (mapcar #'channel-identifier channels)
-                                    :cache            (world-sidebar-pathnames sidebar)
-                                    :active-pathnames active)
-    ;; Only the gathering thread owns the locator cache. Its keys pair the
-    ;; lookup precedence with a channel identifier.
-    (when complete-p
-      (maphash (lambda (key pathname)
-                 (declare (ignore pathname))
-                 (unless (world-channel-find world (rest key))
-                   (remhash key (world-sidebar-pathnames sidebar))))
-               (world-sidebar-pathnames sidebar)))
-    (mapcar #'rest
-            (stable-sort
-             (mapcar (lambda (channel)
-                       (let* ((pathname (gethash (channel-identifier channel) active))
-                              (date     (and pathname (file-write-date pathname))))
-                         (cons (or date (channel-created-at channel)) channel)))
-                     channels)
-             #'> :key #'first))))
-
-(-> world-sidebar--statuses (world-sidebar) (values list boolean))
-(defun world-sidebar--statuses (sidebar)
-  "Return live statuses and whether the endpoint answered; signal query failures."
-  (if-let ((entry (world-client-entry (world-sidebar-configuration sidebar))))
-      (values (mapcar #'rest (getf (rest (world-terminal-query-record entry ':channels)) :channels)) t)
-      (values nil nil)))
-
-(-> world-sidebar--pending (configuration) list)
-(defun world-sidebar--pending (configuration)
-  "Return (CHANNEL-ID . COUNT) pairs for the channels with deliveries waiting in their inbox."
-  (let ((directory (merge-pathnames "world/inbox/" (config :data-root configuration))))
-    (if (uiop:directory-exists-p directory)
-        (loop for pathname in (uiop:directory-files directory "*.sexp")
-              for identifier = (pathname-name pathname)
-              for count = (handler-case
-                              (length (world-inbox-deliveries configuration identifier))
-                            (autolith-error ()
-                              0))
-              when (plusp count)
-                collect (cons identifier count))
-        nil)))
+(-> world-sidebar--record-fields-p (t list) boolean)
+(defun world-sidebar--record-fields-p (kind record)
+  "Return whether the fields in RECORD can be used to project and render a sidebar row."
+  (case kind
+    (:home
+     (stringp (getf record :channel-id)))
+    (:workspace
+     (every (lambda (key) (stringp (getf record key))) '(:key :name :path)))
+    (:channel
+     (and (every (lambda (key) (stringp (getf record key))) '(:channel-id :display-id :path))
+          (every (lambda (key) (typep (getf record key) '(option string))) '(:parent :name :title))
+          (every (lambda (key) (typep (getf record key) '(integer 0))) '(:depth :rank))))
+    (:status
+     (and (stringp (getf record :channel-id))
+          (typep (getf record :state) '(option keyword))
+          (typep (getf record :pending 0) '(integer 0))
+          (every (lambda (key) (typep (getf record key) '(option (integer 0))))
+                 '(:message-count :mention-count))))
+    (:participant
+     t)))
 
 (-> world-sidebar--unread
     (hash-table string &key (:count (option integer)) (:caught-up-p boolean))
@@ -995,14 +1006,3 @@ CAUGHT-UP-P because this client looks at it. Without a COUNT nothing is known."
      (when (or caught-up-p (null (gethash identifier baselines)))
        (setf (gethash identifier baselines) count))
      (max 0 (- count (gethash identifier baselines))))))
-
-(-> world-sidebar--short-path (string) string)
-(defun world-sidebar--short-path (workspace)
-  "Return WORKSPACE without its trailing slash, with the home directory as a tilde."
-  (let* ((home    (namestring (user-homedir-pathname)))
-         (trimmed (string-right-trim "/" workspace)))
-    (if (and (> (length home) 1)
-             (>= (length workspace) (length home))
-             (string= home workspace :end2 (length home)))
-        (concatenate 'string "~/" (string-right-trim "/" (subseq workspace (length home))))
-        trimmed)))

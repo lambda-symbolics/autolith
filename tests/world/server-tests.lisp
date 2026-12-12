@@ -46,303 +46,125 @@
       (let* ((server        (world-server-create configuration :permission-mode permission-mode))
              (sweep-seconds *world-server-sweep-seconds*)
              (main          (make-thread
-                             (lambda ()
-                               (let ((*world-server-sweep-seconds* sweep-seconds))
-                                 (world-server-serve server)))
-                             :name "Autolith world server test main")))
+                              (lambda ()
+                                (let ((*world-server-sweep-seconds* sweep-seconds))
+                                  (unwind-protect (world-server-serve server)
+                                    (world-server--shutdown server))))
+                              :name "Autolith world server test main")))
        (unwind-protect
             (funcall function server)
-         (world-server-stop server)
-         (test-assert (task-tests--wait-until
-                       (lambda () (not (thread-alive-p main))) 30)
-                      "a stopped world server ends once its channels ended")
-         (image-daemon:daemon-stop-thread main)
-         (world-server--shutdown server)))))
+         (unless (world-server-stopping-p server)
+           (world-server-stop server))
+         (let ((result (sb-thread:join-thread main :default ':unfinished :timeout 30)))
+           (when (thread-alive-p main) (image-daemon:daemon-stop-thread main))
+           (test-assert (not (eq result ':unfinished)) "the world server finishes shutdown"))))))
   nil)
 
-(-> world-server-tests--open (cons string &rest t) list)
-(defun world-server-tests--open (entry workspace &rest arguments)
-  "Open a channel for WORKSPACE through the world ENTRY with ARGUMENTS and return the response."
-  (world-terminal-query-record entry ':open
-                           (append (list :directory workspace
-                                         :rows      30
-                                         :columns   90
-                                         :styled-p  nil)
-                                   arguments)))
+(-> world-server-tests--call-with-mux (world-server function &key (:capabilities list)) t)
+(defun world-server-tests--call-with-mux (server function &key capabilities)
+  "Call FUNCTION with an authenticated connection to SERVER, and close it on exit."
+  (let ((connection (world-mux-connect (world-server-locator server) :capabilities capabilities)))
+    (unwind-protect (funcall function connection)
+      (world-mux-close connection))))
 
-(-> world-server-tests--session (world-server string) channel-endpoint)
-(defun world-server-tests--session (server identifier)
-  "Return the world-terminal session of channel IDENTIFIER hosted by SERVER."
-  (let ((host (world-server--find-host server identifier)))
-    (unless host
-      (error "Channel ~A is not hosted." identifier))
-    (or (application-channel-endpoint (world-host-application host))
-        (error "Channel ~A has no session." identifier))))
-
-(-> world-server-tests--call-with-endpoint-failure
-    (image-daemon:daemon-runtime (option serious-condition) function) null)
-(defun world-server-tests--call-with-endpoint-failure (runtime failure function)
-  "Call FUNCTION with an injector that signals FAILURE or closes the listener."
-  (let ((thread    (image-daemon:daemon-runtime-server-thread runtime))
-        (connected (sb-thread:make-semaphore))
-        (wait      (symbol-function 'image-daemon::daemon-runtime--wait-for-client)))
-    (test-call-with-function-replacements
-     (list (list 'image-daemon::daemon-runtime--wait-for-client
-                 (lambda (candidate)
-                   (if (and (eq candidate runtime) (eq (current-thread) thread))
-                       (progn
-                         (unless (sb-thread:wait-on-semaphore connected :timeout 10)
-                           (error "The failure injection connection was not established."))
-                         (if failure
-                             (error failure)
-                             (progn
-                              (sb-bsd-sockets:socket-close
-                               (image-daemon:daemon-runtime-listener candidate))
-                              (funcall wait candidate))))
-                       (funcall wait candidate)))))
-     (lambda ()
-       (flet ((inject ()
-                "Wake the listener and release the synchronous failure after socket cleanup."
-                (unwind-protect
-                     (multiple-value-bind (socket stream)
-                         (world-terminal-connect (image-daemon:daemon-runtime-port runtime))
-                       (unwind-protect (close stream)
-                         (sb-bsd-sockets:socket-close socket)))
-                  (sb-thread:signal-semaphore connected))))
-         (unwind-protect (funcall function #'inject)
-           (sb-thread:signal-semaphore connected)
-           (test-assert
-            (task-tests--wait-until (lambda () (not (thread-alive-p thread))) 10)
-            "the failed accept thread exits without cancelling a healthy listener"))))))
+(-> test-world-independent-client-launch () null)
+(defun test-world-independent-client-launch ()
+  "Verify the endpoint frame on the child's standard input, its exact arguments, and its exit status."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (let ((program (merge-pathnames "independent-client.lisp" root)))
+       (with-open-file (stream program :direction ':output :if-exists ':error)
+         (write
+          '(handler-case
+               (let* ((stdin (loop for stream = *standard-input* then (symbol-value (synonym-stream-symbol stream))
+                                   until (not (typep stream 'synonym-stream))
+                                   finally (return stream)))
+                      (input (sb-sys:make-fd-stream (sb-sys:fd-stream-fd stdin)
+                                                   :input t :element-type '(unsigned-byte 8)))
+                      (size  (loop with value = 0
+                                   repeat 4
+                                   do (setf value (+ (ash value 8) (read-byte input)))
+                                   finally (return value))))
+                 (unless (<= 1 size 4096) (sb-ext:exit :code 11))
+                 (let ((data (make-array size :element-type '(unsigned-byte 8))))
+                   (unless (and (= size (read-sequence data input)) (eq :eof (read-byte input nil :eof)))
+                     (sb-ext:exit :code 11))
+                   (let* ((*read-eval* nil)
+                          (frame       (read-from-string (sb-ext:octets-to-string data :external-format :utf-8)))
+                          (endpoint    (rest frame)))
+                     (sb-ext:exit
+                      :code (if (and (equal (rest sb-ext:*posix-argv*) '("two words" "literal;arg"))
+                                     (eq (first frame) :endpoint)
+                                     (= (length endpoint) 10)
+                                     (equal (getf endpoint :host) "127.0.0.1")
+                                     (typep (getf endpoint :port) '(integer 1 65535))
+                                     (plusp (length (getf endpoint :token)))
+                                     (= (getf endpoint :version) 1)
+                                     (plusp (length (getf endpoint :server-id))))
+                                75
+                                12)))))
+             (error () (sb-ext:exit :code 13)))
+          :stream stream :readably t))
+       (test-assert
+        (= 75 (main--run-independent-client
+               (list (namestring sb-ext:*runtime-pathname*) "--script" (namestring program)
+                     "two words" "literal;arg")
+               configuration))
+        "The child received the endpoint frame, EOF and exact arguments.")
+       (test-assert (world-server-running-p (world-server-configuration server))
+                    "The independently launched client leaves the world running."))))
   nil)
 
 (-> test-world-server-endpoint-recovery () null)
 (defun test-world-server-endpoint-recovery ()
-  "Test that repeated failures are repaired without losing accepted clients."
-  (let ((*world-server-sweep-seconds* 1/100))
-    (world-server-tests--call
-     (lambda (server configuration root)
-       (declare (ignore root))
-       (let* ((runtime    (world-server-runtime server))
-              (thread     (image-daemon:daemon-runtime-server-thread runtime))
-              (token      (image-daemon:daemon-runtime-token runtime))
-              (created-at (image-daemon:daemon-runtime-created-at runtime))
-              (hook       (image-daemon:daemon-runtime-error-function runtime))
-              (entered    (sb-thread:make-semaphore))
-              (release    (sb-thread:make-semaphore))
-              (barrier    (sb-thread:make-semaphore))
-              (failure    (make-condition 'simple-error :format-control "Injected accept failure.")))
-         (test-call-with-function-replacements
-          (list (list 'image-daemon:daemon-runtime-error-function
-                      (let ((reader (symbol-function 'image-daemon:daemon-runtime-error-function)))
-                        (lambda (candidate)
-                          (if (eq candidate runtime)
-                              (lambda (condition)
-                                (funcall hook condition)
-                                (when (eq (current-thread) thread)
-                                  (funcall hook condition)
-                                  (sb-thread:signal-semaphore entered)
-                                  (sb-thread:wait-on-semaphore release)))
-                              (funcall reader candidate))))))
-          (lambda ()
-            (multiple-value-bind (socket stream)
-                (world-terminal-connect (image-daemon:daemon-runtime-port runtime))
-              (unwind-protect
-                   (progn
-                     (test-assert
-                      (task-tests--wait-until
-                       (lambda () (image-daemon:daemon-runtime-client-sockets runtime)) 10)
-                      "a request connection is accepted before the listener fails")
-                     (world-server-tests--call-with-endpoint-failure
-                      runtime failure
-                      (lambda (inject)
-                        (unwind-protect
-                             (progn
-                               (funcall inject)
-                               (test-assert (sb-thread:wait-on-semaphore entered :timeout 10)
-                                            "the real accept thread enters its installed owner failure hook")
-                               (world-server--enqueue server (lambda () (sb-thread:signal-semaphore barrier)))
-                               (test-assert (sb-thread:wait-on-semaphore barrier :timeout 10)
-                                            "an exiting handler does not block unrelated owner jobs")
-                               (test-assert
-                                (and (thread-alive-p thread)
-                                     (eq thread (image-daemon:daemon-runtime-server-thread runtime))
-                                     (eq (world-endpoint-failure runtime) failure))
-                                "duplicate reports coalesce and repair waits for the old handler to exit"))
-                          (sb-thread:signal-semaphore release))))
-                     (test-assert
-                      (task-tests--wait-until
-                       (lambda ()
-                         (let ((replacement (image-daemon:daemon-runtime-server-thread runtime)))
-                           (and (not (eq thread replacement))
-                                (thread-alive-p replacement)))) 10)
-                      "the owner starts a replacement listener after the handler exits")
-                     (test-assert
-                      (and (eq runtime (world-server-runtime server))
-                           (equal token (image-daemon:daemon-runtime-token runtime))
-                           (eql created-at (image-daemon:daemon-runtime-created-at runtime))
-                           (world-client-entry configuration))
-                      "repair preserves runtime identity and discoverability")
-                     (world-terminal--write-request stream ':status :token token)
-                     (test-assert (eq (first (test-world-terminal--read-packet stream)) ':ok)
-                                  "a previously accepted connection completes after listener repair")
-                     (test-assert
-                      (eq (first (world-terminal-query-record (world-client-entry configuration) ':status)) ':ok)
-                      "new authenticated connections reach the repaired endpoint")
-                     (loop for previous = (image-daemon:daemon-runtime-server-thread runtime)
-                           repeat 2
-                           do (world-server-tests--call-with-endpoint-failure
-                               runtime nil (lambda (inject) (funcall inject)))
-                              (test-assert
-                               (task-tests--wait-until
-                                (lambda ()
-                                  (and (not (eq previous (image-daemon:daemon-runtime-server-thread runtime)))
-                                       (image-daemon:daemon-runtime-live-p runtime))) 10)
-                               "each closed listener is replaced")
-                              (test-assert
-                               (eq (first (world-terminal-query-record
-                                           (world-client-entry configuration) ':status)) ':ok)
-                               "each replacement serves authenticated requests")))
-                (close stream)
-                (sb-bsd-sockets:socket-close socket)))))))))
-  nil)
-
-(-> world-server-tests--fail-endpoint (image-daemon:daemon-runtime serious-condition) null)
-(defun world-server-tests--fail-endpoint (runtime failure)
-  "Fail the captured accept thread through its installed owner hook and await exit."
-  (let ((thread (image-daemon:daemon-runtime-server-thread runtime)))
-    (world-server-tests--call-with-endpoint-failure
-     runtime failure (lambda (inject) (funcall inject)))
-    (test-assert (and (eq (world-endpoint-failure-thread runtime) thread)
-                      (eq (world-endpoint-failure runtime) failure))
-                 "the installed owner hook captures the actual endpoint failure"))
-  nil)
-
-(-> test-world-server-endpoint-precedence () null)
-(defun test-world-server-endpoint-precedence ()
-  "Exercise stop, checkpoint deferral and superseded-runtime precedence over repair."
-  (with-test-configuration (configuration)
-    (test-call-with-function-replacements
-     (world-server-tests--stubs)
-     (lambda ()
-       (let* ((server  (world-server-create configuration :permission-mode ':auto))
-              (runtime (world-server-runtime server))
-              (thread  (image-daemon:daemon-runtime-server-thread runtime))
-              (failure (make-condition 'simple-error :format-control "Deferred accept failure."))
-              (starts  0))
-         (unwind-protect
-              (progn
-                (world-server-tests--fail-endpoint runtime failure)
-                (test-call-with-function-replacements
-                 (list (list 'image-daemon:daemon-runtime-start
-                             (lambda (candidate)
-                               (test-assert (eq candidate runtime) "only the captured runtime is repaired")
-                               (incf starts)
-                               candidate)))
-                 (lambda ()
-                   (flet ((pending ()
-                            "Install the captured failure of the now-dead accept thread."
-                            (setf (world-endpoint-failure-thread runtime) thread
-                                  (world-endpoint-failure runtime) failure)))
-                     (dolist (state '(:holding :checkpointing))
-                       (pending)
-                       (setf (world-server-holding-p server) (eq state ':holding)
-                             (world-server-checkpointing-p server) (eq state ':checkpointing))
-                       (world-server--recover-endpoint server runtime)
-                       (test-assert (and (zerop starts) (eq failure (world-endpoint-failure runtime)))
-                                    "checkpoint ownership defers rather than loses the pending failure"))
-                     (setf (world-server-holding-p server) nil
-                           (world-server-checkpointing-p server) nil)
-                     (world-server--recover-endpoint server runtime)
-                     (test-assert (= starts 1) "cancelling a drain permits the deferred repair")
-                     (pending)
-                     (setf (world-server-runtime server) nil)
-                     (world-server--recover-endpoint server runtime)
-                     (test-assert (and (= starts 1) (null (world-endpoint-failure runtime))
-                                       (not (world-server-stopping-p server)))
-                                  "a checkpoint-superseded runtime cannot repair or stop its owner")
-                     (setf (world-server-runtime server) runtime)
-                     (pending)
-                     (world-server-stop server)
-                     (world-server--recover-endpoint server runtime)
-                     (test-assert (and (= starts 1) (null (world-endpoint-failure runtime)))
-                                  "STOP wins over a queued recovery")))))
-           (setf (world-server-runtime server) runtime)
-           (world-server--shutdown server))))))
-  nil)
-
-(-> test-world-server-endpoint-escalation () null)
-(defun test-world-server-endpoint-escalation ()
-  "Test that timer and replacement failures stop the world and release its lease."
-  (dolist (mode '(:timer :repair))
-    (with-test-configuration (configuration root)
-      (let ((timer-calls 0))
-        (world-server-tests--call-with-server
-         configuration
-         (lambda (server)
-           (let* ((runtime (world-server-runtime server))
-                  (thread  (image-daemon:daemon-runtime-server-thread runtime))
-                  (identifier
-                    (getf (rest (world-server-tests--open
-                                 (world-client-entry configuration)
-                                 (world-tests--workspace root "endpoint-failure"))) :session-id))
-                  (starts  0)
-                  (done    (sb-thread:make-semaphore)))
-             (multiple-value-bind (connection seen await)
-                 (test-world-terminal--present (world-server-tests--session server identifier))
-               (declare (ignore seen))
-               (unwind-protect
-                    (test-call-with-function-replacements
-                     (list (list 'image-daemon:daemon-runtime-start
-                                 (lambda (candidate)
-                                   (declare (ignore candidate))
-                                   (incf starts)
-                                   (error "Injected transport repair failure.")))
-                           (list 'image-daemon:daemon-runtime-notify
-                                 #'world-terminal-runtime-notify))
-                     (lambda ()
-                       (setf (world-server-checkpointing-p server) t)
-                       (if (eq mode ':timer)
-                           (progn
-                             (image-daemon:daemon-runtime-set-timer
-                              runtime
-                              :next-deadline-function (lambda (candidate)
-                                                        (declare (ignore candidate))
-                                                        (get-universal-time))
-                              :wake-function          (lambda (candidate)
-                                                       (declare (ignore candidate))
-                                                       (incf timer-calls)
-                                                       (error 'image-daemon:daemon-error
-                                                              :message   "Injected timer failure."
-                                                              :operation ':timer)))
-                             (test-assert
-                              (task-tests--wait-until (lambda () (not (thread-alive-p thread))) 10)
-                              "a due callback fails on the real endpoint thread"))
-                           (world-server-tests--fail-endpoint
-                            runtime (make-condition 'image-daemon:daemon-error
-                                                    :message   "Injected endpoint failure."
-                                                    :operation ':accept)))
-                       (world-server--enqueue
-                        server (lambda ()
-                                 (unwind-protect
-                                      (progn
-                                        (setf (world-server-checkpointing-p server) nil)
-                                        (world-server--recover-endpoint server runtime))
-                                   (sb-thread:signal-semaphore done))))
-                       (test-assert (sb-thread:wait-on-semaphore done :timeout 10)
-                                    "escalation returns through the normal owner job boundary")
-                       (test-assert (and (world-server-stopping-p server)
-                                         (= starts (if (eq mode ':repair) 1 0))
-                                         (= timer-calls (if (eq mode ':timer) 1 0))
-                                         (funcall await ':exit
-                                                  (lambda (event)
-                                                    (non-empty-string-p (getf (rest event) :message)))))
-                                    "unrepairable failure stops normally and tells attached terminals why")))
-                 (setf (world-server-checkpointing-p server) nil)
-                 (world-terminal-client-close connection))))))
-        (test-assert (and (not (world-server-running-p configuration))
-                          (null (world-client-entry configuration)))
-                     "normal final shutdown releases the lease and unpublishes discovery"))))
+  "Test that a listener failure preserves the world address and accepted connections."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (declare (ignore root))
+     (let* ((locator    (world-startup-locator configuration))
+            (connection (world-mux-connect locator)))
+       (unwind-protect
+            (let* ((status   (world-mux-call connection ':status))
+                   (endpoint (world-server-runtime server))
+                   (listener (world-endpoint-thread endpoint))
+                   (accept   (symbol-function 'world-mux-accept)))
+              (test-call-with-function-replacements
+               (list (list 'world-mux-accept
+                           (lambda (mux socket)
+                             (if (eq (current-thread) listener)
+                                 (progn
+                                   (sb-bsd-sockets:socket-close socket)
+                                   (error "Injected failure in the world listener."))
+                                 (funcall accept mux socket)))))
+               (lambda ()
+                 (let ((socket (make-instance 'sb-bsd-sockets:inet-socket
+                                             :type ':stream :protocol ':tcp)))
+                   (unwind-protect
+                        (sb-bsd-sockets:socket-connect
+                         socket (sb-bsd-sockets:make-inet-address (getf locator :host))
+                         (getf locator :port))
+                     (sb-bsd-sockets:socket-close socket)))
+                 (test-assert
+                  (task-tests--wait-until
+                   (lambda ()
+                     (let ((replacement (world-endpoint-thread endpoint)))
+                       (and replacement
+                            (not (eq replacement listener))
+                            (thread-alive-p replacement))))
+                   10)
+                  "A new listener is started after the injected failure.")))
+              (test-assert (and (non-empty-string-p (getf status :server-id))
+                                (equal (getf status :server-id) (getf locator :server-id))
+                                (equal (world-startup-locator configuration) locator))
+                           "The same world is published at the original address with the original credential.")
+              (test-assert (equal (world-mux-call connection ':status) status)
+                           "The original connection can still query the same world.")
+              (let ((replacement (world-mux-connect locator)))
+                (unwind-protect
+                     (test-assert (equal (world-mux-call replacement ':status) status)
+                                  "A new connection can query the same world at the original address.")
+                  (world-mux-close replacement))))
+         (world-mux-close connection)))))
   nil)
 
 (-> test-world-server-cold-channels () null)
@@ -350,9 +172,9 @@
   "Test a channel nobody uses unloads after the idle minutes, and stays while it is in use."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry      (world-client-entry configuration))
-            (identifier (getf (rest (world-server-tests--open entry (world-tests--workspace root "cold")))
-                              :session-id))
+     (declare (ignore configuration))
+     (let* ((opened     (world-server-open server (list :directory (world-tests--workspace root "cold"))))
+            (identifier (getf opened :channel-id))
             (host       (world-server--find-host server identifier))
             (minute     (* 60 internal-time-units-per-second)))
        (test-assert (task-tests--wait-until (lambda () (world-server--host-idle-p host)) 30)
@@ -372,12 +194,9 @@
   "Restore independent channel modes on cold open and after replacing the server."
   (with-test-configuration (configuration root)
     (let ((channels nil))
-      (labels ((open-channel (identifier &optional launch)
+      (labels ((open-channel (server identifier &optional launch)
                  "Open IDENTIFIER using a caller default that cannot override a channel choice."
-                 (world-terminal-query-record
-                  (world-client-entry configuration) ':open
-                  (list :channel identifier :launch launch :permission-mode ':auto
-                        :rows 30 :columns 90 :styled-p nil)))
+                 (world-server-open server (list :channel identifier :launch launch :permission-mode ':auto)))
 
                (application-for (server identifier)
                  "Find the owner of a channel after its open completed."
@@ -386,7 +205,7 @@
                (check-modes (server)
                  "Open and verify every mode from a newly constructed application."
                  (dolist (entry channels)
-                   (open-channel (first entry))
+                   (open-channel server (first entry))
                    (test-assert (eq (application-permission-mode (application-for server (first entry)))
                                     (rest entry))
                                 "cold channel restores its own mode over the caller default"))))
@@ -398,8 +217,8 @@
             (lambda ()
               (dolist (entry '((:ask . :ask) (:auto . :auto) (:sandbox . :sandboxed) (:full . :full-access)))
                 (let* ((workspace (world-tests--workspace root (string-downcase (symbol-name (first entry)))))
-                       (response  (world-server-tests--open (world-client-entry configuration) workspace :new-p t))
-                       (id        (getf (rest response) :session-id))
+                       (response  (world-server-open server (list :directory workspace :new-p t)))
+                       (id        (getf response :channel-id))
                        (owner     (application-for server id)))
                   (application-clients-call-as-work
                    owner (lambda ()
@@ -415,7 +234,7 @@
            (check-modes server)
            (let* ((entry (first channels))
                   (id    (first entry)))
-             (open-channel id '(:permission-mode :ask))
+               (open-channel server id '(:permission-mode :ask))
              (setf (rest entry) ':ask)
              (test-assert (eq (application-permission-mode (application-for server id)) ':ask)
                           "an explicit open replaces the saved full mode"))))
@@ -432,15 +251,13 @@
             (context
              (make-instance 'tool-context :configuration configuration :conversation
                             parent :worker nil :agent nil :registry
-                            (make-instance 'tool-registry)))
-            (entry  (world-client-entry configuration)))
+                             (make-instance 'tool-registry))))
        (world-tests--child-conversation configuration "bmaintkid" :root "bmaint11"
                                         :parent "bmaint11" :name "helper" :created-at
                                         1500)
        (flet ((visit ()
                 "Open the child and wait until its host is idle."
-                (world-terminal-query-record entry ':open
-                                             (list :channel "bmaintkid" :switch-p t))
+                (world-server-open server (list :channel "bmaintkid" :switch-p t))
                 (let ((host (world-server--find-host server "bmaintkid")))
                   (test-assert
                    (task-tests--wait-until (lambda () (world-server--host-idle-p host))
@@ -466,17 +283,16 @@
            (test-assert called "compaction can operate on a visited child"))
          (let* ((host        (visit))
                 (application (world-host-application host))
-                (controller  (application-input-controller application))
-                (connection
-                 (test-world-terminal--present
-                  (world-server-tests--session server "bmaintkid"))))
-           (unwind-protect
+                (controller  (application-input-controller application)))
+            (world-server-tests--call-with-mux
+             server
+             (lambda (connection)
+               (world-mux-subscribe connection :channel-id "bmaintkid" :topics '(:state))
                (test-assert
                 (handler-case (progn (channel-remove configuration '("bmaintkid")) nil)
-                              (task-error (condition)
-                               (search "terminal" (autolith-error-message condition))))
-                "removing an attached child refuses with an attachment-specific reason")
-             (world-terminal-client-close connection))
+                  (task-error (condition)
+                    (search "terminal" (autolith-error-message condition))))
+                "removing an attached child refuses with an attachment-specific reason")))
            (test-assert
             (task-tests--wait-until (lambda () (not (world-host-attached-p host))) 10)
             "the terminal that left no longer shows the child")
@@ -509,19 +325,17 @@
      (world-tests--child-conversation configuration "bactivitykid" :root
                                       "bactivityparent" :parent "bactivityparent" :name
                                       "helper" :created-at 1500)
-     (world-terminal-query-record (world-client-entry configuration) ':open
-                                  (list :channel "bactivityparent" :switch-p t))
+     (world-server-open server (list :channel "bactivityparent" :switch-p t))
      (let* ((parent
-             (world-host-application (world-server--find-host server "bactivityparent")))
-            (ui      (application-presentation parent))
+              (world-host-application (world-server--find-host server "bactivityparent")))
             (human   (world-human-participant (world-load configuration)))
             (entered (sb-thread:make-semaphore))
             (release (sb-thread:make-semaphore))
             (run     (symbol-function 'application--run-turn)))
        (flet ((activities ()
-                "Read the agent rows sent to presenting terminals."
-                (with-terminal-ui-locked (ui)
-                  (getf (channel-presentation-state ui ':agent-activities) :activities))))
+                "Read the parent's projected child activities."
+                (with-lock-held ((application-task-presentation-lock parent))
+                  (application-world-child-activities parent))))
          (test-call-with-function-replacements
           (list
            (list 'application--run-turn
@@ -591,6 +405,7 @@
      (world-server-open server (list :channel "bwatched"))
      (let* ((application     (world-host-application (world-server--find-host server "bwatched")))
             (endpoint        (application-channel-endpoint application))
+            (controller      (application-input-controller application))
             (agent           (application-agent application))
             (release-job     (sb-thread:make-semaphore))
             (publishing      (sb-thread:make-semaphore))
@@ -602,7 +417,7 @@
             (run             (symbol-function 'application--run-turn)))
        (flet ((status ()
                 "Read the same activity snapshot as the sidebar."
-                (rest (world-terminal-status-snapshot endpoint)))
+                (world-terminal-status-snapshot endpoint))
               (deliveries ()
                 "Read the subscriber's durable inbox without opening its channel."
                 (world-inbox-deliveries configuration "bwatcher")))
@@ -623,7 +438,7 @@
                           ((getf arguments :continuation-p)
                            (sb-thread:signal-semaphore resumed)
                            (sb-thread:wait-on-semaphore release-turn :timeout 20)
-                           ':continue)
+                           (values nil ':continue))
                           (t
                            (let ((job (task-orchestrator-start-execution-job
                                        (application--task-orchestrator owner) agent :tool-name "shell.run"
@@ -633,7 +448,7 @@
                                          (sb-thread:wait-on-semaphore release-job :timeout 20)
                                          (make-instance 'tool-result :content "done")))))
                              (task-completion-watch job agent))
-                           ':continue)))))
+                           (values nil ':continue))))))
           (lambda ()
             (unwind-protect
                  (progn
@@ -653,12 +468,21 @@
                    (sb-thread:signal-semaphore release-job)
                    (test-assert (sb-thread:wait-on-semaphore publishing :timeout 15)
                                 "the detached job settles before its completion is queued")
-                   (let ((activity (status)))
+                   (multiple-value-bind (activity turn-state turn-token)
+                       (with-lock-held ((application-input-controller-lock controller))
+                         (multiple-value-bind (state token)
+                             (application-input-controller-turn-observation controller)
+                           (values (world-terminal--activity-locked application controller) state token)))
                      (test-assert (and (zerop (getf activity :job-live-count))
                                        (getf activity :waiting-for-jobs-p)
                                        (eq (getf activity :state) ':working)
+                                       (not (getf activity :idle-p))
                                        (null (deliveries)))
-                                  "publication does not expose an idle gap before completion delivery"))
+                                  "No idle gap before completion delivery.")
+                     (test-assert (and (not (getf activity :active-turn-p))
+                                       (eq turn-state ':idle)
+                                       (null turn-token))
+                                  "No interruptible turn before completion delivery."))
                    (sb-thread:signal-semaphore release-publish)
                    (test-assert (sb-thread:wait-on-semaphore resumed :timeout 15)
                                 "settling the job wakes the watched channel")
@@ -699,7 +523,7 @@ The main thread runs its jobs in order, so a job queued after the wake has
 run once the wake has."
                    (let ((done-p nil))
                      (setf started nil)
-                     (funcall *world-message-unserved-function* identifier)
+                     (world-server-wake-channel server identifier)
                      (world-server--enqueue server (lambda () (setf done-p t)))
                      (task-tests--wait-until (lambda () done-p) 10))))
             (wake "bwake11")
@@ -720,34 +544,26 @@ run once the wake has."
 
 (-> test-world-server-stop-reason () null)
 (defun test-world-server-stop-reason ()
-  "Test stopping the server tells each attached terminal why before it lets go."
+  "Report shutdown to an attached terminal when a channel invokes (stop-server)."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry       (world-client-entry configuration))
-            (identifier  (getf (rest (world-server-tests--open entry (world-tests--workspace root "stop")))
-                               :session-id))
+     (let* ((opened      (world-server-open server (list :directory (world-tests--workspace root "stop"))))
+            (identifier  (getf opened :channel-id))
             (application (world-host-application (world-server--find-host server identifier))))
-       (multiple-value-bind (connection seen await)
-           (test-world-terminal--present (world-server-tests--session server identifier))
-         (declare (ignore seen))
-         (unwind-protect
-              (progn
-                (test-assert (application-operation-find application 'stop-server)
-                             "the server stop command is a callable operation")
-                (test-assert (find "(stop-server)" (application-operation-completion-entries application)
-                                   :key (lambda (entry) (getf entry :name)) :test #'string=)
-                             "the stop operation participates in command completion")
-                (application-operation-call application 'stop-server)
-                (test-assert (world-server-stopping-p server)
-                             "the interactive stop operation uses the established server shutdown")
-                (test-assert (funcall await ':exit
-                                      (lambda (event)
-                                        (let ((message (getf (rest event) :message)))
-                                          (and (stringp message)
-                                               (search "world server stopped by autolith stop"
-                                                       message)))))
-                             "the attached terminal is told the server was stopped by autolith stop"))
-           (world-terminal-client-close connection))))))
+       (world-server-tests--call-with-terminal-client
+        configuration identifier
+        (lambda (type-event await view)
+          (declare (ignore type-event view))
+          (test-assert (application-operation-find application 'stop-server)
+                       "the server stop command is a callable operation")
+          (test-assert (find "(stop-server)" (application-operation-completion-entries application)
+                             :key (lambda (entry) (getf entry :name)) :test #'string=)
+                       "the stop operation participates in command completion")
+          (application-operation-call application 'stop-server)
+          (multiple-value-bind (exit ended-p) (funcall await)
+            (test-assert (and ended-p (eql (getf exit :status) 0)
+                              (equal (getf exit :message) "World server stopped."))
+                         "the terminal receives the world shutdown reason")))))))
   nil)
 
 (-> world-server-tests--call-with-terminal-client
@@ -766,13 +582,17 @@ keys come from a test terminal. Everything else is the real view: it
 attaches as a client that presents, applies what the channel publishes, and
 acts on the keys. With READ-ONLY-P the view only watches. CLIENT-VERSION is
 the version the client says it is, when it says one."
-  (let* ((terminal (make-instance 'queued-recording-terminal :rows 31 :columns 91))
-         (screen   (world-terminal-screen-create :terminal terminal))
-         (view     (channel-view-create configuration identifier screen :read-only-p read-only-p))
-         (attached (sb-thread:make-semaphore))
-         (exit     nil)
-         (ended-p  nil)
-         (thread   nil))
+  (let* ((terminal   (make-instance 'queued-recording-terminal :rows 31 :columns 91))
+         (screen     (world-terminal-screen-create :terminal terminal))
+         (connection (world-startup-connect configuration
+                                            :capabilities '(:interactions :protected-interactions
+                                                            :evaluation :evaluation-cancel)))
+         (view       (channel-view-create connection identifier screen :read-only-p read-only-p))
+         (attached   (sb-thread:make-semaphore))
+         (exit       nil)
+         (failure    nil)
+         (ended-p    nil)
+         (thread     nil))
     (test-call-with-function-replacements
      (list (list 'terminal--terminal-mode-or-nil
                  (lambda (candidate)
@@ -786,34 +606,38 @@ the version the client says it is, when it says one."
        (setf thread
              (make-thread
               (lambda ()
-                (setf exit
+                 (unwind-protect
                       (handler-case
-                          (channel-view-run view
-                                            :client-version    client-version
-                                            :update-notice     update-notice
-                                            :attached-function (lambda ()
-                                                                 (sb-thread:signal-semaphore attached)))
+                          (setf exit
+                                (channel-view-run view
+                                                  :client-version    client-version
+                                                  :update-notice     update-notice
+                                                  :attached-function (lambda ()
+                                                                       (sb-thread:signal-semaphore attached))))
                         (error (condition)
-                          (sb-thread:signal-semaphore attached)
-                          (list ':failed :message (princ-to-string condition))))
-                      ended-p t))
+                          (setf failure condition)))
+                   (setf ended-p t)
+                   (sb-thread:signal-semaphore attached)))
               :name "Autolith test terminal client"))
        (unwind-protect
             (progn
-              (test-assert (and (sb-thread:wait-on-semaphore attached :timeout 20)
-                                (not ended-p))
-                           "the terminal client attaches to its channel")
-              (funcall function
-                       (lambda (event)
-                         (queued-recording-terminal-enqueue terminal event))
-                       (lambda ()
-                         (sb-thread:join-thread thread :default nil :timeout 10)
-                         (values exit ended-p))
-                       view))
+               (let ((signalled-p (sb-thread:wait-on-semaphore attached :timeout 20)))
+                 (when failure (error failure))
+                 (unless (and signalled-p (not ended-p))
+                   (error "The terminal client did not attach to its channel.")))
+               (funcall function
+                        (lambda (event)
+                          (queued-recording-terminal-enqueue terminal event))
+                        (lambda ()
+                          (sb-thread:join-thread thread :default nil :timeout 10)
+                          (when failure (error failure))
+                          (values exit ended-p))
+                        view))
          ;; A view that still runs ends at the detach key.
          (queued-recording-terminal-enqueue terminal ':detach)
          (sb-thread:join-thread thread :default nil :timeout 10)
-         (world-terminal-client-screen-release screen)))))
+        (world-mux-close connection)
+        (world-terminal-client-screen-release screen)))))
   nil)
 
 (-> test-world-server-client-exit () null)
@@ -821,10 +645,8 @@ the version the client says it is, when it says one."
   "Leave a channel through (exit), Ctrl-C or Ctrl-Z while its work completes."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry       (world-client-entry configuration))
-            (identifier  (getf (rest (world-server-tests--open
-                                      entry (world-tests--workspace root "detach")))
-                               :session-id))
+     (let* ((opened      (world-server-open server (list :directory (world-tests--workspace root "detach"))))
+            (identifier  (getf opened :channel-id))
             (host        (world-server--find-host server identifier))
             (application (world-host-application host))
             (controller  (application-input-controller application)))
@@ -876,9 +698,10 @@ the version the client says it is, when it says one."
                       (test-assert (sb-thread:wait-on-semaphore started :timeout 5)
                                    "the host runner starts the queued work")
                       (dolist (event events) (funcall type event))
-                      (test-assert (multiple-value-bind (exit ended-p) (funcall await-exit)
-                                     (and ended-p (null exit)))
-                                   "Exit returns the terminal client to the shell.")
+                      (multiple-value-bind (exit ended-p) (funcall await-exit)
+                        (test-assert (and ended-p (null exit))
+                                     (format nil "Exit returns the terminal client to the shell (exit ~S, ended-p ~S)."
+                                             exit ended-p)))
                       (test-assert (task-tests--wait-until
                                     (lambda () (not (world-host-attached-p host))) 5)
                                    "Exit releases its client.")
@@ -905,235 +728,58 @@ the version the client says it is, when it says one."
    (lambda (server configuration root)
      (declare (ignore server root))
      (let ((output (test-call-with-function-replacements
-                    (list (list 'world-terminal--client-configuration (lambda () configuration)))
+                    (list (list 'main--world-configuration (lambda () configuration)))
                     (lambda ()
                       (with-output-to-string (*standard-output*)
                          (let ((command (parse-command-line (main--top-level-command) '("status"))))
                            (funcall (command-handler command) command)))))))
-       (test-assert (and (search "· world server PID" output)
-                         (search (princ-to-string (current-process-id)) output))
-                    "status names the world server's process first"))))
+       (test-assert (search (format nil "World server PID ~D" (current-process-id)) output)
+                    "status identifies the serving process"))))
   nil)
 
 (-> test-world-client-stop-outcomes () null)
 (defun test-world-client-stop-outcomes ()
-  "Exercise stop CLI acknowledgement, exit observation, styling and failure statuses."
+  "Run stop against an absent world and an authenticated world."
   (with-test-configuration (configuration)
-    (let ((pid                         42)
-          (present-p                   t)
-          (reply                       ':ok)
-          (states                      '(:dead))
-          (probes                      nil)
-          (styles                      nil)
-          (styled-p                    t)
-          (*world-client-stop-timeout* 0)
-          (write-line                  (symbol-function 'world-terminal--write-styled-line))
-          (*standard-output*           (make-string-output-stream))
-          (*error-output*              (make-string-output-stream)))
-      (test-call-with-function-replacements
-       (list
-        (list 'uiop:quit
-              (lambda (status &optional finish-output-p)
-                (declare (ignore finish-output-p))
-                (throw 'stop-cli-exit status)))
-        (list 'world-terminal--client-configuration (lambda () configuration))
-        (list 'world-client-entry
-              (lambda (client)
-                (declare (ignore client))
-                (when present-p
-                  (cons #P"unused.sexp"
-                        (image-daemon:daemon-registry-record :identifier "world" :token "test" :port 1234 :pid pid)))))
-        (list 'world-terminal-call
-              (lambda (port token operation &key arguments)
-                (declare (ignore port token arguments))
-                (test-assert (eq operation ':stop) "stop sends one shutdown request")
-                (if (eq reply ':transport-error)
-                    (error "Transport failed.")
-                    (list reply :operation operation :message "Rejected."))))
-        (list 'world-terminal--record-stale-p
-              (lambda (record condition) (declare (ignore record condition)) nil))
-        (list 'world-terminal--status-output-styled-p
-              (lambda (stream) (declare (ignore stream)) styled-p))
-        (list 'world-terminal--write-styled-line
-              (lambda (stream spans enabled-p)
-                (push (mapcar #'terminal-span-style spans) styles)
-                (funcall write-line stream spans enabled-p)))
-        (list 'ls-compat.posix:process-state
-              (lambda (actual-pid)
-                (test-assert (notany (lambda (line) (member ':success line)) styles)
-                             "acknowledgement never reports success before exit")
-                (push actual-pid probes)
-                (let ((state (if (rest states) (pop states) (first states))))
-                  (if (eq state ':error) (error "Inspection failed.") state)))))
-       (lambda ()
-         (labels ((invoke ()
-                    "Return the actual CLI status without exiting the worker."
-                    (catch 'stop-cli-exit
-                      (main '("stop"))
-                      0)))
-           (dolist (case '((42 (:dead) :ok t 0)
-                           (42 (:alive) :ok t 64)
-                           (42 (:unknown) :ok t 64)
-                           (42 (:error) :ok t 64)
-                           (nil (:dead) :ok t 64)
-                           (0 (:dead) :ok t 64)
-                           (-1 (:dead) :ok t 64)
-                           (42 (:dead) :error t 64)
-                           (42 (:dead) :transport-error t 64)
-                           (42 (:dead) :ok nil 0)))
-             (setf pid       (first case)
-                   states    (copy-list (second case))
-                   reply     (third case)
-                   present-p (fourth case)
-                   probes    nil
-                   styles    nil)
-             (test-assert (= (fifth case) (invoke))
-                          "stop succeeds only on confirmed exit or an absent server")
-             (test-assert (equal probes (and present-p (eq reply ':ok)
-                                             (typep pid '(integer 1 *)) (list pid)))
-                          "only an accepted request's positive recorded PID is observed")
-             (test-assert (eq (not (null (some (lambda (line) (member ':success line)) styles)))
-                              (and present-p (zerop (fifth case))))
-                          "only confirmed shutdown receives success styling")
-             (when (and present-p (eq reply ':ok))
-               (test-assert (some (lambda (line) (member ':notice line)) styles)
-                            "the pending shutdown is highlighted as a notice"))
-             (get-output-stream-string *standard-output*))
-           (let ((*world-client-stop-timeout* 1))
-             (setf pid 42 present-p t reply ':ok states '(:alive :unknown :dead)
-                   probes nil styles nil)
-             (test-assert (zerop (invoke)) "stop waits through a delayed process exit")
-             (test-assert (equal probes '(42 42 42))
-                          "the process is observed until confirmed absence")
-             (test-assert (search (terminal-style-sequence ':success)
-                                  (get-output-stream-string *standard-output*))
-                          "interactive confirmation emits its trusted success style"))
-           (setf states '(:dead) styles nil probes nil styled-p nil)
-           (test-assert (zerop (invoke)) "plain output observes the same shutdown lifecycle")
-           (test-assert (not (find #\Escape (get-output-stream-string *standard-output*)))
-                        "redirected output contains no terminal styles"))))))
-  nil)
-
-(-> test-world-client-exit-observation () null)
-(defun test-world-client-exit-observation ()
-  "Observe bounded PID snapshots without inferring identity or treating errors as exit."
-  (let ((calls                       0)
-        (state                       ':alive)
-        (*world-client-stop-timeout* 0))
     (test-call-with-function-replacements
-     (list (list 'ls-compat.posix:process-state
-                 (lambda (pid)
-                   (test-assert (= pid 42) "only the positive recorded PID is probed")
-                   (incf calls)
-                   (cond
-                     ((eq state ':error)
-                      (error "Inspection failed."))
-                     ((eq state ':exiting)
-                      (if (< calls 3) ':unknown ':dead))
-                     (t
-                      state)))))
+     (list (list 'main--world-configuration (lambda () configuration)))
      (lambda ()
-       (dolist (pid '(nil 0 -1 "42" 1/2))
-         (test-assert (eq ':unknown (world-client--observe-exit pid))
-                      "invalid PIDs yield uncertainty"))
-       (test-assert (zerop calls) "invalid PIDs never reach the process probe")
-       (dolist (case '((:alive :alive) (:dead :dead) (:unknown :unknown)
-                       (:error :unknown)))
-         (setf state (first case) calls 0)
-         (test-assert (eq (second case) (world-client--observe-exit 42))
-                      "zero budget returns one immediate observation, including uncertainty")
-         (test-assert (= 1 calls) "zero budget never polls again"))
-       (let ((*world-client-stop-timeout* 1)
-             (start                       (get-internal-real-time)))
-         (setf state ':dead calls 0)
-         (test-assert (eq ':dead (world-client--observe-exit 42))
-                      "confirmed exit completes immediately")
-         (test-assert (and (= calls 1)
-                           (< (/ (- (get-internal-real-time) start)
-                                 internal-time-units-per-second) 0.5))
-                      "confirmed exit does not consume the observation budget"))
-       (let ((*world-client-stop-timeout* 1))
-         (setf state ':exiting calls 0)
-         (test-assert (eq ':dead (world-client--observe-exit 42))
-                      "uncertain observations may resolve to confirmed absence")
-         (test-assert (= calls 3) "observation stops at the first confirmed absence"))
-       (let ((*world-client-stop-timeout* 0.02)
-             (start                       (get-internal-real-time)))
-         (setf state ':alive calls 0)
-         (test-assert (eq ':alive (world-client--observe-exit 42))
-                      "a live PID remains a snapshot, including possible PID reuse")
-         (test-assert (>= calls 2) "the PID is observed again at the deadline")
-         (test-assert (< (/ (- (get-internal-real-time) start)
-                            internal-time-units-per-second) 0.5)
-                      "a short budget caps sleep rather than using a full default interval")))))
+        (flet ((invoke ()
+                 "Run the stop command with its report directed to a private stream."
+                 (with-open-stream (*standard-output* (make-broadcast-stream))
+                   (main-dispatch '("stop")))))
+          (test-assert (null (invoke)) "Stop completes successfully when no world is running.")
+          (world-server-tests--call-with-server
+           configuration
+           (lambda (server)
+             (invoke)
+             (test-assert (world-server-stopping-p server) "The authenticated world is stopping.")))))))
   nil)
 
 (-> test-world-server-new-channel () null)
 (defun test-world-server-new-channel ()
-  "Test (new) lays the new channel out for the current terminal and shows it what was presented before it attached."
-  (dolist (presentation '((nil nil 30 90) (t nil 31 97) (t t 37 109)))
-    (destructuring-bind (attached-p styled-p rows columns) presentation
-      (world-server-tests--call
-       (lambda (server configuration root)
-         (let* ((entry       (world-client-entry configuration))
-                (first-id    (getf (rest (world-server-tests--open
-                                          entry (world-tests--workspace root "new")))
-                                  :session-id))
-                (application (world-host-application (world-server--find-host server first-id)))
-                (ui          (application-ui application))
-                (terminal    (terminal-ui-terminal ui)))
-           (multiple-value-bind (connection seen await)
-               (if attached-p
-                   (test-world-terminal--present (world-server-tests--session server first-id)
-                                             :rows rows :columns columns :styled-p styled-p)
-                   (values nil nil nil))
-             (declare (ignore seen))
-             (unwind-protect
-                  (progn
-                    (when attached-p
-                      (with-terminal-ui-locked (ui)
-                        (test-assert (and (= rows (terminal-rows terminal))
-                                          (= columns (terminal-columns terminal))
-                                          (eq styled-p (not (null (terminal-styled-p terminal)))))
-                                     "the current channel is laid out for the terminal client that presents it")))
-                    (application--builtin-new-command application)
-                    (let* ((hosts  (mapcar #'world-host-channel (world-server--hosts server)))
-                           (second (find-if-not (lambda (identifier) (string= identifier first-id)) hosts)))
-                      (test-assert (and (= (length hosts) 2)
-                                        (string= (conversation-identifier (application-conversation application))
-                                                 first-id))
-                                   "the old channel keeps its conversation while the new channel runs beside it")
-                      (when attached-p
-                        (test-assert (and second
-                                          (funcall await ':switch
-                                                   (lambda (event)
-                                                     (equal (getf (rest event) :session-id) second))))
-                                     "the terminal is sent to the new channel"))
-                      (let* ((next-application (world-host-application (world-server--find-host server second)))
-                             (next-ui          (application-ui next-application))
-                             (next-terminal    (terminal-ui-terminal next-ui)))
-                        (with-terminal-ui-locked (next-ui)
-                          (test-assert (and (= rows (terminal-rows next-terminal))
-                                            (= columns (terminal-columns next-terminal)))
-                                       "the new channel is laid out at the current channel's dimensions before a terminal attaches"))
-                        (application-present next-application
-                                             (list (terminal-span ':brand "new-channel presentation")))
-                        (multiple-value-bind (next-connection next-seen next-await)
-                            (test-world-terminal--present (world-server-tests--session server second)
-                                                      :rows rows :columns columns :styled-p styled-p)
-                          (declare (ignore next-seen))
-                          (unwind-protect
-                               (test-assert
-                                (funcall next-await ':append
-                                         (lambda (event)
-                                           (let ((entry (getf (rest event) :entry)))
-                                             (and (listp entry)
-                                                  (find '(:brand "new-channel presentation") entry
-                                                        :test #'equal)))))
-                                "the terminal that attaches is shown what the new channel presented before, with its style")
-                            (world-terminal-client-close next-connection))))))
-               (when connection
-                 (world-terminal-client-close connection)))))))))
+  "Open a fresh channel in the current workspace and send its identifier to the originating view."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (let* ((workspace (world-tests--workspace root "new"))
+            (first-id  (getf (world-server-open server (list :directory workspace)) :channel-id))
+            (first     (world-server--find-host server first-id)))
+       (world-server-tests--call-with-terminal-client
+        configuration first-id
+        (lambda (type-event await-exit view)
+          (declare (ignore view))
+          (funcall type-event '(:insert "(new)"))
+          (funcall type-event ':submit)
+          (multiple-value-bind (exit ended-p) (funcall await-exit)
+            (let* ((second-id (getf (rest exit) :session-id))
+                   (second    (and second-id (world-server--find-host server second-id))))
+              (test-assert (and ended-p (eq (first exit) ':switch) second
+                                (not (equal first-id second-id))
+                                (string= (world-host-workspace first) (world-host-workspace second)))
+                           "the originating view receives the fresh channel in the same workspace")
+              (test-assert (and (eq first (world-server--find-host server first-id))
+                                (world-host-live-p first))
+                           "opening a new channel does not close the previous one"))))))))
   nil)
 
 (-> test-world-client-new-command () null)
@@ -1142,7 +788,7 @@ the version the client says it is, when it says one."
   (world-server-tests--call
    (lambda (server configuration root)
      (test-call-with-function-replacements
-      (list (list 'world-terminal--client-configuration (lambda () configuration)))
+      (list (list 'main--world-configuration (lambda () configuration)))
       (lambda ()
         (let ((identifiers nil))
           (dolist (flag '("-d" "--detached"))
@@ -1155,14 +801,12 @@ the version the client says it is, when it says one."
                                         (member (world-host-channel host) identifiers :test #'equal))
                                       (world-server--hosts server))))
               (test-assert host "each invocation hosts a fresh channel in the same workspace")
-              (let* ((identifier (world-host-channel host))
-                     (session    (world-server-tests--session server identifier))
-                     (status     (rest (world-terminal-status-snapshot session))))
+              (let ((identifier (world-host-channel host)))
                 (push identifier identifiers)
                 (test-assert (search (channel-open-command identifier) output)
                              "new prints a usable open command for the channel it created")
-                (test-assert (and (equal (getf status :cwd) (world-workspace-name root))
-                                  (not (getf status :terminal-client-pid)))
+                (test-assert (and (string= (world-host-workspace host) (world-workspace-name root))
+                                  (not (world-host-attached-p host)))
                              "the created channel serves the requested directory without a client")))))))))
   nil)
 
@@ -1178,7 +822,7 @@ the version the client says it is, when it says one."
      (world-participant-rename configuration "btell11" "receiver")
      (let ((started nil))
        (test-call-with-function-replacements
-        (list (list 'world-terminal--client-configuration (lambda () configuration))
+        (list (list 'main--world-configuration (lambda () configuration))
               (list 'world-server--start-host
                     (lambda (candidate &key conversation-id directory arguments)
                       (declare (ignore candidate directory arguments))
@@ -1238,7 +882,7 @@ the version the client says it is, when it says one."
      (let ((application nil)
            (picks       0))
        (test-call-with-function-replacements
-        (list (list 'world-terminal--client-configuration (lambda () configuration))
+        (list (list 'main--world-configuration (lambda () configuration))
               (list 'terminal-ui-select
                     (lambda (&rest arguments)
                       (declare (ignore arguments))
@@ -1327,9 +971,9 @@ the version the client says it is, when it says one."
   "Test a checkpoint waiting for running work can be cancelled, and the channels go on without it."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry       (world-client-entry configuration))
-            (identifier  (getf (rest (world-server-tests--open entry (world-tests--workspace root "c")))
-                               :session-id))
+     (declare (ignore configuration))
+     (let* ((identifier  (getf (world-server-open server (list :directory (world-tests--workspace root "c")))
+                               :channel-id))
             (application (world-host-application (world-server--find-host server identifier)))
             (controller  (application-input-controller application))
             (ran-p       nil)
@@ -1365,265 +1009,148 @@ the version the client says it is, when it says one."
 
 (-> world-server-tests--host-failure () null)
 (defun world-server-tests--host-failure ()
-  "Contain serving and reporting interruptions while another channel responds."
+  "Contain failures during serving and reporting while another channel answers requests."
   (dolist (report-failure-p '(nil t))
     (world-server-tests--call
      (lambda (server configuration root)
-       (let* ((entry       (world-client-entry configuration))
-              (other-id    (getf (rest (world-server-tests--open
-                                        entry (world-tests--workspace root "healthy"))) :session-id))
-              (workspace   (uiop:ensure-directory-pathname
-                            (world-tests--workspace root "interrupted")))
-              (failure     (make-condition 'world-server-test-interruption
-                                           :report-failure-p report-failure-p))
-              (serve       (symbol-function 'application-serve))
-              (failed-host nil)
-              (lease       nil)
-              (observed    nil)
-              (connection  (test-world-terminal--present
-                            (world-server-tests--session server other-id))))
-         (unwind-protect
-              (progn
-                (test-call-with-function-replacements
-                 (list (list 'application-serve
-                             (lambda (application &rest arguments)
-                               (if (equal workspace (config :working-directory
-                                                            (application-configuration application)))
-                                   (progn
-                                     (setf failed-host (world-server--find-host
-                                                        server (conversation-identifier
-                                                                (application-conversation application)))
-                                           lease       (application-conversation-lease application))
-                                     (error failure))
-                                   (apply serve application arguments)))))
-                 (lambda ()
-                   (handler-case (world-server-open server (list :directory (namestring workspace)))
-                     (serious-condition (condition) (setf observed condition)))
-                   (test-assert (and failed-host
-                                     (task-tests--wait-until
-                                      (lambda () (eq (world-host-state failed-host) ':retired)) 20)
-                                     (eq (world-host-failure failed-host) failure)
-                                     (typep observed 'world-error)
-                                     (not (conversation-lease-held-p lease)))
-                                "the original serving interruption is available after cleanup releases the lease")))
-                (let ((output   (make-in-memory-output-stream))
-                      (dispatch (symbol-function 'world-server--dispatch)))
-                  (test-call-with-function-replacements
-                   (list (list 'world-server--dispatch
-                               (lambda (candidate operation arguments)
-                                 (if (and (eq candidate server) (eq operation ':open))
-                                     (error failure)
-                                     (funcall dispatch candidate operation arguments)))))
-                   (lambda ()
-                     (world-server--handle-request
-                      (world-server-runtime server) '(:open :arguments nil) :stream output)))
-                  (let ((reply (world-frame-read
-                                (flexi-streams:make-in-memory-input-stream
-                                 (flexi-streams:get-output-stream-sequence output)))))
-                    (test-assert (and (eq (first reply) ':error)
-                                      (stringp (getf (rest reply) :message))
-                                      (zerop (world-server-open-count server)))
-                                 "a dispatch interruption produces an error reply and releases open admission")))
-                (test-assert (and (getf (world-terminal-client-call connection ':state) :state)
-                                  (member other-id (world-server--channels-of entry) :test #'equal))
-                             "another hosted channel responds after serving and request failures"))
-           (world-terminal-client-close connection))))))
+       (declare (ignore configuration))
+       (world-server-tests--call-with-mux
+        server
+        (lambda (connection)
+          (let* ((other-id    (getf (world-mux-call connection ':open
+                                                   :fields (list :directory (world-tests--workspace root "healthy")))
+                                   :channel-id))
+                 (workspace   (uiop:ensure-directory-pathname (world-tests--workspace root "interrupted")))
+                 (failure     (make-condition 'world-server-test-interruption :report-failure-p report-failure-p))
+                 (serve       (symbol-function 'application-serve))
+                 (failed-host nil)
+                 (lease       nil))
+            (test-call-with-function-replacements
+             (list (list 'application-serve
+                         (lambda (application &rest arguments)
+                           (if (equal workspace (config :working-directory
+                                                        (application-configuration application)))
+                               (progn
+                                 (setf failed-host (world-server--find-host
+                                                    server (conversation-identifier (application-conversation application)))
+                                       lease       (application-conversation-lease application))
+                                 (error failure))
+                               (apply serve application arguments)))))
+             (lambda ()
+               (test-assert
+                (handler-case (progn (world-mux-call connection ':open :fields (list :directory (namestring workspace))) nil)
+                  (world-mux-request-error (condition)
+                    (non-empty-string-p (autolith-error-message condition))))
+                "the client receives an error reply even if the original interruption cannot be printed")))
+            (test-assert (and failed-host
+                              (task-tests--wait-until
+                               (lambda () (eq (world-host-state failed-host) ':retired)) 20)
+                              (eq (world-host-failure failed-host) failure)
+                              (not (conversation-lease-held-p lease))
+                              (zerop (world-server-open-count server)))
+                         "the world retires the failed host, releases its lease and completes open admission")
+            (test-assert (get-properties (world-mux-call connection ':history :channel-id other-id) '(:records))
+                         "another channel answers through the same authenticated connection")))))))
   nil)
 
 (-> world-server-tests--hosting-lifecycle () null)
 (defun world-server-tests--hosting-lifecycle ()
-  "Test opening, sharing, closing and resuming channels through a world server."
+  "Open a workspace, release its controlling view, and reopen its durable channel."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((workspace (world-tests--workspace root "project"))
-            (entry     (world-client-entry configuration))
-            (opened    (world-server-tests--open entry workspace))
-            (first-id  (getf (rest opened) :session-id)))
-       (test-assert (and entry
-                         (non-empty-string-p first-id)
-                         (getf (rest opened) :started-p))
-                    "the first open of a directory starts a channel there")
-       (test-assert (eql (getf (rest (rest (world-terminal--find-record configuration first-id))) :pid)
-                         (current-process-id))
-                    "the opened channel publishes its own endpoint from the server")
-       (test-assert (string= workspace
-                             (world-host-workspace (world-server--find-host server first-id)))
-                    "the channel works in the opened directory")
-       (test-assert (equal (world-server--channels-of entry) (list first-id))
-                    "the server lists the channel it hosts")
-       ;; An empty conversation never reaches disk, so give the channel a
-       ;; history the world can find again after it closes.
-       (conversation-append-user-message
-        (application-conversation
-         (world-host-application (world-server--find-host server first-id)))
-        "keep this channel")
-       (let ((joined (world-server-tests--open entry workspace)))
-         (test-assert (and (string= (getf (rest joined) :session-id) first-id)
-                           (not (getf (rest joined) :started-p)))
-                      "a second open of the directory joins the uncontrolled channel"))
-       (let ((session (world-server-tests--session server first-id)))
-         (test-assert (and (eq (first (world-terminal-call (image-daemon:daemon-runtime-port session)
-                                                   (image-daemon:daemon-runtime-token session)
-                                                   ':attach
-                                                   :arguments (list :mode ':control :rows 31 :columns 91)))
-                               ':error)
-                           (not (world-host-attached-p (world-server--find-host server first-id))))
-                      "a hosted channel answers the attach operation of an older terminal client with an error"))
-       (multiple-value-bind (connection seen await)
-           (test-world-terminal--present (world-server-tests--session server first-id) :client-pid 424242)
-         (declare (ignore seen))
-         (unwind-protect
-              (let* ((host       (world-server--find-host server first-id))
-                     (other      (world-server-tests--open entry workspace))
-                     (other-id   (getf (rest other) :session-id))
-                     (other-host (world-server--find-host server other-id)))
-                (test-assert (and (eq (first (world-terminal-client-connection-attached connection))
-                                      ':attached)
-                                  (funcall await ':reset)
-                                  (world-host-attached-p host))
-                             "a terminal attaches to the hosted channel as a client that presents it")
-                (let ((status (rest (getf (world-terminal-client-call connection ':state) :state))))
-                  (test-assert (and (getf status :terminal-attached-p)
-                                    (eql (getf status :terminal-client-pid) 424242))
-                               "the channel's status says a terminal shows it and names its process"))
-                (test-assert (and (getf (rest other) :started-p)
-                                  (not (string= other-id first-id))
-                                  other-host
-                                  (string= workspace (world-host-workspace other-host)))
-                             "opening the directory of a controlled channel starts another channel")
-                (test-assert (equal (sort (world-server--channels-of entry) #'string<)
-                                    (sort (list first-id other-id) #'string<))
-                             "the server lists both channels")
-                (world-terminal-query-record entry ':close (list :channel other-id))
-                ;; The host leaves the server only after its session released
-                ;; every resource, including the endpoint record.
-                (test-assert (task-tests--wait-until
-                              (lambda () (not (member other-host (world-server--hosts server))))
-                              20)
-                             "closing a channel ends its session")
-                (test-assert (and (null (world-server--find-host server other-id))
-                                  (null (world-terminal--find-record-or-nil configuration other-id)))
-                             "a closed channel unpublishes its endpoint"))
-           (world-terminal-client-close connection)))
-       (test-assert (task-tests--wait-until
-                     (lambda ()
-                       (not (world-host-attached-p (world-server--find-host server first-id))))
-                     5)
-                    "the terminal's departure releases the channel")
-       (test-assert (world-host-live-p (world-server--find-host server first-id))
-                    "a channel outlives the terminal that left without detaching")
-       (world-terminal-query-record entry ':close (list :channel first-id))
-       (test-assert (task-tests--wait-until
-                     (lambda () (null (world-server--hosts server)))
-                     20)
-                    "closing the last channel leaves the server running without channels")
-       (test-assert (getf (rest (world-terminal-query-record entry ':status)) :status)
-                    "the server answers with no channels open")
-       (let ((resumed (world-server-tests--open entry workspace)))
-         (test-assert (and (getf (rest resumed) :started-p)
-                           (string= (getf (rest resumed) :session-id) first-id))
-                      "opening the directory again resumes its latest channel")
-         ;; The composer is the terminal client's, so the client's view recalls the input.
-         (world-server-tests--call-with-terminal-client
-          configuration first-id
-          (lambda (type await-exit view)
-            (declare (ignore await-exit))
-            (let* ((ui     (channel-view-ui view))
-                   (editor (terminal-ui-editor ui)))
-              (flet ((composer-p (text)
-                       "Wait until the terminal's composer holds TEXT and return whether it does."
-                       (task-tests--wait-until
-                        (lambda () (string= text (line-editor-text editor))) 10)))
-                (let ((given-p (task-tests--wait-until
-                                (lambda ()
-                                  (find "keep this channel" (line-editor-history editor)
-                                        :test #'equal))
-                                10)))
-                  (test-assert given-p
-                               "the terminal that attaches to a reopened channel is given its durable input")
-                  (when given-p
-                    (with-terminal-ui-locked (ui)
-                      (line-editor-set-text editor "draft" :cursor 2))
-                    (funcall type ':history-previous)
-                    (test-assert (composer-p "keep this channel")
-                                 "a reopened channel immediately recalls its durable input")
-                    (funcall type ':history-next)
-                    (test-assert (and (composer-p "draft")
-                                      (= 2 (line-editor-cursor editor)))
-                                 "the reopened channel restores its draft after recall"))))))))
-       (world-terminal-query-record entry ':close (list :channel first-id))
-       (test-assert (task-tests--wait-until
-                     (lambda () (null (world-server--hosts server)))
-                     20)
-                    "the resumed channel closes again")
-       (let ((lease (conversation-lease-acquire configuration first-id)))
-         (unwind-protect
-              (let ((fresh (world-server-tests--open entry workspace)))
-                (test-assert (and (getf (rest fresh) :started-p)
-                                  (not (string= (getf (rest fresh) :session-id) first-id)))
-                             "a channel whose conversation another process holds is skipped"))
-           (conversation-lease-release lease)))
-       (test-assert (handler-case
-                        (progn
-                          (world-terminal-query-record entry ':open (list :directory "/nonexistent/autolith"))
-                          nil)
-                      (world-terminal-error (condition)
-                        (search "does not exist" (autolith-error-message condition))))
-                    "opening a missing directory is refused")
-       (test-assert (handler-case
-                        (progn
-                          (world-terminal-query-record entry ':close (list :channel "nosuch1"))
-                          nil)
-                      (world-terminal-error (condition)
-                        (search "not open" (autolith-error-message condition))))
-                    "closing an unknown channel is refused"))))
+     (world-server-tests--call-with-mux
+      server
+      (lambda (connection)
+        (let* ((workspace    (world-tests--workspace root "project"))
+               (fields       (list :directory workspace))
+               (opened       (world-mux-call connection ':open :fields fields))
+               (identifier   (getf opened :channel-id))
+               (host         (world-server--find-host server identifier))
+               (conversation (application-conversation (world-host-application host))))
+          (test-assert (and (getf opened :started-p) (string= workspace (world-host-workspace host)))
+                       "the first open starts a channel in the requested workspace")
+          (conversation-append-user-message conversation "keep this channel")
+          (world-register-conversation configuration conversation)
+          (let ((joined (world-mux-call connection ':open :fields fields)))
+            (test-assert (and (equal (getf joined :channel-id) identifier) (not (getf joined :started-p)))
+                         "the next open reuses the unattended channel"))
+          (world-server-tests--call-with-terminal-client
+           configuration identifier
+           (lambda (type-event await-exit view)
+             (declare (ignore type-event await-exit view))
+             (test-assert (world-host-attached-p host) "the view attaches to the host")
+             (let* ((other    (world-mux-call connection ':open :fields fields))
+                    (other-id (getf other :channel-id)))
+               (test-assert (and (getf other :started-p) (not (equal other-id identifier)))
+                            "an open in a controlled workspace starts a second channel")
+               (world-mux-call connection ':close :channel-id other-id)
+               (test-assert (task-tests--wait-until
+                             (lambda () (not (world-server--find-host server other-id))) 20)
+                            "closing the second channel retires its host"))))
+          (test-assert (task-tests--wait-until (lambda () (not (world-host-attached-p host))) 5)
+                       "leaving the view releases its attachment")
+          (test-assert (world-host-live-p host) "the channel outlives its view")
+          (world-mux-call connection ':close :channel-id identifier)
+          (test-assert (task-tests--wait-until (lambda () (null (world-server--hosts server))) 20)
+                       "closing the last channel leaves the world without a host")
+          (test-assert (getf (world-mux-call connection ':status) :autolith-version)
+                       "the world answers with no channel open")
+          (let ((reopened (world-mux-call connection ':open :fields fields)))
+            (test-assert (and (getf reopened :started-p) (equal (getf reopened :channel-id) identifier))
+                         "opening the workspace resumes its durable channel"))
+          (world-server-tests--call-with-terminal-client
+           configuration identifier
+           (lambda (type-event await-exit view)
+             (declare (ignore await-exit))
+             (let* ((ui     (channel-view-ui view))
+                    (editor (terminal-ui-editor ui)))
+               (test-assert (task-tests--wait-until
+                             (lambda ()
+                               (with-terminal-ui-locked (ui)
+                                 (find "keep this channel" (line-editor-history editor) :test #'equal))) 10)
+                            "the reopened channel supplies its durable input history")
+               (with-terminal-ui-locked (ui)
+                 (line-editor-set-text editor "draft" :cursor 2))
+               (funcall type-event ':history-previous)
+               (test-assert (task-tests--wait-until
+                             (lambda ()
+                               (with-terminal-ui-locked (ui)
+                                 (string= "keep this channel" (line-editor-text editor)))) 10)
+                            "the composer recalls the durable input")
+               (funcall type-event ':history-next)
+               (test-assert (task-tests--wait-until
+                             (lambda ()
+                               (with-terminal-ui-locked (ui)
+                                 (and (string= "draft" (line-editor-text editor))
+                                      (= 2 (line-editor-cursor editor))))) 10)
+                            "leaving recall restores the draft and cursor"))))
+          (world-mux-call connection ':close :channel-id identifier)
+          (test-assert (task-tests--wait-until (lambda () (null (world-server--hosts server))) 20)
+                       "the reopened channel closes")
+          (let ((lease (conversation-lease-acquire configuration identifier)))
+            (unwind-protect
+                 (let ((fresh (world-mux-call connection ':open :fields fields)))
+                   (test-assert (and (getf fresh :started-p) (not (equal (getf fresh :channel-id) identifier)))
+                                "opening the workspace skips a channel whose conversation already has a lease"))
+              (conversation-lease-release lease))))))))
   nil)
 
 (-> test-world-server-switch () null)
 (defun test-world-server-switch ()
-  "Test (open) asking the controlling terminal to move to another channel."
+  "Send the destination of an open command to the view that submitted it."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry       (world-client-entry configuration))
-            (workspace-a (world-tests--workspace root "a"))
-            (workspace-b (world-tests--workspace root "b"))
-            (id-a        (getf (rest (world-server-tests--open entry workspace-a)) :session-id))
-            (id-b        (getf (rest (world-server-tests--open entry workspace-b)) :session-id))
-            (application (world-host-application (world-server--find-host server id-a)))
-            (presented   nil))
-       (test-call-with-function-replacements
-        (list (list 'application-present
-                    (lambda (application entry &key identifier)
-                      (declare (ignore application identifier))
-                      (push entry presented))))
-        (lambda ()
-          (application--builtin-open-command application id-a)
-          (test-assert (search "already" (terminal--spans-text (first presented)))
-                       "switching to the channel the terminal is in changes nothing")
-          (application--builtin-open-command application (conversation-identifier-display id-b))
-          (test-assert (search "no terminal controls" (terminal--spans-text (first presented)))
-                       "without a controller there is no terminal to move")
-          (multiple-value-bind (connection seen await)
-              (test-world-terminal--present (world-server-tests--session server id-a))
-            (declare (ignore seen))
-            (unwind-protect
-                 (progn
-                   (test-assert (application-controlling-client application)
-                                "the terminal client that attached controls the channel")
-                   (setf presented nil)
-                   (application--builtin-open-command application (conversation-identifier-display id-b))
-                   (test-assert (null presented)
-                                "a controlled channel switches without a line about it")
-                   (test-assert (funcall await ':switch
-                                         (lambda (event)
-                                           (equal (getf (rest event) :session-id) id-b)))
-                                "the controller is sent the switch request naming the channel"))
-              (world-terminal-client-close connection)))
-          (setf presented nil)
-          (test-assert (and (eq (application--builtin-open-command application "zzzzzzz") ':continue)
-                            (= 1 (length presented))
-                            (search "zzzzzzz" (terminal--spans-text (first presented))))
-                       "an unknown channel is identified in one presented line, not signaled"))))))
+     (let* ((id-a (getf (world-server-open server (list :directory (world-tests--workspace root "a"))) :channel-id))
+            (id-b (getf (world-server-open server (list :directory (world-tests--workspace root "b"))) :channel-id)))
+       (world-server-tests--call-with-terminal-client
+        configuration id-a
+        (lambda (type-event await-exit view)
+          (declare (ignore view))
+          (funcall type-event (list ':insert (format nil "(open ~S)" (conversation-identifier-display id-b))))
+          (funcall type-event ':submit)
+          (test-assert (multiple-value-bind (exit ended-p) (funcall await-exit)
+                         (and ended-p (eq (first exit) ':switch) (equal (getf (rest exit) :session-id) id-b)))
+                       "the view receives the resolved destination"))))))
   nil)
 
 (-> test-world-server-startup-reservations () null)
@@ -1633,13 +1160,14 @@ the version the client says it is, when it says one."
    (lambda (server configuration root)
      (let* ((workspace-a  (world-tests--workspace root "reservation-a"))
             (workspace-b  (world-tests--workspace root "reservation-b"))
-            (entry        (world-client-entry configuration))
-            (ready        (world-server-tests--open entry workspace-b))
-            (identifier-b (getf (rest ready) :session-id))
+            (ready        (world-server-open server (list :directory workspace-b)))
+            (identifier-b (getf ready :channel-id))
             (build        (symbol-function 'application--build))
             (lease        (symbol-function 'conversation-lease-acquire))
             (load         (symbol-function 'conversation-load))
+            (await        (symbol-function 'world-server--wait-startup))
             (entered      (sb-thread:make-semaphore))
+            (waiting      (sb-thread:make-semaphore))
             (release      (sb-thread:make-semaphore))
             (b-ready      (sb-thread:make-semaphore))
             (threads      nil)
@@ -1665,7 +1193,11 @@ the version the client says it is, when it says one."
          (list 'conversation-load
                (lambda (&rest arguments)
                  (incf loads)
-                 (apply load arguments))))
+                 (apply load arguments)))
+         (list 'world-server--wait-startup
+               (lambda (candidate startup)
+                 (sb-thread:signal-semaphore waiting)
+                 (funcall await candidate startup))))
         (lambda ()
           (labels ((open-on-thread (index arguments &optional done)
                      "Start an independent waiter and retain its response or failure."
@@ -1681,25 +1213,25 @@ the version the client says it is, when it says one."
                  (progn
                    (open-on-thread 0 (list :directory workspace-a))
                    (test-assert (sb-thread:wait-on-semaphore entered :timeout 20)
-                                "A construction reaches its deterministic latch")
+                                "Channel A reaches the construction latch.")
                    (open-on-thread 1 (list :directory workspace-a))
+                   (test-assert (and (sb-thread:wait-on-semaphore waiting :timeout 20)
+                                     (sb-thread:wait-on-semaphore waiting :timeout 20))
+                                "Both opens of channel A wait for construction.")
                    (open-on-thread 2 (list :channel identifier-b) b-ready)
                    (test-assert (and (sb-thread:wait-on-semaphore b-ready :timeout 20)
-                                     (eq (first (aref results 2)) ':ok)
+                                     (consp (aref results 2))
+                                     (equal identifier-b (getf (aref results 2) :channel-id))
+                                     (not (getf (aref results 2) :started-p))
                                      (= builds 1) (zerop loads))
-                                "ready B opens with no transcript loads while A construction is blocked")
-                   (let* ((status  (world-server-status server))
-                          (startup (find ':building (getf (rest status) :startups)
-                                         :key (lambda (state) (getf state :phase)))))
-                     (test-assert (and startup
-                                       (getf startup :pending-p)
-                                       (null (aref results 0))
-                                       (null (aref results 1))
-                                       (<= (getf (getf startup :timings) :reserved-at)
-                                           (getf (getf startup :timings) :build-started-at))
-                                       (>= (getf (getf startup :timings) :lock-wait) 0)
-                                       (= builds 1))
-                                  "status identifies one owned construction and both pending waiters"))
+                                "Channel B reopens without loading history while A is under construction.")
+                   (with-lock-held ((world-server-lock server))
+                     (test-assert (and (= 2 (world-server-open-count server))
+                                       (= 1 (count ':building (world-server-startups server)
+                                                   :key #'world-startup-phase)))
+                                  "The two pending opens share one construction."))
+                   (test-assert (stringp (getf (world-server-status server) :server-id))
+                                "The world reports its identity while construction is blocked.")
                    (setf checkpoint
                          (make-thread
                           (lambda ()
@@ -1718,16 +1250,18 @@ the version the client says it is, when it says one."
               (sb-thread:signal-semaphore release)
               (when checkpoint (world-server-cancel-checkpoint server) (join-thread checkpoint))
               (dolist (thread threads) (join-thread thread)))
-            (let* ((first (aref results 0)) (second (aref results 1))
-                   (identifier (and (listp first) (getf (rest first) :session-id)))
+            (let* ((first      (aref results 0))
+                   (second     (aref results 1))
+                   (identifier (and (consp first) (getf first :channel-id)))
                    (host       (and identifier (world-server--find-host server identifier))))
-              (test-assert (and host (listp second)
-                                (equal identifier (getf (rest second) :session-id))
-                                (not (eq (getf (rest first) :started-p) (getf (rest second) :started-p)))
-                                (= builds 1) (= leases 1)
-                                (= 1 (count identifier (world-server--hosts server) :key #'world-host-channel :test #'equal))
-                                (conversation-lease-held-p (application-conversation-lease (world-host-application host))))
-                           "all A waiters settle on one host, one construction owner and one live lease"))))))
+              (test-assert (and host (consp second)
+                                (equal identifier (getf second :channel-id))
+                                (equal (getf first :incarnation) (getf second :incarnation))
+                                (not (eq (getf first :started-p) (getf second :started-p)))
+                               (= builds 1) (= leases 1)
+                               (= 1 (count identifier (world-server--hosts server) :key #'world-host-channel :test #'equal))
+                               (conversation-lease-held-p (application-conversation-lease (world-host-application host))))
+                          "all A waiters settle on one host, one construction owner and one live lease"))))))
      (world-server-tests--startup-failure server configuration root)))
   nil)
 
@@ -1737,8 +1271,7 @@ the version the client says it is, when it says one."
   (let* ((workspace  (uiop:ensure-directory-pathname
                       (world-tests--workspace root "failed-construction")))
          (other      (first (world-server--hosts server)))
-         (connection (test-world-terminal--present
-                      (world-server-tests--session server (world-host-channel other))))
+         (connection (world-startup-connect configuration))
          (failure    (make-condition 'world-server-test-interruption))
          (build      (symbol-function 'application--build))
          (await      (symbol-function 'world-server--wait-startup))
@@ -1812,134 +1345,108 @@ the version the client says it is, when it says one."
                                  (eq (world-startup-failure startup) failure)
                                  (eq (world-startup-phase startup) ':failed))
                             "a thread-spawn interruption is published as the original startup failure")))
-           (test-assert (and (getf (world-terminal-client-call connection ':state) :state)
-                             (world-host-live-p other)
-                             (world-client-entry configuration))
-                        "another channel and the world endpoint respond after startup interruptions"))
-      (world-terminal-client-close connection)))
+           (test-assert (and (world-host-live-p other)
+                             (get-properties (world-mux-call connection ':history :channel-id (world-host-channel other))
+                                             '(:records))
+                             (getf (world-mux-call connection ':status) :server-id))
+                        "Another channel and the world endpoint respond after startup interruptions."))
+      (world-mux-close connection)))
   nil)
 
 (-> test-world-server-starting-host () null)
 (defun test-world-server-starting-host ()
-  "Test an open joins a host that is still starting instead of starting another."
+  "Test that explicit and workspace opens select the same starting host."
   (world-server-tests--call
    (lambda (server configuration root)
      (let* ((workspace (world-tests--workspace root "a"))
-            (channel
-             (conversation-create
-              (configuration-copy configuration :working-directory workspace)
-              :identifier "bstart1"))
-            (terminal  (make-instance 'recording-terminal :columns 80))
-            (starting
-             (make-instance 'world-host :application
-                            (make-instance 'application :configuration
-                                           (configuration-copy configuration
-                                                               :working-directory
-                                                               workspace)
-                                           :conversation channel :ui
-                                           (terminal-ui-create :terminal
-                                                               terminal))))
-            (started   nil))
+            (local     (configuration-copy configuration :working-directory workspace))
+            (channel   (world-tests--persisted-conversation local "bstart1" 1000))
+            (starting  (make-instance 'world-host :application
+                                      (make-instance 'application :configuration local :conversation channel)))
+            (selected  nil)
+            (starts    0))
        (unwind-protect
-           (test-call-with-function-replacements
-            (list
-             (list 'world-server--start-host
-                   (lambda (candidate &rest arguments)
-                     (declare (ignore candidate))
-                     (push arguments started)
-                     (values starting t))))
-            (lambda ()
-              (with-lock-held ((world-server-lock server))
-                (push starting (world-server-hosts server)))
-              (multiple-value-bind (host started-p)
-                  (world-server--host-for server (list :channel "bstart1"))
-                (test-assert
-                 (and (eq host starting) (not started-p) (null started))
-                 "an open of a starting channel waits for its host"))
-              (multiple-value-bind (host started-p)
-                  (world-server--host-for server (list :directory workspace))
-                (test-assert
-                 (and (eq host starting) (not started-p) (null started))
-                 "an open of its workspace joins the starting host nobody controls"))
-              (setf (world-host-failure starting) (make-condition 'error)
-                    (world-host-state starting) ':retired)
-              (world-channel-register configuration "bstart1" :workspace workspace)
-              (multiple-value-bind (host started-p)
-                  (world-server--host-for server (list :channel "bstart1"))
-                (test-assert
-                 (and (eq host starting) started-p (= (length started) 1))
-                 "a host that failed to start no longer holds its channel"))))
+            (test-call-with-function-replacements
+             (list (list 'world-server--start-host
+                         (lambda (candidate &rest arguments)
+                           (declare (ignore candidate arguments))
+                           (incf starts)
+                           (values starting t)))
+                   (list 'world-server--wait-ready
+                         (lambda (candidate host)
+                           (declare (ignore candidate))
+                           (setf selected host))))
+             (lambda ()
+               (with-lock-held ((world-server-lock server))
+                 (push starting (world-server-hosts server)))
+               (dolist (arguments (list '(:channel "bstart1") (list :directory workspace)))
+                 (setf selected nil)
+                 (let ((result (world-server-open server arguments)))
+                   (test-assert (and (eq selected starting)
+                                     (equal (getf result :channel-id) "bstart1")
+                                     (not (getf result :started-p))
+                                     (zerop starts))
+                                "The open waits for the reserved host instead of starting another.")))
+               (with-lock-held ((world-server-lock server))
+                 (setf (world-host-failure starting) (make-condition 'error)
+                       (world-host-state starting) ':retired))
+               (test-assert (and (getf (world-server-open server '(:channel "bstart1")) :started-p)
+                                 (= 1 starts))
+                            "A retired host no longer holds the channel.")))
          (with-lock-held ((world-server-lock server))
-           (setf (world-server-hosts server)
-                 (remove starting (world-server-hosts server))))))))
+           (setf (world-server-hosts server) (remove starting (world-server-hosts server))))))))
   nil)
 
 (-> test-world-server-launch-options () null)
 (defun test-world-server-launch-options ()
-  "Test a new channel takes the launch options stated, and a running one refuses those it cannot change."
+  "Test launch options for new channels and compatibility checks for open channels."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry     (world-client-entry configuration))
-            (workspace (world-tests--workspace root "a"))
-            (id        (getf (rest (world-server-tests--open entry workspace
-                                                             :launch '(:immutable-p t)))
-                             :session-id))
-            (host      (world-server--find-host server id))
-            (built     (application-configuration (world-host-application host))))
-       (test-assert (config :immutable-p built)
-                    "a new channel is built with the immutable mode the open states")
-       (test-assert (string= (getf (rest (world-server-tests--open
-                                          entry workspace :launch '(:immutable-p t)))
-                                   :session-id)
-                             id)
-                    "an open stating what the channel already runs joins it")
-       (test-assert (and (string= (getf (rest (world-terminal-query-record
-                                               entry ':open
-                                               (list :channel id
-                                                     :launch  '(:permission-mode :full-access)
-                                                     :rows 30 :columns 90 :styled-p nil)))
-                                        :session-id)
-                                  id)
-                         (eq (application-permission-mode (world-host-application host))
-                             ':full-access))
-                    "a permission mode stated explicitly takes effect on a channel nobody controls")
+     (declare (ignore configuration))
+     (let* ((workspace   (world-tests--workspace root "a"))
+            (arguments   (list :directory workspace :launch '(:immutable-p t)))
+            (identifier  (getf (world-server-open server arguments) :channel-id))
+            (host        (world-server--find-host server identifier))
+            (application (world-host-application host)))
+       (test-assert (config :immutable-p (application-configuration application))
+                    "A new channel uses the requested immutable mode.")
+       (test-assert (equal (getf (world-server-open server arguments) :channel-id) identifier)
+                    "A compatible open reuses the channel.")
+       (test-assert (and (equal (getf (world-server-open server
+                                                        (list :channel identifier
+                                                              :launch  '(:permission-mode :full-access)))
+                                      :channel-id)
+                                identifier)
+                         (eq (application-permission-mode application) ':full-access))
+                    "An explicit permission mode takes effect on an unattended channel.")
        (test-call-with-function-replacements
-         (list (list 'world-terminal--live-job-count
-                     (lambda (application)
-                       (declare (ignore application))
-                       1)))
+        (list (list 'world-host-jobs-live-p (lambda (candidate) (eq candidate host))))
         (lambda ()
           (test-assert (and (handler-case
-                                (progn (world-terminal-query-record
-                                        entry ':open
-                                        (list :channel id
-                                              :launch  '(:permission-mode :ask)
-                                              :rows 30 :columns 90 :styled-p nil))
-                                       nil)
-                              (autolith-error (condition)
+                                (progn
+                                  (world-server-open server (list :channel identifier :launch '(:permission-mode :ask)))
+                                  nil)
+                              (world-error (condition)
                                 (search "while it is working" (autolith-error-message condition))))
-                            (eq (application-permission-mode (world-host-application host))
-                                ':full-access))
-                       "a channel running a job keeps its permission mode and refuses the open that would change it")))
+                            (eq (application-permission-mode application) ':full-access))
+                       "A channel running a job refuses to change permission mode.")))
        (test-assert (handler-case
-                        (progn (world-server-tests--open entry (world-tests--workspace root "b")
-                                                         :launch '(:provider "other"))
-                               nil)
-                      (autolith-error (condition)
+                        (progn
+                          (world-server-open server (list :directory (world-tests--workspace root "b")
+                                                          :launch    '(:provider "other")))
+                          nil)
+                      (world-error (condition)
                         (search "--provider" (autolith-error-message condition))))
-                    "a provider without a model is refused for a new channel, as on the command line")
+                    "A new channel requires a model when a provider is supplied.")
        (let* ((workspace (world-tests--workspace root "immutable"))
-              (original  (getf (rest (world-server-tests--open entry workspace))
-                               :session-id))
-              (other     (getf (rest (world-server-tests--open entry workspace
-                                                             :launch '(:immutable-p t)))
-                               :session-id)))
-         (test-assert (and other (not (string= other original))
+              (original  (getf (world-server-open server (list :directory workspace)) :channel-id))
+              (result    (world-server-open server (list :directory workspace :launch '(:immutable-p t))))
+              (other     (getf result :channel-id)))
+         (test-assert (and (getf result :started-p) (not (equal other original))
                            (config :immutable-p
                                    (application-configuration
-                                    (world-host-application
-                                     (world-server--find-host server other)))))
-                      "a workspace open with a conflicting option gets another channel that takes it")))))
+                                    (world-host-application (world-server--find-host server other)))))
+                      "A workspace open starts another channel when the available host cannot take an option.")))))
   nil)
 
 (-> test-world-server-resume-order () null)
@@ -1971,94 +1478,93 @@ the version the client says it is, when it says one."
 
 (-> test-world-server-open-latest-touched () null)
 (defun test-world-server-open-latest-touched ()
-  "Open the newest unattached channel across hosted and cold candidates, streaming real milestones."
+  "Test latest channel selection across hosted, cold and attached channels."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry     (world-client-entry configuration))
-            (workspace (world-tests--workspace root "a"))
-            (hosted    (getf (rest (world-server-tests--open entry workspace)) :session-id)))
+     (let* ((workspace (world-tests--workspace root "a"))
+            (hosted    (getf (world-server-open server (list :directory workspace)) :channel-id))
+            (dates     (list (cons hosted 6000) (cons "blater1" 5000))))
        (world-tests--persisted-conversation
         (configuration-copy configuration :working-directory workspace) "blater1" 1000)
        (world-server--reconcile configuration)
-       (let ((dates (list (cons hosted 6000) (cons "blater1" 5000)))
-             (steps nil))
-         (test-call-with-function-replacements
-          (list (list 'conversation-storage-write-date
-                      (lambda (pathname)
-                        (or (rest (assoc (pathname-name pathname) dates :test #'string=)) 0))))
-          (lambda ()
+       (test-call-with-function-replacements
+        (list (list 'conversation-storage-write-date
+                    (lambda (pathname)
+                      (or (rest (assoc (pathname-name pathname) dates :test #'string=)) 0))))
+        (lambda ()
+          (let ((steps nil))
             (flet ((open-latest (&key latest-p)
-                     "Open through the client transport and record its loading notifications."
+                     "Open a channel in the workspace and record loading progress."
                      (setf steps nil)
                      (handler-bind ((channel-loading-progress
                                       (lambda (progress)
                                         (push (channel-loading-progress-step progress) steps))))
-                       (world-client-open configuration :directory workspace :switch-p t :latest-p latest-p))))
-              (multiple-value-bind (identifier started-p) (open-latest)
-                (test-assert (and (string= identifier hosted) (not started-p))
-                             "the newest unattended hosted channel wins over a cold channel")
-                (test-assert (equal (reverse steps) '(1 2 5 6))
-                             "reuse skips history and initialization milestones"))
+                       (world-server-open server (list :directory workspace :latest-p latest-p)))))
+              (let ((result (open-latest)))
+                (test-assert (and (equal (getf result :channel-id) hosted) (not (getf result :started-p)))
+                             "The newest unattended host takes precedence over a cold channel.")
+                (test-assert (and (member 5 steps) (not (intersection '(3 4) steps)))
+                             "Reopening skips history loading and initialization."))
               (setf (rest (assoc hosted dates :test #'string=)) 1000)
-              (multiple-value-bind (identifier started-p) (open-latest :latest-p t)
-                (test-assert (and started-p (string= identifier "blater1"))
-                             "a newer cold channel wins over the hosted channel")
-                (test-assert (equal (reverse steps) '(1 2 3 4 5 6))
-                             "cold loading streams its milestones before the final response"))
-              (multiple-value-bind (identifier started-p) (open-latest :latest-p t)
-                (test-assert (and (string= identifier "blater1") (not started-p))
-                             "the next open reuses the loaded newest channel"))
-              (let ((connection (test-world-terminal--present
-                                 (world-server-tests--session server "blater1"))))
+              (let ((result (open-latest)))
+                (test-assert (and (getf result :started-p) (equal (getf result :channel-id) "blater1"))
+                             "A newer cold channel takes precedence over the existing host.")
+                (test-assert (member 4 (rest (member 5 steps)))
+                             "The cold open reports initialization before starting the channel."))
+              (let ((result (open-latest :latest-p t)))
+                (test-assert (and (equal (getf result :channel-id) "blater1") (not (getf result :started-p)))
+                             "An explicit latest open reuses the now-hosted channel."))
+              (let ((connection (world-startup-connect configuration)))
                 (unwind-protect
                      (progn
-                       (multiple-value-bind (identifier started-p) (open-latest :latest-p t)
-                         (test-assert (and (string= identifier "blater1") (not started-p))
-                                      "CLI latest selection does not change when a terminal attaches"))
-                       (multiple-value-bind (identifier started-p) (open-latest)
-                         (test-assert (and (string= identifier hosted) (not started-p))
-                                      "other directory opens still seek an unattended host")))
-                  (world-terminal-client-close connection))))))))))
+                       (world-mux-subscribe connection :channel-id "blater1" :topics '(:state))
+                       (let ((result (open-latest :latest-p t)))
+                         (test-assert (and (equal (getf result :channel-id) "blater1") (not (getf result :started-p)))
+                                      "An explicit latest open can select an attached channel."))
+                       (let ((result (open-latest)))
+                         (test-assert (and (equal (getf result :channel-id) hosted) (not (getf result :started-p)))
+                                      "An ordinary directory open selects the newest unattended host.")))
+                  (world-mux-close connection))))))))))
   nil)
 
 (-> test-world-server-startup-inbox () null)
 (defun test-world-server-startup-inbox ()
-  "Open an empty world's inbox, reuse it, then create a separate workspace channel."
+  "Open a new inbox, reuse it and open a separate workspace channel."
   (world-server-tests--call
    (lambda (server configuration root)
      (let ((workspace (world-tests--workspace root "launch")))
        (test-assert (null (world-inbox-channel (world-load configuration)))
-                    "the cold world has no inbox yet")
-       (multiple-value-bind (identifier started-p)
-           (world-client-open configuration :inbox-p t :switch-p t)
-         (test-assert (and started-p
-                           (equal identifier (channel-identifier (world-ensure-inbox configuration))))
-                      "the first startup opens the durable inbox")
-         (multiple-value-bind (warm reused-started-p)
-             (world-client-open configuration :inbox-p t :switch-p t)
-           (test-assert (and (equal warm identifier) (not reused-started-p))
-                        "a warm startup reuses the same inbox"))
-         (multiple-value-bind (new new-started-p)
-             (world-client-open configuration :directory workspace :latest-p t :switch-p t)
-            (let* ((host        (world-server--find-host server new))
-                   (application (world-host-application host)))
-              (test-assert (and new-started-p (not (equal identifier new))
-                                (string= (world-host-workspace host) (world-workspace-name workspace)))
-                           "open without a local top-level channel starts one in the workspace")
-              (multiple-value-bind (reopened restarted-p)
-                  (world-client-open configuration :directory workspace :latest-p t :switch-p t)
-                (test-assert (and (equal new reopened) (not restarted-p))
-                             "reopen also finds the workspace channel before its first message"))
-              (conversation-append-user-message (application-conversation application) "keep this channel")
-              (application-world-sync application)
-              (let* ((world   (world-load configuration))
-                     (channel (world-channel-find world new)))
-                (test-assert (and channel (world-channel-top-level-p world channel)
-                                  (string= (channel-workspace channel) (world-workspace-name workspace)))
-                             "the workspace channel enters the world after its first message"))))
-         (test-assert (equal identifier (world-client-open configuration :channel identifier :latest-p t
-                                                                        :directory workspace :switch-p t))
-                      "an explicit ID takes precedence over the workspace selector")))))
+                    "The world has no inbox before the first open.")
+       (let* ((inbox      (world-server-open server '(:inbox-p t)))
+              (identifier (getf inbox :channel-id)))
+         (test-assert (and (getf inbox :started-p)
+                           (equal identifier (channel-identifier (world-inbox-channel (world-load configuration)))))
+                      "The first inbox open starts the durable inbox.")
+         (let ((warm (world-server-open server '(:inbox-p t))))
+           (test-assert (and (equal (getf warm :channel-id) identifier) (not (getf warm :started-p)))
+                        "A second inbox open reuses the host."))
+         (let* ((arguments   (list :directory workspace :latest-p t))
+                (result      (world-server-open server arguments))
+                (new         (getf result :channel-id))
+                (host        (world-server--find-host server new))
+                (application (world-host-application host)))
+           (test-assert (and (getf result :started-p) (not (equal identifier new))
+                             (string= (world-host-workspace host) (world-workspace-name workspace)))
+                        "An open without a local top-level channel starts one in the workspace.")
+           (let ((reopened (world-server-open server arguments)))
+             (test-assert (and (equal new (getf reopened :channel-id)) (not (getf reopened :started-p)))
+                          "A workspace reopen finds the host before its first message."))
+           (conversation-append-user-message (application-conversation application) "keep this channel")
+           (application-world-sync application)
+           (let* ((world   (world-load configuration))
+                  (channel (world-channel-find world new)))
+             (test-assert (and channel (world-channel-top-level-p world channel)
+                               (string= (channel-workspace channel) (world-workspace-name workspace)))
+                          "The first message makes the workspace channel durable.")))
+         (test-assert (equal identifier (getf (world-server-open server (list :channel identifier :latest-p t
+                                                                           :directory workspace))
+                                              :channel-id))
+                      "An explicit channel ID takes precedence over a workspace selector.")))))
   nil)
 
 (-> test-world-server-generation-warning-once () null)
@@ -2105,271 +1611,198 @@ the version the client says it is, when it says one."
   "Test an explicit fresh open bypasses a running channel and MCP settings cannot replace its tools."
   (world-server-tests--call
    (lambda (server configuration root)
-     (declare (ignore server))
-     (let* ((entry     (world-client-entry configuration))
-            (workspace (world-tests--workspace root "a"))
-            (opened    (getf (rest (world-server-tests--open entry workspace)) :session-id))
-            (fresh     (getf (rest (world-server-tests--open entry workspace :new-p t)) :session-id)))
-       (test-assert (and (stringp fresh) (not (equal fresh opened)))
-                    "an explicit fresh open bypasses a running channel in the same workspace")
+     (declare (ignore configuration))
+     (let* ((workspace (world-tests--workspace root "a"))
+            (opened    (getf (world-server-open server (list :directory workspace)) :channel-id))
+            (fresh     (world-server-open server (list :directory workspace :new-p t))))
+       (test-assert (and (getf fresh :started-p) (not (equal (getf fresh :channel-id) opened)))
+                    "An explicit fresh open starts a different channel in the same workspace.")
        (test-assert (handler-case
-                        (progn (world-server-tests--open entry workspace
-                                                         :channel     opened
-                                                         :mcp-servers '((:object "name" "editor")))
-                               nil)
-                      (world-terminal-error (condition)
-                        (search "cannot take the editor's MCP servers"
-                                (autolith-error-message condition))))
-                    "a running channel refuses launch-time MCP servers"))))
-  nil)
-
-(-> test-world-client-script-submissions () null)
-(defun test-world-client-script-submissions ()
-  "Test piped input splits into submissions: a line each, a Lisp form until it closes, blank lines skipped."
-  (loop for (input expected) in
-        '(("one~%~%two~%" ("one" "two"))
-          ("(+ 1~%   2)~%next" ("(+ 1
-   2)" "next"))
-          ("(print \")\")~%after" ("(print \")\")" "after"))
-          ("(list ; a comment )~%  3)" ("(list ; a comment )
-  3)"))
-          ("(list #| ) #| nested |# |#~%  3)~%next"
-           ("(list #| ) #| nested |# |#
-  3)" "next"))
-          ("(list |)|~%  3)~%next" ("(list |)|
-  3)" "next"))
-          ("two forms (on one line)~%next" ("two forms (on one line)" "next"))
-          ("(one) (two)~%next" ("(one) (two)" "next"))
-          (")~%next" (")" "next"))
-          ("#.(error \"Read-time evaluation\")~%next"
-           ("#.(error \"Read-time evaluation\")" "next"))
-          ("(unfinished~%" ("(unfinished")))
-        do (let ((stream (make-string-input-stream (format nil input)))
-                 (found  nil))
-             (loop for submission = (world-client--next-submission stream)
-                   while submission
-                   do (push submission found))
-             (test-assert (equal (nreverse found) expected)
-                          (format nil "~S splits into ~S" input expected))))
+                        (progn
+                          (world-server-open server (list :channel opened :mcp-servers '((:object "name" "editor"))))
+                          nil)
+                      (world-error (condition)
+                        (search "cannot take the editor's MCP servers" (autolith-error-message condition))))
+                    "A running channel refuses launch-time MCP servers."))))
   nil)
 
 (-> test-world-client-script () null)
 (defun test-world-client-script ()
-  "Test piped input runs in a new channel of the world server, one submission after another, then closes it."
+  "Submit two consecutive commands over one script subscription and print each result."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let ((output (make-string-output-stream)))
-       (world-client-run-script
-        (configuration-copy configuration :working-directory (world-tests--workspace root "a"))
-        :input  (make-string-input-stream (format nil "(status)~%~%(status)~%"))
-        :output output)
-       (let ((text (get-output-stream-string output)))
-          (test-assert (and (= 2 (test-substring-count "› (status)" text))
-                           (= 2 (test-substring-count "conversation" text)))
-                      (format nil "each submission is echoed and followed by its output: ~A" text)))
-       (test-assert (task-tests--wait-until
-                     (lambda ()
-                       (null (with-lock-held ((world-server-lock server))
-                               (copy-list (world-server-hosts server)))))
-                     10)
-                    "the channel started for the script closes after it"))))
-  nil)
-
-(-> world-server--channels-of (cons) list)
-(defun world-server--channels-of (entry)
-  "Return the channel identifiers the world ENTRY reports."
-  (getf (rest (getf (rest (world-terminal-query-record entry ':status)) :status)) :channels))
-
-(-> world-terminal--find-record-or-nil (configuration string) (option cons))
-(defun world-terminal--find-record-or-nil (configuration identifier)
-  "Return the endpoint entry of IDENTIFIER, or NIL when none is published."
-  (handler-case
-      (world-terminal--find-record configuration identifier)
-    (world-terminal-error ()
-      nil)))
-
-(-> world-server-tests--session-lock-order () null)
-(defun world-server-tests--session-lock-order ()
-  "Exercise admission from a controller callback without acquiring its mutex again."
-  (let* ((application (make-instance 'application))
-         (controller  (make-instance 'application-input-controller :application application))
-         (session     (make-instance 'channel-endpoint :application application))
-         (failure     (make-condition 'simple-error :format-control "Session test failure.")))
-    (setf (application-input-controller application) controller)
-    (with-lock-held ((application-input-controller-lock controller))
-      (with-lock-held ((image-daemon:daemon-runtime-lock session))
-        (dolist (state '(:healthy :stopping :closing :failed-runtime :failed-controller
-                         :stopped-controller))
-          (setf (image-daemon:daemon-runtime-stopping-p session) (eq state ':stopping)
-                (channel-endpoint-closing-p session) (eq state ':closing)
-                (image-daemon:daemon-runtime-failure session)
-                (when (eq state ':failed-runtime) failure)
-                (application-input-controller-failure controller)
-                (when (eq state ':failed-controller) failure)
-                (application-input-controller-stopping-p controller)
-                (eq state ':stopped-controller))
-          (test-assert (eq (channel-endpoint-admits-attachment-p session)
-                           (eq state ':healthy))
-                       (format nil "admission observes ~S without reversing controller/runtime lock order"
-                               state))))))
+     (declare (ignore configuration))
+     (world-server-tests--call-with-mux
+      server
+      (lambda (connection)
+        (let ((output (make-string-output-stream)))
+          (world-client-run-script connection :directory (world-tests--workspace root "a")
+                                              :input     (make-string-input-stream (format nil "(status)~%~%(status)~%"))
+                                              :output    output)
+          (let ((text (get-output-stream-string output)))
+            (test-assert (and (= 2 (test-substring-count "› (status)" text))
+                              (= 2 (test-substring-count "conversation" text)))
+                         "each script submission is echoed and followed by its output")))))))
   nil)
 
 (-> test-world-server-checkpoint-quiescence () null)
 (defun test-world-server-checkpoint-quiescence ()
-  "Test a checkpoint waits for the work under way, pauses every channel until only the server's thread lives, then serves them again."
-  (world-server-tests--session-lock-order)
+  "Test that a checkpoint waits for work, pauses the hosts, and resumes them under the same leases."
   (let ((baseline (sb-thread:list-all-threads)))
     (world-server-tests--call
      (lambda (server configuration root)
-       (let* ((entry       (world-client-entry configuration))
-              (workspace-a (world-tests--workspace root "a"))
-              (workspace-b (world-tests--workspace root "b"))
-              (id-a        (getf (rest (world-server-tests--open entry workspace-a)) :session-id))
-              (id-b        (getf (rest (world-server-tests--open entry workspace-b)) :session-id))
-              (host-a      (world-server--find-host server id-a))
-              (host-b      (world-server--find-host server id-b))
+       (declare (ignore configuration))
+       (let* ((open-a      (world-server-open server (list :directory (world-tests--workspace root "a"))))
+              (open-b      (world-server-open server (list :directory (world-tests--workspace root "b"))))
+              (host-a      (world-server--find-host server (getf open-a :channel-id)))
+              (host-b      (world-server--find-host server (getf open-b :channel-id)))
               (application (world-host-application host-a))
               (other       (world-host-application host-b))
-              (session-a   (world-server-tests--session server id-a))
-              (observed    nil))
-         (multiple-value-bind (connection seen) (test-world-terminal--present session-a)
+              (controller  (application-input-controller other))
+              (lease-a     (application-conversation-lease application))
+              (lease-b     (application-conversation-lease other))
+              (world-lease (world-server-lease server))
+              (owner       (current-thread))
+              (checkpoint  nil))
+         (test-assert (eql 42 (world-server-tests--run-job other))
+                      "A job completes in the second channel before the checkpoint.")
+         (application-input-controller-begin-external-work controller)
+         (unwind-protect
+              (setf checkpoint
+                    (make-thread
+                     (lambda ()
+                       (world-server-call-quiesced
+                        server application
+                        (lambda ()
+                          (funcall *checkpoint-thread-quiescer*
+                                   (lambda ()
+                                     (and (eq *active-application* application)
+                                          (null (world-server-runtime server))
+                                          (world-host-paused-p host-a)
+                                          (world-host-paused-p host-b)
+                                          (conversation-lease-held-p lease-a)
+                                          (conversation-lease-held-p lease-b)
+                                          (ls-flock:lease-held-p world-lease)
+                                          (null (set-difference (sb-thread:list-all-threads)
+                                                                (list* owner (current-thread) checkpoint baseline)))))))))
+                     :name "Autolith test checkpoint"))
            (unwind-protect
-                (progn
-                  ;; A job run in B leaves its pool's reusable workers waiting.
-                  (test-assert (eql 42 (world-server-tests--run-job other))
-                               "a job runs in the other channel before the checkpoint")
-                  (setf observed
-                        (world-server-call-quiesced
-                         server application
-                         (lambda ()
-                           (funcall *checkpoint-thread-quiescer*
-                                    (lambda ()
-                                      ;; The test's own terminal client reads until the pause closes its connection.
-                                      (task-tests--wait-until
-                                       (lambda ()
-                                         (not (thread-alive-p
-                                               (world-terminal-client-connection-reader-thread connection))))
-                                       10)
-                                      (list (eq *active-application* application)
-                                            (remove-if-not #'thread-alive-p
-                                                           (set-difference (sb-thread:list-all-threads)
-                                                                           baseline))
-                                            (world-server-runtime server)
-                                            (application-channel-endpoint application)
-                                            (world-host-paused-p host-a)
-                                            (world-host-paused-p host-b)
-                                            (sb-thread:thread-name (current-thread))))))))
-                  (destructuring-bind (active-p threads runtime session paused-a paused-b name) observed
-                    (test-assert (and active-p (null runtime) (null session) paused-a paused-b
-                                      (string= name "Autolith world server test main"))
-                                 "inside the fork boundary every channel is paused and the endpoints are stopped")
-                    (test-assert (and (= (length threads) 1)
-                                      (string= (sb-thread:thread-name (first threads))
-                                               "Autolith world server test main"))
-                                 (format nil "only the server's own thread outlives the pause: ~S"
-                                         (mapcar #'sb-thread:thread-name threads))))
-                  (test-assert (find ':checkpoint-reconnect (funcall seen) :key #'first)
-                               "an attached terminal is told to reconnect"))
-             (world-terminal-client-close connection)))
+                (test-assert (and checkpoint
+                                  (task-tests--wait-until (lambda () (world-server-holding-p server)) 10)
+                                  (application-world-held-p application)
+                                  (world-host-live-p host-b)
+                                  (not (world-server-checkpointing-p server)))
+                             "New turns are held while work in the second channel finishes.")
+             (application-input-controller-finish-external-work controller)))
+         (test-assert (eq t (sb-thread:join-thread checkpoint :default ':timeout :timeout 30))
+                      "At the checkpoint both hosts are paused and all leases are held.")
          (test-assert (task-tests--wait-until
                        (lambda () (and (world-host-live-p host-a) (world-host-live-p host-b))) 30)
-                      "both channels are served again")
-         (test-assert (and (null *active-application*)
-                           (world-server-runtime server)
-                           (not (world-server-checkpointing-p server))
-                           (world-client-entry configuration))
-                      "the active application is cleared and the endpoint answers again")
-         (let ((restarted-a (world-server-tests--session server id-a)))
-           (test-assert (and (not (eq restarted-a session-a))
-                             (string= (image-daemon:daemon-runtime-token restarted-a)
-                                      (image-daemon:daemon-runtime-token session-a)))
-
-                        "every endpoint restarts under its token and keeps lingering"))
-         (test-assert (eql 42 (world-server-tests--run-job other))
-                      "the other channel's jobs run again after the checkpoint")
-         (let* ((controller (application-input-controller other))
-                (outcome    nil)
-                (thread     nil))
-           (application-input-controller-begin-external-work controller)
-           (unwind-protect
-                (progn
-                  (setf thread (make-thread
-                                (lambda ()
-                                  (setf outcome
-                                        (world-server-call-quiesced
-                                         server application
-                                         (lambda ()
-                                           (funcall *checkpoint-thread-quiescer* (lambda () ':saved))))))
-                                :name "Autolith world server test checkpoint"))
-                  (test-assert (task-tests--wait-until
-                                (lambda () (application-world-held-p (world-host-application host-a)))
-                                10)
-                               "a checkpoint holds every channel's new turns while it waits")
-                  (sleep 0.5)
-                  (test-assert (and (null outcome)
-                                    (world-host-live-p host-b)
-                                    (not (world-server-checkpointing-p server)))
-                               "a checkpoint waits for a working channel instead of refusing"))
-             (application-input-controller-finish-external-work controller))
-           (test-assert (and (eq (sb-thread:join-thread thread :default ':timeout :timeout 30) ':saved)
-                             (eq outcome ':saved))
-                        "the waiting checkpoint saves once the channel's work is done")
-           (test-assert (and (task-tests--wait-until
-                              (lambda () (and (world-host-live-p host-a) (world-host-live-p host-b)))
-                              30)
-                             (not (application-world-held-p (world-host-application host-a))))
-                        "the channels serve again and their held turns may start"))
-         (setf (world-server-checkpointing-p server) t)
-         (test-assert (handler-case
-                          (progn (world-server-tests--open (world-client-entry configuration)
-                                                           workspace-a)
-                                 nil)
-                        (world-terminal-error (condition)
-                          (world-terminal-error-retry-p condition)))
-                      "an open during a checkpoint is told to come back")
-         (setf (world-server-checkpointing-p server) nil)
-         (test-call-with-function-replacements
-           (list (list 'platform-supports-p
-                       (let ((supports (symbol-function 'platform-supports-p)))
-                         (lambda (platform capability)
-                           ;; This synthetic fork backend never saves an image.
-                           (and (not (eq capability ':restartable-image-saver))
-                                (funcall supports platform capability)))))
-                 (list 'checkpoint-backend-create
-                       (lambda (&rest arguments)
-                         (declare (ignore arguments))
-                         ':test-backend))
-                (list 'checkpoint-create
-                      (lambda (backend)
-                        (declare (ignore backend))
-                        (funcall *checkpoint-thread-quiescer* (lambda () nil))
-                        (error 'checkpoint-error
-                               :message  "synthetic fork failure"
-                               :stage    ':fork
-                               :pathname nil))))
-          (lambda ()
-            (application-checkpoint application)
-            (test-assert (search "checkpoint scheduled" (test-world-terminal--presented-text application))
-                         "the channel is told its checkpoint is scheduled")
-            (test-assert (task-tests--wait-until
-                          (lambda ()
-                            (and (search "! checkpoint failed: synthetic fork failure"
-                                         (test-world-terminal--presented-text application))
-                                 (search "! world server checkpoint failed"
-                                         (test-world-terminal--presented-text other))))
-                          30)
-                         "each channel learns the outcome once it is served again")
-            (test-assert (task-tests--wait-until
-                          (lambda () (and (world-host-live-p host-a) (world-host-live-p host-b)))
-                          30)
-                        "both channels serve again after a failed checkpoint")
-           (dolist (hosted (list application other))
-             (let ((text (test-world-terminal--presented-text hosted)))
-               (test-assert
-                (= 1 (loop for start = 0 then (+ position (length "failed: synthetic fork failure"))
-                           for position = (search "failed: synthetic fork failure" text :start2 start)
-                           while position count position))
-                "each resumed channel presents the checkpoint failure exactly once")))))))))
+                      "Both hosts are ready after the checkpoint.")
+         (test-assert (and (eq lease-a (application-conversation-lease application))
+                           (eq lease-b (application-conversation-lease other))
+                           (eq world-lease (world-server-lease server))
+                           (not (application-world-held-p application))
+                           (eql 42 (world-server-tests--run-job other)))
+                      "The resumed hosts use the same leases and can run work again.")
+         (let ((supports       (symbol-function 'platform-supports-p))
+               (publish        (symbol-function 'application-transcript-local))
+               (prepare        (symbol-function 'world-server--prepare-checkpoint))
+               (enqueue        (symbol-function 'world-mux--enqueue-output))
+               (runtime        (world-server-runtime server))
+               (ack-enqueued-p nil)
+               (ack-first-p    nil)
+               (notice-a       (sb-thread:make-semaphore))
+               (notice-b       (sb-thread:make-semaphore)))
+           (test-call-with-function-replacements
+            (list (list 'platform-supports-p
+                        (lambda (platform capability)
+                          (and (not (eq capability ':restartable-image-saver))
+                               (funcall supports platform capability))))
+                  (list 'application-transcript-local
+                        (lambda (served &rest arguments)
+                          (multiple-value-prog1 (apply publish served arguments)
+                            (let ((text (getf (getf arguments :data) :text)))
+                              (when (and (eq (getf arguments :kind) ':notice) (stringp text)
+                                         (search "synthetic fork failure" text))
+                                (cond ((eq served application)
+                                       (sb-thread:signal-semaphore notice-a))
+                                      ((eq served other)
+                                       (sb-thread:signal-semaphore notice-b))))))))
+                  (list 'world-mux--enqueue-output
+                        (lambda (connection items &key control-p)
+                          (let ((enqueued-p (funcall enqueue connection items :control-p control-p)))
+                            ;; On this idle connection the ACK is the only FIFO output after hello.
+                            (when (and enqueued-p (eq (world-mux-connection-server connection)
+                                                     (world-endpoint-mux runtime))
+                                       (world-mux-connection-physical-ready-p connection))
+                              (setf ack-enqueued-p t))
+                            enqueued-p)))
+                  (list 'world-server--prepare-checkpoint
+                        (lambda (served backend)
+                          (multiple-value-bind (message publish-job) (funcall prepare served backend)
+                            (values message (lambda ()
+                                              (setf ack-first-p ack-enqueued-p)
+                                              (funcall publish-job))))))
+                  (list 'checkpoint-backend-create
+                        (lambda (&rest arguments)
+                          (declare (ignore arguments))
+                          ':test-backend))
+                  (list 'checkpoint-create
+                        (lambda (backend)
+                          (declare (ignore backend))
+                          (funcall *checkpoint-thread-quiescer* (lambda () nil))
+                          (error 'checkpoint-error :message  "synthetic fork failure"
+                                                   :stage    ':fork
+                                                   :pathname nil))))
+            (lambda ()
+               (let* ((locator                (world-server-locator server))
+                      (*world-frame-keywords* (world-mux--wire-table)))
+                 (sb-ext:with-timeout 30
+                   (with-open-stream (stream (world-mux--socket-stream
+                                              (world-mux--connect-socket (getf locator :host) (getf locator :port))))
+                     (world-frame-write stream (list :hello :id 1 :token (getf locator :token)
+                                                    :versions '(1) :capabilities nil))
+                     (let* ((hello   (getf (rest (world-frame-read stream)) :result))
+                            (scope   (getf hello :operation-scope))
+                            (counter (getf hello :operation-counter)))
+                       (check-type scope string)
+                       (check-type counter (integer 0))
+                       (world-frame-write stream (list :checkpoint :id 2 :channel-id (world-host-channel host-a)
+                                                      :operation-id (format nil "~A:~D" scope (1+ counter))))
+                       (let ((ack (world-frame-read stream)))
+                         (test-assert (and (eq (first ack) ':reply) (eql (getf (rest ack) :id) 2)
+                                           (stringp (getf (getf (rest ack) :result) :message)))
+                                      "The idle connection receives the checkpoint acknowledgment first."))
+                       (let ((goaway (world-frame-read stream)))
+                         (test-assert (and (eq (first goaway) ':goaway) (eq (getf (rest goaway) :reason) ':checkpoint))
+                                      "The checkpoint GOAWAY follows the acknowledgment."))))))
+              (unless (task-tests--wait-until
+                       (lambda ()
+                         (let ((current (world-server-runtime server)))
+                           (and current (not (eq current runtime))
+                                 (world-host-live-p host-a) (world-host-live-p host-b)
+                                 (plusp (sb-thread:semaphore-count notice-a))
+                                 (plusp (sb-thread:semaphore-count notice-b)))))
+                       30)
+                 (error "The world did not resume and publish both notices after the failed checkpoint."))
+              (test-assert ack-first-p "The ACK enters the output queue before the request publishes the job.")
+              (world-server-tests--call-with-mux
+               server
+               (lambda (connection)
+                 (dolist (host (list host-a host-b))
+                   (let* ((page     (sb-ext:with-timeout 30
+                                      (world-mux-call connection ':history :channel-id (world-host-channel host))))
+                          (failures (loop for record in (getf page :records)
+                                          for text = (getf (getf record :data) :text)
+                                          when (and (eq (getf record :kind) ':notice) (stringp text)
+                                                    (search "synthetic fork failure" text))
+                                            collect text)))
+                     (test-assert (and (= 1 (length failures))
+                                       (search "checkpoint failed:" (first failures))
+                                       (eq (eq host host-b)
+                                           (not (null (search "world server checkpoint failed:" (first failures))))))
+                                  "The resumed channel receives one failure notice for its role."))))))))))))
   nil)
 
 (-> world-server-tests--run-job (application) t)
@@ -2387,45 +1820,40 @@ the version the client says it is, when it says one."
 
 (-> test-world-server-close-unattached () null)
 (defun test-world-server-close-unattached ()
-  "Test a close meant for an idle channel spares one a terminal controls."
+  "Test that an attached channel is spared when parking an idle channel."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry      (world-client-entry configuration))
-            (id-a       (getf (rest (world-server-tests--open entry (world-tests--workspace root "a")))
-                              :session-id))
-            (id-b       (getf (rest (world-server-tests--open entry (world-tests--workspace root "b")))
-                              :session-id))
-            (host-a     (world-server--find-host server id-a))
-            (host-b     (world-server--find-host server id-b))
-            (session-a  (world-server-tests--session server id-a))
-            (session-b  (world-server-tests--session server id-b))
-            (connection (test-world-terminal--present session-a)))
-       (unwind-protect
-            (let ((answer (world-terminal-query-record entry ':close
-                                                   (list :channel id-a :unattached-only-p t))))
-              (test-assert (and (null (getf (rest answer) :closed-p))
-                                (world-host-live-p host-a)
-                                (channel-endpoint-admits-attachment-p session-a)
-                                (not (world-terminal-client-connection-closed-p connection)))
-                           "a channel another terminal controls survives a close meant for an idle one"))
-         (world-terminal-client-close connection))
-       (let ((answer (world-terminal-query-record entry ':close
-                                              (list :channel id-b :unattached-only-p t))))
-         (test-assert (and (getf (rest answer) :closed-p)
-                           (not (channel-endpoint-admits-attachment-p session-b)))
-                      "a channel nobody controls is committed to close and admits no terminal from then on")
-         (test-assert (task-tests--wait-until (lambda () (not (world-host-live-p host-b))) 30)
-                      "the committed close ends the channel")))))
+     (declare (ignore configuration))
+     (world-server-tests--call-with-mux
+      server
+      (lambda (connection)
+        (multiple-value-bind (attached started-p incarnation)
+            (world-client-open connection :directory (world-tests--workspace root "attached"))
+          (declare (ignore started-p))
+          (let* ((idle  (world-client-open connection :directory (world-tests--workspace root "idle")))
+                 (host  (world-server--find-host server idle))
+                 (route (world-mux-subscribe connection :channel-id attached :topics '(:state)
+                                                        :fields (list :incarnation incarnation))))
+            (unwind-protect
+                 (progn
+                   (test-assert (and (null (getf (world-mux-call connection ':park :channel-id attached) :closed-p))
+                                     (getf (world-mux-call connection ':state :channel-id attached :route route)
+                                           :workspace))
+                                "The attached channel can still be read after the park request.")
+                   (test-assert (getf (world-mux-call connection ':park :channel-id idle) :closed-p)
+                                "The unattached channel is committed to close.")
+                   (test-assert (task-tests--wait-until (lambda () (eq (world-host-state host) ':retired)) 30)
+                                "The unattached channel is retired."))
+              (world-mux-unsubscribe route))))))))
   nil)
 
 (-> test-world-server-closing-reservation () null)
 (defun test-world-server-closing-reservation ()
-  "Retain routing and lease ownership through blocked cleanup, then reopen exactly once."
+  "Test that a channel can be reopened only after the lease of the old host is released."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry       (world-client-entry configuration))
-            (workspace   (world-tests--workspace root "closing-owned"))
-            (identifier  (getf (rest (world-server-tests--open entry workspace)) :session-id))
+     (let* ((workspace   (world-tests--workspace root "closing-owned"))
+            (identifier  (getf (world-server-open server (list :directory workspace)) :channel-id))
             (host        (world-server--find-host server identifier))
             (application (world-host-application host))
             (lease       (application-conversation-lease application))
@@ -2434,473 +1862,420 @@ the version the client says it is, when it says one."
             (original    (symbol-function 'conversation-lease-release))
             (build       (symbol-function 'application--build))
             (builds      0))
-       (conversation-append-user-message (application-conversation application) "persist before close")
+       (conversation-append-user-message (application-conversation application) "Persist before close.")
        (world-channel-register configuration identifier :workspace workspace)
        (test-call-with-function-replacements
-        (list
-         (list 'conversation-lease-release
-               (lambda (candidate)
-                 (when (eq candidate lease)
-                   (sb-thread:signal-semaphore releasing)
-                   (sb-thread:wait-on-semaphore release))
-                 (funcall original candidate)))
-         (list 'application--build (lambda (&rest arguments) (incf builds) (apply build arguments))))
+        (list (list 'conversation-lease-release
+                    (lambda (candidate)
+                      (when (eq candidate lease)
+                        (sb-thread:signal-semaphore releasing)
+                        (sb-thread:wait-on-semaphore release))
+                      (funcall original candidate)))
+              (list 'application--build (lambda (&rest arguments) (incf builds) (apply build arguments))))
         (lambda ()
           (unwind-protect
                (progn
-                 (world-terminal-query-record entry ':close (list :channel identifier))
-                 (test-assert (sb-thread:wait-on-semaphore releasing :timeout 20)
-                              "cleanup reaches its deterministic lease-release latch")
+                 (world-server-close server identifier)
+                 (unless (sb-thread:wait-on-semaphore releasing :timeout 20)
+                   (error "The host did not reach lease release."))
                  (test-assert (and (eq host (world-server--find-host server identifier))
                                    (eq (world-host-state host) ':closing)
                                    (eq lease (application-conversation-lease application))
                                    (conversation-lease-held-p lease))
-                              "closing routing and the actual lease handle retain the same owner")
+                              "The closing host still owns the channel and the lease.")
                  (dolist (arguments (list (list :channel identifier) (list :directory workspace)))
                    (test-assert
                     (handler-case (progn (world-server-open server arguments) nil)
                       (world-error (condition)
                         (and (eq (world-error-operation condition) ':closing)
                              (equal identifier (world-error-identifier condition)))))
-                    "named and workspace opens accurately report closing without choosing another conversation"))
-                 (test-assert (and (zerop builds) (world-server-status server))
-                              "blocked cleanup starts no competing application and leaves global admission available"))
+                    "An open by channel or by workspace reports that the channel is closing."))
+                 (test-assert (zerop builds) "No competing application was built during cleanup."))
             (sb-thread:signal-semaphore release))
           (join-thread (world-host-thread host))
           (test-assert (and (eq (world-host-state host) ':retired)
                             (null (world-server--find-host server identifier))
                             (not (conversation-lease-held-p lease)))
-                       "host retirement follows real lease release")
+                       "The host is retired after the lease is released.")
           (let* ((opened  (world-server-open server (list :channel identifier)))
                  (resumed (world-server-open server (list :directory workspace))))
-            (test-assert (and (= builds 1) (getf (rest opened) :started-p)
-                              (equal identifier (getf (rest opened) :session-id))
-                              (equal identifier (getf (rest resumed) :session-id))
-                              (not (getf (rest resumed) :started-p)))
-                         "retirement permits exactly one usable replacement shared with workspace resume")))))))
+            (test-assert (and (= builds 1) (getf opened :started-p)
+                              (equal identifier (getf opened :channel-id))
+                              (equal identifier (getf resumed :channel-id))
+                              (equal (getf opened :incarnation) (getf resumed :incarnation))
+                              (not (getf resumed :started-p)))
+                         "The channel and workspace opens use the same replacement host.")))))))
   nil)
 
 (-> test-world-server-close-without-search-rebuild () null)
 (defun test-world-server-close-without-search-rebuild ()
-  "Retain ownership after a cleanup interruption and retry without archive work."
+  "Test that retirement can be retried after a cleanup interruption without reading the archive."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry        (world-client-entry configuration))
-            (identifier   (getf (rest (world-server-tests--open entry (world-tests--workspace root "close-search"))) :session-id))
-            (host         (world-server--find-host server identifier))
-            (application  (world-host-application host))
-            (conversation (application-conversation application))
-            (lease        (application-conversation-lease application))
-            (other-id     (getf (rest (world-server-tests--open entry (world-tests--workspace root "close-other"))) :session-id))
-            (connection   (test-world-terminal--present (world-server-tests--session server other-id)))
-            (failure      (make-condition 'world-server-test-interruption))
-            (original     (symbol-function 'conversation-lease-release))
-            (find-index   (symbol-function 'conversation-picker-search-find))
-            (map-records  (symbol-function 'conversation--map-storage-records))
-            (retry-p nil) (queries 0) (scans 0))
-       (dotimes (index 128)
-         (conversation-append-user-message conversation (format nil "~D ~A" index (make-string 1024 :initial-element #\x))))
-       (conversation-picker-search-find (conversation-pathname conversation))
-       (conversation-append-user-message conversation "invalidate the prewarmed search sidecar")
-       (unwind-protect
-            (test-call-with-function-replacements
-             (list (list 'conversation-lease-release
-                         (lambda (candidate)
-                           (when (and (eq candidate lease) (not retry-p)) (error failure))
-                           (funcall original candidate)))
-                   (list 'conversation-picker-search-find
-                         (lambda (pathname) (incf queries) (funcall find-index pathname)))
-                   (list 'conversation--map-storage-records
-                         (lambda (&rest arguments) (incf scans) (apply map-records arguments))))
-             (lambda ()
-               (world-server-close server identifier)
-               (join-thread (world-host-thread host))
-               (test-assert (and (eq lease (application-conversation-lease application))
-                                 (conversation-lease-held-p lease)
-                                 (eq (world-host-state host) ':closing)
-                                 (eq (world-host-failure host) failure))
-                            "failed host cleanup retains its original condition and actual lease for retry")
-               (test-assert (and (getf (world-terminal-client-call connection ':state) :state)
-                                 (world-client-entry configuration))
-                            "another channel responds while the failed owner awaits retirement")
-               (setf retry-p t)
-               (world-server--close-host host)
-               (test-assert (and (zerop queries) (zerop scans)
-                                 (not (conversation-lease-held-p lease))
-                                 (eq (world-host-state host) ':retired))
-                            "retirement retries without search queries or archive scans and releases ownership")))
-         (setf retry-p t)
-         (world-terminal-client-close connection)))))
-  nil)
-
-(-> test-world-server-attachment-moves-nobody () null)
-(defun test-world-server-attachment-moves-nobody ()
-  "Test a terminal taking control of a hosted channel maps its channel and leaves the person in the inbox."
-  (world-server-tests--call
-   (lambda (server configuration root)
-     (world-tests--persisted-conversation configuration "bhome11" 1000)
-     (let* ((entry  (world-client-entry configuration))
-            (id     (getf (rest (world-server-tests--open entry (world-tests--workspace root "a")))
-                          :session-id))
-            (hosted (world-host-application (world-server--find-host server id)))
-            (inbox  (world-tests--inbox configuration)))
-       (flet ((residence ()
-                "Return the channel the person lives in."
-                (participant-residence (world-human-participant (world-load configuration)))))
-         (test-assert (string= (residence) inbox)
-                      "opening a channel in the server moves nobody")
-         (conversation-append-user-message (application-conversation hosted) "first words")
-         (application-world-attached hosted)
-         (test-assert (and (world-channel-find (world-load configuration) id)
-                           (string= (residence) inbox))
-                      "a control attachment maps the channel and the person stays in the inbox")))))
+     (declare (ignore configuration))
+     (world-server-tests--call-with-mux
+      server
+      (lambda (connection)
+        (let* ((identifier   (world-client-open connection :directory (world-tests--workspace root "close-search")))
+               (host         (world-server--find-host server identifier))
+               (application  (world-host-application host))
+               (conversation (application-conversation application))
+               (lease        (application-conversation-lease application))
+               (other        (world-client-open connection :directory (world-tests--workspace root "close-other")))
+               (route        (world-mux-subscribe connection :channel-id other :topics '(:state)))
+               (failure      (make-condition 'world-server-test-interruption))
+               (original     (symbol-function 'conversation-lease-release))
+               (find-index   (symbol-function 'conversation-picker-search-find))
+               (map-records  (symbol-function 'conversation--map-storage-records))
+               (retry-p      nil)
+               (queries      0)
+               (scans        0))
+          (dotimes (index 128)
+            (conversation-append-user-message conversation
+                                              (format nil "~D ~A" index (make-string 1024 :initial-element #\x))))
+          (conversation-picker-search-find (conversation-pathname conversation))
+          (conversation-append-user-message conversation "Invalidate the search sidecar.")
+          (unwind-protect
+               (test-call-with-function-replacements
+                (list (list 'conversation-lease-release
+                            (lambda (candidate)
+                              (when (and (eq candidate lease) (not retry-p)) (error failure))
+                              (funcall original candidate)))
+                      (list 'conversation-picker-search-find
+                            (lambda (pathname) (incf queries) (funcall find-index pathname)))
+                      (list 'conversation--map-storage-records
+                            (lambda (&rest arguments) (incf scans) (apply map-records arguments))))
+                (lambda ()
+                  (world-server-close server identifier)
+                  (join-thread (world-host-thread host))
+                  (test-assert (and (eq lease (application-conversation-lease application))
+                                    (conversation-lease-held-p lease)
+                                    (eq (world-host-state host) ':closing)
+                                    (eq (world-host-failure host) failure))
+                               "The host still owns the lease after the cleanup interruption.")
+                  (test-assert (getf (world-mux-call connection ':state :channel-id other :route route) :workspace)
+                               "The other channel can be read while retirement is pending.")
+                  (setf retry-p t)
+                  (world-server-close server identifier)
+                  (test-assert (and (zerop queries) (zerop scans)
+                                    (not (conversation-lease-held-p lease))
+                                    (eq (world-host-state host) ':retired))
+                               "The host is retired without a search query or an archive scan.")))
+            (world-mux-unsubscribe route)))))))
   nil)
 
 (-> test-world-server-person-unread () null)
 (defun test-world-server-person-unread ()
-  "Test a message for the person shows its unread count on the modeline of every served channel."
+  "Test that the unread count of the inbox is updated in both hosted channels."
   (world-server-tests--call
    (lambda (server configuration root)
      (world-tests--persisted-conversation configuration "bfirst1" 1000)
      (world-tests--persisted-conversation configuration "bsecnd2" 2000)
      (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
        (declare (ignore first-agent))
-       (let* ((entry  (world-client-entry configuration))
-              (id     (getf (rest (world-server-tests--open entry (world-tests--workspace root "a")))
-                            :session-id))
-              (hosted (world-host-application (world-server--find-host server id))))
-         (flet ((modeline ()
-                  "Return the hosted channel's idle modeline text."
-                  (format nil "~{~A~}"
-                          (mapcar #'terminal-span-text
-                                  (terminal-ui-idle-status-details (application-ui hosted))))))
-           (test-assert (not (search "unread" (modeline)))
-                        "a channel shows no unread marker while the inbox is empty")
-           (world-message-send configuration
-                               :sender  (participant-identifier second-agent)
-                               :channel "bsecnd2"
-                               :text    (format nil "@~A the build is green" (participant-name human)))
-           (test-assert (task-tests--wait-until (lambda () (search "1 unread" (modeline))) 10)
-                        "a message for the person shows as unread on the modeline of a served channel")
-           (world-inbox-settle configuration (world-tests--inbox configuration)
-                               (mapcar #'world-delivery-identifier
-                                       (world-inbox-deliveries configuration
-                                                               (world-tests--inbox configuration))))
-           (world-terminal-query-record entry ':person-unread)
-           (test-assert (not (search "unread" (modeline)))
-                        "the marker leaves once nothing waits in the inbox"))))))
+       (world-server-tests--call-with-mux
+        server
+        (lambda (connection)
+          (let* ((inbox (world-tests--inbox configuration))
+                 (applications
+                   (loop for name in '("unread-a" "unread-b")
+                         for id = (world-client-open connection :directory (world-tests--workspace root name))
+                         collect (world-channel-target-application (world-server-channel-target server id)))))
+            (test-assert (every #'zerop (mapcar #'application-world-inbox-unread applications))
+                         "Both channels start with an empty inbox count.")
+            (world-message-send configuration
+                                :sender  (participant-identifier second-agent)
+                                :channel "bsecnd2"
+                                :text    (format nil "@~A the build is green" (participant-name human)))
+            (test-assert (task-tests--wait-until
+                          (lambda () (every (lambda (application) (= 1 (application-world-inbox-unread application)))
+                                            applications))
+                          10)
+                         "Both channels show one unread inbox message after delivery.")
+            (world-inbox-settle configuration inbox
+                                (mapcar #'world-delivery-identifier (world-inbox-deliveries configuration inbox)))
+            (world-mux-call connection ':person-unread)
+            (test-assert (every #'zerop (mapcar #'application-world-inbox-unread applications))
+                         "Both counts return to zero after the inbox message is settled.")))))))
   nil)
 
 (-> test-world-server-open-before-checkpoint () null)
 (defun test-world-server-open-before-checkpoint ()
-  "Test a checkpoint preserves an admitted open through host readiness and its flushed response."
+  "Recover the receipt for an admitted open whose reply is cut off by a checkpoint."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry               (world-client-entry configuration))
-            (id-a                (getf (rest (world-server-tests--open entry (world-tests--workspace root "a")))
-                                       :session-id))
-            (host-a              (world-server--find-host server id-a))
-            (started             (sb-thread:make-semaphore))
-            (release             (sb-thread:make-semaphore))
-            (response-ready      (sb-thread:make-semaphore))
-            (send-response       (sb-thread:make-semaphore))
-            (start               (symbol-function 'world-server--start-host))
-            (dispatch            (symbol-function 'world-server--dispatch))
-            (write-packet        (symbol-function 'world-frame-write))
-            (pause               (symbol-function 'world-server--pause-channels))
-            (pending             nil)
-            (sent-p              nil)
-            (sent-before-pause-p nil)
-            (opened              nil)
-            (observed            nil))
-       (test-call-with-function-replacements
-        (list (list 'world-server--start-host
-                    (lambda (candidate &rest arguments)
-                      (sb-thread:signal-semaphore started)
-                      (sb-thread:wait-on-semaphore release :timeout 30)
-                      (apply start candidate arguments)))
-              (list 'world-server--dispatch
-                    (lambda (candidate operation arguments)
-                      (let ((response (funcall dispatch candidate operation arguments)))
-                        (when (eq operation ':open)
-                          (setf pending response))
-                        response)))
-              (list 'world-frame-write
-                    (lambda (stream packet)
-                      (if (eq packet pending)
-                          (progn
-                            (sb-thread:signal-semaphore response-ready)
-                            (sb-thread:wait-on-semaphore send-response :timeout 30)
-                            (prog1 (funcall write-packet stream packet)
-                              (setf sent-p t)))
-                          (funcall write-packet stream packet))))
-              (list 'world-server--pause-channels
-                    (lambda (candidate application reconnect-id)
-                      (setf sent-before-pause-p sent-p)
-                      (funcall pause candidate application reconnect-id))))
-        (lambda ()
-          (let ((opener     nil)
-                (checkpoint nil))
-            (unwind-protect
-                 (progn
-                   (setf opener
-                         (make-thread
-                          (lambda ()
-                            (setf opened
-                                  (handler-case
-                                      (world-server-tests--open entry (world-tests--workspace root "b"))
-                                    (serious-condition (condition) condition))))
-                          :name "Autolith test opener"))
-                   (test-assert (sb-thread:wait-on-semaphore started :timeout 30)
-                                "the open is admitted and starts its host")
-                   (setf checkpoint
-                         (make-thread
-                          (lambda ()
-                            (setf observed
-                                  (handler-case
-                                      (world-server-call-quiesced
-                                       server (world-host-application host-a)
-                                       (lambda ()
-                                         (funcall *checkpoint-thread-quiescer*
-                                                  (lambda ()
-                                                    (mapcar #'world-host-paused-p
-                                                            (world-server--hosts server))))))
-                                    (serious-condition (condition) condition))))
-                          :name "Autolith test checkpoint"))
-                   (test-assert (task-tests--wait-until
-                                 (lambda () (world-server-holding-p server)) 30)
-                                "the checkpoint starts draining while the admitted host starts")
-                   (test-assert (and (thread-alive-p checkpoint)
-                                     (not (world-server-checkpointing-p server)))
-                                "a checkpoint waits for the admitted open instead of declaring itself")
-                   (sb-thread:signal-semaphore release)
-                   (test-assert (sb-thread:wait-on-semaphore response-ready :timeout 30)
-                                "the ready host's open response reaches publication")
-                   (test-assert (not (world-server-checkpointing-p server))
-                                "the checkpoint also waits for the admitted open's response")
-                   (sb-thread:signal-semaphore send-response)
-                   (join-thread opener)
-                   (join-thread checkpoint)
-                   (test-assert (and (listp opened) (eq (first opened) ':ok)
-                                     (listp observed) (= (length observed) 2)
-                                     (every #'identity observed)
-                                     sent-before-pause-p)
-                                (format nil "the open answers before both hosts pause: open ~S, checkpoint ~S"
-                                        opened observed)))
-              (sb-thread:signal-semaphore release)
-              (sb-thread:signal-semaphore send-response)
-              (when opener (join-thread opener))
-              (when checkpoint (join-thread checkpoint))))))
-       (test-assert (task-tests--wait-until
-                     (lambda ()
-                       (every #'world-host-live-p (world-server--hosts server)))
-                     30)
-                    "both channels are served again after the checkpoint"))))
+     (declare (ignore configuration))
+     (world-server-tests--call-with-mux
+      server
+      (lambda (connection)
+        (let* ((id-a         (world-client-open connection :directory (world-tests--workspace root "a")))
+               (host-a       (world-server--find-host server id-a))
+               (workspace    (world-workspace-name (world-tests--workspace root "b")))
+               (starting     (sb-thread:make-semaphore))
+               (allow-start  (sb-thread:make-semaphore))
+               (settling     (sb-thread:make-semaphore))
+               (allow-settle (sb-thread:make-semaphore))
+               (start        (symbol-function 'world-server--start-host))
+               (settle       (symbol-function 'world-operation-ledger-settle))
+               (opened       nil)
+               (settled-p    nil)
+               (checkpoint   nil))
+          (test-call-with-function-replacements
+           (list (list 'world-server--start-host
+                       (lambda (candidate &rest arguments)
+                         (when (and (eq candidate server) (equal (getf arguments :directory) workspace))
+                           (sb-thread:signal-semaphore starting)
+                           (sb-thread:wait-on-semaphore allow-start))
+                         (apply start candidate arguments)))
+                 (list 'world-operation-ledger-settle
+                       (lambda (ledger handle &rest outcome)
+                         (let ((result (getf outcome :result)))
+                           (if (and (eq ledger (world-server-operation-ledger server))
+                                    (listp result) (getf result :started-p)
+                                    (getf result :channel-id) (getf result :incarnation))
+                               (progn
+                                 (setf opened result)
+                                 (sb-thread:signal-semaphore settling)
+                                 (sb-thread:wait-on-semaphore allow-settle)
+                                 (setf settled-p (apply settle ledger handle outcome)))
+                               (apply settle ledger handle outcome))))))
+           (lambda ()
+             (unwind-protect
+                  (let ((ticket (world-mux-begin-call connection ':open :fields (list :directory workspace))))
+                    (unless (sb-thread:wait-on-semaphore starting :timeout 30)
+                      (error "The admitted open did not reach host startup."))
+                    (setf checkpoint
+                          (make-thread
+                           (lambda ()
+                             (handler-case
+                                 (world-server-call-quiesced
+                                  server (world-host-application host-a)
+                                  (lambda ()
+                                    (funcall *checkpoint-thread-quiescer*
+                                             (lambda ()
+                                               (let ((host-b (world-server--find-host server (getf opened :channel-id))))
+                                                 (and settled-p host-b (world-host-paused-p host-a)
+                                                      (world-host-paused-p host-b)
+                                                      (equal (world-host-incarnation host-b)
+                                                             (getf opened :incarnation))))))))
+                               (serious-condition (condition) condition)))
+                           :name "Autolith test checkpoint"))
+                    (unless (task-tests--wait-until
+                             (lambda ()
+                               (with-lock-held ((world-server-lock server))
+                                 (world-server-holding-p server)))
+                             30)
+                      (error "The checkpoint did not begin draining the world."))
+                    (test-assert (and (thread-alive-p checkpoint)
+                                      (not (world-server-checkpointing-p server)))
+                                 "The checkpoint waits for the admitted host to start.")
+                    (sb-thread:signal-semaphore allow-start)
+                    (unless (sb-thread:wait-on-semaphore settling :timeout 30)
+                      (error "The open did not reach settlement after host startup."))
+                    (unless (task-tests--wait-until
+                             (lambda ()
+                               (with-lock-held ((world-mux-connection-lock connection))
+                                 (world-mux-connection-recovering-p connection)))
+                             30)
+                      (error "The client did not receive checkpoint GOAWAY before settlement."))
+                    (sb-thread:signal-semaphore allow-settle)
+                    (let ((paused (sb-thread:join-thread checkpoint :default ':unfinished :timeout 30)))
+                      (test-assert (eq paused t)
+                                   (format nil "The open settled and both hosts paused before saving: ~S." paused)))
+                    (let ((operation-id (world-mux-ticket-operation-id ticket)))
+                      (sb-ext:with-timeout 30
+                        (test-assert
+                         (handler-case (progn (world-mux-await-call connection ticket) nil)
+                           (world-mux-interrupted (condition)
+                             (and (non-empty-string-p (world-mux-interrupted-reconnect-id condition))
+                                  (equal operation-id (world-mux-interrupted-operation-id condition)))))
+                         "Checkpoint GOAWAY interrupted the original open reply.")
+                        (let* ((receipt (world-mux-call connection ':operation-status
+                                                       :fields (list :operation-id operation-id)))
+                               (result  (getf (getf receipt :outcome) :result)))
+                          (test-assert (and (eq (getf receipt :status) ':settled) (equal result opened))
+                                       "The original open receipt returns the channel, incarnation and creation flag."))))
+                    (test-assert
+                     (task-tests--wait-until
+                      (lambda ()
+                        (let ((host-b (world-server--find-host server (getf opened :channel-id))))
+                          (and host-b (world-host-live-p host-a) (world-host-live-p host-b))))
+                      30)
+                     "Both hosts serve again after the checkpoint."))
+               (sb-thread:signal-semaphore allow-start)
+               (sb-thread:signal-semaphore allow-settle)
+               (when checkpoint
+                 (sb-thread:join-thread checkpoint :default nil :timeout 30))))))))))
   nil)
 
-(-> test-world-client-joins-winner () null)
-(defun test-world-client-joins-winner ()
-  "Test a client whose own server launch lost the world's lease joins the server that won it."
+(-> test-world-client-startup-reuses-world () null)
+(defun test-world-client-startup-reuses-world ()
+  "Test that a start request joins the running world through its locator."
   (with-test-configuration (configuration)
-    (let ((polls   0)
-          (winner  (cons "world" (list :session-id "world")))
-          (running nil)
-          (events  nil))
+    (let ((locator     '(:host "127.0.0.1" :port 12345 :server-id "world" :token "fixture-token"))
+          (connection  (list :connection))
+          (running-p   nil)
+          (launches    0)
+          (connections nil))
+      (world-startup-publish-endpoint configuration locator)
       (test-call-with-function-replacements
-       (list (list 'world-client-entry
-                   (lambda (candidate)
-                     (declare (ignore candidate))
-                     (incf polls)
-                     (and (>= polls 3) winner)))
-             (list 'world-server-running-p
-                   (lambda (candidate)
-                     (declare (ignore candidate))
-                     running))
-             (list 'world-client-start-server
+       (list (list 'world-server-running-p (lambda (candidate)
+                                             (declare (ignore candidate))
+                                             running-p))
+             (list 'world-mux-connect
+                   (lambda (address &key capabilities)
+                     (push (list address capabilities) connections)
+                     connection))
+             (list 'world-startup-spawn-fresh
                    (lambda (candidate &rest arguments)
                      (declare (ignore candidate arguments))
-                     (push ':spawn events)
-                     (setf running t)
-                     (error 'world-terminal-error
-                             :message  "The detached world server lost the world lease."
-                            :operation ':spawn))))
+                     (incf launches)
+                     locator)))
        (lambda ()
-         (handler-bind ((channel-loading-progress
-                          (lambda (progress)
-                            (push (channel-loading-progress-step progress) events))))
-            (test-assert (eq (world-client--entry configuration)
-                            winner)
-                        "a lost launch race ends at the winning server's endpoint, not in an error")
-           (test-assert (equal (reverse events) '(1 :spawn))
-                        "cold startup reports preparation before waiting for the world process")
-           (setf polls 0 running nil events nil)
-           (test-assert (handler-case
-                            (progn
-                              (test-call-with-function-replacements
-                               (list (list 'world-server-running-p
-                                           (lambda (candidate)
-                                             (declare (ignore candidate))
-                                             nil)))
-                               (lambda ()
-                                  (world-client--entry configuration)))
-                              nil)
-                          (world-terminal-error () t))
-                        "a launch that fails while nobody holds the world still fails")
-           (test-assert (equal (reverse events) '(1 :spawn))
-                        "a failed cold launch reports preparation before spawning"))))))
+         (test-assert (null (world-startup-connect configuration))
+                      "A connection without a start request ignores a stale locator.")
+         (setf running-p t)
+         (test-assert (eq (world-startup-connect configuration :start-p t :capabilities '(:interactions))
+                          connection)
+                      "A start request connects to the running world.")))
+      (test-assert (and (zerop launches) (equal connections (list (list locator '(:interactions)))))
+                   "Only the running locator is used, with the requested capabilities.")))
   nil)
 
 (-> test-world-client-switch-navigates () null)
 (defun test-world-client-switch-navigates ()
-  "Test switch refusals preserve the current channel and final reporting follows terminal cleanup."
+  "Test that a switch commits on acknowledgment and restores the source on failure."
   (with-test-configuration (configuration)
-   (let ((opens           nil)
-         (attaches        nil)
-         (client-versions nil)
-         (refuse-p        nil)
-         (rejects-p       nil)
-         (quit-p          nil)
-         (notices         nil)
-         (loading         nil)
-         (reports         nil)
-         (lifecycle       nil)
-         (release         (symbol-function 'world-terminal-client-screen-release)))
-     (flet ((run (expected-channel)
-              "Run one switch and check its sole final report names EXPECTED-CHANNEL."
-              (setf opens nil
-                    attaches nil
-                    loading nil
-                    client-versions nil
-                    notices nil
-                    reports nil
-                    lifecycle nil)
-              (let ((calls 0))
-                (multiple-value-prog1
-                    (test-call-with-function-replacements
-                     (list
-                      (list 'main--open-world-channel
-                            (lambda (candidate &rest arguments)
-                              (declare (ignore candidate arguments))
-                              (values "bfirst1" nil)))
-                      (list 'channel-view-run
-                            (lambda (view &key attached-function notice client-version boot-p wait-function
-                                               initial-input update-notice endpoint)
-                               (declare (ignore boot-p wait-function initial-input update-notice endpoint))
-                              (let ((identifier (channel-subscription-identifier view)))
-                                (push identifier attaches)
-                                (push client-version client-versions)
-                                (when notice (push notice notices))
-                                (cond
-                                  ((= (incf calls) 1)
-                                   (when attached-function
-                                     (funcall attached-function))
-                                   (list ':switch :session-id "bsecnd2"))
-                                  ((and rejects-p (equal identifier "bsecnd2"))
-                                   (error 'world-terminal-client-rejected
-                                          :message   "Channel b-secnd2 is closing."
-                                          :operation ':client))
-                                  (t
-                                   (when attached-function
-                                     (funcall attached-function))
-                                   ;; A channel that exited returns its fields; a detach returns nothing.
-                                   (when quit-p
-                                     (list :status 77 :message "Channel closed.")))))))
-                      (list 'world-sidebar-start
-                            (lambda (panel)
-                              (declare (ignore panel))
-                              (push ':start lifecycle)))
-                      (list 'world-sidebar-stop
-                            (lambda (panel)
-                              (declare (ignore panel))
-                              (push ':stop lifecycle)))
-                      (list 'world-terminal-client-screen-release
-                            (lambda (screen)
-                              (push ':release lifecycle)
-                              (funcall release screen)))
-                      (list 'world-terminal-relay-exit
-                             (lambda (exit mode &key session-id)
-                              (push (list session-id exit mode) reports)
-                              (push ':report lifecycle)
-                              (when quit-p
-                                (throw 'client-exit (getf exit :status)))))
-                      (list 'world-terminal-screen-show-loading
-                            (lambda (screen text &rest arguments)
-                              (declare (ignore screen))
-                              (push (list text (getf arguments :agent-name)) loading)))
-                      (list 'world-client-open
-                            (lambda (candidate &rest arguments)
-                              (declare (ignore candidate))
-                              (test-assert (equal (first loading) '("Loading channel" "Ada"))
-                                           "Loading names the resident before the blocking channel open")
-                              (channel-loading-report 4 "Initializing channel")
-                              (test-assert (equal (second loading) (first loading))
-                                           "The switch progress keeps its agent name")
-                              (push arguments opens)
-                              (if refuse-p
-                                  (error 'world-terminal-error :message
-                                         "Channel b-secnd2 cannot take that."
-                                         :operation ':open)
-                                  (values (getf arguments :channel) nil)))))
-                     (lambda ()
-                       (catch 'client-exit
-                         (let ((*error-output* (make-broadcast-stream)))
-                           (main--run-world-client configuration
-                                                   :permission-mode
-                                                   ':full-access :launch
-                                                   '(:model "other"
-                                                     :permission-mode
-                                                     :full-access))))))
-                  (test-assert
-                   (equal reports
-                          (list
-                           (list expected-channel
-                                 (when quit-p
-                                   (list :status 77 :message
-                                         "Channel closed."))
-                                 ':control)))
-                   "Only the final successful attachment is reported, with its exit and mode")
-                  (let ((events (reverse lifecycle)))
-                    (test-assert
-                     (and (= 1 (count ':release events))
-                          (= 1 (count ':stop events))
-                          (= 1 (count ':report events))
-                          (< (position ':release events)
-                             (position ':report events))
-                          (< (position ':stop events)
-                             (position ':report events)))
-                     "Screen release and sidebar shutdown each happen once before the final report"))))))
-       (world-tests--persisted-conversation configuration "bsecnd2" 1000)
-       (world-participant-rename configuration "bsecnd2" "Ada")
-       (run "bsecnd2")
-       (test-assert
-        (and (= (length opens) 1) (null (getf (first opens) :launch))
-             (equal (getf (first opens) :channel) "bsecnd2")
-             (getf (first opens) :switch-p))
-        "A switch opens the other channel without this start's launch options")
-       (test-assert (equal (reverse attaches) '("bfirst1" "bsecnd2"))
-        "The terminal attaches to the channel it switched to")
-       (test-assert
-        (equal (reverse client-versions) (list *autolith-version* nil))
-        "Only the initially loaded channel receives this client's version")
-       (setf refuse-p t)
-       (run "bfirst1")
-       (test-assert
-        (and (equal (reverse attaches) '("bfirst1" "bfirst1"))
-             (search "could not switch to b-secnd2" (first notices)))
-        "An open refusal returns the terminal to its current channel with a notice")
-       (setf refuse-p nil
-             rejects-p t)
-       (run "bfirst1")
-       (test-assert
-        (and (equal (reverse attaches) '("bfirst1" "bsecnd2" "bfirst1"))
-             (search "is closing" (first notices)))
-        "An attachment refusal returns the terminal to its current channel with a notice")
-       (setf quit-p t)
-       (test-assert (eql (run "bfirst1") 77)
-        "A nonlocal exit from the final report propagates after cleanup")
-       (setf rejects-p nil)
-       (test-assert (eql (run "bsecnd2") 77)
-        "A switched channel's nonlocal final report follows the same single cleanup"))))
+    (dolist (outcome '(:attached :open-refused :open-cancelled :attach-refused :attach-cancelled :source-lost))
+      (let* ((connection  (list :connection))
+             (panel       (world-sidebar-create (constantly nil)))
+             (screen      (world-terminal-screen-create
+                           :terminal (make-instance 'recording-terminal :columns 80 :rows 24) :panel panel))
+             (launch      '(:model "other"))
+             (input       '(:payload "continue"))
+             (exit        '(:status 77 :message "Channel closed."))
+             (opens       nil)
+             (attachments nil)
+             (parks       nil)
+             (lifecycle   nil)
+             (reports     nil)
+             (target-p    (eq outcome ':attached))
+             (started-p   (not (null (member outcome '(:attach-cancelled :source-lost))))))
+        (test-assert
+         (eql
+          (catch 'client-exit
+            (test-call-with-function-replacements
+             (list
+              (list 'world-startup-connect
+                    (lambda (candidate &key start-p permission-mode immutable-p capabilities)
+                      (declare (ignore immutable-p capabilities))
+                      (test-assert (and (eq candidate configuration) start-p (eq permission-mode ':full-access))
+                                   "The terminal asks to start or join the world.")
+                      (push ':connect lifecycle)
+                      connection))
+              (list 'world-client-sidebar
+                    (lambda (candidate)
+                      (test-assert (eq candidate connection) "The sidebar uses the terminal's connection.")
+                      (values panel nil)))
+              (list 'world-terminal-client-screen-create (constantly screen))
+              (list 'world-terminal-screen-show-loading (constantly nil))
+              (list 'terminal--terminal-mode-or-nil (constantly nil))
+              (list 'main--call-with-channel-wait
+                    (lambda (candidate function)
+                      (declare (ignore candidate))
+                      (funcall function)))
+              (list 'world-client-open
+                    (lambda (candidate &rest arguments)
+                      (push (cons candidate arguments) opens)
+                      (if (getf arguments :switch-p)
+                          (case outcome
+                            (:open-refused
+                             (world-mux-reject ':unavailable "Target cannot open."))
+                            (:open-cancelled
+                             (error 'world-terminal-client-cancelled :operation ':switch :message "Cancelled."))
+                            (otherwise
+                             (values "bsecnd2" started-p "target-epoch")))
+                          (values "bfirst1" nil "source-epoch"))))
+              (list 'main--attach-world-channel
+                    (lambda (candidate identifier mode &key screen notice client-version attached-function
+                                                         wait-p initial-input update-notice incarnation)
+                      (declare (ignore screen update-notice))
+                      (push (list candidate identifier incarnation wait-p initial-input client-version) attachments)
+                      (test-assert (eq mode ':control) "The terminal keeps its attachment mode.")
+                      (cond
+                        ((null (rest attachments))
+                         (funcall attached-function)
+                         (list :switch :session-id "bsecnd2" :initial-input input))
+                        ((string= identifier "bsecnd2")
+                         (test-assert (equal (world-sidebar-current panel) "bfirst1")
+                                      "An unacknowledged target does not replace the source in the sidebar.")
+                         (case outcome
+                           (:attached
+                            (funcall attached-function)
+                            exit)
+                           (:attach-cancelled
+                            (error 'world-terminal-client-cancelled :operation ':switch :message "Cancelled."))
+                           (otherwise
+                            (world-mux-reject ':unavailable "Target cannot attach."))))
+                        (t
+                         (test-assert notice "The restored source has a switch failure notice.")
+                         (when (eq outcome ':source-lost)
+                           (world-mux-reject ':unavailable "Source cannot attach."))
+                         (funcall attached-function)
+                         exit))))
+              (list 'world-mux-call
+                    (lambda (candidate method &key channel-id)
+                      (push (list candidate method channel-id) parks)))
+              (list 'world-terminal-client-screen-release
+                    (lambda (candidate)
+                      (push (cons ':release candidate) lifecycle)
+                      nil))
+              (list 'world-mux-close
+                    (lambda (candidate)
+                      (push (cons ':close candidate) lifecycle)
+                      nil))
+              (list 'world-sidebar-stop
+                    (lambda (candidate)
+                      (push (cons ':stop candidate) lifecycle)
+                      nil))
+              (list 'world-terminal-relay-exit
+                    (lambda (fields mode &key session-id)
+                      (push (list session-id mode fields) reports)
+                      (push ':report lifecycle)
+                      (throw 'client-exit (getf fields :status)))))
+             (lambda ()
+               (main--run-world-client configuration :permission-mode ':full-access :launch launch))))
+          (if (eq outcome ':source-lost) 1 77))
+         "The terminal relays the exit status.")
+        (destructuring-bind ((initial-connection &rest initial) (switch-connection &rest switch)) (reverse opens)
+          (test-assert (and (eq initial-connection connection) (eq switch-connection connection)
+                            (equal (getf initial :launch) launch)
+                            (getf switch :switch-p)
+                            (equal (getf switch :channel) "bsecnd2")
+                            (null (getf switch :launch)))
+                       "The switch opens the target on the same connection without the initial launch options."))
+        (test-assert
+         (and (every (lambda (attachment) (eq (first attachment) connection)) attachments)
+              (equal (mapcar #'rest (reverse attachments))
+                     (append (list (list "bfirst1" "source-epoch" nil nil *autolith-version*))
+                             (unless (member outcome '(:open-refused :open-cancelled))
+                               (list (list "bsecnd2" "target-epoch" t input nil)))
+                             (unless target-p
+                               '(("bfirst1" "source-epoch" nil nil nil))))))
+         "Every attachment uses the original connection and the incarnation for the requested channel.")
+        (test-assert (equal parks (when started-p (list (list connection ':park "bsecnd2"))))
+                     "The terminal only parks a target that it started and failed to attach.")
+        (destructuring-bind ((session-id mode fields)) reports
+          (test-assert (and (eq mode ':control)
+                            (case outcome
+                              (:source-lost
+                               (and (null session-id) (eql (getf fields :status) 1)))
+                              (otherwise
+                               (and (equal session-id (if target-p "bsecnd2" "bfirst1")) (equal fields exit)))))
+                       "Report the final attachment's exit, or status 1 without a channel ID if the source is lost."))
+        (test-assert (equal (reverse lifecycle)
+                            (list ':connect (cons ':release screen) (cons ':close connection) (cons ':stop panel) ':report))
+                     "The terminal releases the screen, connection, and sidebar before it reports its exit."))))
   nil)
 
 (-> test-world-client-switch-wait () null)
@@ -3084,254 +2459,6 @@ the version the client says it is, when it says one."
                    "Both switch queue limits stop reads, including after a text event crosses the character threshold")))
   nil)
 
-(-> test-world-client-open-wait () null)
-(defun test-world-client-open-wait ()
-  "Retry opens only after explicit rejection, and attach through the handoff or discovery."
-  (with-test-configuration (configuration)
-    (dolist (mode '(:ordinary :retry :ambiguous :cancel))
-      (let ((calls 0) (cancelled-p nil) (result nil))
-        (test-call-with-function-replacements
-         (list
-          (list 'world-client--entry
-                 (lambda (candidate &rest arguments)
-                   (declare (ignore candidate arguments))
-                   '("world")))
-          (list 'terminal-current-size (lambda () (values 24 80)))
-          (list 'world-terminal-query-record
-                (lambda (entry operation arguments)
-                  (declare (ignore entry operation arguments))
-                  (incf calls)
-                  (when (= calls 1)
-                    (case mode
-                      (:ambiguous
-                       (error 'world-terminal-error :operation ':open :message "Lost reply."
-                                               :cause (make-condition 'simple-error :format-control "Lost reply.")))
-                      ((:retry :cancel)
-                       (setf cancelled-p (eq mode ':cancel))
-                       (error 'world-terminal-error :operation ':open :message "Checkpoint busy." :retry-p t))))
-                  '(:ok :session-id "bsecnd2"))))
-         (lambda ()
-           (let ((*world-terminal-client-cancelled-p*
-                    (unless (eq mode ':ordinary) (lambda () cancelled-p))))
-             (setf result (handler-case (world-client-open configuration :channel "bsecnd2")
-                            (world-terminal-client-cancelled () ':cancelled)
-                            (world-terminal-error () ':ambiguous))))))
-        (test-assert (and (= calls (if (eq mode ':retry) 2 1))
-                          (equal result (case mode
-                                          (:cancel
-                                           ':cancelled)
-                                          (:ambiguous
-                                           ':ambiguous)
-                                          (otherwise
-                                           "bsecnd2"))))
-                     "explicit rejection permits retry; cancellation and ambiguous opens do not"))))
-  (world-server-tests--call
-   (lambda (server configuration root)
-     (let* ((directory (world-tests--workspace root "handoff"))
-            (query     (symbol-function 'world-terminal-query-record))
-            (discover  (symbol-function 'world-terminal--find-record))
-            (connect   (symbol-function 'world-terminal-client-connect)))
-       (dolist (mode '(:current :legacy :malformed :wrong-channel :stale :incarnation-mismatch :replaced))
-         (let ((discoveries 0) (attempts 0))
-           (test-call-with-function-replacements
-            (list (list 'world-terminal-query-record
-                        (lambda (entry operation &optional arguments)
-                          (let ((response (funcall query entry operation arguments)))
-                            (when (eq operation ':open)
-                              (let ((record (getf (rest response) :endpoint)))
-                                (ecase mode
-                                  ((:current :replaced)
-                                   nil)
-                                  (:legacy
-                                   (remf (rest response) :endpoint))
-                                  (:malformed
-                                   (setf (getf (rest record) :port) "invalid"))
-                                  (:wrong-channel
-                                   (setf (getf (rest record) :session-id) "another-channel"))
-                                  (:stale
-                                   (setf (getf (rest record) :token) (make-identifier)))
-                                  (:incarnation-mismatch
-                                   (incf (getf (rest record) :created-at))))))
-                            response)))
-                  (list 'world-terminal--find-record
-                        (lambda (candidate identifier)
-                          (incf discoveries)
-                          (funcall discover candidate identifier)))
-                  (list 'world-terminal-client-connect
-                        (lambda (entry &rest arguments)
-                          (incf attempts)
-                          (apply connect entry arguments))))
-            (lambda ()
-              (multiple-value-bind (identifier started-p endpoint)
-                  (world-client-open configuration :directory directory :endpoint-handoff-p t)
-                (declare (ignore started-p))
-                (let* ((replacement
-                         (when (eq mode ':replaced)
-                           (let* ((host        (world-server--find-host server identifier))
-                                  (application (world-host-application host))
-                                  (world       (world-client-entry configuration)))
-                             (conversation-append-user-message
-                              (application-conversation application) "Persist before closing the endpoint.")
-                             (world-channel-register configuration identifier :workspace directory)
-                             (funcall query world ':close (list :channel identifier))
-                             (join-thread (world-host-thread host))
-                             (let* ((opened (funcall query world ':open
-                                                     (list :channel identifier :switch-p t :endpoint-handoff-p t)))
-                                    (record (getf (rest opened) :endpoint)))
-                               (test-assert (and endpoint record (getf (rest opened) :started-p)
-                                                 (eq (world-host-state host) ':retired)
-                                                 (not (equal (rest endpoint) record)))
-                                            "Reopening the channel after retirement publishes a different endpoint.")
-                               record))))
-                       (screen (world-terminal-screen-create
-                                :terminal (make-instance 'scripted-terminal :columns 80)))
-                       (view   (channel-view-create configuration identifier screen :read-only-p t)))
-                  (unwind-protect
-                       (progn
-                         (channel-subscription-attach view :endpoint endpoint)
-                         (let* ((state      (getf (channel-subscription-call view ':state) :state))
-                                (connection (channel-subscription-connection view)))
-                           (test-assert
-                            (and (equal (getf (rest state) :session-id) identifier)
-                                 (= discoveries (if (eq mode ':current) 0 1))
-                                 (= attempts (if (member mode '(:stale :incarnation-mismatch :replaced)) 2 1))
-                                 (or (not (eq mode ':replaced))
-                                     (and (equal (rest (world-terminal-client-connection-entry connection)) replacement)
-                                          (eql (getf (rest state) :created-at) (getf (rest replacement) :created-at)))))
-                            (format nil "The ~A reply attaches to the opened channel with the expected discovery and retry." mode))))
-                    (channel-subscription-close view)
-                    (world-terminal-screen-close screen)))))))))))
-  nil)
-
-(-> test-world-client-switch-failures () null)
-(defun test-world-client-switch-failures ()
-  "Exercise discovery and pre-acknowledgment failures, source loss, and guarded unattached cleanup."
-  (with-test-configuration (configuration)
-    (dolist (failure '(:discover :target-dies :source-dies :transport-error :cancel-open :cancel-attach))
-      (let ((attaches nil)
-            (reported nil)
-            (current  nil)
-            (closed   nil)
-            (left-p   nil)
-            (source   (list :source))
-            (target   (list :target))
-            (release  (symbol-function 'world-terminal-client-screen-release)))
-        (test-call-with-function-replacements
-         (list
-          (list 'main--open-world-channel
-                (lambda (&rest arguments)
-                  (declare (ignore arguments))
-                  (values "bfirst1" nil source)))
-          (list 'world-client-open
-                (lambda (&rest arguments)
-                  (declare (ignore arguments))
-                  (when (eq failure ':cancel-open)
-                    (error 'world-terminal-client-cancelled :operation ':switch :message "Cancelled."))
-                  (values "bsecnd2" (eq failure ':source-dies) target)))
-          (list 'world-client-entry
-                (lambda (&rest arguments)
-                  (declare (ignore arguments))
-                  '("world")))
-          (list 'world-terminal-query-record
-                (lambda (entry operation arguments)
-                  (declare (ignore entry))
-                  (push (list operation arguments) closed)
-                  '(:ok)))
-          (list 'world-sidebar-start (lambda (panel) (declare (ignore panel))))
-          (list 'world-sidebar-stop
-                (lambda (panel) (setf current (world-sidebar-current panel))))
-          (list 'world-terminal-client-screen-release
-                (lambda (screen) (funcall release screen)))
-          (list 'channel-view-run
-                (lambda (view &key attached-function notice client-version boot-p wait-function
-                                   initial-input update-notice endpoint)
-                  (declare (ignore client-version boot-p wait-function initial-input update-notice))
-                  (let ((identifier (channel-subscription-identifier view))
-                        (panel      (world-terminal-screen-panel (channel-view-screen view))))
-                    (push identifier attaches)
-                    (test-assert (eq endpoint (cond ((string= identifier "bsecnd2")
-                                                     target)
-                                                    ((not left-p)
-                                                     source)))
-                                 "The terminal uses the endpoint from the current open and rediscovers the source on return.")
-                    (when (and (string= identifier "bsecnd2") (eq failure ':cancel-attach))
-                      (error 'world-terminal-client-cancelled :operation ':switch :message "Cancelled."))
-                    (when (or (and left-p (string= identifier "bfirst1")
-                                   (eq failure ':source-dies))
-                              (and (string= identifier "bsecnd2")
-                                   (member failure '(:discover :source-dies))))
-                      (error 'world-terminal-error :operation ':discover
-                                              :message        "Endpoint disappeared."))
-                    (when (string= identifier "bsecnd2")
-                      (test-assert (string= (world-sidebar-current panel) "bfirst1")
-                                   "the navigator commits no unacknowledged target")
-                      (if (eq failure ':transport-error)
-                          (error "Injected transport failure.")
-                          (error 'world-terminal-error :operation ':connect
-                                                  :message        "Target died before acknowledgment.")))
-                    (funcall attached-function)
-                    (cond
-                      (left-p
-                       (test-assert notice "the restored source receives the switch failure")
-                       nil)
-                      (t
-                       (setf left-p t)
-                       (list ':switch :session-id "bsecnd2"))))))
-          (list 'world-terminal-relay-exit
-                 (lambda (exit mode &key session-id)
-                   (declare (ignore mode))
-                  (setf reported (list session-id exit)))))
-         (lambda ()
-           (let ((*error-output* (make-broadcast-stream)))
-             (main--run-world-client configuration))))
-        (if (eq failure ':source-dies)
-            (test-assert
-             (and (null current) (null (first reported))
-                  (= (getf (second reported) :status) 1)
-                  (search "Disconnected" (getf (second reported) :message))
-                  (equal closed
-                         '((:close (:channel "bsecnd2" :unattached-only-p t)))))
-             "a vanished source clears navigation, reports disconnected, and cleans only the newly started unattached target")
-            (test-assert
-             (and (equal current "bfirst1") (equal reported '("bfirst1" nil))
-                  (null closed) (= (count "bfirst1" attaches :test #'equal) 2))
-             "every pre-acknowledgment failure restores the live source without closing an existing target"))))
-    (let ((discoveries 0)
-          (attempts    nil)
-          (screen      (world-terminal-screen-create
-                        :terminal (make-instance 'recording-terminal :columns 80))))
-      (unwind-protect
-           (test-call-with-function-replacements
-            (list
-             (list 'terminal--terminal-mode-or-nil
-                   (lambda (terminal)
-                     (declare (ignore terminal))
-                     t))
-             (list 'world-terminal--find-record
-                   (lambda (candidate identifier)
-                     (declare (ignore candidate identifier))
-                     (list (incf discoveries))))
-             (list 'world-terminal-client-connect
-                   (lambda (entry &rest arguments)
-                     (declare (ignore arguments))
-                     (push entry attempts)
-                     (error 'world-terminal-error
-                            :operation ':connect
-                            :message   (if (= (first entry) 1)
-                                           "Endpoint was replaced."
-                                           "The replacement endpoint was reached.")))))
-            (lambda ()
-              ;; Neither endpoint accepts the client; only the attempts matter here.
-              (handler-case
-                  (main--attach-world-channel configuration "bsecnd2" ':control :screen screen)
-                (world-terminal-error ()
-                  nil))))
-        (world-terminal-client-screen-release screen))
-      (test-assert
-       (and (= discoveries 2) (equal (reverse attempts) '((1) (2))))
-       "one changed endpoint is discovered again and tried once before acknowledgment")))
-  nil)
-
 (-> test-conversation-maintenance-admission-probe () null)
 (defun test-conversation-maintenance-admission-probe ()
   "Admit only persisted conversations with actual projection repair pending."
@@ -3493,163 +2620,344 @@ the version the client says it is, when it says one."
 
 (-> test-world-client-refusal-ends-start () null)
 (defun test-world-client-refusal-ends-start ()
-  "Test a start ends with the reason when the world server refuses it, cannot be reached, or cannot be started."
+  "Test that terminal startup propagates refusal, connection failure and launch failure."
   (with-test-configuration (configuration)
-    (flet ((open-with (condition)
-             "Open this terminal's channel while the client open signals CONDITION; return the message the start ends with."
-             (test-call-with-function-replacements
-              (list (list 'world-client-open
-                          (lambda (&rest arguments)
-                            (declare (ignore arguments))
-                            (error condition))))
-              (lambda ()
-                (handler-case (progn (main--open-world-channel configuration) nil)
-                  (world-terminal-error (failure)
-                    (autolith-error-message failure)))))))
-      (test-assert (search "cannot take --immutable"
-                           (open-with (make-condition 'world-terminal-error
-                                                      :message   "Channel b-first1 is already running and cannot take --immutable."
-                                                      :operation ':open)))
-                   "a refusal the server answered ends the start with its reason")
-      (test-assert (search "The world server is not available: World-Terminal session world is unavailable."
-                           (open-with (make-condition 'world-terminal-error
-                                                      :message   "World-Terminal session world is unavailable."
-                                                      :operation ':open
-                                                      :cause     (make-condition 'simple-error
-                                                                                 :format-control "refused"))))
-                   "a server that cannot be reached ends the start instead of running it in this process")
-      (test-assert (search "did not start within 1 seconds"
-                           (open-with (make-condition 'world-terminal-error
-                                                      :message   "The detached world server did not start within 1 seconds."
-                                                      :operation ':spawn)))
-                   "a server that cannot be started ends the start with the reason")))
+    (dolist (stage '(:open :connect :spawn))
+      (let* ((connection (list :connection))
+             (screen     (world-terminal-screen-create
+                          :terminal (stream-terminal-create :input-stream  (make-string-input-stream "")
+                                                            :output-stream (make-broadcast-stream))))
+             (closed     nil)
+             (failure    (ecase stage
+                           (:open
+                            (make-condition 'world-mux-request-error :code  ':not-found
+                                                                   :message "The requested channel does not exist."))
+                           (:connect
+                            (make-condition 'world-terminal-error :operation ':connect
+                                                                 :message    "The world endpoint closed during negotiation."))
+                           (:spawn
+                            (make-condition 'world-terminal-error :operation ':spawn
+                                                                 :message    "The world server ended before publishing an endpoint.")))))
+        (test-call-with-function-replacements
+         (list (list 'world-startup-connect
+                     (lambda (candidate &key start-p permission-mode immutable-p capabilities)
+                       (declare (ignore candidate permission-mode immutable-p capabilities))
+                       (test-assert start-p "A terminal start requests a running world.")
+                       (unless (eq stage ':open) (error failure))
+                       connection))
+               (list 'world-client-sidebar (constantly nil))
+               (list 'world-terminal-client-screen-create (constantly screen))
+               (list 'world-terminal-screen-show-loading (constantly nil))
+               (list 'terminal--terminal-mode-or-nil (constantly nil))
+               (list 'world-terminal-client-screen-release (constantly nil))
+               (list 'world-mux-close (lambda (candidate) (setf closed candidate) nil))
+               (list 'world-client-open
+                     (lambda (candidate &rest arguments)
+                       (declare (ignore arguments))
+                       (test-assert (eq candidate connection) "Open uses the connected world.")
+                       (error failure)))
+               (list 'main--attach-world-channel
+                     (lambda (&rest arguments)
+                       (declare (ignore arguments))
+                       (test-assert nil "A failed start cannot attach a channel."))))
+         (lambda ()
+           (test-assert (eq failure (handler-case (progn (main--run-world-client configuration) nil)
+                                      (autolith-error (condition) condition)))
+                        "The terminal start reports the original failure.")))
+        (test-assert (eq closed (when (eq stage ':open) connection))
+                     "A refusal closes the connection that was opened for the start."))))
   nil)
 
 (-> test-world-server-stop () null)
 (defun test-world-server-stop ()
-  "Test that the stop reply is flushed before the server starts to shut down."
+  "Test that stop reports busy during a write and succeeds on retry."
   (with-test-configuration (configuration root)
-    (configuration-ensure-directories configuration)
-    (test-call-with-function-replacements
-     (world-server-tests--stubs)
-     (lambda ()
-       (let* ((server (world-server-create configuration :permission-mode ':auto))
-              (main   (make-thread (lambda () (world-server-serve server))
-                                   :name "Autolith world server stop test")))
+    (world-server-tests--call-with-server
+     configuration
+     (lambda (server)
+       (let* ((opened                 (world-server-open server (list :directory (world-tests--workspace root "project"))))
+              (channel                (getf opened :channel-id))
+              (locator                (world-server-locator server))
+              (output                 (symbol-function 'world-mux--output-item))
+              (flush                  (symbol-function 'world-mux--flush-item))
+              (dispatch               (symbol-function 'world-mux--run-server-request))
+              (status-item            nil)
+              (writing                (sb-thread:make-semaphore))
+              (release                (sb-thread:make-semaphore))
+              (handled                (sb-thread:make-semaphore))
+              (drained                (sb-thread:make-semaphore))
+              (*world-frame-keywords* (world-mux--wire-table)))
+         (test-assert (and channel (conversation-lease-busy-p configuration channel))
+                      "The channel holds a lease before stopping.")
          (unwind-protect
-              (let* ((workspace (world-tests--workspace root "project"))
-                     (entry     (world-client-entry configuration))
-                     (opened    (world-server-tests--open entry workspace)))
-                (test-assert (getf (rest opened) :session-id)
-                             "a channel opens before the stop")
-               (let ((stopping-at-reply ':unobserved)
-                     (write-packet      (symbol-function 'world-frame-write)))
-                 (test-call-with-function-replacements
-                  (list (list 'world-frame-write
-                              (lambda (stream packet)
-                                (funcall write-packet stream packet)
-                                (when (and (eq (first packet) ':ok) (eq (getf (rest packet) :operation) ':stop))
-                                  (setf stopping-at-reply (world-server-stopping-p server))))))
-                  (lambda ()
-                    (world-terminal--print-response (world-terminal-query-record entry ':stop)
-                                                    (make-string-output-stream))))
-                 (test-assert (task-tests--wait-until
-                               (lambda () (not (thread-alive-p main))) 30)
-                              "a stop request ends every channel and the main thread")
-                 (test-assert (null stopping-at-reply) "the stop reply is flushed before shutdown begins"))
-               (test-assert (and (null (world-server--hosts server))
-                                 (null (world-terminal-endpoint-records configuration))
-                                 (null (join-thread main)))
-                            "the stopped server leaves no channel endpoints and no exit status")
-               (test-assert (handler-case
-                                (progn
-                                  (world-server-tests--open entry workspace)
-                                  nil)
-                              (world-terminal-error (condition)
-                                (search "stopping" (autolith-error-message condition))))
-                            "a stopping server opens no channel"))
-           (image-daemon:daemon-stop-thread main)
-           (world-server--shutdown server)
-           (test-assert (null (world-client-entry configuration))
-                        "shutdown unpublishes the world endpoint"))))))
+              (test-call-with-function-replacements
+               (list (list 'world-mux--output-item
+                           (lambda (connection packet &optional after)
+                             (case (getf (rest packet) :id)
+                               (2
+                                (setf status-item (funcall output connection packet after)))
+                               (3
+                                (funcall output connection packet
+                                         (lambda ()
+                                           (when after (funcall after))
+                                           (sb-thread:signal-semaphore drained))))
+                               (otherwise
+                                (funcall output connection packet after)))))
+                     (list 'world-mux--flush-item
+                           (lambda (stream item)
+                             (when (eq item status-item)
+                               (sb-thread:signal-semaphore writing)
+                               (sb-thread:wait-on-semaphore release))
+                             (funcall flush stream item)))
+                     (list 'world-mux--run-server-request
+                           (lambda (connection request)
+                             (unwind-protect (funcall dispatch connection request)
+                               (when (eql (first request) 3)
+                                 (sb-thread:signal-semaphore handled))))))
+               (lambda ()
+                 (with-open-stream (stream (world-mux--socket-stream
+                                            (world-mux--connect-socket (getf locator :host) (getf locator :port))))
+                   (world-frame-write stream (list :hello :id 1 :token (getf locator :token)
+                                                  :versions '(1) :capabilities nil))
+                   (let* ((hello   (getf (rest (world-frame-read stream)) :result))
+                          (scope   (getf hello :operation-scope))
+                          (counter (getf hello :operation-counter)))
+                     (check-type scope string)
+                     (check-type counter (integer 0))
+                     ;; Hold the status reply in the writer until the first stop has run.
+                     (world-frame-write stream '(:status :id 2))
+                     (sb-thread:wait-on-semaphore writing)
+                     (world-frame-write stream (list :stop :id 3 :operation-id (format nil "~A:~D" scope (1+ counter))))
+                     (sb-thread:wait-on-semaphore handled)
+                     (sb-thread:signal-semaphore release)
+                     (let ((status (world-frame-read stream)))
+                       (test-assert (and (eq (first status) ':reply) (eql (getf (rest status) :id) 2)
+                                         (getf (getf (rest status) :result) :server-id))
+                                    "The in-flight status reply arrives first."))
+                     (let* ((refusal (world-frame-read stream))
+                            (busy-p  (and (eq (first refusal) ':reply) (eql (getf (rest refusal) :id) 3)
+                                          (eq (getf (getf (rest refusal) :error) :code) ':busy))))
+                       (test-assert busy-p "Stop is busy while the status reply is in flight.")
+                       (test-assert (and (not (world-server-stopping-p server))
+                                         (conversation-lease-busy-p configuration channel))
+                                    "A busy stop does not start shutdown.")
+                       (when busy-p
+                         ;; Wait until the writer has retired the busy reply before retrying.
+                         (sb-thread:wait-on-semaphore drained)
+                         (world-frame-write stream (list :stop :id 4 :operation-id (format nil "~A:~D" scope (+ counter 2))))
+                         (let ((stopped-p (equal (world-frame-read stream) '(:reply :id 4 :result (:status :stopped)))))
+                           (test-assert stopped-p "A fresh stop operation succeeds on the idle connection.")
+                           (when stopped-p
+                             (test-assert (and (null (world-server--hosts server))
+                                               (not (conversation-lease-busy-p configuration channel)))
+                                          "The server replies after it retires the host and releases the conversation lease.")
+                             (let ((lease (lease-acquire (world-server-lock-pathname configuration))))
+                               (lease-release lease))
+                             (test-assert (null (world-frame-read stream))
+                                          "The server closes the stream after the stop reply.")))))))))
+           (sb-thread:signal-semaphore release)))))
+    (test-assert (null (world-startup-status configuration))
+                 "No world answers after shutdown."))
   nil)
 
 (-> test-world-channel-command-admission () null)
 (defun test-world-channel-command-admission ()
-  "Execute navigation and messaging through the reader while another channel works."
+  "Inspect status, navigate and send messages from a native route during an active turn."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry        (world-client-entry configuration))
-            (id-a         (getf (rest (world-server-tests--open entry (world-tests--workspace root "a"))) :session-id))
-            (id-b         (getf (rest (world-server-tests--open entry (world-tests--workspace root "b"))) :session-id))
-            (app-a        (world-host-application (world-server--find-host server id-a)))
-            (app-b        (world-host-application (world-server--find-host server id-b)))
-            (conversation (application-conversation app-a))
-            (controller   (application-input-controller app-a))
-            (picks        nil))
-       (dolist (application (list app-a app-b))
-         (let ((conversation (application-conversation application)))
-           (conversation-append-user-message conversation "working")
-           (world-register-conversation configuration conversation)))
-       (multiple-value-bind (connection seen await)
-           (test-world-terminal--present (world-server-tests--session server id-a) :columns 100)
-           (application-input-controller-begin-external-work controller)
-           (unwind-protect
-                (test-call-with-function-replacements
-                  (list (list 'world-message-notify
-                              (lambda (candidate identifiers)
-                                (declare (ignore candidate identifiers))
-                               nil))
-                       (list 'application--pick-channel
-                             (lambda (application)
-                               (declare (ignore application))
-                               (push ':switch picks)
-                               id-b))
-                       (list 'application--pick-identifier
-                             (lambda (application &key title items hint initial-value search-p usage empty-notice)
-                               (declare (ignore application title hint initial-value search-p usage empty-notice))
-                               (push ':channel picks)
-                               (test-assert (find id-b items :key (lambda (item) (getf item :value)) :test #'equal)
-                                            "the picker can select channel B")
-                               id-b)))
-                 (lambda ()
-                   (labels ((submit (source)
-                              "Submit SOURCE through the live busy controller and check it never queues."
-                              (application-input-controller--handle-submission controller source)
-                              (test-assert (and (application-input-controller-turn-active-p controller)
-                                                (deque-empty-p (application-input-controller-work-items controller))
-                                                (deque-empty-p (application-input-controller-pending-apply-items controller))
-                                                (eq (application-conversation app-a) conversation))
-                                           (format nil "~A executes while A keeps working" source)))
+     (flet ((open-channel (name)
+              "Open NAME in the fixture root and return its channel ID."
+              (getf (world-server-open server (list :directory (namestring (world-tests--workspace root name))))
+                    :channel-id)))
+       (let* ((id-a         (open-channel "a"))
+              (id-b         (open-channel "b"))
+              (app-a        (world-host-application (world-server--find-host server id-a)))
+              (app-b        (world-host-application (world-server--find-host server id-b)))
+              (conversation (application-conversation app-a))
+              (controller   (application-input-controller app-a))
+              (event-lock   (make-lock "Command admission events"))
+              (events       nil)
+              (picks        nil))
+         (dolist (application (list app-a app-b))
+           (let ((conversation (application-conversation application)))
+             (conversation-append-user-message conversation "working")
+             (world-register-conversation configuration conversation)))
+         (world-server-tests--call-with-mux
+          server
+          (lambda (connection)
+            (let ((route (world-mux-subscribe
+                          connection :channel-id id-a
+                                     :topics     '(:state :navigate :prefill :work-finished)
+                                     :event-function
+                                     (lambda (event)
+                                       (with-lock-held (event-lock)
+                                         (push (rest event) events))))))
+              (application-input-controller-begin-external-work controller)
+              (unwind-protect
+                   (test-call-with-function-replacements
+                    (list (list 'world-message-notify (constantly nil))
+                          (list 'application--pick-channel
+                                (lambda (application)
+                                  (declare (ignore application))
+                                  (push ':switch picks)
+                                  id-b))
+                          (list 'application--pick-identifier
+                                (lambda (application &key items &allow-other-keys)
+                                  (declare (ignore application))
+                                  (push ':channel picks)
+                                  (test-assert (find id-b items :key (lambda (item) (getf item :value)) :test #'equal)
+                                               "The picker can select channel B.")
+                                  (values id-b ':accepted))))
+                    (lambda ()
+                      (flet ((submit (source)
+                               "Submit SOURCE through the native input route without queuing work."
+                                (let ((reply (world-mux-call connection ':submit :route route
+                                                             :fields                    (list :channel-id id-a :text source))))
+                                 (test-assert (and (eq (getf reply :status) ':admitted)
+                                                   (application-input-controller-turn-active-p controller)
+                                                   (deque-empty-p (application-input-controller-work-items controller))
+                                                   (deque-empty-p (application-input-controller-pending-apply-items controller))
+                                                   (eq (application-conversation app-a) conversation))
+                                              (format nil "~A executes while A keeps working." source))))
 
-                            (switches ()
-                              "Return how often the terminal client was asked to move to channel B."
-                              (count-if (lambda (event)
-                                          (and (eq (first event) ':ui)
-                                               (eq (getf (rest event) :operation) ':switch)
-                                               (equal (getf (rest event) :session-id) id-b)))
-                                        (funcall seen))))
-                      (let ((before (length (world-server--hosts server))))
-                        (submit "(new)")
-                        (test-assert (= (length (world-server--hosts server)) (1+ before))
-                                     "new opens another hosted channel before A finishes"))
-                      (let ((before (switches)))
+                             (event-count (topic field value)
+                               "Count the deliveries with TOPIC and a matching FIELD of DATA."
+                               (with-lock-held (event-lock)
+                                 (count-if (lambda (event)
+                                             (and (eq (getf event :topic) topic)
+                                                  (equal (getf (getf event :data) field) value)))
+                                           events))))
+                        (let* ((reply      (world-mux-call connection ':invoke :channel-id id-a
+                                                           :route route :fields '(:input "(status)")))
+                               (identifier (getf reply :submission-id)))
+                          (test-assert (eq (getf reply :status) ':admitted)
+                                       "Status is admitted without queuing behind the turn.")
+                          (test-assert (task-tests--wait-until
+                                        (lambda ()
+                                          (with-lock-held (event-lock)
+                                            (some (lambda (event)
+                                                    (let ((data (getf event :data)))
+                                                      (and (eq (getf event :topic) ':work-finished)
+                                                           (equal identifier (getf data :submission-id))
+                                                           (eq (getf data :kind) ':client-operation)
+                                                           (eq (getf data :outcome) ':done)
+                                                           (get-properties data '(:result)))))
+                                                  events))) 10)
+                                       "The route receives the result of Status before the turn finishes.")
+                          (test-assert (and (application-input-controller-turn-active-p controller)
+                                            (deque-empty-p (application-input-controller-work-items controller)))
+                                       "Status finished without running the FIFO."))
+                        (let ((before (length (world-server--hosts server))))
+                          (submit "(new)")
+                          (test-assert (= (length (world-server--hosts server)) (1+ before))
+                                       "New opens one more host before A finishes."))
                         (submit (format nil "(open ~S)" id-b))
-                        (test-assert (task-tests--wait-until (lambda () (= (switches) (1+ before))) 10)
-                                     "typed switch asks the terminal client to move while A works"))
-                      (submit (format nil "(tell ~S ~S)" id-b "busy message"))
-                      (test-assert (some (lambda (delivery) (string= (world-delivery-text delivery) "busy message"))
-                                         (world-inbox-deliveries configuration id-b))
-                                   "tell reaches B's durable inbox before A finishes")
-                     (submit "(open)")
-                     (submit "(tell)")
-                     (test-assert (funcall await ':input
-                                           (lambda (event)
-                                             (let ((text (getf (rest event) :text)))
-                                               (and (stringp text) (search id-b text)))))
-                                  "tell's picker prefills the terminal client's composer during inference")
-                     (test-assert (and (member ':switch picks) (member ':channel picks))
-                                  "argument-free channel commands reach their pickers while A works"))))
-             (application-input-controller-finish-external-work controller)
-            (world-terminal-client-close connection))))))
+                        (test-assert (task-tests--wait-until
+                                      (lambda () (= (event-count ':navigate ':channel-id id-b) 1)) 10)
+                                     "An explicit target sends navigation to the invoking route.")
+                        (submit (format nil "(tell ~S ~S)" id-b "busy message"))
+                        (test-assert (find "busy message" (world-inbox-deliveries configuration id-b)
+                                           :key #'world-delivery-text :test #'string=)
+                                     "Tell reaches the durable inbox for B before A finishes.")
+                        (submit "(open)")
+                        (submit "(tell)")
+                        (test-assert (task-tests--wait-until
+                                      (lambda () (and (= (event-count ':navigate ':channel-id id-b) 2)
+                                                      (= (event-count ':prefill ':text (format nil "(tell ~S \"\")" id-b)) 1))) 10)
+                                     "The picker sends navigation and prefills a tell draft during the turn.")
+                        (test-assert (equal picks '(:channel :switch))
+                                     "Both argument-free commands reach their pickers in order."))))
+               (application-input-controller-finish-external-work controller)))))))))
+  nil)
+
+(-> test-world-channel-interrupt-turn () null)
+(defun test-world-channel-interrupt-turn ()
+  "Check turn interruption and scoped recall state over native transport."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (declare (ignore configuration))
+     (let* ((directory   (world-tests--workspace root "interrupt"))
+            (channel     (getf (world-server-open server (list :directory directory)) :channel-id))
+            (application (world-host-application (world-server--find-host server channel)))
+            (controller  (application-input-controller application))
+            (first-token nil))
+       (world-server-tests--call-with-mux
+        server
+        (lambda (connection)
+          (let ((input (world-mux-subscribe connection :channel-id channel :topics '(:state)))
+                (watch (world-mux-subscribe connection :channel-id channel :topics '(:state)
+                                                      :fields     '(:watches-p t))))
+            (flet ((interrupt-turn (route token)
+                     "Send TOKEN using the route identifier, even if ROUTE has been retired locally."
+                     (handler-case
+                         (world-mux-call connection ':interrupt-turn :channel-id channel
+                          :fields                                                (list :subscription-id (world-mux-route-identifier route) :turn-token token))
+                       (world-mux-request-error (condition)
+                         (world-mux-request-error-code condition))))
+
+                   (state (&optional (route watch))
+                     "Read state from ROUTE, defaulting to the watch subscription."
+                     (world-mux-call (world-mux-route-connection route) ':state :channel-id channel :route route))
+
+                   (call-with-turn (function)
+                     "Hold an unowned turn active until FUNCTION exits."
+                     (assert (application-input-controller-begin-external-work controller))
+                     (unwind-protect (funcall function)
+                       (application-input-controller-finish-external-work controller))))
+              (call-with-turn
+               (lambda ()
+                 (setf first-token (getf (state) :turn-token))
+                 (test-assert (non-empty-string-p first-token) "The active turn has an observed token.")
+                 (test-assert (eq (interrupt-turn watch first-token) ':permission-denied)
+                              "A watch subscription cannot interrupt the turn.")
+                 (test-assert (eq (interrupt-turn input "") ':invalid-arguments) "An empty token is invalid.")
+                 (world-server-tests--call-with-mux
+                  server
+                  (lambda (foreign-connection)
+                    (let* ((foreign     (world-mux-subscribe foreign-connection :channel-id channel :topics '(:state)))
+                           (queue       (application-input-controller-work-items controller))
+                           (before      (getf (getf (state) :pending-input) :queued))
+                           (prefix-size 64))
+                      (flet ((queue-source (route source)
+                               "Queue Lisp without ending the active turn."
+                               (let ((reply (world-mux-call (world-mux-route-connection route) ':evaluate
+                                                             :route route :fields (list :channel-id channel :source source))))
+                                 (test-assert (eq (getf reply :status) ':queued) "Lisp is queued behind the turn.")
+                                 (getf reply :submission-id))))
+                        (with-lock-held ((application-input-controller-lock controller))
+                          (loop repeat prefix-size do (deque-push-front queue (list ':lisp "(values)"))))
+                        (unwind-protect
+                             (let* ((other-id  (queue-source foreign "(values 1)"))
+                                    (first-id  (queue-source input "(values 2)"))
+                                    (second-id (queue-source input "(values 3)")))
+                               (loop for route in (list watch foreign input)
+                                     for ids in (list nil (list other-id) (list first-id second-id))
+                                     for pending = (getf (state route) :pending-input)
+                                     do (test-assert (= (getf pending :queued) (+ before prefix-size 3))
+                                                     "Every route sees the full queue count.")
+                                        (test-assert (equal (getf pending :entries)
+                                                            (loop for id in ids
+                                                                  collect (list :submission-id id :status ':queued)))
+                                                     "Only owned recall candidates appear, in FIFO order after the local prefix."))
+                               (loop for route in (list foreign input input)
+                                     for id in (list other-id first-id second-id)
+                                     do (world-mux-call (world-mux-route-connection route) ':recall-input
+                                                         :route route :fields (list :channel-id channel :input-id id))))
+                          (with-lock-held ((application-input-controller-lock controller))
+                            (loop repeat prefix-size do (deque-pop-front queue))))))))
+                 (loop repeat 2
+                       do (test-assert (equal (interrupt-turn input first-token) '(:status :cancelling))
+                                       "The input subscription can interrupt the same turn again."))
+                 (test-assert (eq (getf (state) :turn-state) ':cancelling) "The turn is cancelling.")))
+              (call-with-turn
+               (lambda ()
+                 (let ((token (getf (state) :turn-token)))
+                   (test-assert (and (non-empty-string-p token) (not (equal token first-token)))
+                                "The successor has a new token.")
+                   (test-assert (eq (interrupt-turn input first-token) ':conflict)
+                                "The old token cannot interrupt the successor.")
+                   (world-mux-unsubscribe input)
+                   (test-assert (eq (interrupt-turn input token) ':conflict)
+                                "A retired route cannot interrupt a turn.")
+                   (test-assert (eq (getf (state) :turn-state) ':running) "The successor is still running.")))))))))))
   nil)

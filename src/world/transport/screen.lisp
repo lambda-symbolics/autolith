@@ -371,23 +371,22 @@ panel shows it without a resize."
   (with-lock-held ((world-terminal-screen-lock screen))
     (shiftf (world-terminal-screen-resize-pending-p screen) nil)))
 
-(-> world-terminal-screen-filter-event (world-terminal-screen t) t)
-(defun world-terminal-screen-filter-event (screen event)
-  "Return EVENT for the session, NIL if consumed, or a panel's request.
+(-> world-terminal-screen-filter-event (world-terminal-screen t &key (:preserve-interrupt-p boolean)) t)
+(defun world-terminal-screen-filter-event (screen event &key preserve-interrupt-p)
+  "Route EVENT on SCREEN. Return an event for the session, a request from the panel, or NIL if consumed.
 
-The toggle key shows or hides the side panel, and the focus key moves the
-keyboard to it and back. A click lands in the panel, which takes the focus and
-acts on it, or in the
-session's pane, whose columns start after the panel and which takes the focus
-back. A drag and its release go to the pane; over the panel they stay on the
-pane's edge, so selecting never takes the panel's text. A focused panel gets
-every key and the wheel; the session gets none until the focus returns. A
-panel's (:SWITCH :SESSION-ID ID) request moves the terminal to another channel
-and its channel command goes to the session."
+The toggle key shows or hides the side panel. The focus key moves the keyboard
+between the panel and the session. A click gives focus to the panel or the
+session. Translate pointer coordinates for the session and clamp drags and
+releases over a docked panel to the edge of the session pane. Send ordinary
+keys and wheel events to the panel if it has focus.
+
+Return :INTERRUPT unchanged if PRESERVE-INTERRUPT-P is true, or as :DETACH
+otherwise."
   (unless event
     (return-from world-terminal-screen-filter-event nil))
   (when (member event '(:interrupt :detach))
-    (return-from world-terminal-screen-filter-event ':detach))
+    (return-from world-terminal-screen-filter-event (if preserve-interrupt-p event ':detach)))
   (unless (world-terminal-screen-active-p screen)
     (return-from world-terminal-screen-filter-event event))
   (let* ((pointer-p (typep event '(cons (member :click :drag :release) (cons integer (cons integer null)))))

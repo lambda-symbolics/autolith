@@ -155,6 +155,16 @@ transport policy or decoding literal credentials."
         (register-mcp-server server :source ':runtime)))
     (application--create-tool-registry configuration)))
 
+(-> acp-mcp-literal-credentials-p (tool-registry) boolean)
+(defun acp-mcp-literal-credentials-p (registry)
+  "Return true if REGISTRY holds any literal ACP MCP environment or header values."
+  (when-let ((manager (mcp-tool-registry-manager registry)))
+    (dolist (runtime (mcp-manager-runtimes manager))
+      (when (acp-mcp--transport-values
+             (mcp-server-configuration-transport (mcp-server-runtime-configuration runtime)))
+        (return-from acp-mcp-literal-credentials-p t))))
+  nil)
+
 (-> acp-mcp-release-credentials ((option mcp-manager)) null)
 (defun acp-mcp-release-credentials (manager)
   "Forget literal client values after MANAGER's resources have closed successfully."

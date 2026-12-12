@@ -38,6 +38,11 @@ Clicking the rendered call's header inserts it into the composer.")
     :accessor      application-configuration
     :type          configuration
     :documentation "The current paths, model, and provider choices.")
+   (keybinds-listener
+    :initform      nil
+    :accessor      application-keybinds-listener
+    :type          (option function)
+    :documentation "The configuration listener for keybindings while the channel is serving.")
    (client-hub
     :initform      (make-instance 'client-hub)
     :reader        application-client-hub
@@ -231,6 +236,11 @@ Clicking the rendered call's header inserts it into the composer.")
     :accessor      application-world-child-activities
     :type          list
     :documentation "Live turns in child channels, guarded by the task presentation lock.")
+   (compacting-p
+    :initform      nil
+    :reader        application-compacting-p
+    :type          boolean
+    :documentation "Whether the conversation is currently being compacted.")
    (input-controller
     :initform      nil
     :accessor      application-input-controller
@@ -268,6 +278,51 @@ Clicking the rendered call's header inserts it into the composer.")
     :reader        application-render-lock
     :type          t
     :documentation "The lock serializing transcript cursors and history boundaries.")
+   (hosted-p
+    :initarg       :hosted-p
+    :initform      nil
+    :reader        application-hosted-p
+    :type          boolean
+    :documentation "Whether this session is hosted without a local terminal.")
+   (transcript-lock
+    :initform      (make-recursive-lock "Autolith semantic transcript")
+    :reader        application-transcript-lock
+    :documentation "The lock protecting volatile and staged semantic records.")
+   (transcript-generation
+    :initform      (make-identifier)
+    :accessor      application-transcript-generation
+    :type          string
+    :documentation "The scope of volatile record identifiers for the current conversation.")
+   (transcript-ordinal
+    :initform      0
+    :accessor      application-transcript-ordinal
+    :type          (integer 0)
+    :documentation "The last allocated volatile ordinal of this generation.")
+   (transcript-local-records
+    :initform      nil
+    :accessor      application-transcript-local-records
+    :type          list
+    :documentation "The bounded set of settled volatile records.")
+   (transcript-loss-order
+    :initform      nil
+    :accessor      application-transcript-loss-order
+    :type          list
+    :documentation "The newest evicted volatile position.")
+   (transcript-streams
+    :initform      nil
+    :accessor      application-transcript-streams
+    :type          list
+    :documentation "The active semantic streams, keyed by kind and guarded by the transcript lock.")
+   (transcript-staged-records
+    :initform      nil
+    :accessor      application-transcript-staged-records
+    :type          list
+    :documentation "The durable records awaiting atomic stream settlement, newest first.")
+   (transcript-staged-bytes
+    :initform      0
+    :accessor      application-transcript-staged-bytes
+    :type          (integer 0)
+    :documentation "The conservative encoded charge of the staged records.")
    (stream-finish-function
     :initform      nil
     :accessor      application-stream-finish-function
@@ -328,6 +383,44 @@ Clicking the rendered call's header inserts it into the composer.")
 
 
 ;;;; -- Setting-Backed Application State --
+
+(defmethod (setf application-configuration) :around (configuration (application application))
+  "Move the active keybinding listener when APPLICATION replaces its configuration."
+  (let ((listener (application-keybinds-listener application)))
+    (if (or (null listener) (eq configuration (application-configuration application)))
+        (call-next-method)
+        (let ((previous (application-configuration application)))
+          (configuration-add-listener configuration listener)
+          (unwind-protect (call-next-method)
+            (configuration-remove-listener
+             (if (eq configuration (application-configuration application))
+                 previous
+                 configuration)
+             listener))))))
+
+(-> application-start-keybinds-publication (application) null)
+(defun application-start-keybinds-publication (application)
+  "Publish keybinding changes from APPLICATION's current configuration."
+  (unless (application-keybinds-listener application)
+    (let ((listener nil))
+      (setf listener
+            (lambda (configuration setting old new)
+              (declare (ignore old new))
+              (when (and (eq (setting-name setting) ':keybinds)
+                         (eq configuration (application-configuration application))
+                         (eq listener (application-keybinds-listener application)))
+                (application-clients-publish-state application)))
+            (application-keybinds-listener application) listener)
+      (configuration-add-listener (application-configuration application) listener)))
+  nil)
+
+(-> application-stop-keybinds-publication (application) null)
+(defun application-stop-keybinds-publication (application)
+  "Remove APPLICATION's keybinding listener when the serving interval ends."
+  (when-let ((listener (application-keybinds-listener application)))
+    (setf (application-keybinds-listener application) nil)
+    (configuration-remove-listener (application-configuration application) listener))
+  nil)
 
 (defmacro define-application-setting-accessor (name setting documentation)
   "Define NAME as a reader and writer of SETTING on the application's configuration."
@@ -395,64 +488,37 @@ Clicking the rendered call's header inserts it into the composer.")
     (terminal-ui)
     (option (cons (integer 1) (integer 1))))
 (defun application-pending-terminal-size (ui)
-  "Consume this process's pending terminal resize and return the measured rows and columns, or NIL without one.
-
-Only a session on a terminal of its own sees one. A channel's presentation is
-told its client's pane with CHANNEL-PRESENTATION-SET-GEOMETRY."
+  "Consume a pending local resize and return the measured rows and columns, or NIL."
   (declare (ignore ui))
   (when (shiftf *terminal-resize-pending-p* nil)
     (multiple-value-bind (rows columns)
         (terminal-current-size)
       (cons rows columns))))
 
-(defparameter *application-prompt* "❯ "
-  "The styled input prompt shown on the live editor row.")
-
-(defparameter *application-message-header-prefixes*
-  '("● " "◆ status")
-  "The transcript prefixes used to navigate between messages and status.")
-
-(defparameter *application-placeholder*
-  "Ask Autolith anything. Type (help) for operations."
-  "The dim hint shown on the prompt row while input is empty.")
-
-(defparameter *application-inbox-placeholder*
-  "Your inbox: messages for you arrive here, and no agent reads it. (tell) writes to a channel."
-  "The dim hint shown on the inbox's prompt row while input is empty.")
-
 (-> application-terminal-ui-create
     (&key (:client-pane list) (:configuration (option configuration)) (:inbox-p boolean))
     terminal-ui)
 (defun application-terminal-ui-create (&key client-pane configuration inbox-p)
-  "Create the UI of a session: a terminal UI on this process's terminal, or a presentation.
-
-INBOX-P gives it the inbox's prompt hint instead of the one inviting a question.
-
-A session without a terminal of its own has a presentation, which its clients
-render. CLIENT-PANE marks a channel a world server hosts and states the :ROWS
-and :COLUMNS of the client that opened it; a detached session takes them from
-its startup record. CONFIGURATION, when given, lets a terminal's composer
-complete @ participant names from its world."
-  (let ((placeholder (if inbox-p *application-inbox-placeholder* *application-placeholder*))
-        (pane        (or client-pane (rest *world-startup-record*))))
-    (if pane
-        (channel-presentation-create :rows        (getf pane :rows)
-                                     :columns     (getf pane :columns)
-                                     :prompt      *application-prompt*
-                                     :placeholder placeholder)
-        (multiple-value-bind (rows columns)
-            (terminal-current-size)
-          (terminal-ui-create
-           :terminal                (stream-terminal-create
-                                      :configuration        configuration
-                                     :rows                  rows
-                                     :columns               columns
-                                     :input-file-descriptor (terminal-standard-input-file-descriptor))
-           :prompt                  *application-prompt*
-           :message-header-prefixes *application-message-header-prefixes*
-           :placeholder             placeholder
-           :mention-function        (and configuration
-                                         (application-world-mention-function configuration)))))))
+  "Create a local terminal UI or a noninteractive sink for a hosted session.
+CLIENT-PANE marks a hosted session. The client owns its geometry. INBOX-P
+selects the inbox prompt and CONFIGURATION supplies local mention completion."
+  (let* ((placeholder (if inbox-p *terminal-inbox-placeholder* *terminal-placeholder*))
+         (hosted-p    (or client-pane *world-startup-record*))
+         (terminal    (if hosted-p
+                          (stream-terminal-create :input-stream          (make-string-input-stream "")
+                                                  :output-stream         (make-broadcast-stream)
+                                                  :input-file-descriptor -1)
+                          (multiple-value-bind (rows columns)
+                              (terminal-current-size)
+                            (stream-terminal-create
+                             :configuration configuration :rows rows :columns columns
+                             :input-file-descriptor (terminal-standard-input-file-descriptor))))))
+    (terminal-ui-create :terminal                terminal
+                        :prompt                  *terminal-prompt*
+                        :message-header-prefixes *terminal-message-header-prefixes*
+                        :placeholder             placeholder
+                        :mention-function        (and (not hosted-p) configuration
+                                                      (application-world-mention-function configuration)))))
 
 (-> application--configuration-for-conversation
     (configuration conversation)
@@ -580,14 +646,15 @@ An explicit model selection for this launch overrides the recorded selection."
               changed-p t)
         (terminal-ui-set-agent-activities (application-ui application) activities)))
     (when changed-p
+      (application-client-publish-activities application)
       (application--wake-input-controller application)))
   nil)
 
 (-> application--refresh-task-presentation-locked
     (application task-orchestrator)
-    null)
+    boolean)
 (defun application--refresh-task-presentation-locked (application orchestrator)
-  "Project live job rows and independent protocol records under the task lock."
+  "Refresh the local job rows and return true if ORCHESTRATOR is still attached."
   (when (eq orchestrator
             (application-task-presentation-orchestrator application))
     (let ((ui (and (slot-boundp application 'ui)
@@ -604,8 +671,8 @@ An explicit model selection for this launch overrides the recorded selection."
                                   (equal owner (session-job-root-conversation-identifier job)))
                                 (task-orchestrator-list-jobs orchestrator)))))
           (terminal-ui-report-job-statuses
-           ui (application--job-program-status-reports jobs))))))
-  nil)
+           ui (application--job-program-status-reports jobs)))))
+    t))
 
 (-> application--wake-input-controller (application) null)
 (defun application--wake-input-controller (application)
@@ -616,13 +683,14 @@ An explicit model selection for this launch overrides the recorded selection."
   nil)
 
 (-> application--refresh-task-presentation
-    (application task-orchestrator)
+    (application task-orchestrator &key (:progress-p boolean))
     null)
-(defun application--refresh-task-presentation (application orchestrator)
-  "Project ORCHESTRATOR's newest live session jobs into APPLICATION's UI."
-  (with-lock-held ((application-task-presentation-lock application))
-    (application--refresh-task-presentation-locked application orchestrator))
-  (application--wake-input-controller application)
+(defun application--refresh-task-presentation (application orchestrator &key progress-p)
+  "Refresh live job rows in the UI and publish the current client activity rows."
+  (when (with-lock-held ((application-task-presentation-lock application))
+          (application--refresh-task-presentation-locked application orchestrator))
+    (application-client-publish-activities application :progress-p progress-p)
+    (application--wake-input-controller application))
   nil)
 
 (-> application--disconnect-task-presentation-locked (application) null)
@@ -647,6 +715,7 @@ An explicit model selection for this launch overrides the recorded selection."
   (application-job-completions-disconnect application)
   (with-lock-held ((application-task-presentation-lock application))
     (application--disconnect-task-presentation-locked application))
+  (application-client-publish-activities application)
   (application--wake-input-controller application)
   nil)
 
@@ -663,8 +732,10 @@ An explicit model selection for this launch overrides the recorded selection."
         (let ((listener (lambda (channel payload)
                           (declare (ignore payload))
                           (case channel
-                            ((:tool-execution-lifecycle :tool-execution-progress)
-                             (application--refresh-task-presentation application orchestrator))))))
+                            (:tool-execution-lifecycle
+                             (application--refresh-task-presentation application orchestrator))
+                            (:tool-execution-progress
+                             (application--refresh-task-presentation application orchestrator :progress-p t))))))
           (setf (application-task-presentation-orchestrator application)
                 orchestrator
                 (application-task-presentation-listener application)
@@ -673,6 +744,7 @@ An explicit model selection for this launch overrides the recorded selection."
           (application--refresh-task-presentation-locked
            application orchestrator)))))
   (application-job-completions-connect application)
+  (application-client-publish-activities application)
   (application--wake-input-controller application)
   nil)
 
@@ -1051,16 +1123,19 @@ newly acquired lease."
                             (conversation-created-at conversation)))
 
 (-> application-set-channel-permission-mode
-    (application (member :ask :auto :sandboxed :full-access)) null)
-(defun application-set-channel-permission-mode (application mode)
-  "Save an explicitly selected channel MODE before granting it to APPLICATION."
+    (application (member :ask :auto :sandboxed :full-access) &key (:publish-p boolean)) null)
+(defun application-set-channel-permission-mode (application mode &key (publish-p t))
+  "Save MODE before granting it to APPLICATION. Publish changed channel state if PUBLISH-P is true."
   (when (slot-boundp application 'conversation)
     (let ((conversation (application-conversation application)))
       (permissions-save-channel-mode (application-configuration application)
                                      (conversation-pathname conversation)
                                      (conversation-created-at conversation)
                                      :mode mode)))
-  (setf (application-permission-mode application) mode)
+  (unless (eq (application-permission-mode application) mode)
+    (setf (application-permission-mode application) mode)
+    (when (and publish-p (slot-boundp application 'conversation))
+      (application-clients-publish-state application)))
   nil)
 
 (-> application-create
@@ -1204,6 +1279,7 @@ AGENT, when supplied, retains its participant state and execution resources."
                    :worker                  worker
                    :agent                   agent
                    :ui                      ui
+                   :hosted-p                (not (null (or client-pane *world-startup-record*)))
                    :permission-state        permission-state
                    :permission-mode         permission-mode
                    :pristine-p              pristine-p
@@ -1220,6 +1296,7 @@ AGENT, when supplied, retains its participant state and execution resources."
           (application-transcript-synchronized-p application) nil
           (application-history-floor-sequence application) nil)
     (application--load-conversation-input-history (application-ui application) conversation)
+    (application-clients--follow-conversation application)
     (application-refresh-context-meter application))
   nil)
 
@@ -1514,6 +1591,7 @@ MCP servers. Release acquired resources if construction fails."
 
 (defmethod checkpoint-detach-state ((application application))
   "Detach APPLICATION's ephemeral object graph in a checkpoint saver child."
+  (application-stop-keybinds-publication application)
   (context-runtime-reset)
   (conversation-clear-ephemeral-input-items (application-conversation application))
   (application-release-conversation-lease application)
@@ -1950,14 +2028,22 @@ was once submitted."
                 entries))))
 
 (-> application-input-history-page
-    (application &key (:start (integer 0)) (:limit (integer 1))) list)
-(defun application-input-history-page (application &key start limit)
-  "Return up to LIMIT of APPLICATION's durable inputs from absolute position START, bounded for one packet."
-  (application--input-history-fit
-   (conversation-input-history-page (application-conversation application)
-                                    :start start
-                                    :limit (min limit *terminal-history-page-size*))
-   *terminal-history-character-limit*))
+    (application &key (:start (option (unsigned-byte 64))) (:limit (integer 1 100))) list)
+(defun application-input-history-page (application &key start (limit 100))
+  "Return a bounded page of editable text from APPLICATION in chronological order.
+
+If START is given, read forward from that inclusive index. Otherwise return the
+newest LIMIT entries. The offset is the index of the first returned entry. If
+START is out of range, the offset is the number of available entries. If the
+index is incomplete, the offset is local to the recent window and cannot be used
+for paging."
+  (multiple-value-bind (entries total complete-p)
+      (conversation-input-history-page (application-conversation application) :start start :limit limit)
+    ;; Each character adds at most four bytes to the encoded frame.
+    ;; Reserve 512 bytes for string delimiters, separators and the reply envelope.
+    (list :entries    (application--input-history-fit entries (floor (- (* 1024 1024) 512) 4))
+          :offset     (if start (min start total) (- total (length entries)))
+          :complete-p complete-p)))
 
 (-> application-input-history-window (terminal-ui conversation) (values list (integer 0) boolean))
 (defun application-input-history-window (ui conversation)
@@ -2510,7 +2596,17 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
 (-> application--tool-schema-entry (application list) (option list))
 (defun application--tool-schema-entry (application names)
   "Return one width-bounded schema row for ordered namespace NAMES."
-  (terminal-tool-schema-entry names (application--transcript-columns application)))
+  (when names
+    (let ((maximum-width (max 1 (1- (application--transcript-columns application))))
+          (row           (cons (terminal-span ':tool "▸ tool schemas: ")
+                               (loop for name in names
+                                     for first-p = t then nil
+                                     unless first-p collect (terminal-span ':dim ", ")
+                                     collect (terminal-span ':syntax-function name)))))
+      (if (<= (termdown:spans-width row) maximum-width)
+          row
+          (append (termdown:fit-spans row (max 0 (1- maximum-width)))
+                  (list (terminal-span ':dim "…")))))))
 
 (-> application--tool-search-entry (application json-object) (option list))
 (defun application--tool-search-entry (application item)
@@ -2699,7 +2795,7 @@ A channel message shows its sender and channel instead of an operation."
     (:summary
      (let ((notice (compaction-recovery-notice (getf (rest record) :recovery))))
        (when notice
-         (application-notice-line notice))))
+          (terminal-notice-line notice))))
     (otherwise
      nil)))
 
@@ -2719,14 +2815,12 @@ A channel message shows its sender and channel instead of an operation."
    entry))
 
 (-> application-present
-    (application (or string list) &key (:identifier t) (:group t) (:metadata list)) boolean)
-(defun application-present (application entry &key identifier group metadata)
-  "Append non-conversation ENTRY once, optionally under a stable IDENTIFIER.
-
-A string is said as a notice line. The channel's structured clients receive
-the entry's text as a :PRESENT event."
+    (application (or string list) &key (:identifier t) (:group t) (:metadata list)
+                                      (:transcript-p boolean)) boolean)
+(defun application-present (application entry &key identifier group metadata (transcript-p t))
+  "Append a local notice. Omit semantic publication when TRANSCRIPT-P is false."
   (let* ((ui    (application-ui application))
-         (entry (if (stringp entry) (application-notice-line entry) entry))
+         (entry (if (stringp entry) (terminal-notice-line entry) entry))
          (invocation
            (and *application-command-presentation-pending-p*
                 (typep *application-command-presentation-invocation*
@@ -2742,9 +2836,11 @@ the entry's text as a :PRESENT event."
                  (format nil "~A~%" (terminal--spans-text entry)))))
       (when (and *application-command-presentation-capture-p*
                  (not (null entry)))
-        (push (entry-text) *application-command-presentation-text*))
-      (when (and entry (application-clients-attached-p application))
-        (application-clients-publish application (list :present :text (entry-text)))))
+        (push (entry-text) *application-command-presentation-text*)))
+    (when (and entry transcript-p)
+      (application-transcript-local application :kind ':notice
+                                                :data (application-transcript--text
+                                                       ':plain (terminal--spans-text entry))))
     (if (null ui)
         (progn
           (when invocation
@@ -3351,11 +3447,10 @@ may fill the remainder."
   nil)
 
 (-> application--render-streamed-records
-    (application (option string) (option string) &key (:assistant-publication t) (:reasoning-publication t))
+    (application (option string) (option string))
     null)
-(defun application--render-streamed-records
-    (application streamed-assistant-text streamed-reasoning-text &key assistant-publication reasoning-publication)
-  "Present APPLICATION's unread records, reconciling any streamed output."
+(defun application--render-streamed-records (application streamed-assistant-text streamed-reasoning-text)
+  "Present unread local records. Suppress durable text that matches the text already streamed."
   (let ((conversation (application-conversation application)))
     (loop
       (application--render-position-reset-if-needed application)
@@ -3401,12 +3496,6 @@ may fill the remainder."
                             (string=
                              streamed-reasoning-text
                              (format nil "~{~A~^~2%~}" reasoning-texts)))))
-                  (let ((presentation (application-presentation application)))
-                    (when presentation
-                      (when (and assistant-stream-match-p assistant-publication)
-                        (channel-presentation--supersede-transient presentation ':markdown assistant-publication))
-                      (when (and reasoning-stream-match-p reasoning-publication)
-                        (channel-presentation--supersede-transient presentation ':append reasoning-publication))))
                 (dolist (record records)
                   (application--present-conversation-record
                    application
@@ -3422,11 +3511,8 @@ may fill the remainder."
 
 (-> application-render-records
     (application &key (:streamed-assistant-text (option string))
-                      (:streamed-reasoning-text (option string))
-                      (:assistant-publication t) (:reasoning-publication t))
-    null)
-(defun application-render-records
-    (application &key streamed-assistant-text streamed-reasoning-text assistant-publication reasoning-publication)
+                     (:streamed-reasoning-text (option string))) null)
+(defun application-render-records (application &key streamed-assistant-text streamed-reasoning-text)
   "Append APPLICATION's not-yet-rendered durable transcript records once.
 
 Assistant and reasoning records are suppressed only when their joined durable
@@ -3452,8 +3538,7 @@ remain finalized so later conversation replay cannot duplicate streamed rows."
        nil)
       (t
        (application--render-streamed-records
-        application streamed-assistant-text streamed-reasoning-text
-        :assistant-publication assistant-publication :reasoning-publication reasoning-publication))))
+         application streamed-assistant-text streamed-reasoning-text))))
   nil)
 
 (-> application--history-page-records
@@ -3597,8 +3682,8 @@ A fullscreen transcript evicts its oldest output; those records page in again."
   "Retarget participant context, revoke continuation authority and follow the new conversation."
   (setf (participant-state-conversation (application-participant-state application)) value
         (application-deferred-goal-continuation application) nil)
-  (when (application-clients-attached-p application)
-    (application-clients--follow-conversation application)))
+  (application-transcript-reset application)
+  (application-clients--follow-conversation application))
 
 (-> application--take-deferred-goal-continuation-p (application list) boolean)
 (defun application--take-deferred-goal-continuation-p (application work)
@@ -3822,6 +3907,20 @@ other channels show their model, since no agent reads it."
        (conversation-working-seconds
         (application-conversation application))))
 
+(-> application-set-compacting (application boolean) null)
+(defun application-set-compacting (application compacting-p)
+  "Set the local compaction indicator and publish an actual state change."
+  (let ((changed-p nil))
+    (with-lock-held ((application-task-presentation-lock application))
+      (unless (eq compacting-p (application-compacting-p application))
+        (setf (slot-value application 'compacting-p) compacting-p
+              changed-p t)
+        (when-let ((ui (and (slot-boundp application 'ui) (application-ui application))))
+          (terminal-ui-set-compacting ui compacting-p))))
+    (when changed-p
+      (application-clients-publish-state application)))
+  nil)
+
 (-> application-set-activity (application (option string)) terminal-ui)
 (defun application-set-activity (application status)
   "Set APPLICATION's timed STATUS and snapshot its contextual details once."
@@ -3960,13 +4059,14 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
           (:pending-operations-function (option function))
           (:user-message-input (option (or string user-message-input)))
           (:continuation-p boolean)
-          (:operation-request (option list)))
+          (:operation-request (option list))
+          (:turn-token (option string)))
     agent-observer)
 (defun application-agent-observer
     (application
      &key steering-function steering-persisted-function
           user-message-persisted-function pending-operations-function
-          user-message-input (continuation-p nil) operation-request)
+          user-message-input (continuation-p nil) operation-request turn-token)
   "Return a terminal observer streaming one APPLICATION turn as stable lines.
 
 The turn's text, reasoning and status also go to the channel's structured
@@ -3977,7 +4077,6 @@ clients as :TEXT, :REASONING and :STATUS events."
         (request-empty-p          nil)
         (reasoning-text           (text-buffer-create))
         (presented-reasoning-text nil)
-        (reasoning-publication    nil)
         (stream-text              (text-buffer-create))
         (stream-source            (text-buffer-create))
         (stream-presentation      nil)
@@ -4005,24 +4104,19 @@ clients as :TEXT, :REASONING and :STATUS events."
                "Flush this request, reconcile exact durable text, and clear all request-local buffers."
                (unwind-protect
                     (progn
+                      (application-transcript-finish application)
                       (reasoning-flush)
                       (let ((assistant (and stream-open-p (text-buffer-string stream-text)))
-                            (reasoning presented-reasoning-text)
-                            (publication
-                              (and stream-presentation (typep ui 'channel-presentation)
-                                   (channel-presentation--stream-wire-identifier ui stream-presentation))))
+                            (reasoning presented-reasoning-text))
                         (stream-flush)
                         (when (slot-boundp application 'conversation)
                           (application-render-records application
                                                       :streamed-assistant-text assistant
-                                                      :streamed-reasoning-text reasoning
-                                                      :assistant-publication   publication
-                                                      :reasoning-publication   reasoning-publication))))
+                                                      :streamed-reasoning-text reasoning))))
                  (text-buffer-clear reasoning-text)
                  (text-buffer-clear stream-text)
                  (text-buffer-clear stream-source)
                  (setf presented-reasoning-text nil
-                        reasoning-publication nil
                        stream-pending ""
                        stream-open-p nil
                        stream-presentation nil
@@ -4035,10 +4129,9 @@ clients as :TEXT, :REASONING and :STATUS events."
                           (plusp (length reasoning-text))
                           (null presented-reasoning-text))
                  (let ((summary (text-buffer-string reasoning-text)))
-                   (setf reasoning-publication (list ':stream-reasoning (make-identifier)))
-                   (application-present application
-                                        (application--reasoning-summary-entry application summary)
-                                        :identifier reasoning-publication)
+                    (terminal-ui-append-finalized
+                     ui (list ':stream-reasoning (make-identifier))
+                     (application--reasoning-summary-entry application summary))
                    (setf presented-reasoning-text summary))))
 
              (stream-markdown-delta (delta)
@@ -4117,23 +4210,25 @@ clients as :TEXT, :REASONING and :STATUS events."
          (stream-call
           (lambda ()
             (stream-begin)
-            (application-clients-publish application (list :text :delta delta))
-            (stream-text-delta delta))))
+            (application-transcript-delta application ':message delta)
+            (unless (application-hosted-p application)
+              (stream-text-delta delta)))))
        :reasoning-callback
        (lambda (delta)
          (stream-call
           (lambda ()
             (stream-begin)
-            (application-clients-publish application (list :reasoning :delta delta))
+            (application-transcript-delta application ':thought delta)
            (when (plusp (length delta))
              (terminal-ui-note-status-progress ui))
-           (when (and (application-reasoning-traces-p application)
-                      (null presented-reasoning-text)
-                      (plusp (length delta)))
-             (text-buffer-append reasoning-text delta)
-             (terminal-ui-set-preview-rows
-              ui
-               (application--reasoning-preview-rows application reasoning-text))))))
+           (when (and (not (application-hosted-p application))
+                      (application-reasoning-traces-p application)
+                     (null presented-reasoning-text)
+                     (plusp (length delta)))
+            (text-buffer-append reasoning-text delta)
+            (terminal-ui-set-preview-rows
+             ui
+              (application--reasoning-preview-rows application reasoning-text))))))
        :status-callback
        (lambda (status details)
          (application-world-note-child-progress application status details)
@@ -4142,7 +4237,6 @@ clients as :TEXT, :REASONING and :STATUS events."
            (when (eq status ':provider-request-completed)
               (application-clients-note-usage
                application (getf details :usage) :verified-model (getf details :verified-model)))
-           (application-clients-publish application (list :status :status status :details details))
            (case status
              (:user-message-persisted
               (setf related-facts-shown-p nil)
@@ -4294,11 +4388,12 @@ clients as :TEXT, :REASONING and :STATUS events."
              (:compaction-started
               (setf (application-idle-compaction-episode application) nil)
               (application-set-activity application "compacting the conversation")
-              (terminal-ui-set-compacting ui t))
+              (application-set-compacting application t))
              (:compaction-failed
+              (application-set-compacting application nil)
               (application-present-compaction-report application details))
              (:compaction-completed
-              (terminal-ui-set-compacting ui nil)
+              (application-set-compacting application nil)
               (application-refresh-context-meter application)
               ;; The rewritten prompt cannot hit the old cache, so the expected
               ;; miss on the next request is not worth a notice.
@@ -4306,8 +4401,8 @@ clients as :TEXT, :REASONING and :STATUS events."
               (application-render-records application)
               (application-set-activity application activity-label))
              (:turn-completed
-              (application--finish-stream application)
-              (terminal-ui-set-compacting ui nil)
+               (application--finish-stream application)
+               (application-set-compacting application nil)
               (terminal-ui-set-preview-rows ui nil)
               (when request-empty-p
                 (setf request-empty-p nil)
@@ -4328,7 +4423,8 @@ clients as :TEXT, :REASONING and :STATUS events."
        (lambda (sources &key restart-name restart-value-source)
          (application-evaluate-on-client application sources
                                          :restart-name         restart-name
-                                         :restart-value-source restart-value-source))))))
+                                         :restart-value-source restart-value-source
+                                         :turn-token           turn-token))))))
 
 ;;; Tool calls made on the application's behalf
 
@@ -4570,7 +4666,7 @@ replaces only that name, once, and a process stops asking after
         (setf (application-input-controller-queued-work-paused-p controller) t))))
   (application-side-status-present
    application "context admission"
-   (application-failure-line
+   (terminal-failure-line
     (format nil
             "context admission refused: approximately ~D input tokens plus ~D output tokens exceed the ~D-token model window; reduce context before retrying"
             (provider-context-budget-error-estimated-input-tokens condition)
@@ -4607,7 +4703,10 @@ Return NIL and the terminal provider result, or :FAILED for a local context
 refusal, as a secondary value."
   (let ((ui              (application-ui application))
         (turn-result     nil)
-        (permission-turn (cons (application-conversation application) nil)))
+        (permission-turn (cons (application-conversation application) nil))
+        (turn-token      (when-let ((controller (application-input-controller application)))
+                           (when (eq (current-thread) (application-input-controller-main-thread controller))
+                             (nth-value 1 (application-input-controller-turn-observation controller))))))
     (unwind-protect
          (progn
            (application-set-activity application (application-thinking-label))
@@ -4624,7 +4723,8 @@ refusal, as a secondary value."
                                               :pending-operations-function     pending-operations-function
                                               :user-message-input              content
                                               :continuation-p                  continuation-p
-                                              :operation-request               operation-request))
+                                              :operation-request               operation-request
+                                              :turn-token                      turn-token))
                 :goal-context              (application-goal-context application)
                 :tools-p                   tools-p
                 :tool-allowlist            tool-allowlist
@@ -4643,8 +4743,8 @@ refusal, as a secondary value."
                (application--maybe-name-session
                 application :title-p (not (or continuation-p operation-request))))))
       (setf (rest permission-turn) ':closed)
+      (application-set-compacting application nil)
       (application--finish-stream application)
-      (terminal-ui-set-compacting ui nil)
       (terminal-ui-set-preview-rows ui nil)
       (application-set-activity application nil)
       (terminal-ui-stream-update ui :tail nil)

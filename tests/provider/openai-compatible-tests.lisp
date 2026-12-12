@@ -245,7 +245,7 @@
 
 (-> test-openai-compatible-provider-deferred-main-validation () null)
 (defun test-openai-compatible-provider-deferred-main-validation ()
-  "Test main startup defers validation until registered providers are available."
+  "Test that session startup and the status command defer provider validation."
   (let ((model                  "main-bootstrap/model")
         (old-environment-model  (uiop:getenv "AUTOLITH_MODEL"))
         (old-environment-effort (uiop:getenv "AUTOLITH_REASONING_EFFORT")))
@@ -278,14 +278,11 @@
            (let ((observed-configuration nil))
              (test-call-with-function-replacements
               (list
-               (list 'world-terminal-statuses
-                     (lambda (configuration)
-                       (setf observed-configuration configuration)
-                       nil))
-               (list 'world-terminal-print-statuses
-                     (lambda (statuses)
-                       (declare (ignore statuses))
-                       nil)))
+                (list 'world-startup-connect
+                      (lambda (configuration &key start-p permission-mode immutable-p capabilities)
+                        (declare (ignore start-p permission-mode immutable-p capabilities))
+                        (setf observed-configuration configuration)
+                        nil)))
               (lambda ()
                 (main-dispatch '("status"))))
              (test-assert
@@ -294,7 +291,7 @@
                    (string= (config :reasoning-effort
                              observed-configuration)
                             "minimal"))
-              "world-terminal commands do not validate custom providers before init")))
+              "The status command defers validation of custom providers.")))
       (if old-environment-model
           (platform-setenv "AUTOLITH_MODEL" old-environment-model)
           (platform-unsetenv "AUTOLITH_MODEL"))
@@ -913,12 +910,14 @@
                       (application--models-description application))
               "/models describes registered provider models")
              (let ((named-provider
-                    (application--authentication-provider application "test-openai")))
+                     (provider-authentication-provider
+                      (application-configuration application) "test-openai"
+                      :reasoning-summaries-p (application-reasoning-traces-p application))))
                (test-assert
                 (and (typep named-provider 'openai-compatible-provider)
                      (string= (openai-compatible-provider-display-name named-provider)
                               "test-openai"))
-                "/auth PROVIDER selects the named registration")))
+                "Selecting a provider by name uses the named registration.")))
            (let ((registered-state (provider--registry-snapshot)))
              (unregister-provider "test-openai" :source ':runtime)
              (test-assert

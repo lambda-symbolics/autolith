@@ -176,44 +176,46 @@ observation; an absent root is empty. Directory sizes are not file content bytes
                  (push child pending)))
     (nreverse result)))
 
+(-> usage--world-status (configuration usage-report) (option list))
+(defun usage--world-status (configuration report)
+  "Return the status of the world server, or NIL if it is unavailable.
+Record the number of hosted channels in REPORT if the catalogue is available."
+  (handler-case
+      (when-let ((connection (world-startup-connect configuration)))
+        (unwind-protect
+             (let ((status (world-mux-call connection ':status))
+                   (count  0))
+               (handler-case
+                   (progn
+                     (main--map-catalogue
+                      connection
+                      (lambda (row)
+                        (when (and (eq (getf row :kind) ':status) (getf row :state))
+                          (incf count))))
+                     (setf (usage-report-channels report) count))
+                 (error ()
+                   (push "Hosted channel catalogue" (usage-report-warnings report))))
+               status)
+          (world-mux-close connection)))
+    (error ()
+      (push "World server discovery" (usage-report-warnings report))
+      nil)))
+
 (-> usage--collect-processes (configuration usage-report) null)
 (defun usage--collect-processes (configuration report)
-  "Count reachable channels and measure world owners and their descendants.
+  "Count the hosted channels and measure the process tree of the world server.
 
-Exclude the reporting CLI and its descendants from the process sum; measure the
-CLI separately. Observe discovery records without pruning them. Deduplicate
-channel identities separately from process IDs and retain missing measurements."
+Exclude the reporting CLI and the descendants of the CLI from the process sum.
+Measure the CLI separately."
   (setf (usage-report-reporter-bytes report)
         (platform-process-resident-bytes *platform* (current-process-id)))
-  (let ((roots            nil)
-        (roots-complete-p t))
-    (handler-case
-        (let ((channels (make-hash-table :test #'equal))
-              (unknown  0))
-          (dolist (group (list (cons ':channels (world-terminal-endpoint-records configuration))
-                              (cons ':world (image-daemon:daemon-registry-discover
-                                             (world-endpoint-directory configuration)))))
-            (dolist (entry (rest group))
-              (let* ((record     (rest entry))
-                     (identifier (world-terminal--record-session-id record))
-                     (pid        (getf (rest record) :pid)))
-                (if (eq (world-terminal-owner-reachability (first entry) identifier pid)
-                        ':reachable)
-                    (progn
-                      (pushnew pid roots)
-                      (when (eq (first group) ':channels)
-                        (setf (gethash identifier channels) t)))
-                    (incf unknown)))))
-          (setf (usage-report-channels report) (hash-table-count channels))
-          (when (plusp unknown)
-            (setf roots-complete-p nil)))
-      (error ()
-        (push "Channel and world discovery" (usage-report-warnings report))
-        (return-from usage--collect-processes nil)))
+  (let ((status (usage--world-status configuration report)))
+    (unless status
+      (return-from usage--collect-processes nil))
     (multiple-value-bind (parents available-p)
         (platform-process-parent-snapshot *platform*)
       (let ((pids     (set-difference
-                       (usage--process-closure roots parents)
+                        (usage--process-closure (list (getf status :pid)) parents)
                        (usage--process-closure (list (current-process-id)) parents)
                        :test #'eql))
             (sum      0)
@@ -225,7 +227,7 @@ channel identities separately from process IDs and retain missing measurements."
               (progn (incf sum bytes) (incf measured))
               (incf (usage-report-resident-missing report))))
         (when (or (plusp measured)
-                  (and available-p roots-complete-p (null pids)))
+                  (and available-p (null pids)))
           (setf (usage-report-resident-bytes report) sum)))))
   nil)
 

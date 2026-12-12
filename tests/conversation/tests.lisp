@@ -530,6 +530,31 @@
                  (when (probe-file search-pathname)
                    (delete-file search-pathname)))
                (conversation-append-user-message loaded "after compaction")
+               (let* ((unloaded (conversation-replay-load-identity identity))
+                      (latest   (application-client-history-load unloaded :limit 2))
+                      (cursor   (getf latest :next-cursor))
+                      (older    (application-client-history-load unloaded :before cursor))
+                      (newer    (application-client-history-load unloaded :after cursor))
+                      (sparse   (application-client-history-load
+                                 unloaded :after          (getf (first (getf older :records)) :cursor)
+                                 :through-record-sequence (1- summary-sequence))))
+                 (test-assert (equal (mapcar (lambda (record) (getf record :kind)) (getf latest :records))
+                                     '(:compaction :message))
+                              "the newest page starts at the compaction record")
+                 (test-assert (equal (mapcar (lambda (record) (getf (getf record :data) :text))
+                                            (getf older :records))
+                                     '("before compaction"))
+                              "backward paging crosses into the preceding chunk")
+                 (test-assert (equal (mapcar (lambda (record) (getf (getf record :data) :text))
+                                            (getf newer :records))
+                                     '("after compaction"))
+                              "forward paging excludes the compaction cursor")
+                 (test-assert (= (getf newer :through-record-sequence) (1- (conversation-next-sequence loaded)))
+                              "the terminal forward page reaches the end of the log")
+                 (test-assert (null (getf sparse :records))
+                              "the sparse page has no projected records")
+                 (test-assert (= (getf sparse :through-record-sequence) (1- summary-sequence))
+                              "the sparse page verifies the cut before compaction"))
                (test-assert
                 (equal
                  (conversation-picker-search-index-messages
@@ -1733,49 +1758,17 @@ process without releasing the lease, exercising kernel cleanup."
 
 ;;;; -- Contention Owner Diagnostics --
 
-(-> test-conversation--owner-request (lisp-worker string) list)
-(defun test-conversation--owner-request (worker form)
-  "Evaluate FORM in the owned holder, requiring a successful protocol response."
-  (let ((response (lisp-worker-request worker ':eval (list :forms (list form)))))
-    (unless (eq (getf (rest response) :status) ':ok)
-      (error "Owned holder request failed: ~A" response))
-    (getf (rest response) :values)))
-
 (-> test-conversation--call-with-diagnostic-holder (configuration string function) null)
 (defun test-conversation--call-with-diagnostic-holder (configuration identifier function)
-  "Share one real lease/endpoint holder, cooperatively releasing it on every exit."
+  "Call FUNCTION with the PID of a worker holding the lease for IDENTIFIER."
   (multiple-value-bind (values worker)
       (test-conversation--worker-eval
        configuration
-       (format nil
-               "(progn (defparameter *test-lease-owner* (let* ((c ~A) (conversation (conversation-create c :identifier ~S)) (ui (application-terminal-ui-create :client-pane '(:rows 24 :columns 80))) (app (make-instance 'application :configuration c :conversation conversation :ui ui))) (setf (application-input-controller app) (make-instance 'application-input-controller :application app :main-thread (current-thread)) (application-conversation-lease app) (conversation-lease-acquire c ~S)) (conversation-append-user-message conversation ~S) (world-terminal-start app :token ~S) app)) (current-process-id))"
-               (test-conversation--child-configuration-form configuration)
-               identifier identifier "Owned contention diagnostic." "owned-diagnostic-token"))
+       (format nil "(progn (conversation-lease-acquire ~A ~S) (current-process-id))"
+               (test-conversation--child-configuration-form configuration) identifier))
     (unwind-protect
-         (funcall function (parse-integer (first values))
-                  (lambda (form) (test-conversation--owner-request worker form)))
-      (unwind-protect
-           (test-conversation--owner-request
-            worker "(progn (world-terminal-stop *test-lease-owner*) (application-release-conversation-lease *test-lease-owner*) t)")
-        (lisp-worker-stop worker))))
-  nil)
-
-(-> test-conversation--owner-quiesced (configuration function function) null)
-(defun test-conversation--owner-quiesced (configuration request function)
-  "Call FUNCTION inside production quiescence, using bounded owned file barriers."
-  (let ((ready   (merge-pathnames "owner-quiesced" (config :state-root configuration)))
-        (release (merge-pathnames "owner-resume" (config :state-root configuration))))
-    (funcall request
-             (format nil "(progn (defparameter *test-lease-owner-thread* (make-thread (lambda () (application-call-with-world-terminal-quiesced *test-lease-owner* (lambda () (with-open-file (s ~S :direction :output :if-exists :supersede) (write :ready :stream s)) (sb-sys:with-deadline (:seconds 20) (loop until (probe-file ~S) do (sleep 0.01)))))))) t)"
-                     ready release))
-    (unwind-protect
-         (progn
-           (sb-sys:with-deadline (:seconds 10)
-             (loop until (probe-file ready) do (sleep 0.01)))
-           (funcall function))
-      (with-open-file (stream release :direction ':output :if-exists ':supersede)
-        (write ':resume :stream stream))
-      (funcall request "(progn (join-thread *test-lease-owner-thread*) t)")))
+         (funcall function (parse-integer (first values)))
+      (lisp-worker-stop worker)))
   nil)
 
 (-> test-conversation--busy-condition (configuration string) conversation-in-use)
@@ -1788,158 +1781,31 @@ process without releasing the lease, exercising kernel cleanup."
     (conversation-in-use (condition)
       condition)))
 
-(-> test-conversation--owner-query-cases (pathname string integer) null)
-(defun test-conversation--owner-query-cases (pathname identifier pid)
-  "Table-drive exact-record validation and non-pruning failures."
-  (let* ((original  (uiop:read-file-string pathname))
-         (record    (let ((*read-eval* nil)) (read-from-string original)))
-         (directory (uiop:pathname-directory-pathname pathname))
-         (entries   (sort (platform-list-directory *platform* directory) #'string<))
-         (open-file (symbol-function 'platform-open-regular-file)))
-    (unwind-protect
-         (dolist (kind '(:valid :session :record-pid :response-pid :response-session :rejected :transport
-                          :malformed :trailing :trailing-eof :oversized :denied :open-race))
-           (let ((copy (copy-tree record)) (calls 0))
-             (case kind
-               (:session
-                (setf (getf (rest copy) :session-id) "another-owner"))
-               (:record-pid
-                (setf (getf (rest copy) :pid) (1+ pid))))
-             (with-open-file (stream pathname :direction ':output :if-exists ':supersede)
-               (case kind
-                 (:malformed
-                  (write-string "(" stream))
-                 (:oversized
-                  (write-string (make-string 65537 :initial-element #\Space) stream))
-                 (otherwise
-                  (write copy :stream stream)
-                  (case kind
-                    (:trailing
-                     (write-string " :extra" stream))
-                    (:trailing-eof
-                     (write-string " :eof :extra" stream))))))
-             (let ((before (uiop:read-file-string pathname)))
-               (test-call-with-function-replacements
-                (list
-                 (list 'platform-open-regular-file
-                       (lambda (platform path &key follow-links-p)
-                         (when (eq kind ':denied) (error "owned permission failure"))
-                         (when (eq kind ':open-race) (error "owned capture race"))
-                         (funcall open-file platform path :follow-links-p follow-links-p)))
-                 (list 'world-terminal-call
-                       (lambda (port token operation &rest arguments)
-                         (declare (ignore port token operation arguments))
-                         (incf calls)
-                         (when (eq kind ':transport)
-                           (error "owned transport failure"))
-                         (if (eq kind ':rejected)
-                             '(:error :message "owned rejection")
-                             (list :ok :status
-                                   (list :world-terminal-status :session-id (if (eq kind ':response-session) "other" identifier)
-                                         :pid                   (if (eq kind ':response-pid) (1+ pid) pid)))))))
-                (lambda ()
-                  (test-assert
-                   (eq (world-terminal-owner-reachability pathname identifier pid)
-                       (if (eq kind ':valid) ':reachable ':unknown))
-                   (format nil "owner query classifies ~A without guessing absence" kind))))
-               (test-assert (and (if (eq kind ':trailing-eof) (zerop calls) (<= calls 1))
-                                 (equal before (uiop:read-file-string pathname))
-                                 (equal entries (sort (platform-list-directory *platform* directory) #'string<)))
-                            "diagnostics leave every record and directory entry unchanged"))))
-      (with-open-file (stream pathname :direction ':output :if-exists ':supersede)
-        (write-string original stream)))
-    (let ((guard (lease-acquire (make-pathname :name "registry" :type "lock" :defaults pathname))))
-      (unwind-protect
-           (test-assert (eq ':reachable (world-terminal-owner-reachability pathname identifier pid))
-                        "the exact diagnostic read never waits on a held registry update lock")
-        (lease-release guard))))
-  nil)
-
 (-> test-conversation-lease-owner-diagnostic () null)
 (defun test-conversation-lease-owner-diagnostic ()
-  "Test that startup reports the lock owner and only checks the configured endpoint directory."
+  "Test that startup reports the owner of the conversation lease."
   (with-test-fixture (:posix-adapter "POSIX conversation owner diagnostics")
-    (with-test-configuration (configuration root)
-      (let* ((identifier "K8vQ2mp")
-             (record     (world-channel-endpoint-pathname configuration identifier)))
+    (with-test-configuration (configuration)
+      (let ((identifier "K8vQ2mp"))
         (test-conversation--call-with-diagnostic-holder
          configuration identifier
-         (lambda (pid request)
-           (flet ((observe (phase expected &optional (contender configuration))
-                    (let* ((condition   (test-conversation--busy-condition contender identifier))
-                           (candidate   (world-channel-endpoint-pathname contender identifier))
-                           (text        (main--startup-error-text condition))
-                           (actual      (world-terminal-owner-reachability candidate identifier pid))
-                           (stop-advice (search (format nil "kill ~D" pid) text)))
-                      (test-assert (= pid (conversation-in-use-owner-pid condition))
-                                   "the reported PID matches the owner process")
-                      (test-assert (equal candidate (main--conversation-owner-record condition))
-                                   "startup diagnostics use the configured state root")
-                      (test-assert (eq expected actual)
-                                   (format nil "~A: expected ~A, got ~A (record present: ~A)"
-                                           phase expected actual (not (null (probe-file candidate)))))
-                      (test-assert (and (search (write-to-string pid) text)
-                                        (if (eq expected ':reachable)
-                                            (not (search "kill " text))
-                                            stop-advice))
-                                   (format nil "~A: startup reports the PID and offers stop advice if the record is absent"
-                                           phase)))))
-             (observe ':initial ':reachable)
-             (observe ':different-state ':no-reachable-endpoint
-                      (configuration-copy configuration :state-root (merge-pathnames "other-state/" root)))
-             (test-conversation--owner-query-cases record identifier pid)
-             (test-conversation--owner-quiesced
-               configuration request (lambda () (observe ':quiesced ':no-reachable-endpoint)))
-             (observe ':resumed ':reachable))
-           (test-call-with-function-replacements
-            (list (list 'lease-acquire
-                        (lambda (path &rest options)
-                          (declare (ignore options))
-                          (error 'file-lock-busy :pathname path :message "Unknown owner"))))
-            (lambda ()
-              (let* ((condition (test-conversation--busy-condition configuration identifier))
-                     (text      (main--startup-error-text condition)))
-                (test-assert (and (null (conversation-in-use-owner-pid condition))
-                                  (not (search "kill " text)))
-                             "an unknown owner offers no stop advice"))))
-           (let ((condition nil) (queries 0))
-             (test-call-with-function-replacements
-              (list (list 'world-terminal-owner-reachability
-                          (lambda (&rest arguments)
-                            (declare (ignore arguments))
-                            (incf queries)
-                            ':unknown)))
-              (lambda ()
-                (setf condition (test-conversation--busy-condition configuration identifier))
-                (princ-to-string condition)
-                (test-assert (zerop queries) "acquisition and ordinary condition printing never query")
-                (let ((text (main--startup-error-text condition)))
-                  (test-assert (and (= queries 1)
-                                    (search (write-to-string pid) text)
-                                    (not (search "kill " text)))
-                               "unknown reachability retains the OS PID without absence advice"))))
-             (test-call-with-function-replacements
-              (list (list 'world-terminal-owner-reachability
-                          (lambda (&rest arguments)
-                            (declare (ignore arguments))
-                            (error "owned reporter failure"))))
-              (lambda ()
-                (test-assert (equal (princ-to-string condition) (main--startup-error-text condition))
-                             "reporter errors preserve the original busy condition"))))))
+         (lambda (pid)
+           (let* ((other     (configuration-copy
+                              configuration :state-root
+                              (merge-pathnames "other-state/" (config :state-root configuration))))
+                  (condition (test-conversation--busy-condition other identifier)))
+             (test-assert (= pid (conversation-in-use-owner-pid condition))
+                          "The reported PID is the process that holds the lease.")
+             (test-assert (search (write-to-string pid) (main--startup-error-text condition))
+                          "The startup error includes the PID of the lease owner."))))
         (let ((lease (conversation-lease-acquire configuration identifier)))
           (unwind-protect
-               (dolist (wrapper (list configuration (configuration-copy configuration)))
-                 (test-call-with-function-replacements
-                  (list (list 'world-terminal-owner-reachability
-                              (lambda (&rest arguments)
-                                (declare (ignore arguments))
-                                (error "self-ownership must not query"))))
-                  (lambda ()
-                    (let ((condition (test-conversation--busy-condition wrapper identifier)))
-                      (test-assert (= (current-process-id) (conversation-in-use-owner-pid condition))
-                                   "same-process ownership spans configuration wrappers")
-                      (test-assert (not (search "kill " (main--startup-error-text condition)))
-                                   "self-reporting offers no stop command")))))
+               (let* ((other     (configuration-copy configuration))
+                      (condition (test-conversation--busy-condition other identifier)))
+                 (test-assert (= (current-process-id) (conversation-in-use-owner-pid condition))
+                              "A copy of the configuration reports the same process as the owner.")
+                 (test-assert (not (search "kill " (main--startup-error-text condition)))
+                              "The startup error does not advise stopping the current process."))
             (conversation-lease-release lease))))))
   nil)
 

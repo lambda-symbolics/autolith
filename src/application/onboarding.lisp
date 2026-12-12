@@ -1,246 +1,244 @@
 (in-package #:autolith)
 
-;;;; -- Application Integration --
+;;;; -- Onboarding Interactions --
 
-(defparameter *application-onboarding-client-wait-seconds* 60
-  "How long onboarding waits for an interactive terminal before serving the channel.")
+(defvar *application-onboarding-lock* (make-lock "Autolith onboarding")
+  "The lock used to admit one tour per application.")
 
-(-> application-onboarding--call-fullscreen (application function) t)
-(defun application-onboarding--call-fullscreen (application function)
-  "Call FUNCTION with exclusive fullscreen ownership, restoring the user's mode."
-  (let* ((ui          (application-ui application))
-         (inline-p    (not (terminal-ui-fullscreen-p ui)))
-         (active-p    (and (not inline-p) (fullscreen-terminal-ui-active-p ui)))
-         (suspended-p (terminal-ui-live-output-suspended-p ui)))
-    (terminal-ui-call-with-exclusive-input
-     ui
-     (lambda ()
-       (unwind-protect
-            (progn
-              (with-terminal-ui-locked (ui)
-                (setf (terminal-ui-live-output-suspended-p ui) t)
-                (when inline-p
-                  (change-class ui 'fullscreen-terminal-ui)))
-              (terminal-ui-fullscreen-enter ui)
-              (funcall function))
-         (unwind-protect
-              (unless active-p
-                (when (terminal-ui-fullscreen-p ui)
-                  (terminal-ui-fullscreen-leave ui)))
-           (with-terminal-ui-locked (ui)
-             (when inline-p
-               (change-class ui 'terminal-ui))
-             (setf (terminal-ui-live-output-suspended-p ui) suspended-p)
-             (unless suspended-p
-               (terminal-ui--paint-live ui)))))))))
+(defvar *application-onboarding-tours* (make-hash-table :test #'eq)
+  "The applications with a tour in progress.")
 
-(-> application-onboarding--settings (application) null)
-(defun application-onboarding--settings (application)
-  "Open the real settings picker and return to the suspended tour on every exit."
-  (let* ((ui          (application-ui application))
-         (suspended-p (terminal-ui-live-output-suspended-p ui)))
-    (unwind-protect
-         (progn
-           (with-terminal-ui-locked (ui)
-             (setf (terminal-ui-live-output-suspended-p ui) nil))
-           (let ((*application-command-interactive-p* t))
-             (application-settings-command application)))
-      (with-terminal-ui-locked (ui)
-        (setf (terminal-ui-live-output-suspended-p ui) suspended-p))))
-  nil)
+(-> application-onboarding--exercise ((option keyword) keyword) list)
+(defun application-onboarding--exercise (exercise stage)
+  "Return the local input exercise for EXERCISE at STAGE, or NIL."
+  (case exercise
+    (:continue
+     '(:action :next :text "continue"))
+    (:help
+     (append '(:kind :help :action :help :text "(help)" :alternate "/help")
+             (when (eq stage ':result)
+               '(:skip (:action :next :text "continue")))))
+    (:async
+     (unless (eq stage ':result)
+       '(:action :demo :text "? (+ 1 2)")))
+    (:settings
+     (unless (eq stage ':result)
+       '(:action :settings :text "(settings)")))
+    (:authentication
+     (unless (eq stage ':result)
+       '(:action :authenticate :text "(auth)"
+         :skip (:action :skip-authentication :text "continue"))))))
 
-(-> application-onboarding--select-model (application &key (:provider (option string))) null)
-(defun application-onboarding--select-model (application &key provider)
-  "Offer a model picker if no model is selected.
+(-> application-onboarding--hint ((option keyword) keyword) string)
+(defun application-onboarding--hint (exercise stage)
+  "Return the authored instruction for EXERCISE at STAGE, or the empty string."
+  (let ((name (ecase exercise
+                ((nil)
+                 nil)
+                (:continue
+                 "hint-continue")
+                (:help
+                 (if (eq stage ':result) "hint-help-output" "hint-help-input"))
+                (:async
+                 (if (eq stage ':result) "hint-async-result" "hint-async-input"))
+                (:settings
+                 (if (eq stage ':result) "hint-settings-result" "hint-settings-input"))
+                (:authentication
+                 (case stage
+                   (:result
+                    "hint-auth-result")
+                   (:failed
+                    "hint-auth-failed")
+                   (:cancelled
+                    "hint-auth-cancelled")
+                   (otherwise
+                    "hint-auth-input"))))))
+    (if name (onboarding-source-text name) "")))
 
-Offer models from PROVIDER if supplied. Otherwise, offer models from available
-providers."
-  (unless (configuration-model-selected-p (application-configuration application))
-    (let ((items (application--model-items application :provider provider)))
-      (when items
-        (multiple-value-bind (selected selected-provider)
-            (application--pick-model application :provider provider :items items)
-          (when selected
-            (application-set-model application selected :provider selected-provider))))))
-  nil)
+(-> application-onboarding--actions (list boolean) list)
+(defun application-onboarding--actions (exercise back-p)
+  "Return the actions for EXERCISE. Include Back if BACK-P is true."
+  (let ((primary (or (getf exercise :action) ':next))
+        (skip    (getf (getf exercise :skip) :action)))
+    (append (list (list :id primary :label (onboarding-source-text
+                                            (if exercise "action-check" "action-next"))))
+            (when skip
+              (list (list :id skip :label (if (eq skip ':next) "Continue" "Skip sign-in"))))
+            '((:id :skip-page :label "Skip page"))
+            (when back-p
+              '((:id :back :label "Back")))
+            '((:id :refuse :label "End tour") (:id :cancel :label "Cancel")))))
+
+(-> application-onboarding--page
+    (list &key (:index (integer 1)) (:count (integer 1)) (:introduction string)
+               (:stage keyword) (:result (option string)))
+    list)
+(defun application-onboarding--page (page &key index count introduction stage result)
+  "Return the title, content, actions and answer schema for a revision of PAGE."
+  (let* ((exercise (getf page :exercise))
+         (input    (application-onboarding--exercise exercise stage))
+         (actions  (application-onboarding--actions input (> index 1)))
+         (body     (getf page :body)))
+    (list :title         (getf page :title)
+          :content       (list :page-id (getf page :id) :page-version (getf page :version)
+                               :index index :count count :introduction introduction :stage stage
+                               :body (format nil "~{~A~}" (mapcar (lambda (span) (getf span :text)) body))
+                               :spans body :hint (application-onboarding--hint exercise stage)
+                               :result result :exercise input)
+          :actions       actions
+          :answer-schema (loop for action in actions
+                               for id = (getf action :id)
+                               collect (list :action id :schema (if (eq id ':help)
+                                                                    '(:type :string :max-length 256)
+                                                                    '(:type :null)))))))
 
 (-> application-onboarding--authenticate (application) keyword)
 (defun application-onboarding--authenticate (application)
-  "Prompt for a provider and authenticate with the selected method.
+  "Ask the user to sign in. Offer model selection if the user signs in or skips sign-in.
 
-If the user skips sign-in, keep the current account. Offer the model picker
-if no model is selected, including if the user skips sign-in.
+Return :RESULT after offering model selection. Return :CANCELLED if the user
+cancels sign-in, :DISCONNECTED if the client disconnects during sign-in, or
+:FAILED if sign-in fails or is unavailable."
+  (multiple-value-bind (outcome provider) (application-authenticate application nil ':onboarding)
+    (case outcome
+      ((:authenticated :skipped)
+       (multiple-value-bind (model selected-provider) (application--pick-model application :provider provider)
+         (when model
+           (application-set-model application model :provider selected-provider)))
+       ':result)
+      (:cancelled
+       ':cancelled)
+      (:disconnected
+       ':disconnected)
+      ((:unavailable :failed)
+       ':failed))))
 
-Escape cancels provider selection or returns from method selection to the list
-of providers. Ctrl-C interrupts the tour."
-  (let* ((ui          (application-ui application))
-         (suspended-p (terminal-ui-live-output-suspended-p ui))
-         (on-event    (lambda (event selector)
-                        (declare (ignore selector))
-                        (when (eq event ':interrupt)
-                          (return-from application-onboarding--authenticate ':interrupted)))))
+(-> application-onboarding--lesson (application keyword t) (values keyword (option string)))
+(defun application-onboarding--lesson (application action value)
+  "Run the onboarding exercise for ACTION. Use VALUE as the help topic for :HELP.
+
+Return the next page stage and the result text, if any. The stage is :RESULT
+for :HELP, :DEMO and :SETTINGS. For :AUTHENTICATE, return the sign-in stage."
+  (ecase action
+    (:help
+     (values ':result (application-operation-help application (unless (string= value "") value))))
+    (:demo
+     (let ((thread (bordeaux-threads:make-thread (lambda () (+ 1 2))
+                                                :name "Autolith onboarding Lisp demo")))
+       (values ':result (format nil "=> ~A" (bordeaux-threads:join-thread thread)))))
+    (:settings
+     (application--settings-page application)
+     (values ':result nil))
+    (:authenticate
+     (values (application-onboarding--authenticate application) nil))))
+
+(-> application-onboarding--present (application &key (:pages list) (:introduction string)) keyword)
+(defun application-onboarding--present (application &key pages introduction)
+  "Present PAGES to the admitted client and record explicit acknowledgements."
+  (let* ((configuration (application-configuration application))
+         (catalogue     (coerce pages 'vector))
+         (count         (length catalogue))
+         (completed     (make-array count :element-type 'bit :initial-element 0))
+         (index         0)
+         (stage         ':input)
+         (result        nil)
+         (interaction   nil))
     (unwind-protect
-         (progn
-           (with-terminal-ui-locked (ui)
-             (setf (terminal-ui-live-output-suspended-p ui) nil))
-           (block selection
-             (loop
-               (let ((name
-                       (application--pick-identifier
-                        application
-                        :title         (onboarding-source-text "auth-provider-title")
-                        :items         (cons (list :name "skip" :value ':skip :argument nil
-                                                   :description (onboarding-source-text "auth-skip"))
-                                             (application--authentication-provider-items application))
-                        :visible-count (application--authentication-provider-visible-count application)
-                        :initial-name "skip" :search-p t :on-event on-event)))
-                 (unless name
-                   (return-from selection ':cancelled))
-                 (when (eq name ':skip)
-                   (application-onboarding--select-model application)
-                   (return-from selection ':skipped))
-                 (let* ((provider  (application--authentication-provider application name))
-                        (chatgpt-p (typep provider 'codex-subscription-provider))
-                        (method
-                          (when chatgpt-p
-                            (application--pick-identifier
-                             application
-                             :title        (onboarding-source-text "auth-method-title")
-                             :items
-                             (list (list :name "browser" :value ':browser :argument nil
-                                         :description (onboarding-source-text "auth-browser"))
-                                   (list :name "device-code" :value ':device-code :argument nil
-                                         :description (onboarding-source-text "auth-device-code")))
-                             :initial-name "browser" :on-event on-event))))
-                   (when (or (not chatgpt-p) method)
-                     (return-from selection
-                       (handler-case
-                           (progn
-                             (application-authenticate application name method)
-                             (application-onboarding--select-model application :provider name)
-                             ':authenticated)
-                         (authentication-error () ':failed)
-                         (end-of-file () ':cancelled)))))))))
-      (with-terminal-ui-locked (ui)
-        (setf (terminal-ui-live-output-suspended-p ui) suspended-p)
-        (terminal-ui-fullscreen-invalidate ui)))))
+         (loop
+           for page = (aref catalogue index)
+           for fields = (application-onboarding--page page :index (1+ index) :count count
+                                                            :introduction introduction :stage stage
+                                                            :result result)
+           do (if interaction
+                  (unless (apply #'application-interaction-revise interaction fields)
+                    (return (if (application-interaction-available-p application ':onboarding)
+                                ':interrupted
+                                ':disconnected)))
+                  (unless (setf interaction (apply #'application-interaction-open application
+                                                   :kind ':onboarding fields))
+                    (return ':unavailable)))
+              (multiple-value-bind (action value reason) (application-interaction-await interaction)
+                (unless (eq reason ':accepted)
+                  (return (if (eq reason ':disconnected) ':disconnected ':interrupted)))
+                (ecase action
+                  (:cancel
+                   (return ':interrupted))
+                  (:refuse
+                   (let ((pending (loop for candidate across catalogue
+                                        for offset from 0
+                                        if (zerop (bit completed offset))
+                                          collect candidate)))
+                     (when pending
+                       (onboarding-state-record configuration pending ':refused)))
+                   (return ':refused))
+                  (:back
+                   (decf index)
+                   (setf stage ':input result nil))
+                  ((:next :skip-page :skip-authentication)
+                   (when (zerop (bit completed index))
+                     (onboarding-state-record configuration (list page) ':completed)
+                     (setf (bit completed index) 1))
+                   (when (= (incf index) count)
+                     (return ':completed))
+                   (setf stage ':input result nil))
+                  ((:help :demo :settings :authenticate)
+                   (multiple-value-setq (stage result)
+                     (application-onboarding--lesson application action value))
+                   (when (or (eq stage ':disconnected)
+                             (not (application-interaction-available-p application ':onboarding)))
+                     (return ':disconnected))))))
+      (when interaction
+        (application-interaction-close interaction)))))
 
 (-> application-onboard (application &key (:new-only-p boolean)) keyword)
 (defun application-onboard (application &key new-only-p)
-  "Replay the tour, or only pending revisions when NEW-ONLY-P is true.
+  "Present the tour to the admitted client. If NEW-ONLY-P is true, present pending revisions."
+  (block nil
+    (unless (application-interaction-available-p application ':onboarding)
+      (return ':unavailable))
+    (let ((admitted-p nil))
+      (unwind-protect
+           (progn
+             (with-lock-held (*application-onboarding-lock*)
+               (when (gethash application *application-onboarding-tours*)
+                 (return ':busy))
+               (setf admitted-p t
+                     (gethash application *application-onboarding-tours*) t))
+             (let* ((*onboarding-source-snapshot* (onboarding-source--read))
+                    (configuration                (application-configuration application))
+                    (pages                        (onboarding-pages configuration))
+                    (selected                     (if new-only-p
+                                                      (onboarding-state-pending configuration pages)
+                                                      pages)))
+               (if selected
+                   (application-onboarding--present
+                    application :pages        selected
+                                :introduction (onboarding-source-text
+                                               (if (< (length selected) (length pages))
+                                                   "introduction-new"
+                                                   "introduction")))
+                   ':completed)))
+        (when admitted-p
+          (with-lock-held (*application-onboarding-lock*)
+            (remhash application *application-onboarding-tours*)))))))
 
-Persist each completed page immediately. Explicit refusal acknowledges the
-remaining selected revisions; interruption leaves them pending."
-  (let* ((*onboarding-source-snapshot* (onboarding-source--read))
-         (configuration                (application-configuration application))
-         (ui                           (application-ui application))
-         (pages                        (onboarding-pages configuration))
-         (selected                     (if new-only-p
-                                           (onboarding-state-pending configuration pages)
-                                           pages)))
-    (cond
-      ((not (terminal-interactive-p (terminal-ui-terminal ui)))
-       ':unavailable)
-      ((null selected)
-       ':completed)
-      (t
-       (application-onboarding--call-fullscreen
-        application
-        (lambda ()
-           (let ((*terminal-ui-boot-linger-prompt* (onboarding-source-text "boot-linger"))
-                 (*terminal-ui-boot-start-label*   (onboarding-source-text "boot-start")))
-             (case (terminal-ui-boot-sequence
-                    ;; A hosted channel's client already showed the boot screen.
-                    ui :linger-p     (and (null (application-presentation application))
-                                         (config :boot-screen-linger-p configuration))
-                    :resize-callback #'application-pending-terminal-size)
-               (:interrupt
-                ':interrupted)
-               (:listener
-                ':deferred)
-               (otherwise
-                (multiple-value-bind (outcome seen)
-                    (terminal-ui-onboard
-                     ui selected
-                     :introduction-title
-                     (if (and new-only-p (< (length selected) (length pages)))
-                         (onboarding-source-text "introduction-new")
-                         (onboarding-source-text "introduction"))
-                     :help-function     (lambda (&optional topic)
-                                          (application-operation-help application topic))
-                     :settings-function (lambda () (application-onboarding--settings application))
-                     :authentication-function
-                     (lambda () (application-onboarding--authenticate application))
-                     :resize-callback   #'application-pending-terminal-size
-                     :page-completed-function
-                     (lambda (page)
-                       (onboarding-state-record configuration (list page) ':completed)))
-                  (when (eq outcome ':refused)
-                    (onboarding-state-record
-                     configuration
-                     (remove-if (lambda (page) (member (getf page :id) seen :test #'equal))
-                                selected)
-                     ':refused))
-                  outcome))))))))))
-
-(-> application-startup-presentation
-    (application application-input-controller &key (:onboarding-p boolean)
-                                                   (:boot-screen-p boolean))
-    keyword)
-(defun application-startup-presentation
-    (application controller &key (onboarding-p t) (boot-screen-p t))
-  "Present pending onboarding on interactive startup, otherwise the usual boot.
-
-Without BOOT-SCREEN-P the session skips both and only takes the screen."
-  (let* ((ui            (application-ui application))
-         (terminal      (terminal-ui-terminal ui))
-         (configuration (application-configuration application))
-         (hosted-p      (not (null (application-presentation application))))
-         (pending       (and onboarding-p boot-screen-p (config :onboarding-p configuration)
-                             (onboarding-state-pending configuration
-                                                       (onboarding-pages configuration)))))
-    (when (and pending hosted-p)
-      (catch 'onboarding-client-wait-ended
-        (terminal-ui--await-interactive
-         terminal
-         (lambda (seconds)
-           (when (application-input-controller-exit-requested-p controller)
-             (throw 'onboarding-client-wait-ended nil))
-           (sleep seconds))
-         *application-onboarding-client-wait-seconds*)))
-    (let ((outcome
-            (cond
-              ((and pending (terminal-interactive-p terminal)
-                    (not (application-input-controller-exit-requested-p controller)))
-               (application-onboard application :new-only-p t))
-              ;; A hosted channel has no screen: its terminal client shows the boot screen.
-              (hosted-p
-               ':start)
-              (t
-               (terminal-ui-boot-sequence
-                 ui :linger-p     (and boot-screen-p (config :boot-screen-linger-p configuration))
-                 :resize-callback #'application-pending-terminal-size
-                 :halted-function
-                 (lambda () (application-input-controller-exit-requested-p controller))
-                 :direct-input-p-function
-                 (lambda () (not (application-input-controller-reader-live-p controller))))))))
-      (let ((notice (config :saved-model-selection-notice configuration)))
-        (when (non-empty-string-p notice)
-          (application-present application notice)
-          (setf (config :saved-model-selection-notice configuration) "")))
-      (when (member outcome '(:interrupt :interrupted))
-        (application-input-controller--request-exit controller ':interrupt))
-      outcome)))
+(-> application-onboarding-startup (application &key (:owner (option string))) keyword)
+(defun application-onboarding-startup (application &key owner)
+  "Present pending first-run lessons to OWNER if onboarding is enabled. Return the outcome."
+  (let ((*application-interaction-owner* owner))
+    (if (config :onboarding-p (application-configuration application))
+        (application-onboard application :new-only-p t)
+        ':unavailable)))
 
 (define-application-command application--builtin-onboard-command
     (:name              "onboard"
      :help-topic        :display
      :help-order        1
      :argument          nil
-     :description       "replay the fullscreen onboarding tour"
+     :description       "replay the onboarding tour"
      :tip               "Use `(onboard)` to replay the internal onboarding guide."
      :busy-behavior     :apply
-     :terminal-behavior :exclusive)
+     :terminal-behavior :shared)
     (application)
   (application-onboard application)
   ':continue)

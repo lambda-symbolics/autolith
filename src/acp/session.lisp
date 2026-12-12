@@ -11,11 +11,8 @@
   "Maximum live editor sessions in one ACP process.")
 
 (defclass acp-service (agentcomms:acp-agent)
-  ((configuration
-    :initarg       :configuration
-    :accessor      acp-service-configuration
-    :type          configuration
-    :documentation "The configuration locating the world server and its data.")
+  ((connection :initarg :connection :reader acp-service-connection
+               :documentation "The world connection for all sessions of this editor.")
    (permission-mode
     :initarg       :permission-mode
     :initform      ':ask
@@ -44,39 +41,41 @@
 (defclass acp-session (channel-subscription)
   ((service :initarg :service :reader acp-session-service :type acp-service
             :documentation "The endpoint owning this session.")
+   (cancellation :initform nil :accessor acp-session-cancellation :type list
+                 :documentation "The identity of the last prompt targeted for cancellation and the associated ticket.")
    (mode :initarg :mode :initform ':ask :accessor acp-session-mode
          :documentation "The channel's permission mode as last reported.")
-   (replay-boundary :initform 0 :accessor acp-session-replay-boundary
-                    :documentation "The durable watermark already delivered by initial replay.")
-   (catch-up-p :initform nil :accessor acp-session-catch-up-p
-               :documentation "Whether the provider request active at attachment uses durable projection.")
-   (cancelled-p :initform nil :accessor acp-session-cancelled-p :type boolean
-                :documentation "Whether the editor cancelled the current prompt.")
-   (idle-count :initform 0 :accessor acp-session-idle-count :type (integer 0)
-               :documentation "How many times the channel finished its work and went idle.")
-   (last-outcome :initform nil :accessor acp-session-last-outcome
-                 :documentation "The outcome of the channel's last finished work.")
-   (epoch :initform 0 :accessor acp-session-epoch :type integer
-          :documentation "The generation of the latest turn, numbering turn events.")
-   (turn :initform nil :accessor acp-session-turn
-         :documentation "The running turn as (EPOCH . SOURCE), or NIL.")
-   (turn-sequence :initform 0 :accessor acp-session-turn-sequence :type integer
-                  :documentation "The durable user-message sequence qualifying tool identifiers.")
-   (streamed-text :initform (text-buffer-create) :accessor acp-session-streamed-text :type string
-                  :documentation "Text already sent for the current provider response.")
-   (thought-state :initform nil :accessor acp-session-thought-state
-                  :type          (member nil :streaming :boundary)
-                  :documentation "Whether thoughts continue or cross a provider response boundary.")
+   (modes :initform nil :accessor acp-session-modes :type list
+          :documentation "The permission modes advertised by the channel.")
+   (plan :initform nil :accessor acp-session-plan :type list
+         :documentation "The last plan sent to the editor.")
+   (streams :initform (make-hash-table :test #'equal) :reader acp-session-streams
+            :documentation "The active transcript streams and their presented offsets.")
+   (record-cursor :initform nil :accessor acp-session-record-cursor
+                  :documentation "The last durable transcript record presented to the editor.")
+   (record-sequence :initform 0 :accessor acp-session-record-sequence :type (integer 0)
+                    :documentation "The latest durable sequence already covered by presentation.")
+   (load-cut :initform nil :accessor acp-session-load-cut :type list
+             :documentation "The captured cut whose streams have not yet been presented.")
+   (loaded-p :initarg :loaded-p :initform nil :reader acp-session-loaded-p :type boolean
+             :documentation "Whether this editor asked for full durable history.")
+   (update-lock :initform (make-lock "Autolith ACP updates") :reader acp-session-update-lock
+                :documentation "The lock used for appending and flushing editor updates.")
    (update-buffer :initform nil :accessor acp-session-update-buffer
-                  :documentation "The ordered buffer coalescing visible thought fragments.")
+                  :documentation "The ordered buffer for visible thought fragments.")
    (tool-call :initform nil :accessor acp-session-tool-call :type (option string)
-              :documentation "The latest tool call, which an approval belongs to.")
+              :documentation "The active tool call, if one is visible.")
+   (approvals :initform (make-hash-table :test #'equal) :reader acp-session-approvals
+              :documentation "The interaction revisions offered to the editor.")
+   (turn-sequence :initform 0 :accessor acp-session-turn-sequence :type (integer 0)
+                  :documentation "The latest ACP turn epoch.")
+   (turn-epochs :initform (make-hash-table :test #'equal) :reader acp-session-turn-epochs
+                :documentation "The ACP epoch of each active operation.")
    (extension-lock :initform      (make-lock "Autolith ACP extension events")
                    :reader        acp-session-extension-lock
                    :documentation "Orders extension sequence allocation and wire notification writes.")
    (extension-sequence :initform 0 :accessor acp-session-extension-sequence :type integer
                        :documentation "The last extension notification sequence."))
-  (:default-initargs :name "acp")
   (:documentation "One editor session following one channel of the world server."))
 
 
@@ -86,45 +85,80 @@
 (defun acp-service--session (service identifier)
   "Return the live session IDENTIFIER, or signal Invalid Params."
   (with-lock-held ((acp-service-lock service))
+    (when (acp-service-closed-p service)
+      (error 'agentcomms:acp-connection-closed))
     (or (gethash identifier (acp-service-sessions service))
         (agentcomms:acp-invalid-params "Unknown session ~A." identifier))))
 
-(defmethod channel-subscription-call :around ((session acp-session) command &rest arguments)
-  "Translate neutral transport failures at the ACP boundary without resending commands."
-  (declare (ignore command arguments))
+(defmethod channel-subscription-call :around ((session acp-session) method &rest fields)
+  "Translate interruption at the ACP boundary without resending the request."
+  (declare (ignore method fields))
   (handler-case (call-next-method)
-                (world-terminal-request-interrupted (condition)
-                 (error 'acp-request-interrupted :message (autolith-error-message condition) :data
-                        (agentcomms:json-object "outcome" "interrupted" "executionOutcome"
-                                                "unknown" "requestId"
-                                                (world-terminal-request-interrupted-identifier
-                                                 condition)
-                                                "command"
-                                                (string-downcase
-                                                 (symbol-name
-                                                  (world-terminal-request-interrupted-command
-                                                   condition)))
-                                                "reconnectId"
-                                                (world-terminal-request-interrupted-reconnect-id
-                                                 condition))))
-                (world-terminal-error (condition)
-                 (error 'agentcomms:acp-state-error :message (autolith-error-message condition)))
-                (channel-subscription-unavailable (condition)
-                 (error 'agentcomms:acp-state-error :message (autolith-error-message condition)))))
+    (world-mux-interrupted (condition)
+      (acp-mux-interrupted condition))
+    (channel-subscription-unavailable (condition)
+      (error 'agentcomms:acp-state-error :message (autolith-error-message condition)))))
 
-(-> acp-session-cancel (acp-session) null)
-(defun acp-session-cancel (session)
-  "Cancel through the installed transport, including during endpoint shutdown."
-  (let ((connection nil))
-    (with-lock-held ((channel-subscription-lock session))
-      (setf (acp-session-cancelled-p session) t)
-      (unless (channel-subscription-closed-p session)
-        (setf connection (channel-subscription-connection session))))
-    (when connection
-      (handler-case (world-terminal-client-call connection ':cancel)
-        (world-terminal-error ()
-          nil))))
+(-> acp-mux-interrupted (world-mux-interrupted) nil)
+(defun acp-mux-interrupted (condition)
+  "Signal the ACP error for an interrupted world request."
+  (error 'acp-request-interrupted
+         :message (autolith-error-message condition)
+         :data    (agentcomms:json-object
+                   "outcome" "interrupted"
+                   "executionOutcome" (if (world-mux-interrupted-possibly-executed-p condition)
+                                          "unknown" "not-executed")
+                   "requestId" (world-mux-interrupted-identifier condition)
+                   "command" (string-downcase (symbol-name (world-mux-interrupted-method condition)))
+                   "reconnectId" (world-mux-interrupted-reconnect-id condition))))
+
+(-> acp-session-await-invocation (acp-session list) list)
+(defun acp-session-await-invocation (session fields)
+  "Await the presented completion of a native invocation."
+  (handler-case (channel-subscription-await-operation session ':invoke :fields fields)
+    (world-mux-interrupted (condition)
+      (acp-mux-interrupted condition))
+    (channel-subscription-unavailable (condition)
+      (error 'agentcomms:acp-state-error :message (autolith-error-message condition)))))
+
+(-> acp-session-begin-cancel (acp-session &key (:closing-p boolean)) (option world-mux-ticket))
+(defun acp-session-begin-cancel (session &key closing-p)
+  "Enqueue cancellation of the exact outstanding prompt and return the cancellation ticket.
+
+If CLOSING-P, stop further admissions first. Ignore refusal or loss of the route."
+  (with-lock-held ((channel-subscription-lock session))
+    (unless (channel-subscription-closed-p session)
+      (when closing-p (setf (channel-subscription-closing-p session) t))
+      (let* ((target       (channel-subscription-operation-id session))
+             (cell         (gethash target (channel-subscription-settlements session)))
+             (cancellation (acp-session-cancellation session)))
+        (when (and cell (not (first cell)))
+          (if (equal (first cancellation) target)
+              (second cancellation)
+              (handler-case
+                  (let ((ticket (world-mux-begin-call (channel-subscription-connection session) ':cancel
+                                                       :channel-id          (channel-subscription-identifier session)
+                                                       :route               (channel-subscription-route session)
+                                                       :fields              (list :target-operation-id target)
+                                                       :wait-for-recovery-p nil)))
+                    (setf (acp-session-cancellation session) (list target ticket))
+                    ticket)
+                ((or world-mux-request-error world-mux-interrupted) () nil))))))))
+
+(-> acp-session-await-cancel (acp-session world-mux-ticket) null)
+(defun acp-session-await-cancel (session ticket)
+  "Await the native acknowledgment of TICKET, not prompt settlement."
+  (handler-case (world-mux-await-call (channel-subscription-connection session) ticket)
+    ((or world-mux-request-error world-mux-interrupted) () nil))
   nil)
+
+(-> acp-session-close (acp-session) null)
+(defun acp-session-close (session)
+  "Try to cancel the editor prompt before leaving the channel."
+  (unwind-protect
+       (when-let ((ticket (acp-session-begin-cancel session :closing-p t)))
+         (acp-session-await-cancel session ticket))
+    (channel-subscription-close session)))
 
 (define-condition acp-operation-busy (agentcomms:acp-method-error)
   ()
@@ -135,7 +169,3 @@
   ()
   (:default-initargs :code -32603)
   (:documentation "A channel request lost its reply; DATA identifies its unknown execution outcome."))
-
-(defmethod channel-subscription-stopping-p ((session acp-session))
-  "Follow the ACP endpoint's shutdown state."
-  (acp-service-closed-p (acp-session-service session)))

@@ -206,6 +206,9 @@ concealed signals AUTHENTICATION-ERROR before anything is read."
        (stream *standard-output*)
        note)
   "Prompt for PROVIDER-NAME's API key and read it without terminal echo."
+  (when *provider-authentication-read-key-function*
+    (return-from api-key-read-hidden
+      (funcall *provider-authentication-read-key-function* provider-name note)))
   (fresh-line stream)
   (api-key--write-prompt-span
    stream ':brand (format nil "╭─ ~A authentication" provider-name))

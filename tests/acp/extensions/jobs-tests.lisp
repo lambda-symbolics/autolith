@@ -26,6 +26,14 @@
     (snapshot-write path result)
     path))
 
+(-> acp-extension-job-tests--transcript (acp-session &rest t) list)
+(defun acp-extension-job-tests--transcript (session &rest fields)
+  "Read and project a transcript through the native route of SESSION."
+  (let ((page (apply #'channel-subscription-call session ':job-transcript fields)))
+    (if (eq (getf fields :output) ':structured)
+        (acp-extension-job-structured-page page)
+        page)))
+
 (-> test-acp-extension-job-transcript-window () null)
 (defun test-acp-extension-job-transcript-window ()
   "Project a completed child conversation and page its transcript."
@@ -64,7 +72,7 @@
           (acp-extension-job-tests--publish
            viewer job (acp-extension-job-tests--result job (conversation-pathname conversation)))
          (let* ((response (acp-extension-value
-                           (apply #'application-client-job-transcript (acp-session-test--application session)
+                            (apply #'acp-extension-job-tests--transcript session
                                   (acp-extension--arguments :job-transcript
                                    (agentcomms:json-object "jobId" job "offset" 0 "limit" 4096)))))
                 (content  (agentcomms:json-get response "content"))
@@ -74,7 +82,7 @@
            (test-assert (search needle content) "transcript contains persisted child content")
            (test-assert (= total (length content)) "full transcript reports its length"))
          (let* ((structured (acp-extension-value
-                             (apply #'application-client-job-transcript (acp-session-test--application session)
+                              (apply #'acp-extension-job-tests--transcript session
                                     (acp-extension--arguments :job-transcript
                                      (agentcomms:json-object "jobId" job "output" "structured" "offset" 0
                                                              "limit" 20)))))
@@ -89,14 +97,14 @@
          (let* ((page-size     7)
                 (first-page
                   (acp-extension-value
-                   (apply #'application-client-job-transcript (acp-session-test--application session)
+                    (apply #'acp-extension-job-tests--transcript session
                           (acp-extension--arguments :job-transcript
                            (agentcomms:json-object "jobId" job "offset" 0 "limit" page-size)))))
                 (first-content (agentcomms:json-get first-page "content"))
                 (next          (agentcomms:json-get first-page "nextOffset"))
                 (second-page
                   (acp-extension-value
-                   (apply #'application-client-job-transcript (acp-session-test--application session)
+                    (apply #'acp-extension-job-tests--transcript session
                           (acp-extension--arguments :job-transcript
                            (agentcomms:json-object "jobId" job "offset" next "limit" page-size))))))
            (test-assert (string= first-content (subseq full 0 page-size))
@@ -107,7 +115,7 @@
                                          (min (length full) (* 2 page-size))))
                         "transcript second page starts at nextOffset"))
          (let* ((whole     (acp-extension-value
-                            (apply #'application-client-job-transcript (acp-session-test--application session)
+                             (apply #'acp-extension-job-tests--transcript session
                                    (acp-extension--arguments :job-transcript
                                     (agentcomms:json-object "jobId" job "output" "structured")))))
                 (updates   (agentcomms:json-get whole "updates"))
@@ -148,43 +156,43 @@
                                (plusp (length (gethash "content" result))))
                           "structured tool results include their visible output"))
            (let* ((prefix (acp-extension-value
-                           (apply #'application-client-job-transcript application
+                            (apply #'acp-extension-job-tests--transcript session
                                   (acp-extension--arguments :job-transcript
                                    (agentcomms:json-object "jobId" job "output" "structured" "limit" 5)))))
-                  (*application-client-job-structured-response-limit*
-                    (length (utf8-string-to-octets
-                             (json-encode (acp-extension-result ':ok :value prefix))))))
+                  (*acp-job-structured-response-limit*
+                   (length (utf8-string-to-octets
+                            (json-encode (acp-extension-result ':ok :value prefix))))))
              (let ((page (acp-extension-value
-                          (apply #'application-client-job-transcript application
+                           (apply #'acp-extension-job-tests--transcript session
                                  (acp-extension--arguments :job-transcript
                                   (agentcomms:json-object "jobId" job "output" "structured" "limit" 20))))))
                (test-assert (and (= 5 (length (gethash "updates" page)))
                                  (= 5 (gethash "nextOffset" page)))
                             "byte admission stops before a giant update rather than skipping to later small updates")))
-           (let ((*application-client-job-structured-response-limit* 512))
-             (test-assert
-              (handler-case
-               (progn
-                (acp-extension-value
-                 (apply #'application-client-job-transcript (acp-session-test--application session)
-                        (acp-extension--arguments :job-transcript
-                         (agentcomms:json-object "jobId" job "output" "structured" "offset"
-                                                 5))))
-                nil)
-               (agentcomms:acp-error nil t) (application-client-unavailable nil t))
-              "a giant multibyte update fails explicitly at its own offset")
-             (let ((page (acp-extension-value
-                          (apply #'application-client-job-transcript (acp-session-test--application session)
-                                 (acp-extension--arguments :job-transcript
-                                  (agentcomms:json-object "jobId" job "output" "structured" "limit" 1))))))
-               (test-assert (<= (length (utf8-string-to-octets
-                                         (json-encode (acp-extension-result ':ok :value page)))) 512)
-                            "the bound includes the encoded typed response envelope")))
+           (let ((*acp-job-structured-response-limit* 512))
+            (test-assert
+             (handler-case
+              (progn
+               (acp-extension-value
+                 (apply #'acp-extension-job-tests--transcript session
+                       (acp-extension--arguments :job-transcript
+                        (agentcomms:json-object "jobId" job "output" "structured" "offset"
+                                                5))))
+               nil)
+              (agentcomms:acp-error () t) (world-mux-request-error () t))
+             "a giant multibyte update fails explicitly at its own offset")
+            (let ((page (acp-extension-value
+                          (apply #'acp-extension-job-tests--transcript session
+                                (acp-extension--arguments :job-transcript
+                                 (agentcomms:json-object "jobId" job "output" "structured" "limit" 1))))))
+              (test-assert (<= (length (utf8-string-to-octets
+                                        (json-encode (acp-extension-result ':ok :value page)))) 512)
+                           "the bound includes the encoded typed response envelope")))
            (with-open-file (stream (conversation-log-pathname conversation)
                                    :direction ':output :if-exists ':append)
              (write-string "(" stream))
            (let ((page (acp-extension-value
-                        (apply #'application-client-job-transcript (acp-session-test--application session)
+                         (apply #'acp-extension-job-tests--transcript session
                                (acp-extension--arguments :job-transcript
                                 (agentcomms:json-object "jobId" job "output" "structured"))))))
              (test-assert (string= (json-encode updates) (json-encode (gethash "updates" page)))
@@ -192,11 +200,11 @@
          (let ((invalid nil))
            (handler-case
             (acp-extension-value
-             (apply #'application-client-job-transcript (acp-session-test--application session)
+              (apply #'acp-extension-job-tests--transcript session
                     (acp-extension--arguments :job-transcript
                      (agentcomms:json-object "jobId" job "output" "structured" "offset"
                                              -1))))
-            (agentcomms:acp-error nil (setf invalid t)) (application-client-unavailable nil (setf invalid t)))
+            (agentcomms:acp-error () (setf invalid t)) (world-mux-request-error () (setf invalid t)))
            (test-assert invalid "negative structured offsets are rejected"))
         nil)))))
 
@@ -208,7 +216,8 @@
      configuration
      (lambda (service client)
        (let* ((session-id   (agentcomms:client-new-session client (namestring root)))
-              (application  (acp-session-test--application (acp-service--session service session-id)))
+              (session      (acp-service--session service session-id))
+              (application  (acp-session-test--application session))
               (viewer       (application-agent application))
               (job          (make-identifier))
               (conversation (conversation-create configuration :identifier (make-identifier)))
@@ -219,7 +228,7 @@
          (labels ((query (output offset limit)
                     "Read the owned transcript through its public endpoint."
                     (acp-extension-value
-                     (apply #'application-client-job-transcript application
+                       (apply #'acp-extension-job-tests--transcript session
                             (acp-extension--arguments :job-transcript
                              (agentcomms:json-object "jobId" job "output" output "offset" offset
                                                      "limit" limit)))))
@@ -287,29 +296,29 @@
                                         (eq t (gethash "complete" empty)))
                                    "off-end text pages clamp to the exact character total")))
                   (dolist (offset (list 0 (1- total)))
-                    (let* ((one                                                (query "structured" offset 1))
-                           (*application-client-job-structured-response-limit* (wire-size one)))
+                    (let* ((one                                 (query "structured" offset 1))
+                           (*acp-job-structured-response-limit* (wire-size one)))
                       (setf constructed 0)
                       (let ((page (query "structured" offset 200)))
                         (test-assert (and (= 1 (length (gethash "updates" page)))
                                           (= total (gethash "total" page))
                                           (eq (gethash "complete" one) (gethash "complete" page))
                                           (eql (gethash "nextOffset" one) (gethash "nextOffset" page))
-                                          (= (wire-size page) *application-client-job-structured-response-limit*)
+                                          (= (wire-size page) *acp-job-structured-response-limit*)
                                           (< constructed 10))
                                      "terminal and nonterminal escaped multibyte pages admit the exact envelope bound"))
-                      (decf *application-client-job-structured-response-limit*)
+                      (decf *acp-job-structured-response-limit*)
                       (test-assert
                        (handler-case (progn (query "structured" offset 200) nil) (agentcomms:acp-error nil t)
-                        (application-client-unavailable nil t))
+                         (world-mux-request-error () t))
                        "one byte below either exact envelope rejects the first update")))))
-              (let ((*application-client-job-structured-response-limit* 1))
-                (setf constructed 0)
-                (test-assert
-                 (handler-case (progn (query "structured" 0 200) nil) (agentcomms:acp-error nil t)
-                  (application-client-unavailable nil t))
-                 "a failing array lower bound retains the original oversized-first rejection")
-                (test-assert (= 1 constructed) "lower-bound failure stops constructors immediately"))
+              (let ((*acp-job-structured-response-limit* 1))
+               (setf constructed 0)
+               (test-assert
+                (handler-case (progn (query "structured" 0 200) nil) (agentcomms:acp-error nil t)
+                        (world-mux-request-error () t))
+                "a failing array lower bound retains the original oversized-first rejection")
+               (test-assert (= 1 constructed) "lower-bound failure stops constructors immediately"))
               ;; Replay accepts durable sequence gaps and ignores an incomplete last form.
               (with-open-file (stream (conversation-log-pathname conversation)
                                       :direction ':output :if-exists ':append)
@@ -347,8 +356,7 @@
                 do (setf (getf result :status) status)
                    (snapshot-write result-path result)
                    (let ((row (acp-extension-value
-                               (apply #'application-client-job (acp-session-test--application session)
-                                      (acp-extension--arguments :job (agentcomms:json-object "jobId" identifier))))))
+                                (channel-subscription-call session ':job :job-id identifier))))
                      (test-assert (string= identifier (agentcomms:json-get row "id"))
                                   "durable result is projected by job detail")
                      (test-assert (string= expected (agentcomms:json-get row "state"))
@@ -362,8 +370,7 @@
                  (getf result :artifact-path) "declared-artifact")
            (let* ((result-path (acp-extension-job-tests--publish viewer identifier result))
                   (row         (acp-extension-value
-                                (apply #'application-client-job application
-                                       (acp-extension--arguments :job (agentcomms:json-object "jobId" identifier)))))
+                                 (channel-subscription-call session ':job :job-id identifier)))
                   (native      (tool-execute
                                 (tool-registry-find registry "job" "get")
                                 (make-instance 'tool-context :configuration configuration
@@ -385,7 +392,7 @@
                                     (getf (getf (getf record :result) :artifact) :path)))
                       "Native inspection uses stored identity, terminal status and actual artifact pathname")))
           (let ((transcript (acp-extension-value
-                             (apply #'application-client-job-transcript (acp-session-test--application session)
+                              (apply #'acp-extension-job-tests--transcript session
                                     (acp-extension--arguments :job-transcript
                                      (agentcomms:json-object "jobId" identifier "offset" 0 "limit" 4096))))))
             (test-assert (search needle (agentcomms:json-get transcript "content"))

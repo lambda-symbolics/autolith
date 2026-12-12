@@ -112,7 +112,7 @@ The saver exits on a fatal save failure, leaving recovery to the launcher."
         (failure       nil))
     (flet ((notice (served)
              "Return what channel SERVED is told about the failure."
-             (application-failure-line
+             (terminal-failure-line
               (format nil "~:[world server checkpoint~;checkpoint~] failed: ~A"
                       (eq served application)
                       (bounded-string (princ-to-string failure) :limit 400)))))
@@ -197,8 +197,6 @@ without ownership."
                                                     :restart restart))
                      (world-server--attach-telemetry server))
                 (serious-condition (recovery)
-                  (with-lock-held ((world-server-lock server))
-                    (setf (world-server-stopping-p server) t))
                   (handler-case
                       (world-server-stop server :reason "The checkpoint could not recover its world ownership.")
                     (serious-condition (stopping)
@@ -311,13 +309,11 @@ the boot resumes its conversation as it would after a forked checkpoint."
 
 (-> world-server-restart-resume (list) integer)
 (defun world-server-restart-resume (restart)
-  "Serve the world server RESTART recorded again, in the heap booted for it, and return the process exit status.
+  "Resume the server recorded in RESTART and return the process exit status.
 
-The server takes back the world's lease and its channels' conversation
-leases, publishes its endpoint under the token its clients hold, starts the
-process services, removes the restart marker, and serves every paused
-channel again under the reconnect ID its clients wait for. A channel whose
-conversation another process took meanwhile is dropped."
+Reclaim the conversation leases before resuming the channels. Skip channels
+whose leases another process acquired. Listen at the same address with the
+same token and the announced reconnect ID."
   (destructuring-bind (&key server application reconnect-id generation-id launcher-pid leases) restart
     (declare (ignore launcher-pid))
     (let ((configuration (world-server-configuration server)))
@@ -332,17 +328,19 @@ conversation another process took meanwhile is dropped."
       (setf *active-application* nil)
       (unwind-protect
            (progn
-             (world-server--runtime-start server)
+             (application-client-upload-reap configuration)
              (management-repl-start server)
              (slynk-start configuration :background-p t)
              (world-server--attach-telemetry server)
-             (world-server--restart-unmark configuration :restart restart)
              (world-server--resume-channels
-              server application reconnect-id
+              server application
               :notice-function
               (lambda (served)
-                (application-notice-line
+                (terminal-notice-line
                  (format nil "~:[world server restarted from checkpoint ~A~;checkpoint ~A published, world server restarted from it~]"
                          (eq served application) generation-id))))
+             (setf (world-server-transition-id server) reconnect-id)
+             (world-server--runtime-start server)
+             (world-server--restart-unmark configuration :restart restart)
              (or (world-server-serve server) 0))
         (world-server--shutdown server)))))

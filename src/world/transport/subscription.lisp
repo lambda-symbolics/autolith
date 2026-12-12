@@ -2,463 +2,300 @@
 
 (defclass channel-subscription ()
   ((identifier :initarg :identifier :reader channel-subscription-identifier :type string
-               :documentation "The subscribed channel identifier.")
-   (configuration :initarg :configuration :reader channel-subscription-configuration
-                  :type configuration :documentation "The channel's workspace configuration.")
-   (connection :initform nil :accessor channel-subscription-connection
-               :documentation "The installed structured transport connection.")
-   (reconnect-id :initform nil :accessor channel-subscription-reconnect-id
-                 :type (option string) :documentation "The authenticated pending checkpoint transition.")
-   (reconnect-thread :initform nil :accessor channel-subscription-reconnect-thread
-                     :documentation "The worker owning replacement attachment and buffered delivery.")
-   (reconnect-failure :initform nil :accessor channel-subscription-reconnect-failure
-                     :type (option string) :documentation "The terminal reconnect diagnostic, or NIL.")
-   (started-p :initarg :started-p :initform nil :reader channel-subscription-started-p
-              :type boolean :documentation "Whether this subscription started the channel.")
+               :documentation "The canonical channel identifier.")
+   (connection :initarg :connection :reader channel-subscription-connection
+               :documentation "The shared world connection owned by the frontend.")
+   (topics :initarg :topics :reader channel-subscription-topics :type list
+           :documentation "The requested event topics.")
+   (fields :initarg :fields :initform nil :reader channel-subscription-fields :type list
+           :documentation "Additional fields for the subscription request.")
+   (route :initform nil :accessor channel-subscription-route
+          :documentation "The installed route on the connection.")
+   (attachment :initform nil :accessor channel-subscription-attachment
+               :documentation "The identity of the route, including while it attaches.")
+   (connection-id :initform nil :accessor channel-subscription-connection-id :type (option string)
+                  :documentation "The physical connection on which the route reached the ready boundary.")
+   (attachment-lock :initform      (make-lock "Autolith subscription attachment")
+                    :reader        channel-subscription-attachment-lock
+                    :documentation "The lock used to serialize attach and refresh calls.")
+   (presentation-lock :initform      (make-lock "Autolith subscription presentation")
+                      :reader        channel-subscription-presentation-lock
+                      :documentation "The lock used to drain presentation from a withdrawn route.")
    (lock :initform (make-lock "Autolith channel subscription") :reader channel-subscription-lock
-         :documentation "Protects admission, reconnect ownership and the submission waiter.")
-   (event-lock :initform      (make-lock "Autolith channel delivery")
-               :reader        channel-subscription-event-lock
-               :documentation "Serializes replay, attachment buffering and live presentation.")
-   (attaching-p :initform nil :accessor channel-subscription-attaching-p
-                :documentation "Whether callbacks and request admission await attachment delivery.")
-   (attachment-events :initform (make-deque) :reader channel-subscription-attachment-events
-                      :documentation "Callbacks buffered during attachment or reconnect.")
-   (event-sequence :initform 0 :accessor channel-subscription-event-sequence
-                   :documentation "The last completely presented event cursor.")
+         :documentation "The lock used for closure and submission settlement.")
    (condition-variable :initform      (make-condition-variable :name "Autolith channel subscription")
                        :reader        channel-subscription-condition-variable
-                       :documentation "Signals completion, admission changes and closure.")
-   (submission-active-p :initform nil :accessor channel-subscription-submission-active-p
-                        :type boolean :documentation "Whether a submission waiter is registered.")
-   (submission-id :initform nil :accessor channel-subscription-submission-id
-                  :documentation "The exact submission awaited by the registered caller.")
-   (submission-result :initform nil :accessor channel-subscription-submission-result
-                      :documentation "The registered submission's terminal event fields.")
+                       :documentation "The condition variable used to wait for settlement or loss.")
+   (operation-id :initform nil :accessor channel-subscription-operation-id :type (option string)
+                 :documentation "The prompt operation that this client can cancel.")
+   (settlements :initform (make-hash-table :test #'equal) :reader channel-subscription-settlements
+                :documentation "The outcomes awaited by callers, keyed by operation identifier.")
+   (closing-p :initform nil :accessor channel-subscription-closing-p :type boolean
+              :documentation "Whether deliberate teardown has stopped request admission.")
    (closed-p :initform nil :accessor channel-subscription-closed-p :type boolean
-             :documentation "Whether the subscription closed or lost its channel.")
-   (client-identifier :initform (make-identifier) :reader channel-subscription-client-identifier
-                      :type string :documentation "The stable submitting identity across reconnects.")
-   (name :initarg :name :initform "client" :reader channel-subscription-name
-         :documentation "The transport client name.")
-   (approves-p :initarg :approves-p :initform t :reader channel-subscription-approves-p
-               :documentation "Whether this client answers approvals.")
-   (evaluates-p :initarg :evaluates-p :initform nil :reader channel-subscription-evaluates-p
-                :type          boolean
-                :documentation "Whether this client evaluates the forms its channel sends."))
-  (:documentation "A channel subscription with ordered delivery and exact submission completion."))
+             :documentation "Whether the route is no longer available."))
+  (:documentation "A frontend subscription to a channel on a shared world connection."))
 
-(define-condition channel-subscription-unavailable (autolith-error)
-  ()
-  (:documentation "A closed or occupied channel subscription cannot admit a request."))
+(defgeneric channel-subscription-prepare-attachment (subscription cut &key replay-p)
+  (:documentation "Apply CUT before the ordered events for SUBSCRIPTION. REPLAY-P requests initial history."))
 
-(defgeneric channel-subscription-stopping-p (subscription)
-  (:documentation "Return whether the subscription's owner is shutting down."))
+(defgeneric channel-subscription-attachment-ready (subscription cut connection-id)
+  (:documentation "Present CUT after replay and before live events on CONNECTION-ID."))
 
-(defmethod channel-subscription-stopping-p ((subscription channel-subscription))
-  "Ordinary clients have no independently stopping owner."
+(defgeneric channel-subscription-present-event (subscription event)
+  (:documentation "Apply the event envelope to SUBSCRIPTION before acknowledging delivery."))
+
+(defgeneric channel-subscription-forget (subscription &key wire-p reason)
+  (:documentation "Release registration. WIRE-P and REASON describe closure of the route."))
+
+(defgeneric channel-subscription-call (subscription method &rest fields)
+  (:documentation "Call METHOD for SUBSCRIPTION with FIELDS. Return the plain result."))
+
+(defgeneric channel-subscription-check-prompt-admission (subscription)
+  (:documentation "Check frontend cancellation before admitting a prompt. Hold CHANNEL-SUBSCRIPTION-LOCK."))
+
+(defmethod channel-subscription-check-prompt-admission ((subscription channel-subscription))
+  "Return NIL when no frontend cancellation check is needed."
   (declare (ignore subscription))
   nil)
 
-(defgeneric channel-subscription-forget (subscription &key wire-p)
-  (:documentation "Release any frontend registration after closing SUBSCRIPTION."))
-
-(defmethod channel-subscription-forget ((subscription channel-subscription) &key wire-p)
-  "Ordinary clients have no frontend registration."
-  (declare (ignore subscription wire-p))
+(defmethod channel-subscription-prepare-attachment ((subscription channel-subscription) cut &key replay-p)
+  "Return NIL for frontends that do not present a snapshot."
+  (declare (ignore subscription cut replay-p))
   nil)
 
-(defgeneric channel-subscription-arguments (subscription)
-  (:documentation "Return what SUBSCRIPTION states about itself when it attaches, beyond its name, as a plist."))
-
-(defmethod channel-subscription-arguments ((subscription channel-subscription))
-  "Ordinary clients state nothing more."
+(defmethod channel-subscription-attachment-ready ((subscription channel-subscription) cut connection-id)
+  "Return NIL for frontends that need no presentation after replay."
+  (declare (ignore subscription cut connection-id))
   nil)
 
-(defgeneric channel-subscription-initialize-connection (subscription connection)
-  (:documentation "Initialize a first attachment on its caller before starting the transport reader."))
-
-(defmethod channel-subscription-initialize-connection ((subscription channel-subscription) connection)
-  "Ordinary subscriptions need no caller-owned transport initialization."
-  (declare (ignore subscription connection))
+(defmethod channel-subscription-forget ((subscription channel-subscription) &key wire-p reason)
+  "Return NIL for frontends without an additional registration."
+  (declare (ignore subscription wire-p reason))
   nil)
 
-(defgeneric channel-subscription-receive-event (subscription event)
-  (:documentation "Accept a transport EVENT without obstructing any replies its presentation may need."))
-
-(defmethod channel-subscription-receive-event ((subscription channel-subscription) event)
-  "Deliver ordinary subscriptions synchronously in transport order."
-  (channel-subscription-event subscription event))
-
-(defgeneric channel-subscription-present-event (subscription event)
-  (:documentation "Synchronously present one admitted event before acknowledging its delivery."))
-
-(defgeneric channel-subscription-prepare-attachment (subscription greeting &key replay-p)
-  (:documentation "Prepare frontend history while live callbacks are buffered."))
-
-(defmethod channel-subscription-prepare-attachment
-    ((subscription channel-subscription) greeting &key replay-p)
-  "Ordinary clients require no durable-history projection."
-  (declare (ignore subscription greeting replay-p))
-  nil)
-
-(-> channel-subscription-begin-attachment (channel-subscription) integer)
-(defun channel-subscription-begin-attachment (subscription)
-  "Buffer callbacks before opening a connection and return the processed cursor."
-  (with-lock-held ((channel-subscription-event-lock subscription))
-    (with-lock-held ((channel-subscription-lock subscription))
-      (setf (channel-subscription-attaching-p subscription) t))
-    (channel-subscription-event-sequence subscription)))
-
-(-> channel-subscription--drain-events (channel-subscription) null)
-(defun channel-subscription--drain-events (subscription)
-  "Drain buffered callbacks with the event lock held, then reopen request admission."
-  (loop until (deque-empty-p (channel-subscription-attachment-events subscription))
-        do (channel-subscription--consume-event
-            subscription (deque-pop-front (channel-subscription-attachment-events subscription))))
-  (with-lock-held ((channel-subscription-lock subscription))
-    (setf (channel-subscription-attaching-p subscription) nil)
-    (sb-thread:condition-broadcast (channel-subscription-condition-variable subscription)))
-  nil)
-
-(-> channel-subscription-drain-events (channel-subscription) null)
-(defun channel-subscription-drain-events (subscription)
-  "Deliver buffered callbacks before admitting live delivery and new requests."
-  (with-lock-held ((channel-subscription-event-lock subscription))
-    (channel-subscription--drain-events subscription))
-  nil)
-
-(-> channel-subscription-finish-attachment
-    (channel-subscription list &key (:replay-p boolean)) null)
-(defun channel-subscription-finish-attachment (subscription greeting &key replay-p)
-  "Prepare the initial history snapshot and drain callbacks newer than its cursor."
-  (let ((sequence (getf (rest greeting) :sequence))
-        (boundary (getf (rest greeting) :record-sequence)))
-    (unless (and (integerp sequence) (integerp boundary))
-      (error 'channel-subscription-unavailable
-             :message "The channel did not provide an attachment cursor."))
-    (channel-subscription-prepare-attachment subscription greeting :replay-p replay-p)
-    (with-lock-held ((channel-subscription-event-lock subscription))
-      (setf (channel-subscription-event-sequence subscription) sequence)
-      (channel-subscription--drain-events subscription)))
-  nil)
-
-(-> channel-subscription--connect (channel-subscription (option cons)) world-terminal-client-connection)
-(defun channel-subscription--connect (subscription endpoint)
-  "Connect to SUBSCRIPTION through ENDPOINT or normal discovery.
-
-If the first handshake fails, discover a different endpoint and try it once.
-After accepting the greeting, initialization can apply replay and is not retried."
-  (let ((identifier     (channel-subscription-identifier subscription))
-        (initializing-p nil))
-    (flet ((discover ()
-             "Find the channel's endpoint after checking cancellation."
-             (world-terminal-client-check-cancellation)
-             (world-terminal--find-record (channel-subscription-configuration subscription)
-                                         identifier))
-
-           (connect (entry verify-endpoint-p)
-             "Subscribe to the channel at ENTRY."
-             (world-terminal-client-check-cancellation)
-             (world-terminal-client-connect
-              entry
-              :name              (channel-subscription-name subscription)
-              :approves-p        (channel-subscription-approves-p subscription)
-              :evaluates-p       (channel-subscription-evaluates-p subscription)
-              :arguments         (channel-subscription-arguments subscription)
-              :cancelled-p       *world-terminal-client-cancelled-p*
-              :verify-endpoint-p verify-endpoint-p
-              :initialize-function
-              (lambda (connection)
-                (setf initializing-p t)
-                (channel-subscription-initialize-connection subscription connection))
-              :event-function    (lambda (event) (channel-subscription-receive-event subscription event)))))
-      (let ((entry             (or endpoint (discover)))
-            (verify-endpoint-p (not (null endpoint))))
-        (handler-case (connect entry verify-endpoint-p)
-          (error (condition)
-            (when initializing-p
-              (error condition))
-            (world-terminal-client-check-cancellation)
-            (let ((replacement (discover)))
-              (when (or (equal replacement entry)
-                        (and verify-endpoint-p
-                             (not (equal (world-terminal--record-session-id (rest replacement)) identifier))))
-                (error condition))
-              (connect replacement verify-endpoint-p))))))))
+(defmethod channel-subscription-call ((subscription channel-subscription) method &rest fields)
+  "Send METHOD on the shared connection and use the installed route unless FIELDS names one."
+  (let ((route (with-lock-held ((channel-subscription-lock subscription))
+                 (channel-subscription--check-open subscription)
+                 (unless (get-properties fields '(:subscription-id))
+                   (channel-subscription-route subscription)))))
+    (world-mux-call (channel-subscription-connection subscription) method
+                    :channel-id (channel-subscription-identifier subscription)
+                    :route route :fields fields)))
 
 (-> channel-subscription-attach
-    (channel-subscription &key (:replay-p boolean) (:endpoint (option cons))) null)
-(defun channel-subscription-attach (subscription &key replay-p endpoint)
-  "Attach SUBSCRIPTION and buffer callbacks until initial history is ready.
-Try ENDPOINT, if supplied, before registry discovery."
-  (channel-subscription-begin-attachment subscription)
-  (let ((connection (channel-subscription--connect subscription (shiftf endpoint nil))))
-    (let ((installed-p nil))
-      (with-lock-held ((channel-subscription-lock subscription))
-        (unless (channel-subscription-closed-p subscription)
-          (setf (channel-subscription-connection subscription) connection
-                installed-p t)))
+    (channel-subscription &key (:replay-p boolean) (:epoch (option string)) (:cursor (option integer))) list)
+(defun channel-subscription-attach (subscription &key replay-p epoch cursor)
+  "Wait for presentation of the initial snapshot and any requested replay. Return the subscription cut."
+  (with-lock-held ((channel-subscription-attachment-lock subscription))
+    (channel-subscription--attach subscription :replay-p replay-p :epoch epoch :cursor cursor)))
+
+(-> channel-subscription-refresh (channel-subscription &key (:replay-p boolean)) list)
+(defun channel-subscription-refresh (subscription &key replay-p)
+  "Withdraw the current route of SUBSCRIPTION and return a fresh cut.
+
+Do not call this from a presentation callback for SUBSCRIPTION."
+  (with-lock-held ((channel-subscription-attachment-lock subscription))
+    (let ((route      (with-lock-held ((channel-subscription-lock subscription))
+                         (setf (channel-subscription-attachment subscription) nil
+                               (channel-subscription-connection-id subscription) nil)
+                        (channel-subscription--lose-settlement subscription)
+                        (shiftf (channel-subscription-route subscription) nil)))
+          (attached-p nil))
+      (unwind-protect
+           (progn
+             (with-lock-held ((channel-subscription-presentation-lock subscription)) nil)
+             (when route (world-mux-unsubscribe route))
+             (prog1 (channel-subscription--attach subscription :replay-p replay-p)
+               (setf attached-p t)))
+        (unless attached-p (channel-subscription--close subscription :wire-p t))))))
+
+(-> channel-subscription--attach
+    (channel-subscription &key (:replay-p boolean) (:epoch (option string)) (:cursor (option integer))) list)
+(defun channel-subscription--attach (subscription &key replay-p epoch cursor)
+  "Install a route of SUBSCRIPTION. Hold CHANNEL-SUBSCRIPTION-ATTACHMENT-LOCK."
+  (let ((attachment  (list nil))
+        (installed-p nil))
+    (with-lock-held ((channel-subscription-lock subscription))
+      (when (or (channel-subscription-closed-p subscription)
+                (channel-subscription-attachment subscription))
+        (error 'channel-subscription-unavailable :message "The subscription cannot attach another route."))
+      (setf (channel-subscription-attachment subscription) attachment))
+    (unwind-protect
+         (multiple-value-bind (route cut)
+             (world-mux-subscribe
+              (channel-subscription-connection subscription)
+              :channel-id       (channel-subscription-identifier subscription)
+              :topics           (channel-subscription-topics subscription)
+              :fields           (channel-subscription-fields subscription)
+              :epoch epoch :cursor cursor
+              :prepare-function (lambda (cut)
+                                  (channel-subscription--deliver
+                                   subscription attachment
+                                   (lambda ()
+                                     (with-lock-held ((channel-subscription-lock subscription))
+                                       (setf (channel-subscription-connection-id subscription) nil))
+                                     (channel-subscription--prepare subscription cut replay-p))))
+              :ready-function   (lambda (cut connection-id)
+                                  (channel-subscription--deliver
+                                   subscription attachment
+                                   (lambda ()
+                                     (with-lock-held ((channel-subscription-lock subscription))
+                                       (setf (channel-subscription-connection-id subscription) connection-id))
+                                     (channel-subscription-attachment-ready subscription cut connection-id))))
+              :event-function   (lambda (event)
+                                  (channel-subscription--deliver
+                                   subscription attachment
+                                   (lambda () (channel-subscription-event subscription event))))
+              :close-function   (lambda (reason)
+                                  (channel-subscription--close subscription :wire-p t :reason reason
+                                                               :attachment attachment)))
+           (with-lock-held ((channel-subscription-lock subscription))
+             (when (eq attachment (channel-subscription-attachment subscription))
+               (setf (channel-subscription-route subscription) route
+                     installed-p t)))
+           (unless installed-p
+             (world-mux-unsubscribe route)
+             (error 'channel-subscription-unavailable :message "The subscription closed during attachment."))
+           cut)
       (unless installed-p
-        (world-terminal-client-close connection)
-        (error 'channel-subscription-unavailable :message "The subscription closed during attachment.")))
-    (channel-subscription-finish-attachment
-     subscription (world-terminal-client-connection-attached connection) :replay-p replay-p))
-  nil)
+        (with-lock-held ((channel-subscription-lock subscription))
+          (when (eq attachment (channel-subscription-attachment subscription))
+            (setf (channel-subscription-attachment subscription) nil)))))))
 
-(-> channel-subscription-event (channel-subscription list) null)
-(defun channel-subscription-event (subscription event)
-  "Serialize live callbacks with attachment replay and completed event delivery."
-  (with-lock-held ((channel-subscription-event-lock subscription))
-    (if (channel-subscription-attaching-p subscription)
-        (deque-push-back (channel-subscription-attachment-events subscription) event)
-        (channel-subscription--consume-event subscription event)))
-  nil)
-
-(-> channel-subscription--consume-event (channel-subscription list) null)
-(defun channel-subscription--consume-event (subscription event)
-  "Present EVENT, commit its cursor, and only then settle a matching submission."
-  (when (channel-subscription-closed-p subscription)
-    (return-from channel-subscription--consume-event nil))
-  (let* ((fields (rest event)) (sequence (getf fields :sequence)))
-    (unless
-        (and (not (eq (first event) ':checkpoint-reconnect)) sequence
-             (<= sequence (channel-subscription-event-sequence subscription)))
-      (case (first event)
-        (:checkpoint-reconnect
-         (channel-subscription--checkpoint-reconnect subscription fields))
-        (:closed
-         (channel-subscription--connection-closed subscription))
-        (otherwise
-         (channel-subscription-present-event subscription event)))
-      (when (and sequence (not (eq (first event) ':checkpoint-reconnect)))
-        (setf (channel-subscription-event-sequence subscription) sequence))
-      (when (eq (first event) ':work-finished)
-        (let ((submission (getf fields :submission)))
-          (with-lock-held ((channel-subscription-lock subscription))
-            (when
-                (and (channel-subscription-submission-id subscription)
-                     (equal (getf submission :id)
-                            (channel-subscription-submission-id subscription))
-                     (equal (getf submission :client)
-                            (channel-subscription-client-identifier subscription)))
-              (setf (channel-subscription-submission-result subscription) fields))
-            (sb-thread:condition-broadcast
-             (channel-subscription-condition-variable subscription)))))))
-  nil)
-
-(defgeneric channel-subscription-call (subscription command &rest arguments)
-  (:documentation "Send one request without retrying an already transmitted command."))
-
-(defmethod channel-subscription-call ((subscription channel-subscription) command &rest arguments)
-  "Wait for a usable connection, then preserve the transport's outcome."
-  (apply #'world-terminal-client-call (channel-subscription--await-connection subscription)
-         command arguments))
-
-(-> channel-subscription-send (channel-subscription keyword &rest t) null)
-(defun channel-subscription-send (subscription command &rest arguments)
-  "Send COMMAND without waiting for the channel's reply, as for input the channel may answer with a question."
-  (apply #'world-terminal-client-send (channel-subscription--await-connection subscription)
-         command arguments)
+(-> channel-subscription--deliver (channel-subscription list function) null)
+(defun channel-subscription--deliver (subscription attachment function)
+  "Call FUNCTION only while ATTACHMENT identifies the current route."
+  (with-lock-held ((channel-subscription-presentation-lock subscription))
+    (when (with-lock-held ((channel-subscription-lock subscription))
+            (eq attachment (channel-subscription-attachment subscription)))
+      (funcall function)))
   nil)
 
 (-> channel-subscription-submit
-    (channel-subscription string &key (:source user-message-submission-source) (:steer-p boolean)
-                          (:submission-id string))
-    list)
-(defun channel-subscription-submit
-    (subscription text &key (source ':prompt) steer-p (submission-id (make-identifier)))
-  "Submit TEXT with the client's identity and SOURCE, returning the channel reply."
-  (channel-subscription-call
-   subscription ':submit :text text :steer-p steer-p
-   :submission (list :id     submission-id
-                     :client (channel-subscription-client-identifier subscription)
-                     :source source)))
+    (channel-subscription string &key (:steer-p boolean) (:source (option keyword))
+                                      (:uploads list) (:connection-id (option string))) list)
+(defun channel-subscription-submit (subscription text &key steer-p source uploads connection-id)
+  "Submit TEXT and UPLOADS with optional SOURCE. If CONNECTION-ID is set, require that physical connection."
+  (let ((fields (append (list :text text :steer-p steer-p)
+                        (when source (list :source source))
+                        (when uploads (list :uploads uploads)))))
+    (if connection-id
+        (let ((route (with-lock-held ((channel-subscription-lock subscription))
+                       (channel-subscription--check-open subscription)
+                       (channel-subscription-route subscription))))
+          (world-mux-call (channel-subscription-connection subscription) ':submit
+                          :channel-id (channel-subscription-identifier subscription)
+                          :route route :fields fields :connection-id connection-id))
+        (apply #'channel-subscription-call subscription ':submit fields))))
 
-(-> channel-subscription-await-submission
-    (channel-subscription string &key (:source user-message-submission-source)) list)
-(defun channel-subscription-await-submission (subscription text &key (source ':prompt))
-  "Submit TEXT and await its own fully presented completion, independently of channel idleness."
-  (let ((identifier (make-identifier)))
-    (with-lock-held ((channel-subscription-lock subscription))
-      (when (channel-subscription-closed-p subscription)
-        (error 'channel-subscription-unavailable :message "The subscription is closed."))
-      (when (channel-subscription-submission-active-p subscription)
-        (error 'channel-subscription-unavailable :message "A submission is already running in this client."))
-      (setf (channel-subscription-submission-active-p subscription) t
-            (channel-subscription-submission-id subscription) identifier
-            (channel-subscription-submission-result subscription) nil))
+(-> channel-subscription-await-submission (channel-subscription string &key (:cancel-on-disconnect-p boolean)) list)
+(defun channel-subscription-await-submission (subscription text &key cancel-on-disconnect-p)
+  "Submit TEXT and return the outcome after the matching completion is presented."
+  (channel-subscription-await-operation subscription ':submit
+                                        :fields   (list* :text text (when cancel-on-disconnect-p
+                                                                      (list :cancel-on-disconnect-p t)))
+                                        :prompt-p t))
+
+(-> channel-subscription-await-operation
+    (channel-subscription keyword &key (:fields list) (:prompt-p boolean)) list)
+(defun channel-subscription-await-operation (subscription method &key fields prompt-p)
+  "Call METHOD and return the presented completion for that call.
+If PROMPT-P is true, track the operation for editor cancellation."
+  (let* ((connection (channel-subscription-connection subscription))
+         (cell       (list nil))
+         (ticket     (with-lock-held ((channel-subscription-lock subscription))
+                       (channel-subscription--check-open subscription)
+                       (when (and prompt-p (channel-subscription-operation-id subscription))
+                         (error 'channel-subscription-unavailable :message "A submission is already running in this client."))
+                       (when prompt-p (channel-subscription-check-prompt-admission subscription))
+                       (let* ((ticket    (world-mux-begin-call connection method
+                                                              :channel-id (channel-subscription-identifier subscription)
+                                                              :route      (channel-subscription-route subscription)
+                                                              :fields fields :wait-for-recovery-p nil))
+                              (operation (world-mux-ticket-operation-id ticket)))
+                         (setf (gethash operation (channel-subscription-settlements subscription)) cell)
+                         (when prompt-p (setf (channel-subscription-operation-id subscription) operation))
+                         ticket))))
     (unwind-protect
          (progn
-           (channel-subscription-submit subscription text :source source :submission-id identifier)
+           (world-mux-await-call connection ticket)
            (with-lock-held ((channel-subscription-lock subscription))
-             (loop until (or (channel-subscription-closed-p subscription)
-                             (channel-subscription-submission-result subscription))
+             (loop until (or (first cell) (channel-subscription-closed-p subscription))
                    do (condition-wait (channel-subscription-condition-variable subscription)
                                       (channel-subscription-lock subscription)))
-             (or (channel-subscription-submission-result subscription)
-                 (error 'channel-subscription-unavailable
-                        :message (or (channel-subscription-reconnect-failure subscription)
-                                     "The channel went away before the submission finished.")))))
+             (if (consp (first cell))
+                 (first cell)
+                 (error 'channel-subscription-unavailable :message "The outcome of the submission is unknown."))))
       (with-lock-held ((channel-subscription-lock subscription))
-        (setf (channel-subscription-submission-active-p subscription) nil
-              (channel-subscription-submission-id subscription) nil)))))
+        (remhash (world-mux-ticket-operation-id ticket) (channel-subscription-settlements subscription))
+        (when prompt-p (setf (channel-subscription-operation-id subscription) nil))))))
 
 (-> channel-subscription-close (channel-subscription) null)
 (defun channel-subscription-close (subscription)
-  "Close admission, wake waiters and release transport, reconnect worker and any owned channel."
-  (let ((connection nil) (reconnect nil))
+  "Unsubscribe without closing the channel or the world connection."
+  (channel-subscription--close subscription))
+
+(-> channel-subscription-event (channel-subscription list) null)
+(defun channel-subscription-event (subscription event)
+  "Present one ordered EVENT and settle the matching submission after presentation."
+  (unless (with-lock-held ((channel-subscription-lock subscription))
+            (channel-subscription-closed-p subscription))
+    (channel-subscription-present-event subscription event)
+    (let ((fields (rest event)))
+      (when (eq (getf fields :topic) ':work-finished)
+        (with-lock-held ((channel-subscription-lock subscription))
+          (let ((cell (gethash (getf fields :operation-id) (channel-subscription-settlements subscription))))
+            (when (and cell (not (first cell)))
+              (setf (first cell) (getf fields :data))
+              (sb-thread:condition-broadcast (channel-subscription-condition-variable subscription))))))))
+  nil)
+
+(-> channel-subscription--check-open (channel-subscription) null)
+(defun channel-subscription--check-open (subscription)
+  "Signal unavailability if SUBSCRIPTION is closing. Hold CHANNEL-SUBSCRIPTION-LOCK."
+  (when (or (channel-subscription-closing-p subscription) (channel-subscription-closed-p subscription))
+    (error 'channel-subscription-unavailable :message "The subscription is closed."))
+  nil)
+
+(-> channel-subscription--prepare (channel-subscription list boolean) null)
+(defun channel-subscription--prepare (subscription cut replay-p)
+  "Apply CUT and report any loss of the awaited settlement."
+  (when (eq (getf cut :status) ':reset-required)
     (with-lock-held ((channel-subscription-lock subscription))
+      (channel-subscription--lose-settlement subscription)))
+  (unless (with-lock-held ((channel-subscription-lock subscription))
+            (channel-subscription-closed-p subscription))
+    (channel-subscription-prepare-attachment subscription cut :replay-p replay-p))
+  nil)
+
+(-> channel-subscription--lose-settlement (channel-subscription) null)
+(defun channel-subscription--lose-settlement (subscription)
+  "Wake submission waiters whose events may have been lost. Hold CHANNEL-SUBSCRIPTION-LOCK."
+  (loop for cell being the hash-values of (channel-subscription-settlements subscription)
+        unless (first cell) do (setf (first cell) ':lost))
+  (sb-thread:condition-broadcast (channel-subscription-condition-variable subscription))
+  nil)
+
+(-> channel-subscription--close (channel-subscription &key (:wire-p boolean) (:attachment list) (:reason t)) null)
+(defun channel-subscription--close (subscription &key wire-p attachment reason)
+  "Release waiters and registration once. Ignore a close from a withdrawn ATTACHMENT."
+  (let ((route nil))
+    (with-lock-held ((channel-subscription-lock subscription))
+      (when (or (channel-subscription-closed-p subscription)
+                (and attachment (not (eq attachment (channel-subscription-attachment subscription)))))
+        (return-from channel-subscription--close nil))
       (setf (channel-subscription-closed-p subscription) t
-            (channel-subscription-reconnect-id subscription) nil
-            connection (channel-subscription-connection subscription)
-            reconnect (channel-subscription-reconnect-thread subscription))
+            (channel-subscription-attachment subscription) nil
+              (channel-subscription-connection-id subscription) nil
+            route (shiftf (channel-subscription-route subscription) nil))
       (sb-thread:condition-broadcast (channel-subscription-condition-variable subscription)))
-    (channel-subscription-forget subscription)
-    (when connection (world-terminal-client-close connection))
-    (when (and reconnect (not (eq reconnect (current-thread))))
-      (join-thread reconnect))
-    (when (and connection (channel-subscription-started-p subscription))
-      (when-let ((world (world-client-entry (channel-subscription-configuration subscription))))
-        (handler-case
-            (world-terminal-query-record world ':close
-                                     (list :channel           (channel-subscription-identifier subscription)
-                                           :unattached-only-p t))
-          (world-terminal-error () nil)))))
-  nil)
-
-(-> channel-subscription--mark-closed (channel-subscription &optional (option string)) null)
-(defun channel-subscription--mark-closed (session &optional report)
-  "Close SESSION's admission, wake waiting prompts and forget its stale registration."
-  (with-lock-held ((channel-subscription-lock session))
-    (setf (channel-subscription-closed-p session) t
-          (channel-subscription-reconnect-id session) nil)
-    (when report (setf (channel-subscription-reconnect-failure session) report))
-    (sb-thread:condition-broadcast (channel-subscription-condition-variable session)))
-  (channel-subscription-forget session :wire-p t)
-  nil)
-
-(-> channel-subscription--await-connection (channel-subscription) world-terminal-client-connection)
-(defun channel-subscription--await-connection (subscription)
-  "Wait through reconnect and attachment delivery before admitting a new request."
-  (with-lock-held ((channel-subscription-lock subscription))
-    (loop while (and (or (channel-subscription-reconnect-id subscription)
-                         (channel-subscription-attaching-p subscription))
-                     (not (channel-subscription-closed-p subscription))
-                     (not (channel-subscription-stopping-p subscription)))
-          do (condition-wait (channel-subscription-condition-variable subscription)
-                             (channel-subscription-lock subscription)))
-    (when (or (channel-subscription-closed-p subscription)
-              (channel-subscription-stopping-p subscription)
-              (null (channel-subscription-connection subscription)))
-      (error 'channel-subscription-unavailable
-             :message (or (channel-subscription-reconnect-failure subscription)
-                          "The client's channel is gone.")))
-    (channel-subscription-connection subscription)))
-
-(-> channel-subscription--checkpoint-reconnect (channel-subscription list) null)
-(defun channel-subscription--checkpoint-reconnect (session fields)
-  "Remember an authenticated planned restart before the old connection closes."
-  (let ((identifier (getf fields :id)))
-    (when (non-empty-string-p identifier)
-      (with-lock-held ((channel-subscription-lock session))
-        (unless (channel-subscription-closed-p session)
-          (setf (channel-subscription-reconnect-id session) identifier
-                (channel-subscription-reconnect-failure session) nil)))))
-  nil)
-
-(-> channel-subscription--connection-closed (channel-subscription) null)
-(defun channel-subscription--connection-closed (subscription)
-  "Reconnect a planned restart, or forget a channel that closed unexpectedly."
-  (let ((closed-p nil))
-    (with-lock-held ((channel-subscription-lock subscription))
-      (cond
-        ((channel-subscription-closed-p subscription)
-         nil)
-        ((channel-subscription-reconnect-id subscription)
-         (unless (channel-subscription-reconnect-thread subscription)
-           (let ((connection (channel-subscription-connection subscription))
-                 (identifier (channel-subscription-reconnect-id subscription))
-                 (sequence   (channel-subscription-event-sequence subscription)))
-             (setf (channel-subscription-reconnect-thread subscription)
-                   (make-thread
-                    (lambda ()
-                      (channel-subscription--reconnect subscription connection
-                                                       :identifier identifier :sequence sequence))
-                    :name "Autolith channel reconnect")))))
-        (t
-         (setf closed-p t))))
-    (when closed-p
-      (channel-subscription--mark-closed subscription)))
-  nil)
-
-(-> channel-subscription--connect-replacement
-    (channel-subscription world-terminal-client-connection &key (:identifier string)
-     (:sequence (integer 0)))
-    world-terminal-client-connection)
-(defun channel-subscription--connect-replacement (subscription previous &key identifier sequence)
-  "Subscribe by cursor, retrying a checkpoint that races endpoint discovery.
-
-Only the subscription handshake is retried. No channel command has been sent.
-Explicit rejection, including an expired replay cursor, is terminal."
-  (let ((allow-later-p nil))
-    (flet ((cancelled-p ()
-             (or (channel-subscription-closed-p subscription)
-                 (channel-subscription-stopping-p subscription))))
-      (loop
-        (let ((entry (world-terminal--wait-for-checkpoint-entry
-                      (world-terminal-client-connection-entry previous) identifier
-                      :cancelled-p #'cancelled-p :allow-later-p allow-later-p)))
-          (handler-case
-              (return (world-terminal-client-connect
-                       entry :name      (channel-subscription-name subscription)
-                       :approves-p      (channel-subscription-approves-p subscription)
-                       :evaluates-p     (channel-subscription-evaluates-p subscription)
-                       :arguments       (channel-subscription-arguments subscription)
-                       :after-sequence sequence :cancelled-p #'cancelled-p
-                        :event-function (lambda (event) (channel-subscription-receive-event subscription event))))
-            (world-terminal-error (condition)
-              (when (or (cancelled-p)
-                        (and (typep condition 'world-terminal-client-rejected)
-                             (not (world-terminal-error-retry-p condition))))
-                (error condition))
-              (setf allow-later-p t)
-              (sleep 0.05))))))))
-
-(-> channel-subscription--reconnect
-    (channel-subscription world-terminal-client-connection &key (:identifier string)
-     (:sequence (integer 0)))
-    null)
-(defun channel-subscription--reconnect (subscription previous &key identifier sequence)
-  "Resume from the processed cursor, draining replay before admitting channel requests."
-  (let ((connection  nil)
-        (installed-p nil))
     (unwind-protect
-         (handler-case
-             (progn
-               (setf sequence (channel-subscription-begin-attachment subscription)
-                     connection (channel-subscription--connect-replacement
-                                 subscription previous :identifier identifier :sequence sequence))
-               (with-lock-held ((channel-subscription-event-lock subscription))
-                 (with-lock-held ((channel-subscription-lock subscription))
-                   (unless (or (channel-subscription-closed-p subscription)
-                               (channel-subscription-stopping-p subscription))
-                     (setf (channel-subscription-connection subscription) connection
-                           (channel-subscription-reconnect-id subscription) nil
-                           installed-p t)))
-                 (when installed-p
-                   (channel-subscription--drain-events subscription))))
-           (error (condition)
-             (unless (channel-subscription-closed-p subscription)
-               (channel-subscription--mark-closed subscription (princ-to-string condition)))))
-      (when (or (not installed-p) (channel-subscription-closed-p subscription))
-        (when connection
-          (world-terminal-client-close connection)))
-      (with-lock-held ((channel-subscription-lock subscription))
-        (when (eq (current-thread) (channel-subscription-reconnect-thread subscription))
-          (setf (channel-subscription-reconnect-thread subscription) nil))
-        (sb-thread:condition-broadcast (channel-subscription-condition-variable subscription)))
-      ;; A second checkpoint can close its connection during the buffered drain.
-      (when (and installed-p (world-terminal-client-connection-closed-p connection))
-        (channel-subscription--connection-closed subscription))))
+         (channel-subscription-forget subscription :wire-p wire-p :reason reason)
+      (when (and route (not wire-p)) (world-mux-unsubscribe route))))
   nil)
+
+(define-condition channel-subscription-unavailable (autolith-error)
+  ()
+  (:documentation "A channel subscription cannot admit or complete a request."))

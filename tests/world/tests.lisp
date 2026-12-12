@@ -9,6 +9,34 @@
     (ensure-directories-exist (merge-pathnames "marker" directory))
     (workspace-directory-name directory)))
 
+(-> world-tests--resolver-server (configuration) world-server)
+(defun world-tests--resolver-server (configuration)
+  "Build a world server with a catalogue and no listener."
+  (let ((server (make-instance 'world-server :configuration configuration)))
+    (setf (world-server-catalogue server) (world-catalogue-create configuration))
+    server))
+
+(-> world-tests--call-with-mention-view
+    (configuration string function &key (:columns (integer 1))) null)
+(defun world-tests--call-with-mention-view (configuration identifier function &key (columns 80))
+  "Call FUNCTION with a view and UI that resolve mentions through the local server dispatcher."
+  (let* ((server     (world-tests--resolver-server configuration))
+         (connection (make-world-mux-connection :scope "test"))
+         (screen     (world-terminal-screen-create
+                      :terminal (make-instance 'recording-terminal :columns columns :rows 12)))
+         (view       (channel-view-create connection identifier screen :read-only-p t)))
+    (unwind-protect
+         (test-call-with-function-replacements
+          (list (list 'world-mux-call
+                      (lambda (caller method &key channel-id fields)
+                        (assert (and (eq caller connection) (eq method ':resolve)))
+                        (world-server-request server method (list* :channel-id channel-id fields)))))
+          (lambda ()
+            (with-terminal-ui (ui (channel-view-ui view))
+              (funcall function view ui))))
+      (world-terminal-screen-close screen)))
+  nil)
+
 (-> test-world-persistence () null)
 (defun test-world-persistence ()
   "Test participants and channels persist with derived residents and subscribers."
@@ -399,17 +427,6 @@
                                   (participant kind residence) served)
                                  expected)
                           (format nil "a ~(~A~) residing in ~A is ~A" kind residence expected))))
-  (with-test-configuration (configuration)
-    (let ((directory (world-channel-endpoint-directory configuration)))
-      (ensure-directories-exist directory)
-      (loop for (session-id pid) in (list (list "bserved" (current-process-id))
-                                          (list "bgone11" (world-restart-tests--ended-process-id)))
-            do (image-daemon:daemon-registry-publish
-                (world-channel-endpoint-pathname configuration session-id)
-                (image-daemon:daemon-registry-record :identifier session-id :token "token" :port 4000 :created-at 1
-                                     :pid pid)))
-      (test-assert (equal (world-channel-served-identifiers configuration) '("bserved"))
-                   "a channel counts as served while the process of its endpoint lives")))
   nil)
 
 (-> test-world-channel-resource () null)
@@ -622,16 +639,14 @@
                             (world-delivery-request delivery) nil)))
             (test-assert (equal (mapcar #'termdown:item-role entry) '(:dim :legend-accent :dim))
                          "a persisted idle event renders as a dim notice with an agent mention")
-            (let* ((screen (world-terminal-screen-create
-                            :terminal (make-instance 'recording-terminal :columns 80 :rows 12)))
-                   (view   (channel-view-create configuration "bfirst1" screen :read-only-p t)))
-              (with-terminal-ui (ui (channel-view-ui view))
-                (terminal-ui-append-finalized
-                 ui ':idle (presentation-wire->entry (presentation-entry->wire entry)))
-                (terminal-ui-process-event ui '(:click 3 1))
-                (terminal-ui-process-event ui '(:release 3 1))
-                (test-assert (equal (channel-view-exit view) (list ':switch :session-id identifier))
-                             "An idle notice opens the sender's channel.")))))
+            (world-tests--call-with-mention-view
+             configuration "bfirst1"
+             (lambda (view ui)
+               (terminal-ui-append-finalized ui ':idle entry)
+               (terminal-ui-process-event ui '(:click 3 1))
+               (terminal-ui-process-event ui '(:release 3 1))
+               (test-assert (equal (channel-view-exit view) (list ':switch :session-id identifier))
+                            "An idle notice opens the sender's channel.")))))
         (world-participant-unsubscribe configuration owner identifier)
         (world-channel-register configuration identifier :workspace workspace :parent "bfirst1"
                                 :subscribe-parent-p t)
@@ -1280,35 +1295,33 @@
                        "Known mentions use the agent style."))
         (dolist (participant (list human first-agent second-agent))
           (let* ((name        (participant-name participant))
-                 (terminal    (make-instance 'recording-terminal :columns 40 :rows 12))
-                 (screen      (world-terminal-screen-create :terminal terminal))
-                 (view        (channel-view-create configuration "bfirst1" screen :read-only-p t))
                  (publication (list :source     (format nil "@~A" name)
                                     :mentions   (list (list name (world-mention--role world name)))
                                     :finished-p t))
-                 (entry       (nth-value 0 (terminal-ui--markdown-render
-                                            (presentation--wire->markdown
-                                             (presentation--markdown->wire publication)) 40))))
-            (with-terminal-ui (ui (channel-view-ui view))
-              (when (eq participant human)
-                (test-assert (eq (termdown:item-role (find-if #'termdown:widget-p entry)) ':user)
-                             "An explicit human handle takes precedence over an agent ID."))
-              (terminal-ui-append-finalized ui ':mention entry)
-              (let ((destination
-                      (if (eq participant second-agent)
-                          (participant-residence
-                           (world--update-participant
-                            configuration (participant-identifier participant)
-                            :operation ':test :now (get-universal-time)
-                            :change (lambda (world participant)
-                                      (declare (ignore world participant))
-                                      (list :residence "bfirst1"))))
-                          (participant-residence participant))))
-                (terminal-ui-process-event ui '(:click 3 1))
-                (terminal-ui-process-event ui '(:release 3 1))
-                (test-assert (equal (channel-view-exit view)
-                                    (list ':switch :session-id destination))
-                             "A mention click selects the current residence of a person or agent.")))))
+                 (entry       (terminal-ui--markdown-render publication 40)))
+            (world-tests--call-with-mention-view
+             configuration "bfirst1"
+             (lambda (view ui)
+               (when (eq participant human)
+                 (test-assert (eq (termdown:item-role (find-if #'termdown:widget-p entry)) ':user)
+                              "An explicit human handle takes precedence over an agent ID."))
+               (terminal-ui-append-finalized ui ':mention entry)
+               (let ((destination
+                       (if (eq participant second-agent)
+                           (participant-residence
+                            (world--update-participant
+                             configuration (participant-identifier participant)
+                             :operation ':test :now (get-universal-time)
+                             :change (lambda (world participant)
+                                       (declare (ignore world participant))
+                                       (list :residence "bfirst1"))))
+                           (participant-residence participant))))
+                 (terminal-ui-process-event ui '(:click 3 1))
+                 (terminal-ui-process-event ui '(:release 3 1))
+                 (test-assert (equal (channel-view-exit view)
+                                     (list ':switch :session-id destination))
+                              "A mention click selects the current residence of a person or agent.")))
+             :columns 40)))
         (world--update-participant
          configuration (participant-identifier first-agent)
          :operation ':test :now (get-universal-time)
@@ -1316,18 +1329,21 @@
                    (declare (ignore world participant))
                    (list :residence nil)))
         (dolist (designator (list "@nobody" (participant-identifier first-agent)))
-          (let* ((screen (world-terminal-screen-create
-                          :terminal (make-instance 'recording-terminal :columns 40 :rows 12)))
-                 (view   (channel-view-create configuration "bfirst1" screen :read-only-p t)))
-            (with-terminal-ui (ui (channel-view-ui view))
-              (terminal-ui-append-finalized
-               ui ':stale-mention
-               (list (terminal-span ':plain "  ")
-                     (termdown:make-widget ':legend-accent "@gone" (list ':open-mention designator))))
-              (terminal-ui-process-event ui '(:click 3 1))
-              (terminal-ui-process-event ui '(:release 3 1))
-              (test-assert (and (null (channel-view-exit view)) (terminal-ui-notice ui))
-                           "A stale mention reports the failed lookup in the current view.")))))))
+          (world-tests--call-with-mention-view
+           configuration "bfirst1"
+           (lambda (view ui)
+             (terminal-ui-append-finalized
+              ui ':stale-mention
+              (list (terminal-span ':plain "  ")
+                    (termdown:make-widget ':legend-accent "@gone" (list ':open-mention designator))))
+             (let* ((viewport (fullscreen-terminal-ui-viewport ui))
+                    (before   (clinedi:transcript-viewport-chunk-count viewport)))
+               (terminal-ui-process-event ui '(:click 3 1))
+               (terminal-ui-process-event ui '(:release 3 1))
+               (test-assert (and (null (channel-view-exit view))
+                                 (> (clinedi:transcript-viewport-chunk-count viewport) before))
+                            "A stale mention reports the failed lookup in the current view.")))
+           :columns 40)))))
   nil)
 
 (-> test-world-mention-boundaries () null)
@@ -1420,16 +1436,14 @@
                                                 (participant-name first-agent))
                               :notify-p nil)
           (let* ((copy  (first (world-inbox-deliveries configuration "bfirst1")))
-                 (entry (presentation-wire->entry
-                         (presentation-entry->wire
-                          (conversation-record-entry
-                           application
-                           (list :message
-                                 :role              :user
-                                 :content           (world-delivery-label copy)
-                                 :automatic-p       t
-                                 :operation-request (world-delivery-request copy)
-                                 :time              1001)))))
+                 (entry (conversation-record-entry
+                         application
+                         (list :message
+                               :role              :user
+                               :content           (world-delivery-label copy)
+                               :automatic-p       t
+                               :operation-request (world-delivery-request copy)
+                               :time              1001)))
                  (text  (format nil "~{~A~}" (mapcar #'termdown:item-text entry))))
             (test-assert (and (eq (world-delivery-kind copy) ':mention)
                               (search (format nil "@~A mentioned from #b-secnd2 by ~A"
@@ -1439,18 +1453,17 @@
                               (not (search "secret plan" text))
                               (search "secret plan" (world-delivery-label copy)))
                          "a copy from another channel shows as one line without its text, which the model still gets")
-            (let* ((screen (world-terminal-screen-create
-                            :terminal (make-instance 'recording-terminal :columns 80 :rows 12)))
-                   (view   (channel-view-create configuration "bsecnd2" screen :read-only-p t)))
-              (world-participant-rename configuration (participant-identifier first-agent) "renamed-first")
-              (world-participant-rename configuration (participant-identifier second-agent)
-                                        (participant-name first-agent))
-              (with-terminal-ui (ui (channel-view-ui view))
-                (terminal-ui-append-finalized ui ':mention entry)
-                (terminal-ui-process-event ui '(:click 3 1))
-                (terminal-ui-process-event ui '(:release 3 1))
-                (test-assert (equal (channel-view-exit view) '(:switch :session-id "bfirst1"))
-                             "A delivered mention follows the recorded participant after a rename."))))))))
+            (world-participant-rename configuration (participant-identifier first-agent) "renamed-first")
+            (world-participant-rename configuration (participant-identifier second-agent)
+                                      (participant-name first-agent))
+            (world-tests--call-with-mention-view
+             configuration "bsecnd2"
+             (lambda (view ui)
+               (terminal-ui-append-finalized ui ':mention entry)
+               (terminal-ui-process-event ui '(:click 3 1))
+               (terminal-ui-process-event ui '(:release 3 1))
+               (test-assert (equal (channel-view-exit view) '(:switch :session-id "bfirst1"))
+                            "A delivered mention follows the recorded participant after a rename."))))))))
   nil)
 
 (-> test-world-inbox () null)
@@ -1630,6 +1643,7 @@
                                       :ui            (terminal-ui-create
                                                       :terminal (make-instance 'recording-terminal :columns 80))))
           (presented   nil))
+      (setf (application-world-server application) (world-tests--resolver-server configuration))
       (test-call-with-function-replacements
        (list (list 'application-present
                    (lambda (candidate entry &key identifier)
@@ -1741,8 +1755,10 @@
         (resolve ":/inbox" (channel-identifier (world-inbox-channel (world-load configuration))))
         (dolist (address '((":/lead" . "broot11") (":/lead/helper" . "bkid11")
                            ("/lead/helper" . "bkid11") ("lead/helper" . "bkid11")))
-          (test-assert (string= (main-resolve-conversation configuration (first address)) (rest address))
-                       "CLI paths resolve durable channels without endpoint discovery"))
+          (test-assert (equal (getf (world-catalogue-resolve (world-catalogue-create configuration) (first address))
+                                    :channel-id)
+                              (rest address))
+                       "Catalogue resolution accepts durable channel paths."))
         (dolist (address '(":/helper" ":/lead/help" ":/lead/helper/" ":/LEAD/helper" ":/lead/../helper"))
           (reject address))
         (let* ((world       (world-load configuration))
@@ -1750,6 +1766,7 @@
                               :ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80))))
                (opened      nil)
                (sent        nil))
+          (setf (application-world-server application) (world-tests--resolver-server configuration))
           (test-assert (eq (world-channel-designated world "@parent" :sender (world-participant-find world "bkid11"))
                            (world-channel-find world "broot11"))
                        "the child's @parent address resolves to the parent channel")
@@ -1761,9 +1778,12 @@
                                                          :description)))
                        "channel and agent catalogues expose usable ancestry paths for unloaded agents")
           (test-call-with-function-replacements
-           (list (list 'application-resume-conversation
-                       (lambda (candidate identifier) (declare (ignore candidate)) (setf opened identifier)))
-                 (list 'application-render-records (lambda (candidate) (declare (ignore candidate)) nil))
+           (list (list 'application--notify-command-client
+                       (lambda (candidate topic fields)
+                         (declare (ignore candidate))
+                         (when (eq topic ':navigate)
+                           (setf opened (getf fields :channel-id))
+                           t)))
                  (list 'application-world-send
                        (lambda (candidate &key channel text mentions)
                          (declare (ignore candidate text mentions)) (setf sent channel)
@@ -2382,68 +2402,29 @@ A parent that writes @parent to its own child reaches nobody but the child."
 
 (-> test-world-channel-catalogue nil null)
 (defun test-world-channel-catalogue ()
-  "Test shared live discovery at picker, sidebar and resource boundaries."
+  "Test that hosted-only channels appear without overwriting durable metadata."
   (with-test-configuration (configuration)
-   (let* ((conversation (world-tests--persisted-conversation configuration "bcatalog" 1000))
-          (application
-           (make-instance 'application :configuration configuration :conversation conversation))
-          (sidebar      (world-sidebar-create configuration))
-          (statuses
-           (list
-            (list :session-id "bcatalog" :cwd
-                  (namestring (config :working-directory configuration)) :conversation-title
-                  "stale live title")
-            (list :session-id "blivecat" :cwd
-                  (namestring (config :working-directory configuration)) :conversation-title
-                  "fresh hosted channel"))))
-     (test-call-with-function-replacements
-      (list
-       (list 'world-channel-statuses
-             (lambda (&rest arguments) (declare (ignore arguments)) statuses))
-       (list 'world-sidebar--statuses
-             (lambda (candidate) (declare (ignore candidate)) (values statuses t))))
-      (lambda ()
-        (let* ((durable   (world-load configuration))
-               (catalogue (world-channel-catalogue configuration))
-               (items     (application--channel-items application))
-               (gathered  (world-sidebar--gather sidebar))
-               (channels  (getf gathered :channels))
-               (survey    (world-tests--read configuration conversation "list")))
-          (test-assert
-           (and
-            (= 1 (count "blivecat" items :key (lambda (item) (getf item :value)) :test #'equal))
-            (= 1 (count "blivecat" channels :key #'channel-identifier :test #'equal))
-            (search "fresh hosted channel" survey))
-           "every consumer includes a newly hosted channel exactly once")
-          (let* ((active (conversation-storage-active-pathname (conversation-pathname conversation)))
-                 (before (file-write-date active)))
-            (unwind-protect
-                 (dolist (case (list (list 1000 '("blivecat" "bcatalog"))
-                                    (list (+ (get-universal-time) 60) '("bcatalog" "blivecat"))))
-                   (platform-set-file-times *platform* active (first case))
-                   (test-assert
-                    (equal (second case)
-                           (mapcar #'channel-identifier (world-sidebar--channels sidebar catalogue)))
-                    "fresh hosted creation and persisted history sort newest first")
-                   (test-assert
-                    (equal (second case)
-                           (mapcar (lambda (item) (getf item :value))
-                                   (rest (application--channel-items application))))
-                    "the picker orders home children by history and fresh hosted creation"))
-              (platform-set-file-times *platform* active before)))
-          (test-assert
-           (and (world-channel-find catalogue "blivecat")
-                (not (world-channel-find durable "blivecat"))
-                (not (world-channel-find (world-load configuration) "blivecat")))
-           "discovery projects live channels without publishing them")
-          (test-assert
-           (equal (channel-title (world-channel-find catalogue "bcatalog"))
-                  (channel-title (world-channel-find durable "bcatalog")))
-           "durable metadata takes precedence over live discovery")
-          (test-assert
-           (search "fresh hosted channel"
-                   (world-tests--read configuration conversation "id/blivecat"))
-           "a discovered channel resolves even before history exists"))))))
+    (let* ((conversation (world-tests--persisted-conversation configuration "bcatalog" 1000))
+           (application  (make-instance 'application :configuration configuration :conversation conversation))
+           (directory    (namestring (config :working-directory configuration)))
+           (statuses     (list (list :session-id "bcatalog" :cwd directory :conversation-title "stale live title")
+                               (list :session-id "blivecat" :cwd directory :conversation-title "fresh hosted channel"))))
+      (test-call-with-function-replacements
+       (list (list 'world-channel-statuses (lambda (&rest arguments) (declare (ignore arguments)) statuses)))
+       (lambda ()
+         (let* ((durable   (world-load configuration))
+                (catalogue (world-channel-catalogue configuration))
+                (items     (application--channel-items application)))
+           (test-assert (= 1 (count "blivecat" items :key (lambda (item) (getf item :value)) :test #'equal))
+                        "The picker discovers a newly hosted channel exactly once.")
+           (test-assert (and (world-channel-find catalogue "blivecat")
+                             (not (world-channel-find (world-load configuration) "blivecat")))
+                        "Discovery projects live channels without publishing them.")
+           (test-assert (equal (channel-title (world-channel-find catalogue "bcatalog"))
+                               (channel-title (world-channel-find durable "bcatalog")))
+                        "Durable metadata takes precedence over live discovery.")
+           (test-assert (search "fresh hosted channel" (world-tests--read configuration conversation "id/blivecat"))
+                        "A discovered channel resolves before history exists."))))))
   (with-test-configuration (configuration root)
     (let* ((main         (world-repository-tests--initialize (merge-pathnames "picker-main/" root)))
            (linked       (merge-pathnames "picker-worktree/workspace/" root))

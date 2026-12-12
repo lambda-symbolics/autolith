@@ -72,6 +72,7 @@ autolith_launcher_parse()
   uninstall_confirmed=false
   data_requested=false
   acp_requested=false
+  client_requested=false
   run_job_requested=false
   world_startup_requested=false
   remaining_arguments=()
@@ -120,6 +121,10 @@ autolith_launcher_parse()
         fi
         if [[ $command_seen == false && $argument == acp ]]; then
           acp_requested=true
+        fi
+        if [[ $command_seen == false && $argument == client ]]; then
+          client_requested=true
+          options_ended=true
         fi
         if [[ $command_seen == false && $argument == run-job ]]; then
           run_job_requested=true

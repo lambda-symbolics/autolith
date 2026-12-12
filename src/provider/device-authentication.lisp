@@ -9,6 +9,41 @@
    "A device authentication failure in Autolith's condition hierarchy."))
 
 
+;;;; -- Private Device Challenges --
+
+(defparameter *provider-device-authentication-poll-wrapper* nil
+  "The optional function that wraps device polling in a private challenge.")
+
+(defmethod device-authentication-client-poll-function :around
+    ((client device-authentication-client))
+  "Return a poll function that runs inside the private challenge, if configured.
+The challenge must close successfully before credentials can be saved."
+  (let ((poll    (call-next-method))
+        (wrapper *provider-device-authentication-poll-wrapper*))
+    (if wrapper
+        (lambda (client authorization)
+          (funcall wrapper (lambda () (funcall poll client authorization))))
+        poll)))
+
+(defmethod device-authentication-login :around
+    ((client device-authentication-client) (manager credential-manager)
+     &key stream open-browser-p)
+  "Use a private challenge for device login if one is available."
+  (declare (ignore stream open-browser-p))
+  (if-let ((present *provider-authentication-challenge-function*))
+    (call-with-secret-use
+     (lambda ()
+       (let* ((authorization (device-authentication-request-code client))
+              (body          (format nil
+                                     "Open ~A and enter this code: ~A.~%Continue only if you started this login and the browser shows the same code."
+                                     (device-authorization-verification-url authorization)
+                                     (device-authorization-user-code authorization)))
+              (*provider-device-authentication-poll-wrapper*
+                (lambda (wait) (funcall present "Device sign-in" body wait))))
+         (device-authentication-complete client authorization manager))))
+    (call-next-method)))
+
+
 ;;;; -- ChatGPT Device Authentication State --
 
 (defclass device-authorization-code ()

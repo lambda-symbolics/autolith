@@ -2,183 +2,148 @@
 
 ;;;; -- Per-View Transcript History --
 
-(defmethod channel-view-apply
-    ((view channel-view) (operation (eql :transcript-history))
-     &key conversation before-sequence more-p page-p &allow-other-keys)
-  "Install this view's cursor for the server's scoped history endpoint."
-  (unless (and (non-empty-string-p conversation) (typep before-sequence '(integer 1)))
-    (error 'channel-subscription-unavailable :message "The channel sent an invalid transcript history cursor."))
-  (setf (channel-view-transcript-history-conversation view) conversation
-        (channel-view-transcript-history-floor view) before-sequence)
-  (setf (fullscreen-terminal-ui-history-function (channel-view-ui view))
-        (lambda (navigation) (channel-view--navigate-history view navigation))
-        (fullscreen-terminal-ui-history-more-p (channel-view-ui view)) (not (null more-p)))
-  (when (and page-p (not more-p))
-    (terminal-ui-set-notice (channel-view-ui view) "no earlier transcript history remains"
-                            :duration-seconds 4))
+(-> channel-view--history-before (channel-view) t)
+(defun channel-view--history-before (view)
+  "Return the exclusive cursor for older resident history. Hold the UI lock."
+  (terminal-channel-records-before (channel-view-records view) (channel-view-history-cursor view)))
+
+(-> channel-view--refresh-history-bound (channel-view) null)
+(defun channel-view--refresh-history-bound (view)
+  "Set the paging flag in the UI from the server and resident bounds. Hold the UI lock."
+  (setf (fullscreen-terminal-ui-history-more-p (channel-view-ui view))
+        (not (null (channel-view--history-before view))))
   nil)
 
-(-> channel-view--apply-history-page (channel-view list &key (:initial-p boolean)) boolean)
-(defun channel-view--apply-history-page (view reply &key initial-p)
-  "Prepend REPLY and advance the cursor. Return NIL if an initial page cannot fit."
-  (let ((events (getf reply :events)))
-    (unless (and (equal (getf reply :conversation) (channel-view-transcript-history-conversation view))
-                 (typep (getf reply :before-sequence) '(integer 1))
-                 (listp events)
-                 (every (lambda (event)
-                          (and (consp event) (eq (first event) ':ui)
-                               (member (getf (rest event) :operation)
-                                       '(:records :append :mark :markdown :stream)))) events))
-      (error 'channel-subscription-unavailable :message "The channel returned an invalid transcript history page."))
-    (let* ((ui       (channel-view-ui view))
-           (viewport (fullscreen-terminal-ui-viewport ui))
-           (room     (- (clinedi:transcript-viewport-character-limit viewport)
-                        (clinedi:transcript-viewport-resident-characters viewport)))
-           (owner    (getf reply :conversation))
-           (floor    (getf reply :before-sequence))
-           (more-p   (getf reply :more-p))
-           (page     (let ((*fullscreen-transcript-character-limit*
-                            (if initial-p (max 1 room) *fullscreen-transcript-character-limit*)))
-                       (terminal-ui-create :terminal                (terminal-ui-terminal ui)
-                                           :fullscreen-p            t
-                                           :message-header-prefixes (terminal-ui-message-header-prefixes ui)))))
-      (terminal-ui-resize page (clinedi:transcript-viewport-width viewport)
-                          :rows (terminal-rows (terminal-ui-terminal ui)))
-      (with-terminal-ui-locked (ui)
-        (dolist (event events)
-          (let* ((fields    (rest event))
-                 (operation (getf fields :operation)))
-            (case operation
-              (:records
-               (terminal-ui-present-records
-                page (remove-if
-                      (lambda (record) (terminal-ui--finalized-p ui (first record)))
-                      (remove nil (mapcar #'presentation-wire->record
-                                          (getf fields :presentations))))))
-              ((:append :mark)
-               (unless (terminal-ui--finalized-p ui (getf fields :identifier))
-                 (apply #'presentation-apply page operation fields)))
-              (otherwise
-               (apply #'presentation-apply page operation fields)))))
-        (let ((prefix (fullscreen-terminal-ui-viewport page)))
-          ;; Explicit navigation favors older output if the combined page is too large.
-          ;; The first frame must instead keep the newest output and any omitted cursor.
-          (when initial-p
-            (when (> (clinedi:transcript-viewport-resident-characters prefix) (max 0 room))
-              (return-from channel-view--apply-history-page nil))
-            (terminal-ui-take-evicted-sequence ui owner)
-            (when-let ((evicted (terminal-ui-take-evicted-sequence page owner)))
-              (setf floor (max floor (1+ evicted))
-                    more-p t)))
-          (when (plusp (clinedi:transcript-viewport-chunk-count prefix))
-            (terminal-ui-fullscreen-prepend-history ui page)
-            (when initial-p
-              (clinedi:transcript-viewport-follow viewport)))))
-      (channel-view-apply view ':transcript-history
-                          :conversation    owner
-                          :before-sequence floor
-                          :more-p          more-p
-                          :page-p          (not initial-p))))
-  t)
-
-(-> channel-view--load-transcript-history
-    (channel-view &key (:initial-limit (option (integer 1)))) boolean)
+(-> channel-view--load-transcript-history (channel-view &key (:initial-limit (option (integer 1)))) boolean)
 (defun channel-view--load-transcript-history (view &key initial-limit)
-  "Load an earlier page into VIEW. INITIAL-LIMIT bounds the records requested for the first paint.
-
-Return NIL if the pager declines or an initial page cannot be added."
-  (handler-case
-      (progn
-        (unless initial-limit
-          (channel-view--drain-events view))
-        (let* ((ui           (channel-view-ui view))
-               (conversation (channel-view-transcript-history-conversation view))
-               (floor        (channel-view-transcript-history-floor view))
-               (evicted      (if initial-limit
-                                 (gethash conversation (fullscreen-terminal-ui-evicted-sequences ui))
-                                 (terminal-ui-take-evicted-sequence ui conversation)))
-               (before       (max floor (if evicted (1+ evicted) floor)))
-               (reply        (apply #'channel-subscription-call
-                                    view ':transcript-history :conversation conversation :before-sequence before
-                                    (when initial-limit (list :limit initial-limit)))))
-          (unless (and (eq (getf reply :history-page-p) t)
-                       (member (getf reply :builtin-p ':missing) '(t nil)))
-            (error 'channel-subscription-unavailable :message "The channel did not return a transcript history page."))
-          (if (eq (getf reply :builtin-p) t)
-              (progn
-                (unless initial-limit
-                  (channel-view--drain-events view))
-                (channel-view--apply-history-page view reply :initial-p (not (null initial-limit))))
-              (progn
-                (setf (fullscreen-terminal-ui-history-function (channel-view-ui view)) nil)
-                nil))))
-    (world-terminal-client-cancelled (condition)
-      (error condition))
-    (autolith-error (condition)
-      (terminal-ui-append-finalized
-       (channel-view-ui view) (list ':view-history-failure (make-identifier))
-       (application-failure-line (bounded-string (princ-to-string condition) :limit 500)))
-      (not initial-limit))))
+  "Prepend an older page to VIEW. Return true while paging makes progress."
+  (let ((ui (channel-view-ui view)))
+    (multiple-value-bind (before generation)
+        (with-terminal-ui-locked (ui)
+          (values (unless (channel-view-exit view) (channel-view--history-before view))
+                  (channel-view-history-generation view)))
+      (unless before
+        (return-from channel-view--load-transcript-history nil))
+      (handler-case
+          (let* ((reply   (apply #'channel-subscription-call view ':history :before before
+                                   (when initial-limit (list :limit (min 128 initial-limit)))))
+                 (records (getf reply :records))
+                 (next    (and (getf reply :more-p) (getf reply :next-cursor))))
+            (with-terminal-ui-locked (ui)
+              (unless (or (channel-view-exit view)
+                          (/= generation (channel-view-history-generation view))
+                          (not (equal before (channel-view--history-before view))))
+                (when (equal before next)
+                  (setf (fullscreen-terminal-ui-history-more-p ui) nil)
+                  (return-from channel-view--load-transcript-history nil))
+                (when (or (null records)
+                          (terminal-channel-records-prepend (channel-view-records view) records
+                                                            :initial-p (not (null initial-limit))))
+                  (setf (channel-view-history-cursor view) next)
+                  (when initial-limit
+                    (clinedi:transcript-viewport-follow (fullscreen-terminal-ui-viewport ui)))
+                  (channel-view--refresh-history-bound view)
+                  (not (equal before (channel-view--history-before view)))))))
+        (world-terminal-client-cancelled (condition)
+          (error condition))
+        (autolith-error (condition)
+          (channel-view--failure view condition)
+          nil)))))
 
 (-> channel-view--fill-initial-history (channel-view) null)
 (defun channel-view--fill-initial-history (view)
-  "Load older history until the first transcript viewport is full or the cursor stops advancing."
+  "Load older transcript pages until the visible pane is full or no more history is available."
   (let ((ui (channel-view-ui view)))
-    (loop while (and (fullscreen-terminal-ui-history-function ui)
-                     (fullscreen-terminal-ui-history-more-p ui)
-                     (not (channel-view-exit view))
-                     (not (terminal-ui-live-output-suspended-p ui)))
-          do (multiple-value-bind (rows columns) (world-terminal-screen-pane-size (channel-view-screen view))
-               (let ((terminal (terminal-ui-terminal ui)))
-                 (unless (and (= rows (terminal-rows terminal)) (= columns (terminal-columns terminal)))
-                   (terminal-ui-resize ui columns :rows rows))))
-          do (let ((missing (with-terminal-ui-locked (ui)
-                              (multiple-value-bind (frame row column visible)
-                                  (terminal-ui-fullscreen--frame ui (funcall (terminal-ui-clock-function ui)))
-                                (declare (ignore frame row column))
-                                (- (fullscreen-terminal-ui-transcript-space ui) visible))))
-                   (floor   (channel-view-transcript-history-floor view)))
-               (unless (plusp missing)
-                 (return))
-               (world-terminal-client-check-cancellation)
-               (unless (and (channel-view--load-transcript-history view :initial-limit missing)
-                            (< (channel-view-transcript-history-floor view) floor))
-                 (return)))))
+    (when (with-terminal-ui-locked (ui) (shiftf (channel-view-history-fill-p view) nil))
+      (loop
+        (channel-view--follow-size view)
+        (let ((missing (with-terminal-ui-locked (ui)
+                         (when (and (not (channel-view-exit view))
+                                    (fullscreen-terminal-ui-history-more-p ui))
+                           (multiple-value-bind (frame row column visible)
+                               (terminal-ui-fullscreen--frame ui (funcall (terminal-ui-clock-function ui)))
+                             (declare (ignore frame row column))
+                             (- (fullscreen-terminal-ui-transcript-space ui) visible))))))
+          (unless (and missing (plusp missing))
+            (return))
+          (world-terminal-client-check-cancellation)
+          (unless (channel-view--load-transcript-history view :initial-limit missing)
+            (return))))))
   nil)
 
 (-> channel-view--navigate-history (channel-view list) null)
 (defun channel-view--navigate-history (view navigation)
-  "Load earlier disk pages and retry NAVIGATION outside the presentation lock."
+  "Load earlier pages and retry NAVIGATION without holding the UI lock for RPC."
   (let ((ui (channel-view-ui view)))
     (loop
-      for before = (channel-view-transcript-history-floor view)
-      do (channel-view--load-transcript-history view)
-         (with-terminal-ui-locked (ui)
-           (setf (terminal-ui-pending-action ui) nil)
-           (ecase (first navigation)
-             (:scroll
-              (terminal-ui-fullscreen-scroll ui (second navigation)))
-             (:jump
-              (terminal-ui-fullscreen-jump-message ui (second navigation)))))
-      while (and (< (channel-view-transcript-history-floor view) before)
-                 (with-terminal-ui-locked (ui)
-                   (eq (first (terminal-ui-pending-action ui)) ':transcript-history))))
-    (with-terminal-ui-locked (ui)
-      (setf (terminal-ui-pending-action ui) nil)))
+      for progress-p = (channel-view--load-transcript-history view)
+      while (with-terminal-ui-locked (ui)
+              (unless (channel-view-exit view)
+                (setf (terminal-ui-pending-action ui) nil)
+                (ecase (first navigation)
+                  (:scroll
+                   (terminal-ui-fullscreen-scroll ui (second navigation)))
+                  (:jump
+                   (terminal-ui-fullscreen-jump-message ui (second navigation))))
+                (and (eq (first (shiftf (terminal-ui-pending-action ui) nil)) ':transcript-history)
+                     progress-p)))))
   nil)
 
-(defmethod input-port-apply :around ((view channel-view) action &optional payload)
-  "Probe the advertised history endpoint for this exact canonical form."
-  (let ((text (typecase payload
-                (string
-                 payload)
-                (user-message-input
-                 (unless (user-message-input-image-pathnames payload)
-                   (user-message-input-text payload))))))
-    (if (and (member action '(:submit :command))
-             (channel-view-transcript-history-conversation view)
-             (stringp text)
-             (string= text "(history)")
-             (channel-view--load-transcript-history view))
-        t
-        (call-next-method))))
+
+;;;; -- Composer Input History --
+
+(-> channel-view--input-history-page
+    (channel-view &key (:start (option (unsigned-byte 64))) (:limit (integer 1 100)))
+    (values list (option (unsigned-byte 64)) boolean))
+(defun channel-view--input-history-page (view &key start (limit *terminal-history-page-size*))
+  "Return chronological entries, the offset of the page, and whether the full index is available.
+Return three NIL values if the request fails or the reply is malformed.
+Send the request without waiting for reconnection."
+  (handler-case
+      (let* ((fields (list* :limit limit (when start (list :start start))))
+             (reply  (channel-view--physical-call view ':input-history :fields fields)))
+        (if (world-mux--record-p reply '(:entries :offset :complete-p) nil)
+            (let ((entries    (getf reply :entries))
+                  (offset     (getf reply :offset))
+                  (complete-p (getf reply :complete-p)))
+              (if (and (typep offset '(unsigned-byte 64))
+                       (typep complete-p 'boolean)
+                       (proper-list-p entries)
+                       (<= (length entries) limit)
+                       (every #'stringp entries))
+                  (values entries offset complete-p)
+                  (values nil nil nil)))
+            (values nil nil nil)))
+    (world-terminal-client-cancelled (condition)
+      (error condition))
+    (autolith-error ()
+      (values nil nil nil))))
+
+(-> channel-view--load-input-history (channel-view) null)
+(defun channel-view--load-input-history (view)
+  "Load the latest editable inputs after attaching VIEW, and install adjacent page readers."
+  (unless (channel-view-read-only-p view)
+    (multiple-value-bind (entries offset complete-p) (channel-view--input-history-page view)
+      (when offset
+        (let ((ui (channel-view-ui view)))
+          (with-terminal-ui-locked (ui)
+            (unless (channel-view-exit view)
+              (terminal-ui-load-history
+               ui entries
+               :offset         offset
+               :older-function (when complete-p
+                                 (lambda (end)
+                                   (when (plusp end)
+                                     (let* ((count (min end *terminal-history-page-size*))
+                                            (start (- end count)))
+                                       (multiple-value-bind (page offset complete-p)
+                                           (channel-view--input-history-page view :start start :limit count)
+                                         (when (and complete-p (eql offset start) (= (length page) count))
+                                           page))))))
+               :newer-function (when complete-p
+                                 (lambda (start)
+                                   (multiple-value-bind (page offset complete-p)
+                                       (channel-view--input-history-page view :start start)
+                                     (when (and complete-p (eql offset start))
+                                       page)))))))))))
+  nil)

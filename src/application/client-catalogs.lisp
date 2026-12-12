@@ -4,7 +4,7 @@
 
 (-> application-client-catalog--operation-schema (application-operation) t)
 (defun application-client-catalog--operation-schema (operation)
-  "Return OPERATION's native argument schema."
+  "Return the native argument schema for OPERATION."
   (if (typep operation 'application-tool-operation)
       (if-let ((schema (tool-parameters (application-operation-backend operation))))
         (application-client--json-data schema)
@@ -12,74 +12,160 @@
       (list :type  :list
             :items (list :type :any))))
 
-(-> application-client-catalog--operation-row (application-operation boolean boolean) list)
-(defun application-client-catalog--operation-row (operation idle-p own-turn-p)
-  "Project OPERATION's native metadata and admission state."
-  (let* ((command  (and (typep operation 'application-command-operation)
-                        (application-operation-backend operation)))
-         (active-p (and own-turn-p command
-                        (member (application-command-busy-behavior command)
-                                '(:inspect :execute :apply)))))
-    (list :name              (application-operation-name operation)
-          :kind              (application-operation-kind operation)
-          :description       (application-operation-description operation)
-          :argument-schema   (application-client-catalog--operation-schema operation)
-          :admitted-p        (and (or idle-p active-p)
-                                  (application-client-operation-admitted-p operation))
-          :terminal-owning-p (application-client-operation-terminal-p operation)
-          :terminal-without-arguments-p
-          (and command (eq (application-command-terminal-behavior command)
-                           :exclusive-without-arguments))
-          :argument-hint     (and command (application-command-argument command))
-          :help              (and command (application-command-tip command))
-          :choices           (and command (copy-list (application-command-static-options command)))
-          :aliases           (and command (copy-list (application-command-aliases command))))))
+(-> application-client-catalog--operation-row (application-operation boolean) list)
+(defun application-client-catalog--operation-row (operation busy-p)
+  "Return the native metadata for OPERATION and whether the operation can be admitted."
+  (let ((command (and (typep operation 'application-command-operation)
+                      (application-operation-backend operation))))
+    (list :name            (application-operation-name operation)
+          :kind            (application-operation-kind operation)
+          :description     (application-operation-description operation)
+          :argument-schema (application-client-catalog--operation-schema operation)
+          :admitted-p      (or (not busy-p) (application-client-operation-queueable-p operation))
+          :accepts-empty-p (and command
+                                (not (eq (application-command-terminal-behavior command)
+                                         ':exclusive-without-arguments)))
+          :argument-hint   (and command (application-command-argument command))
+          :help            (and command (application-command-tip command))
+          :choices         (and command (copy-list (application-command-static-options command)))
+          :aliases         (and command (copy-list (application-command-aliases command))))))
 
 (-> application-client-operations (application) list)
 (defun application-client-operations (application)
-  "Return the registered operation catalog as native values."
+  "Return the registered operations available for headless invocation."
   (let* ((controller (application-input-controller application))
          (busy-p     (and controller (application-input-controller-busy-p controller))))
-    (list :items (mapcar (lambda (operation)
-                           (application-client-catalog--operation-row
-                            operation (not busy-p) busy-p))
-                         (application-operation-list application)))))
+    (list :items (loop for operation in (application-operation-list application)
+                       when (application-client-operation-admitted-p operation)
+                         collect (application-client-catalog--operation-row operation busy-p)))))
 
-(-> application-client-invoke (application &key (:operation (or string symbol)) (:arguments list))
-    (values (option list) (option string) &optional))
-(defun application-client-invoke (application &key operation (arguments nil arguments-p))
-  "Invoke a named operation and return the native result and delivery status.
-Return NIL as the first value if the operation settled without a sendable result."
-  (unless (and operation arguments-p)
-    (error 'application-client-unavailable :reason "An invocation requires an operation and arguments."))
-  (let* ((name    (etypecase operation
-                    (string
-                     operation)
-                    (symbol
-                     (string-downcase (symbol-name operation)))))
-         (backend (application-client-operation-find application name))
-         (decoded (if (typep backend 'application-command-operation)
-                      (let* ((command   (application-operation-backend backend))
-                             (arguments (mapcar #'application-client--command-value arguments)))
-                        (when (and (eq (application-command-definition-name command)
-                                       'application--builtin-settings-command)
-                                   (rest arguments)
-                                   (typep (first arguments) '(or string symbol)))
-                          (setf (second arguments)
-                                (application-client--setting-value (first arguments) (second arguments))))
-                        (application-operation--command-invocation command arguments))
-                      (progn
-                        (unless (evenp (length arguments))
-                          (error 'application-client-unavailable :reason "Tool arguments require key and value pairs."))
-                        (loop for (key value) on arguments by (partial #'nthcdr 2)
-                              append (list key (if (application-client--structured-data-p value)
-                                                   (cl-llm-provider-api:output-sexp->json value)
-                                                   value)))))))
-    (multiple-value-bind (result delivery)
-        (application-client-operation-invoke application backend decoded)
-      (values (handler-case
-                  (list :result   (application-client--json-data result :preserve-nil-p t)
-                        :delivery delivery)
-                (error ()
-                  nil))
-              delivery))))
+(-> application-client--tool-arguments (list) list)
+(defun application-client--tool-arguments (arguments)
+  "Decode the unique string keys and structured values of one tool invocation."
+  (unless (and (evenp (length arguments))
+               (loop with seen = (make-hash-table :test #'equal)
+                     for (key) on arguments by #'cddr
+                     always (and (non-empty-string-p key) (not (gethash key seen))
+                                 (setf (gethash key seen) t))))
+    (error 'application-client-invalid-argument :message "Tool arguments require unique string keys."))
+  (loop for (key value) on arguments by #'cddr
+        append (list key (if (or (application-client--structured-data-p value) (eq value ':null))
+                             (application-client--structured-value value)
+                             value))))
+
+(-> application-client--read-invocation (string) (option list))
+(defun application-client--read-invocation (input)
+  "Read one parenthesized operation without evaluating the source."
+  (when (input-lisp-p input)
+    (handler-case
+        (let ((form (with-standard-io-syntax
+                      (let ((*package* (find-package '#:autolith)))
+                        (self-read-form input :read-eval nil)))))
+          (when (and (consp form) (proper-list-p form) (symbolp (first form)))
+            form))
+      (error ()
+        nil))))
+
+(-> application-client--source-argument (t) t)
+(defun application-client--source-argument (argument)
+  "Return a literal command argument without evaluating Lisp."
+  (unless (typep argument '(or string number character pathname keyword boolean))
+    (error 'application-client-invalid-argument
+           :message "Use literal command arguments or submit the source for Lisp evaluation."))
+  argument)
+
+(-> application-client-invoke
+    (application &key (:operation (option string)) (:arguments list) (:input (option string))
+                      (:admit-function (option function))) t)
+(defun application-client-invoke (application &key operation (arguments nil arguments-p) input admit-function)
+  "Decode one operation and return the result of admitting it as channel work."
+  (unless (or (and input (not operation) (not arguments-p))
+              (and operation arguments-p (not input)))
+    (error 'application-client-invalid-argument
+           :message "Provide input or an operation name and arguments."))
+  (unless admit-function
+    (error 'application-client-operation-unavailable))
+  (let* ((form    (and input (application-client--read-invocation input)))
+         (name    (or operation (and form (string-downcase (symbol-name (first form))))))
+         (backend (if name
+                      (application-client-operation-find application name)
+                      (error 'application-client-invalid-argument
+                             :message "Input must contain one registered command.")))
+         (decoded (cond
+                    ((typep backend 'application-command-operation)
+                     (let* ((command   (application-operation-backend backend))
+                            (arguments (if form
+                                           (mapcar #'application-client--source-argument (rest form))
+                                           (mapcar #'application-client--command-value arguments))))
+                       (when (and (eq (application-command-definition-name command)
+                                      'application--builtin-settings-command)
+                                  (rest arguments)
+                                  (typep (first arguments) '(or string symbol)))
+                         (setf (second arguments)
+                               (application-client--setting-value (first arguments) (second arguments))))
+                       (application-operation--command-invocation command arguments)))
+                    (input
+                     (error 'application-client-invalid-argument
+                            :message "Call a tool by name with structured arguments."))
+                    (t
+                     (application-client--tool-arguments arguments)))))
+    (unless (application-client-operation-admitted-p backend decoded)
+      (error 'application-client-operation-unavailable))
+    (funcall admit-function backend decoded :queue-p (application-client-operation-queueable-p backend decoded))))
+
+(-> application-client-input-complete-type (application string) list)
+(defun application-client-input-complete-type (application input)
+  "Classify INPUT and report whether it requires more text."
+  (let* ((prefix (input-async-lisp-prefix-length input))
+         (source (if prefix (subseq input prefix) input))
+         (lisp-p (or prefix (input-lisp-p input)))
+         (form   (and (not prefix) (application-client--read-invocation input)))
+         (kind   (cond
+                   ((zerop (length (string-trim '(#\Space #\Tab #\Newline #\Return #\Page) input)))
+                    ':empty)
+                   ((and form (typep (application-operation-find application (first form))
+                                     'application-command-operation))
+                    ':command)
+                   (lisp-p
+                    ':lisp)
+                   (t
+                    ':message))))
+    (list :type kind :complete-p (not (and lisp-p (application-lisp-input-incomplete-p source))))))
+
+(-> application-client-complete (application &key (:input string) (:cursor (option integer))
+                                                 (:kind (option keyword))) list)
+(defun application-client-complete (application &key input cursor kind)
+  "Return up to 64 completion candidates for the prefix of INPUT."
+  (let ((end (or cursor (length input))))
+    (unless (<= 0 end (length input))
+      (error 'application-client-invalid-argument :message "The completion cursor is outside the input."))
+    (let* ((query (subseq input 0 end))
+           (rows  (case kind
+                    (:path
+                     (loop for path in (application-path-search-files application query :limit 64)
+                           collect (list :name path)))
+                    (:mention
+                     (funcall (application-world-mention-function (application-configuration application))
+                              (string-left-trim "@" query)))
+                    (otherwise
+                     (let* ((operations (remove-if-not #'application-client-operation-admitted-p
+                                                       (application-operation-list application :include-aliases-p t)))
+                            (entries    (mapcar #'application-operation-completion-entry operations)))
+                       (append entries
+                               (remove-if-not
+                                (lambda (entry)
+                                  (find (getf entry :primary) entries :test #'equal
+                                        :key                                (lambda (item) (getf item :name))))
+                                (application-operation--command-option-completion-entries))))))))
+      (list :items (loop with remaining = 64
+                         for row in rows
+                         for name = (getf row :name)
+                         when (or (member kind '(:path :mention))
+                                  (uiop:string-prefix-p (string-downcase query) (string-downcase name)))
+                           collect (list :name        (bounded-string name :limit 1024)
+                                         :argument    (getf row :argument)
+                                         :description (when-let ((description (getf row :description)))
+                                                        (bounded-string description :limit 512))
+                                         :primary     (getf row :primary))
+                           and do (decf remaining)
+                         until (zerop remaining))))))

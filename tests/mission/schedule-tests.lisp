@@ -27,6 +27,36 @@
         (terminal-ui-stop (application-ui application)))))
   nil)
 
+(-> mission-schedule-tests--call-with-host (application function) null)
+(defun mission-schedule-tests--call-with-host (application function)
+  "Run FUNCTION on the test thread while the world server handles its schedule deadlines."
+  (unwind-protect
+       (world-server-tests--call-with-server
+        (application-configuration application)
+        (lambda (server)
+          (let ((host (make-instance 'world-host :application application)))
+            (setf (application-world-server application) server
+                  (world-host-thread host) (current-thread))
+            (world-terminal-start application)
+            (setf (world-host-ready-p host) t
+                  (world-host-state host) ':ready)
+            (with-lock-held ((world-server-lock server))
+              (push host (world-server-hosts server)))
+            (unwind-protect
+                 (progn
+                   (world-server-schedule-changed server)
+                   (funcall function))
+              ;; Remove the test thread from the hosts before server shutdown joins them.
+              (with-lock-held ((world-server-lock server))
+                (setf (world-server-hosts server) (remove host (world-server-hosts server))))))))
+    (unwind-protect (world-terminal-stop application)
+      (setf (application-world-server application) nil)))
+  nil)
+
+(defmacro with-mission-schedule-test-host ((application) &body body)
+  "Evaluate APPLICATION once and run BODY while the world server handles its schedules."
+  `(mission-schedule-tests--call-with-host ,application (lambda () ,@body)))
+
 (-> mission-schedule-tests--ticket (list) list)
 (defun mission-schedule-tests--ticket (wakeup)
   "Copy only the occurrence identity and current claim token into an ordinary queue ticket."
@@ -230,23 +260,15 @@
 
 (-> test-mission-schedule-hosted-admission () null)
 (defun test-mission-schedule-hosted-admission ()
-  "Exercise the real daemon timer, input controller command and primary provider budget boundary."
-  (with-test-configuration (configuration root)
+  "Test that a world server deadline admits work through the ordinary input controller."
+  (with-test-configuration (configuration)
     (let* ((application (mission-test--application configuration
                                                    :results (list (mission-test--result "Hosted wakeup observed."))))
            (controller  (application-input-controller-create application :load-pending-p nil
-                                                                          :pending-persistence-enabled-p t :start-reader-p nil))
-           (runtime     (image-daemon:daemon-runtime-create
-                         :directory root :identifier (conversation-identifier (application-conversation application))
-                         :class 'recoverable-world-endpoint :publish-p nil :request-function
-                         (lambda (host request &key socket stream)
-                           (declare (ignore host request socket stream)) (list :ok)))))
+                                                                          :pending-persistence-enabled-p t :start-reader-p nil)))
       (unwind-protect
-           (progn
+           (with-mission-schedule-test-host (application)
              (application-mission-start application (mission-test--specification :turns 1))
-             ;; Install the timer before start, when no listener needs a notification.
-             (application-mission-schedules-host application runtime)
-             (image-daemon:daemon-runtime-start runtime)
              (let ((previous (application-mission-schedules application)))
                (application-mission-schedules-recover application)
                (test-assert
@@ -278,7 +300,7 @@
              (test-assert (eq ':completed (getf (first (getf (cl-jobpond:scheduler-snapshot
                                                               (mission-schedule-scheduler (application-mission-schedules application))) :wakeups)) :state))
                           "ordinary command completion settles the durable occurrence"))
-        (image-daemon:daemon-runtime-stop runtime)
+        (application-input-controller-stop controller)
         (remhash application *mission-schedule-services*)
         (terminal-ui-stop (application-ui application)))))
   nil)
@@ -286,22 +308,15 @@
 (-> test-mission-schedule-hosted-interval-awaits-next-occurrence () null)
 (defun test-mission-schedule-hosted-interval-awaits-next-occurrence ()
   "Leave a recurring mission active after its occurrence without re-prompting the provider."
-  (with-test-configuration (configuration root)
+  (with-test-configuration (configuration)
     (let* ((idle        "Idle until the next native hourly occurrence.")
            (application (mission-test--application configuration
                                                    :results (loop repeat 5 collect (mission-test--result idle))))
            (controller  (application-input-controller-create application :load-pending-p nil
-                                                                          :pending-persistence-enabled-p t :start-reader-p nil))
-           (runtime     (image-daemon:daemon-runtime-create
-                         :directory root :identifier (conversation-identifier (application-conversation application))
-                         :class 'recoverable-world-endpoint :publish-p nil :request-function
-                         (lambda (host request &key socket stream)
-                           (declare (ignore host request socket stream)) (list :ok)))))
+                                                                          :pending-persistence-enabled-p t :start-reader-p nil)))
       (unwind-protect
-           (progn
+           (with-mission-schedule-test-host (application)
              (application-mission-start application (mission-test--specification :turns 5))
-             (application-mission-schedules-host application runtime)
-             (image-daemon:daemon-runtime-start runtime)
              (application-mission-schedule-add application :id "hourly" :content "Port the next package."
                                               :at (1+ (get-universal-time)) :interval 3600)
              (let ((deadline (+ (get-internal-real-time) (* 4 internal-time-units-per-second))))
@@ -323,7 +338,7 @@
                             "the mission stays active for its next occurrence")
                (test-assert (and (not (getf schedule :cancelled)) (getf schedule :next))
                             "the recurring schedule keeps its next deadline")))
-        (image-daemon:daemon-runtime-stop runtime)
+        (application-input-controller-stop controller)
         (remhash application *mission-schedule-services*)
         (terminal-ui-stop (application-ui application)))))
   nil)
@@ -394,25 +409,15 @@
   "Contain a recovered hosted wakeup and accept subsequent input in a real worker."
   ;; Finish cold-cache presentation setup before bounding controller dispatch.
   (application-lisp--source-entry "(+ 1 2)")
-  (with-test-configuration (configuration root)
+  (with-test-configuration (configuration)
     (let* ((application (mission-test--application configuration))
            (controller  (application-input-controller-create
                          application :load-pending-p nil
                          :pending-persistence-enabled-p t :start-reader-p nil))
-           (runtime     (image-daemon:daemon-runtime-create
-                         :directory  root
-                         :identifier (conversation-identifier
-                                      (application-conversation application))
-                         :class 'recoverable-world-endpoint :publish-p nil :request-function
-                         (lambda (host request &key socket stream)
-                           (declare (ignore host request socket stream))
-                           (list :ok))))
            (count       0))
       (unwind-protect
-           (progn
+           (with-mission-schedule-test-host (application)
              (application-mission-start application (mission-test--specification))
-             (application-mission-schedules-host application runtime)
-             (image-daemon:daemon-runtime-start runtime)
              (application-mission-schedule-add
               application :id "stale-wakeup" :content "Must not reach provider."
               :at (+ (get-universal-time) 1))
@@ -456,7 +461,6 @@
                                  (application-provider application)))
                           "the stale claim never reaches the provider"))
         (application-input-controller-stop controller)
-        (image-daemon:daemon-runtime-stop runtime)
         (remhash application *mission-schedule-services*)
         (terminal-ui-stop (application-ui application)))))
   nil)
@@ -740,17 +744,12 @@
 (-> test-mission-schedule-provider-failure-notice () null)
 (defun test-mission-schedule-provider-failure-notice ()
   "Drive a real scheduled provider failure and inspect durable occurrence delivery."
-  (with-test-configuration (configuration root)
+  (with-test-configuration (configuration)
     (let* ((failure     (make-condition 'provider-error :message "fixture_private_schedule_failure"
                                                       :code      "fixture_private_schedule_failure"))
            (application (mission-test--application configuration :results (list failure)))
            (controller  (application-input-controller-create
                          application :load-pending-p nil :pending-persistence-enabled-p t :start-reader-p nil))
-           (runtime     (image-daemon:daemon-runtime-create
-                         :directory root :identifier (conversation-identifier (application-conversation application))
-                         :class 'recoverable-world-endpoint :publish-p nil :request-function
-                         (lambda (host request &key socket stream)
-                           (declare (ignore host request socket stream)) (list :ok))))
            (escaped     nil)
            (runner      (symbol-function 'mission-schedule--run)))
       (labels ((wakeups ()
@@ -765,10 +764,8 @@
                                         (getf (rest record) :source)))))
                   (conversation--read-records (conversation-pathname (application-conversation application))))))
         (unwind-protect
-             (progn
+             (with-mission-schedule-test-host (application)
                (application-mission-start application (mission-test--specification))
-               (application-mission-schedules-host application runtime)
-               (image-daemon:daemon-runtime-start runtime)
                (application-mission-schedule-add application :id "failure" :content "Observe scheduled failure."
                                                 :at (1+ (get-universal-time)))
                (let ((deadline (+ (get-internal-real-time) (* 4 internal-time-units-per-second))))
@@ -802,7 +799,7 @@
                               "notices contain no provider payload")
                  (application-mission-schedules-recover application)
                  (test-assert (= 1 (length (notices id))) "reopening the scheduler deduplicates durable notices")))
-          (image-daemon:daemon-runtime-stop runtime)
+          (application-input-controller-stop controller)
           (remhash application *mission-schedule-services*)
           (terminal-ui-stop (application-ui application))))))
   nil)
@@ -1135,10 +1132,10 @@
 
 (-> test-mission-schedule-hosted-notice-resolution () null)
 (defun test-mission-schedule-hosted-notice-resolution ()
-  "Recheck a daemon timer's snapshot after primary recovery changes its outcome."
+  "Test that a world server deadline cannot publish a stale notice after primary recovery."
   (mission-schedule-tests--fixture
    (lambda (application service path clock commands executions)
-     (declare (ignore commands executions))
+     (declare (ignore path commands executions))
      (let* ((now          (get-universal-time))
             (entered      (sb-thread:make-semaphore))
             (release      (sb-thread:make-semaphore))
@@ -1146,17 +1143,10 @@
             (primary      sb-thread:*current-thread*)
             (timer-thread nil)
             (publisher    (symbol-function 'mission-schedule--publish-notice))
-            (runtime      (image-daemon:daemon-runtime-create
-                           :directory  (uiop:pathname-directory-pathname path)
-                           :identifier (conversation-identifier (application-conversation application))
-                           :class 'recoverable-world-endpoint :publish-p nil :request-function
-                           (lambda (host request &key socket stream)
-                             (declare (ignore host request socket stream)) (list :ok)))))
+            (controller   (application-input-controller-create
+                           application :load-pending-p nil :start-reader-p nil)))
        (unwind-protect
             (progn
-              (application-mission-schedules-host application runtime)
-              (image-daemon:daemon-runtime-start runtime)
-              (setf now (get-universal-time))
               (funcall clock now)
               (setf (slot-value service 'run)
                     (lambda (owner content)
@@ -1173,31 +1163,34 @@
                  (list (list 'mission-schedule--publish-notice
                              (lambda (owner wakeup reason)
                                (when (eq reason ':interrupted)
-                                (setf timer-thread sb-thread:*current-thread*)
-                                (sb-thread:signal-semaphore entered)
-                                (unless (sb-thread:wait-on-semaphore release :timeout 10)
-                                  (error "Primary did not release timer publication.")))
+                                 (setf timer-thread sb-thread:*current-thread*)
+                                 (sb-thread:signal-semaphore entered)
+                                 (unless (sb-thread:wait-on-semaphore release :timeout 10)
+                                   (error "Primary did not release scheduled publication.")))
                                (unwind-protect (funcall publisher owner wakeup reason)
                                  (sb-thread:signal-semaphore finished)))))
                  (lambda ()
                    (funcall clock (+ now 10))
-                   (unless (sb-thread:wait-on-semaphore entered :timeout 15)
-                     (error "Daemon timer did not reach occurrence publication."))
-                   (test-assert (and timer-thread (not (eq primary timer-thread)))
-                                "the real daemon timer runs independently of primary recovery")
-                   (let ((notify (symbol-function 'mission-schedule--notify)))
-                     (test-call-with-function-replacements
-                      (list (list 'mission-schedule--notify
-                                  (lambda (owner)
-                                    (sb-thread:signal-semaphore release)
-                                    (funcall notify owner))))
-                      (lambda ()
-                        (application-mission-schedule-resolve application (getf ticket :id)
-                                                              :token (getf ticket :token) :action ':completed))))
-                   (unless (sb-thread:wait-on-semaphore finished :timeout 8)
-                     (error "Daemon timer did not finish occurrence publication."))
-                   (test-assert (null (mission-schedule-test--notices application))
-                                "a resolved outcome cannot publish a stale interruption notice")))))
-         (sb-thread:signal-semaphore release)
-         (image-daemon:daemon-runtime-stop runtime)))))
+                   (with-mission-schedule-test-host (application)
+                     (unwind-protect
+                          (progn
+                            (unless (sb-thread:wait-on-semaphore entered :timeout 15)
+                              (error "World server did not reach occurrence publication."))
+                            (test-assert (and timer-thread (not (eq primary timer-thread)))
+                                         "the world server handles deadlines independently of primary recovery")
+                            (let ((notify (symbol-function 'mission-schedule--notify)))
+                              (test-call-with-function-replacements
+                               (list (list 'mission-schedule--notify
+                                           (lambda (owner)
+                                             (sb-thread:signal-semaphore release)
+                                             (funcall notify owner))))
+                               (lambda ()
+                                 (application-mission-schedule-resolve application (getf ticket :id)
+                                                                       :token (getf ticket :token) :action ':completed))))
+                            (unless (sb-thread:wait-on-semaphore finished :timeout 8)
+                              (error "World server did not finish occurrence publication."))
+                            (test-assert (null (mission-schedule-test--notices application))
+                                         "a resolved outcome cannot publish a stale interruption notice"))
+                       (sb-thread:signal-semaphore release)))))))
+         (application-input-controller-stop controller)))))
   nil)

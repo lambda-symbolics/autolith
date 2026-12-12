@@ -25,46 +25,34 @@
   *world-sidebar-minimum-columns*)
 
 (defmethod screen-panel-set-visible ((panel world-sidebar) visible-p)
-  "Allow gathering while the sidebar is visible."
+  "Resume gathering while visible and request fresh rows after a failed observation."
   (with-lock-held ((world-sidebar-lock panel))
     (unless (eq visible-p (world-sidebar-visible-p panel))
       (setf (world-sidebar-visible-p panel) visible-p)
       (when visible-p
-        (setf (world-sidebar-refreshed-at panel) nil)
+        (when (and (world-sidebar-connected-p panel) (third (world-sidebar-observation panel)))
+          (setf (world-sidebar-dirty-p panel) t))
         (sb-thread:condition-broadcast (world-sidebar-condition-variable panel)))))
   nil)
 
 (defmethod screen-panel-refresh ((panel world-sidebar))
-  "Take the newest gathered world and return whether the entries changed.
-
-A started sidebar's thread gathers; without one the panel gathers itself when
-a refresh is due."
-  (unless (world-sidebar-visible-p panel)
-    (return-from screen-panel-refresh nil))
-  (if (world-sidebar-gatherer panel)
-      (with-lock-held ((world-sidebar-lock panel))
-        (when (and (world-sidebar-visible-p panel) (not (world-sidebar-stopping-p panel)))
-          (if-let ((observation (and (shiftf (world-sidebar-observation-pending-p panel) nil)
-                                     (world-sidebar-observation panel))))
-            (destructuring-bind (inputs time failure) observation
-              (if failure
-                  (world-sidebar--mark-stale panel failure (or inputs (world-sidebar-inputs panel)))
-                  (world-sidebar--accept panel inputs time)))
-            (when-let ((index (world-sidebar-index panel)))
-              (unless (equal (sidebar-index-current index) (world-sidebar-current panel))
-                (world-sidebar--take panel (world-sidebar-inputs panel)))))))
-      (let ((now  (funcall (world-sidebar-clock-function panel)))
-            (last (world-sidebar-refreshed-at panel)))
-        (unless (and last
-                     (< (- now last) (* *world-sidebar-refresh-seconds* internal-time-units-per-second)))
-          (setf (world-sidebar-refreshed-at panel) now)
-          (handler-case
-              (let ((inputs (world-sidebar--gather panel)))
-                (with-lock-held ((world-sidebar-lock panel))
-                  (world-sidebar--accept panel inputs)))
-            (error (condition)
-              (with-lock-held ((world-sidebar-lock panel))
-                (world-sidebar--mark-stale panel (world-sidebar--failure-name condition)))))))))
+  "Publish prepared rows without waiting for the worker."
+  (with-lock-held ((world-sidebar-lock panel))
+    (when (and (world-sidebar-visible-p panel) (not (world-sidebar-stopping-p panel)))
+      (when-let ((view (shiftf (world-sidebar-prepared panel) nil)))
+        (if (equal (sidebar-projection-current view) (world-sidebar-current panel))
+            (let* ((failure   (sidebar-projection-failure view))
+                   (changed-p (not (equal failure (world-sidebar-failure panel)))))
+              (setf (world-sidebar-failure panel) failure)
+              (unless failure
+                (setf (world-sidebar-last-success-at panel) (sidebar-projection-time view)))
+              (return-from screen-panel-refresh (or (world-sidebar--publish panel view) changed-p)))
+            (progn
+              (setf (world-sidebar-projection-pending-p panel) t)
+              (sb-thread:condition-broadcast (world-sidebar-condition-variable panel)))))
+      (when-let ((index (world-sidebar-index panel)))
+        (unless (equal (sidebar-index-current index) (world-sidebar-current panel))
+          (world-sidebar--take panel (world-sidebar-inputs panel)))))))
 
 (defmethod screen-panel-focus ((panel world-sidebar))
   "Start at the channel this terminal shows."

@@ -1,335 +1,35 @@
 (in-package #:autolith)
 
-;;;; -- CLI Conversation Selection Tests --
-
-(-> test-cli-resume-prefixes () null)
-(defun test-cli-resume-prefixes ()
-  "Test exact and prefix selection across stored and live conversations."
-  (with-test-configuration (configuration root)
-    (declare (ignore root))
-    (configuration-ensure-directories configuration)
-    ;; The inbox must not match any of the selector fragments below.
-    (test-call-with-function-replacements
-     (list (list 'conversation-identifier-generate
-                 (lambda (root &key timestamp reserved-identifiers)
-                   (declare (ignore root timestamp reserved-identifiers))
-                   "q444444")))
-     (lambda () (world-ensure-inbox configuration)))
-    (let ((statuses nil))
-      (labels ((save (identifier title)
-                 "Persist a selectable conversation with a distinguishing title."
-                 (let ((conversation (conversation-create configuration :identifier identifier)))
-                   (conversation-append-user-message conversation (format nil "Work on ~A" title))
-                   (conversation-set-title conversation title))
-                 (world-channel-register configuration identifier
-                                         :workspace (world-workspace-name (config :working-directory configuration))))
-
-               (select (prefix identifier)
-                 "Assert PREFIX selects IDENTIFIER."
-                 (test-assert (string= (main-resolve-conversation configuration prefix) identifier)
-                              "a unique prefix or exact ID selects the canonical stored ID"))
-
-               (reject (prefix expected)
-                 "Assert PREFIX reports every EXPECTED detail as a selection error."
-                 (let ((condition
-                         (handler-case
-                             (progn (main-resolve-conversation configuration prefix) nil)
-                           (configuration-error (condition) condition))))
-                   (test-assert
-                    (and condition
-                         (every (lambda (detail) (search detail (autolith-error-message condition)))
-                                expected))
-                    "a failed selector reports every matching full ID and available context"))))
-        (test-call-with-function-replacements
-         (list (list 'world-terminal-statuses
-                     (lambda (client-configuration)
-                       (declare (ignore client-configuration))
-                       statuses)))
-         (lambda ()
-           (reject "b" nil)
-           (save "b6uouHJ" "First workspace task")
-           (dolist (prefix '("b" "B" "b-" "b6" "b-6" "uou" "UOUHJ" "b6uouHJ" "b-6uouHJ"))
-             (select prefix "b6uouHJ"))
-           (dolist (prefix '("" "b--6" "b6uouHJx" "../b" "*"))
-             (reject prefix nil))
-           (save "b6uouHK" "Second workspace task")
-           (let ((empty (conversation-create configuration :identifier "b6uouHL")))
-             (test-assert
-              (not (find (conversation-pathname empty) (conversation-list configuration) :test #'equal))
-              "a fresh live conversation can be absent from the saved-conversation picker")
-             (setf statuses
-                   (list (list :world-terminal-status :conversation-id "b6uouHL" :session-id "b6uouHL"
-                               :conversation-title "Live empty task" :pid 424242
-                               :cwd (namestring (config :working-directory configuration))))))
-           (select "b6uouHL" "b6uouHL")
-           (select "b-6uouHL" "b6uouHL")
-           (dolist (prefix '("b" "b-6" "b6uouH"))
-             (reject prefix (list "b-6uouHJ" "b-6uouHK" "b-6uouHL"
-                                  "First workspace task" "Second workspace task"
-                                  "Live empty task" "424242"
-                                  (namestring (config :working-directory configuration)))))
-           (select "b6uouHJ" "b6uouHJ")
-           (setf statuses
-                 (append statuses
-                         (list (list :world-terminal-status :conversation-id "b6uouHJ" :pid 424243))))
-           (select "b-6uouHJ" "b6uouHJ")
-           (save "abcdef1" "Short exact ID")
-           (save "abcdef123456" "Legacy first task")
-           (save "abcdef234567" "Legacy second task")
-           (dolist (case '(("abcdef1" "abcdef1")
-                           ("a-bcdef1" "abcdef1")
-                           ("abcdef12" "abcdef123456")
-                           ("DEF12" "abcdef123456")
-                           ("ABCDEF12" "abcdef123456")
-                           ("ABCDEF123456" "abcdef123456")))
-             (select (first case) (second case)))
-           (reject "ABC" '("abcdef1" "abcdef123456" "abcdef234567"))
-           (reject "a-b" '("abcdef1" "abcdef123456" "abcdef234567"))
-           (let ((identifiers
-                   (loop for character across "ABCDEFGHJKLMNPQR"
-                         collect (format nil "z1234~Cz" character))))
-             (dolist (identifier identifiers)
-               (save identifier (format nil "Task ~A" identifier)))
-             (reject "z" (mapcar #'conversation-identifier-display identifiers)))
-           (world-channel-register configuration "b6uouHJ"
-                                   :workspace (world-workspace-name
-                                               (config :working-directory configuration)))
-           (world-participant-rename configuration "b6uouHJ" "builder")
-           (dolist (designator '("builder" "BUILDER" "@builder" "/builder"))
-            (select designator "b6uouHJ"))
-           (reject "@nobody" '("No participant"))
-           (let* ((world (world-load configuration))
-                  (home  (world-channel-create configuration :id "bworld1"
-                          :owner                                 (participant-identifier (world-human-participant world))
-                          :workspace                             (namestring (config :working-directory configuration)))))
-             (world-participant-create configuration :kind ':agent :name "unloaded"
-                                       :residence (channel-identifier home))
-             (dolist (designator '("/unloaded" "unloaded" "bworld1" "world1"))
-               (select designator "bworld1"))))))))
-  nil)
-
-
 ;;;; -- Startup Dispatch --
 
 (-> test-cli-world-client-start () null)
 (defun test-cli-world-client-start ()
-  "Test client-owned welcome, explicit starts, failures and channel navigation."
+  "Test that open passes the designator and the attachment mode to the client."
   (with-test-configuration (configuration)
-    (configuration-ensure-directories configuration)
-    (let* ((identifier     "b6uouHJ")
-           (record         (cons #p"unused.sexp"
-                                 (image-daemon:daemon-registry-record
-                                  :identifier identifier :pid 424242)))
-           (opened         nil)
-           (attached       nil)
-           (welcome-notice nil)
-           (attach-notices nil)
-           (queried        nil)
-           (open-error     nil)
-           (attach-error   nil)
-           (started-p      t)
-           (switch-to      nil)
-           (welcomed       0)
-           (welcome-events nil))
-      (update-state--record-success configuration 100 "v99.0.0")
+    (let ((calls nil))
       (test-call-with-function-replacements
-       (list
-        (list 'configuration-create
-              (lambda (&rest arguments) (declare (ignore arguments)) configuration))
-        (list 'installation-provenance-detect
-              (lambda (candidate)
-                (declare (ignore candidate))
-                (make-instance 'installation-provenance :method ':release
-                               :current-tag                     (format nil "v~A" *autolith-version*))))
-        (list 'main--interactive-input-p
-              (lambda () t))
-        (list 'main-resolve-conversation
-              (lambda (resolve-configuration prefix)
-                (declare (ignore resolve-configuration prefix))
-                identifier))
-        (list 'main--welcome-world-client
-              (lambda (screen welcome-configuration directory &rest arguments)
-                (declare (ignore welcome-configuration))
-                (incf welcomed)
-                (setf welcome-notice (getf arguments :update-notice))
-                (test-assert (and (null (world-sidebar-current (world-terminal-screen-panel screen)))
-                                  (equal directory (namestring (uiop:getcwd))))
-                             "welcome has no selected channel and uses the client's launch directory")
-                (let ((event (pop welcome-events)))
-                  (if (functionp event) (funcall event arguments) event))))
-        (list 'world-terminal-endpoint-records
-              (lambda (&rest arguments) (declare (ignore arguments)) (list record)))
-        (list 'world-client-open
-              (lambda (open-configuration &rest arguments)
-                (declare (ignore open-configuration))
-                (when open-error (error open-error))
-                (push arguments opened)
-                (values identifier started-p)))
-        (list 'channel-view-run
-                (lambda (view &key attached-function notice client-version boot-p wait-function
-                                   initial-input update-notice endpoint)
-                   (declare (ignore notice client-version boot-p wait-function initial-input endpoint))
-                  (push update-notice attach-notices)
-                 (let ((channel (channel-subscription-identifier view)))
-                   (test-assert (member channel (list identifier "c6uouHJ") :test #'string=)
-                                "the client attaches to the channel the server opened")
-                   (test-assert (world-terminal-screen-panel (channel-view-screen view))
-                                "plain starts and explicit opens attach with the same world navigation UI")
-                   (push (list channel (if (channel-view-read-only-p view) ':read-only ':control))
-                         attached)
-                   (when attach-error (error attach-error))
-                   (when attached-function (funcall attached-function))
-                   (when switch-to
-                     (list ':switch :session-id (shiftf switch-to nil))))))
-        (list 'world-client-entry
-              (lambda (candidate)
-                (declare (ignore candidate))
-                (cons "world" (list :session-id "world"))))
-        (list 'world-terminal-query-record
-              (lambda (entry operation &optional arguments)
-                (declare (ignore entry))
-                ;; The sidebar's own thread asks for the channels it shows.
-                (unless (eq operation ':channels)
-                  (push (if (eq operation ':close)
-                            (list operation (getf arguments :unattached-only-p))
-                            operation)
-                        queried))
-                (list :ok)))
-        (list 'world-terminal-relay-exit
-               (lambda (exit mode &key session-id)
-                  (declare (ignore exit mode session-id)))))
+       (list (list 'configuration-create
+                   (lambda (&rest arguments)
+                     (declare (ignore arguments))
+                     configuration))
+             (list 'world-startup-selection (constantly nil))
+             (list 'main--interactive-input-p (constantly t))
+             (list 'main--run-world-client
+                   (lambda (configuration &rest arguments)
+                     (declare (ignore configuration))
+                     (push (list (getf arguments :conversation-id)
+                                 (getf arguments :attachment-mode)
+                                 (getf arguments :latest-p))
+                           calls))))
        (lambda ()
-         (let ((*error-output* (make-string-output-stream)))
-           (main-dispatch '())
-           (test-assert (and (= welcomed 1) (= (length opened) 1) (null attached)
-                             (getf (first opened) :inbox-p) (not (getf (first opened) :attach-expected-p))
-                             (null queried))
-                        "a bare launch preloads home without attaching and shows the welcome banner")
-           (setf opened nil attached nil welcome-events (list (list ':switch :session-id identifier)))
-           (main-dispatch '())
-           (test-assert (and (= welcomed 2) (= (length opened) 2) (= (length attached) 1)
-                             (getf (second opened) :inbox-p)
-                             (equal (getf (first opened) :channel) identifier))
-                        "selecting home from the welcome screen attaches to the preloaded channel")
-           (test-assert (and welcome-notice (search "99.0.0" welcome-notice) (search "(update)" welcome-notice)
-                             (equal attach-notices '(nil)))
-                        "the welcome includes the cached release and the update command before handoff")
-           (dolist (text '("First request" "(+ 1 2)" "? (+ 1 2)"))
-             (let* ((submission (list :action ':submit :payload text))
-                    (request    (list ':switch :new-p t :initial-input submission))
-                    (received   nil))
-               (setf opened nil attached nil welcome-events (list request))
-               (test-call-with-function-replacements
-                (list (list 'channel-view-run
-                            (lambda (view &key attached-function initial-input &allow-other-keys)
-                              (declare (ignore view))
-                              (push initial-input received)
-                              (funcall attached-function))))
-                (lambda () (main-dispatch '())))
-               (test-assert (and (= (length opened) 2) (getf (first opened) :new-p)
-                                 (equal received (list submission)))
-                            "first text, direct Lisp and async Lisp each open one channel and arrive once")))
-           (dolist (stage '(:open :attach))
-             (let* ((text       "Keep this first request")
-                    (submission (list :action ':submit :payload text))
-                    (request    (list ':switch :new-p t :initial-input submission))
-                    (failure    (make-condition 'world-terminal-error :operation stage :message "Injected refusal."))
-                    (restored   nil))
-               (setf welcome-events
-                     (list (lambda (arguments)
-                             (declare (ignore arguments))
-                             (if (eq stage ':open) (setf open-error failure) (setf attach-error failure))
-                             request)
-                           (lambda (arguments)
-                             (setf restored (getf arguments :input) open-error nil attach-error nil)
-                             nil)))
-               (main-dispatch '())
-               (test-assert (equal restored text)
-                            "a refused open or attachment restores the first submission to the welcome composer")))
-           (setf opened nil attached nil queried nil)
-           (main-dispatch (list "open" identifier))
-           (main-dispatch (list "open" identifier))
-           (test-assert (and (= (length opened) 2)
-                             (string= (getf (first opened) :channel) identifier)
-                             (= (length attached) 2))
-                        "resuming a conversation opens that channel in the server")
-           (main-dispatch '("open"))
-           (test-assert (and (= (length opened) 3)
-                             (null (getf (first opened) :channel))
-                             (getf (first opened) :latest-p)
-                             (not (getf (first opened) :pick-channel-p)))
-                        "open without an ID asks the server for the latest workspace channel, not a picker")
-           (setf attach-error (make-condition 'world-terminal-error
-                                              :operation ':attach
-                                              :message   "The attachment was rejected."))
-           (test-assert (handler-case
-                             (progn (main-dispatch (list "open" identifier)) nil)
-                          (world-terminal-error (condition)
-                            (and (search "rejected" (autolith-error-message condition))
-                                 (equal queried '((:close t))))))
-                        "a failed attach asks the server to close the channel started for this terminal while nobody controls it")
-           (setf started-p nil
-                 queried   nil)
-           (test-assert (handler-case
-                             (progn (main-dispatch (list "open" identifier)) nil)
-                          (world-terminal-error (condition)
-                            (and (search "rejected" (autolith-error-message condition))
-                                 (null queried))))
-                        "a failed attach leaves a channel the server already served")
-           (setf attach-error nil
-                 open-error   (make-condition 'world-terminal-error
-                                              :operation ':spawn
-                                              :message   "No world server could start."))
-           (test-assert (handler-case
-                             (progn (main-dispatch (list "open" identifier)) nil)
-                          (world-terminal-error (condition)
-                             (search "The world server is not available: No world server could start"
-                                     (autolith-error-message condition))))
-                        "a failed open ends the start with its reason instead of starting directly")
-           (setf open-error     nil
-                 opened         nil
-                 attached       nil
-                 attach-notices nil
-                 switch-to      "c6uouHJ")
-           (main-dispatch (list "open" identifier))
-           (test-assert (and (= (length opened) 2)
-                             (string= (getf (second opened) :channel) identifier)
-                             (string= (getf (first opened) :channel) "c6uouHJ")
-                             (= (length attached) 2)
-                             (null switch-to))
-                        "a switch request opens the named channel and attaches to it")
-           (test-assert (equal (reverse attach-notices) (list welcome-notice nil))
-                        "a direct start shows the cached notice once across both attachments")
-           (dolist (arguments (list (list "open" identifier "--read-only")
-                                    '("open" "--read-only")))
-             (setf opened nil attached nil)
-             (main-dispatch arguments)
-             (test-assert (and (= (length attached) 1)
-                               (eq (second (first attached)) ':read-only))
-                          "read-only open observes an explicit channel or the latest workspace channel"))
-           (setf opened nil attached nil switch-to "c6uouHJ")
-           (main-dispatch (list "open" identifier "--read-only"))
-           (test-assert (and (= (length attached) 2)
-                             (every (lambda (attachment) (eq (second attachment) ':read-only)) attached))
-                        "read-only navigation observes each channel without acquiring control")
-           (test-call-with-function-replacements
-            (list (list 'main--interactive-input-p (lambda () nil)))
-            (lambda ()
-              (test-assert (handler-case
-                              (progn (main-dispatch (list "open" identifier "--read-only")) nil)
-                             (configuration-error () t))
-                           "read-only open rejects noninteractive input instead of submitting it")))
-           (setf opened nil)
-           (main-dispatch (list "open" identifier "--immutable"))
-           (test-assert (equal (getf (first opened) :launch) '(:immutable-p t))
-                        "the options a start states explicitly travel with the open")
-           (setf opened nil)
-           (main-dispatch (list "open" identifier "--model" "model" "--permissions" "full"))
-           (let ((launch (getf (first opened) :launch)))
-             (test-assert (and (equal (getf launch :model) "model")
-                               (eq (getf launch :permission-mode) ':full-access))
-                          "explicit live opens forward the same launch options as other starts")))))))
+         (main-dispatch '("open" "@unloaded" "--read-only"))
+         (main-dispatch '("open"))))
+      (test-assert (equal (reverse calls) '(("@unloaded" :read-only nil) (nil :control t)))
+                   "An explicit designator reaches the world client unchanged. A bare open selects the latest channel.")))
   nil)
+
+
+;;;; -- Client Welcome --
 
 (-> test-client-welcome-layout () null)
 (defun test-client-welcome-layout ()
@@ -409,6 +109,10 @@
              (*terminal-resize-pending-p* nil))
         (test-call-with-function-replacements
          (list
+          (list 'main--welcome-agent-counts
+                (lambda (connection directory)
+                  (declare (ignore connection directory))
+                  (values 0 0)))
           (list 'terminal-start (lambda (candidate) (declare (ignore candidate)) (setf started-p t)))
           (list 'terminal-stop (lambda (candidate) (when (eq candidate terminal) (setf stopped-p t))))
           (list 'platform-watch-terminal-resize
@@ -424,7 +128,7 @@
                   (declare (ignore arguments))
                   (setf last-frame frame (world-terminal-screen-frame candidate) frame))))
          (lambda ()
-          (let ((exit (main--welcome-world-client screen configuration "/launch/")))
+           (let ((exit (main--welcome-world-client screen configuration :directory "/launch/")))
              (test-assert (and started-p unwatched-p (not stopped-p)
                                (eq last-frame (world-terminal-screen-frame screen))
                                (= (clinedi:frame-snapshot-width last-frame) 44)

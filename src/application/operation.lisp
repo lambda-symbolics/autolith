@@ -560,7 +560,6 @@ never returned. Refresh an unchanged query after two seconds without blocking in
       (application-operation--validate-registry registry *application-command-index*))
     (setf (gethash application *application-operation-applications*) t))
   (application-operation-connect-ui application)
-  (application-presentation-connect application)
   (application-connect-transcript-actions application)
   (application-connect-program-status application))
 

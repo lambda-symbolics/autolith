@@ -14,13 +14,9 @@
       (agentcomms:acp-invalid-params "Input text must not be blank."))
     (when (> (length text) 262144)
       (agentcomms:acp-invalid-params "Input text exceeds the character limit."))
-    (with-lock-held ((channel-subscription-lock session))
-      (when (channel-subscription-closed-p session)
-        (error 'acp-extension-unavailable :reason "The session is closing.")))
-    (let ((reply (channel-subscription-submit session text :steer-p steer-p
-                                     :source                        (if steer-p ':steering ':queue))))
+    (let ((reply (channel-subscription-submit session text :steer-p steer-p :source (unless steer-p ':queue))))
       (agentcomms:json-object "accepted" t
-                              "delivery" (if (and steer-p (getf reply :busy-p)) "steering" "queued")))))
+                             "delivery" (if (eq (getf reply :status) ':steering) "steering" "queued")))))
 
 (-> acp-extension-steer (acp-session hash-table) hash-table)
 (defun acp-extension-steer (session params)

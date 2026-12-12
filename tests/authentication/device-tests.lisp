@@ -176,6 +176,115 @@
          "saved credentials are attributed to Autolith's private store")))
     nil))
 
+(-> device-authentication-test--protected-login () null)
+(defun device-authentication-test--protected-login ()
+  "Test that device sign-in only saves credentials after approval."
+  (dolist (expected '(:authenticated :cancelled :disconnected))
+    (with-test-configuration (configuration)
+      (let* ((application (make-instance 'application :configuration configuration))
+             (provider    (provider-authentication-provider configuration "chatgpt"))
+             (source      (credential-manager-primary-source (provider-credential-manager provider)))
+             (await       (symbol-function 'application-interaction-await))
+             (hub         (application-client-hub application))
+             (principal   "owner")
+             (connection  (make-world-mux-connection :capabilities '(:interactions :protected-interactions)))
+             (route       (make-world-mux-route :connection connection :principal principal
+                                               :topics *application-interaction-topics*))
+             (challenge   nil)
+             (code        "SYNTHETIC-DEVICE-CODE")
+             (token       "synthetic-access-token"))
+        (labels ((answer (descriptor &key action (value ':null))
+                   "Answer DESCRIPTOR from the admitted route."
+                   (application-interaction-answer application principal
+                                                   :route          route
+                                                   :interaction-id (getf descriptor :id)
+                                                   :revision       (getf descriptor :revision)
+                                                   :action         action
+                                                   :value          value))
+
+                 (request (&key method url headers content)
+                   "Return synthetic code issuance and token exchange results."
+                   (declare (ignore method headers content))
+                   (cond
+                     ((uiop:string-suffix-p url "/deviceauth/usercode")
+                      (values (json-encode (json-object "device_auth_id" "device-fixture"
+                                                        "user_code" code "interval" "1"))
+                              200 nil))
+                     ((uiop:string-suffix-p url "/oauth/token")
+                      (values (json-encode (json-object "id_token" (device-authentication-test--jwt
+                                                                    (json-object "chatgpt_account_id" "device-account"))
+                                                        "access_token" token "refresh_token" "synthetic-refresh-token"))
+                              200 nil))
+                     (t
+                      (error "Unexpected synthetic device authorization request."))))
+
+                 (poll (client authorization)
+                   "Simulate approval, cancellation, or disconnection during device polling."
+                   (declare (ignore client authorization))
+                   (case expected
+                     (:cancelled
+                      (answer challenge :action ':cancel))
+                     (:disconnected
+                      (client-hub--route-cleanup application route ':test-disconnected)
+                      (sb-sys:with-deadline (:seconds 3) (sleep 10))))
+                   (make-instance 'device-authorization-code
+                                  :authorization-code "synthetic-authorization-code"
+                                  :code-verifier      "synthetic-verifier")))
+          (test-call-with-function-replacements
+           (list
+            (list 'world-mux-route-publish
+                  (lambda (target topic &key cursor data operation-id)
+                    (declare (ignore cursor operation-id))
+                    (when (and (eq target route) (eq topic ':interaction-opened) (eq (getf data :kind) ':page))
+                      (setf challenge data))
+                    t))
+            (list 'application-interaction-await
+                  (lambda (interaction)
+                    (let ((descriptor (application-interaction-descriptor interaction)))
+                      (when (eq (getf descriptor :kind) ':picker)
+                        (let ((choice (find-if (lambda (entry)
+                                                (member (getf entry :label) '("chatgpt" "device-code") :test #'equal))
+                                              (getf (getf descriptor :content) :choices))))
+                          (answer descriptor :action ':choose :value (getf choice :id)))))
+                    (funcall await interaction)))
+            (list 'provider-device-authentication-client
+                  (lambda (target)
+                    (declare (ignore target))
+                    (device-authentication-client-create
+                     :issuer "https://issuer.test" :request-function #'request :poll-function #'poll)))
+            (list 'chatgpt-oauth-login
+                  (lambda (manager &key stream open-browser-p)
+                    (declare (ignore manager stream open-browser-p))
+                    (error "The device method must not start a browser login.")))
+            (list 'application-present
+                  (lambda (target content)
+                    (declare (ignore target content))
+                    nil)))
+           (lambda ()
+             (let ((*application-client-route*      route)
+                   (*application-interaction-owner* principal))
+               (with-lock-held ((client-hub-lock hub))
+                 (push route (client-hub-routes hub)))
+               (unwind-protect
+                    (multiple-value-bind (status name)
+                        (if (eq expected ':authenticated)
+                            (application-authenticate application nil ':onboarding)
+                            (application-authenticate application "chatgpt" ':device-code))
+                      (test-assert (eq status expected) "Device sign-in returns the expected outcome.")
+                      (test-assert (equal name (if (eq expected ':authenticated) "chatgpt"))
+                                   "The provider name is returned after successful sign-in."))
+                 (with-lock-held ((client-hub-lock hub))
+                   (setf (client-hub-routes hub) nil))))))
+          (test-assert (and (getf challenge :protected-p)
+                            (search code (getf (getf challenge :content) :body)))
+                       "The protected page contains the one-time code.")
+          (let ((saved (credential-source-load source)))
+            (if (eq expected ':authenticated)
+                (test-assert (and saved (equal token (oauth-credentials-access-token saved)))
+                             "approved authorization saves the exchanged credential")
+                (test-assert (null saved) "abandoned authorization does not save a credential")))))))
+  nil)
+
 (-> device-authentication-test--injected-poll () null)
 (defun device-authentication-test--injected-poll ()
   "Verify high-level authentication accepts an injected polling effect."

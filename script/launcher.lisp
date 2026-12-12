@@ -59,7 +59,7 @@ Pristine recovery keeps the default.")
 
 (defstruct launcher-request
   "The launcher options separated from the application arguments."
-  recovery-p from-source-p update-p uninstall-p data-p acp-p run-job-p
+  recovery-p from-source-p update-p uninstall-p data-p acp-p client-p run-job-p
   world-startup-p arguments)
 
 (defun launcher-bootstrap-command-name (source-root)
@@ -132,6 +132,9 @@ before deleting the listed directories."
              (setf (launcher-request-data-p request) t))
            (when (string= argument "acp")
              (setf (launcher-request-acp-p request) t))
+           (when (string= argument "client")
+             (setf (launcher-request-client-p request) t
+                   options-ended-p t))
            (when (string= argument "run-job")
              (setf (launcher-request-run-job-p request) t)))
          (setf command-seen-p t)
@@ -516,6 +519,8 @@ before deleting the listed directories."
          (run-source))
         ((launcher-active-image-valid-p context)
          (run-core))
+        ((launcher-request-client-p request)
+         (run-source))
         ((and (interactive-stream-p *standard-input*)
               (interactive-stream-p *error-output*))
          (ecase (launcher-offer-bootstrap context)
@@ -626,7 +631,17 @@ boot therefore leaves the generation identity available to recovery."
                        (uiop:pathname-directory-pathname (truename *load-truename*))))
          (request     (launcher-parse arguments))
          (context     (launcher-context source-root))
-         (console     (launcher-enable-console-styling (launcher-capture-console))))
+         (client-p    (launcher-request-client-p request))
+         (console     (unless client-p
+                        (launcher-enable-console-styling (launcher-capture-console)))))
+    (when client-p
+      (return-from launcher-main
+        (cond
+          ((launcher-request-recovery-p request)
+           (launcher-note "The client command cannot start through interactive recovery.")
+           64)
+          (t
+           (launcher-run-active context request)))))
     (unwind-protect
          (cond
            ((and (launcher-request-acp-p request)

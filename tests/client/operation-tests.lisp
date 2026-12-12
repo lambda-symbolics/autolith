@@ -1,228 +1,260 @@
 (in-package #:autolith)
 
-;;;; -- Headless Operation Admission Tests --
+;;;; -- Native Application Methods --
 
-(-> client-operation-tests--apply-cwd (application) null)
-(defun client-operation-tests--apply-cwd (application)
-  "Run a decoded cwd invocation at the boundary, without evaluating its display label."
-  (let* ((operation  (application-client-operation-find application "cwd"))
-         (command    (application-operation-backend operation))
-         (target     (merge-pathnames "client native cwd/" (uiop:temporary-directory)))
-         (invocation (make-instance 'application-command-invocation
-                                    :input "(cwd)" :syntax ':lisp :name "cwd" :remainder ""
-                                    :argument nil :arguments (list target)
-                                    :supplied-argument-count 1 :command command))
-         (received   nil))
-    (test-call-with-function-replacements
-     (list (list 'application-set-working-directory
-                 (lambda (owner location)
-                   (setf received (list owner location))
-                   location)))
-     (lambda ()
-       (test-assert
-        (application-clients-call-as-work
-         application
-         (lambda ()
-           (and (equal "scheduled" (nth-value 1 (application-client-operation-invoke application operation invocation)))
-                (null received))))
-        "a busy decoded cwd is accepted before it executes")
-       (test-assert (task-tests--wait-until (lambda () received) 10)
-                    "the channel executes the scheduled command at its next boundary")
-       (test-assert (equal (list application target) received)
-                    "the boundary passes the native pathname, not the display label"))))
-  nil)
+(-> client-operation-tests--error-code (function) (option keyword))
+(defun client-operation-tests--error-code (function)
+  "Return the public error code from FUNCTION, or NIL on success."
+  (handler-case (progn (funcall function) nil)
+    (world-mux-request-error (condition)
+      (world-mux-request-error-code condition))))
 
 (-> test-client-operation-admission () null)
 (defun test-client-operation-admission ()
-  "Exercise shared permission admission, scheduling, publication and ACP parity."
-  (world-server-tests--call
-   (lambda (server configuration root)
-     (let* ((entry       (world-client-entry configuration))
-            (channel     (getf (rest (world-server-tests--open entry (world-tests--workspace root "admission")))
-                               :session-id))
-            (application (world-host-application (world-server--find-host server channel)))
-            (connection  (world-terminal-client-connect (world-terminal--find-record configuration channel)
-                                                    :name "admission test"))
-            (entered     (sb-thread:make-semaphore))
-            (release     (sb-thread:make-semaphore))
-            (publication (symbol-function 'application-clients-publish-state))
-            (published   nil)
-            (waiter      nil))
-        (labels ((invoke (name &optional input)
-                   "Invoke NAME through the shared client parameter decoder and operation admission."
-                   (application-client-invoke application :operation name
-                                                          :arguments (when input (list input))))
-
-                 (saved-mode ()
-                   "Read the mode from private state, independently of live publication."
-                   (application--saved-permission-mode configuration (application-conversation application)))
-
-                 (idle ()
-                   "Wait until the channel has finished its preceding command."
-                   (test-assert
-                    (task-tests--wait-until
-                     (lambda ()
-                       (not (application-input-controller-busy-p
-                             (application-input-controller application))))
-                     10)
-                    "preceding channel work reaches idle")))
-         (unwind-protect
-              (test-call-with-function-replacements
-               (list (list 'application-clients-publish-state
-                           (lambda (owner)
-                             (push (application-permission-mode owner) published)
-                             (funcall publication owner))))
-               (lambda ()
-                 (dolist (mode '(:auto :ask :full-access))
-                   (world-terminal-client-call connection ':mode :value mode)
-                   (idle)
-                   (test-assert (eq mode (application-permission-mode application))
-                                "structured modes use the registered permissions command")
-                   (test-assert (eq mode (saved-mode))
-                                "structured mode changes persist for this channel"))
-                 (test-assert (equal '(:full-access :ask :auto) published)
-                              "executed mode commands publish their resulting state")
-                 (setf published nil)
-                 (dolist (available-p '(nil t))
-                   (test-call-with-function-replacements
-                    (list (list 'application--command-sandbox-available-p (constantly available-p)))
-                    (lambda ()
-                      (let* ((picker (application--permission-mode-items application))
-                             (modes  (gethash "modes" (acp-service--modes (make-instance 'acp-session))))
-                             (rows   (gethash "availableModes" modes))
-                             (item   (find "sandbox" picker
-                                           :test #'equal
-                                           :key  (lambda (row) (getf row :name))))
-                             (row    (find "sandboxed" rows
-                                           :test #'equal
-                                           :key  (lambda (row) (gethash "id" row)))))
-                        (test-assert (and (eq available-p (not (null item)))
-                                          (eq available-p (not (null row))))
-                                     "terminal choices and ACP advertised modes agree with host capability.")))))
-                 (test-call-with-function-replacements
-                  (list (list 'application--command-sandbox-available-p (constantly nil)))
-                  (lambda ()
-                    (test-assert
-                     (handler-case (progn (world-terminal-client-call connection ':mode :value ':sandboxed) nil)
-                       (world-terminal-error () t))
-                     "structured sandbox mode retains the command sandbox guard")
-                    (idle)
-                    (test-assert
-                      (handler-case (progn (invoke "permissions" :sandbox) nil)
-                        (configuration-error () t))
-                     "ACP invocation preserves the sandbox configuration condition")))
-                 (test-assert (and (eq ':full-access (application-permission-mode application))
-                                   (null published))
-                              "failed admission does not mutate or publish mode state")
-                 (dolist (name '("permissions" "no-such-client-operation"))
-                   (test-assert
-                    (handler-case (progn (invoke name) nil)
-                      (application-client-operation-unavailable () t))
-                    "missing operations and argument-dependent terminal ownership keep shared admission errors"))
-                 (test-assert
-                  (handler-case
-                      (progn
-                        (application-client-operation-find application "no-such-client-operation")
-                        nil)
-                    (application-client-operation-unavailable () t))
-                  "application admission has its own transport-independent condition")
-                 (setf waiter
-                       (make-thread
-                        (lambda ()
-                          (application-clients-call-as-work
-                           application
-                           (lambda ()
-                             (sb-thread:signal-semaphore entered)
-                             (sb-thread:wait-on-semaphore release))))
-                        :name "client admission active work"))
-                 (test-assert (sb-thread:wait-on-semaphore entered :timeout 10)
-                              "a real channel work item owns execution")
-                 (world-terminal-client-call connection ':mode :value ':auto)
-                 (let ((result (invoke "permissions" :ask)))
-                   (test-assert (and (stringp (getf result :result))
-                                     (equal "scheduled" (getf result :delivery)))
-                                "native invocation returns safe-boundary acceptance"))
-                 (test-assert (and (eq ':full-access (application-permission-mode application))
-                                   (null published)
-                                   (eq ':full-access (saved-mode)))
-                              "busy mode acceptance neither applies nor publishes before the safe boundary")
-                 (test-assert
-                  (equal "scheduled" (getf (invoke "mission" :status) :delivery))
-                  "a mission command is accepted for the safe boundary")
-                 (sb-thread:signal-semaphore release)
-                 (join-thread waiter)
-                 (setf waiter nil)
-                 (test-assert
-                  (task-tests--wait-until (lambda () (= 2 (length published))) 10)
-                  "both scheduled commands execute and publish at the channel boundary")
-                 (test-assert (and (equal '(:ask :auto) published)
-                                   (eq ':ask (application-permission-mode application))
-                                   (eq ':ask (saved-mode)))
-                              "safe-boundary execution preserves command ordering and persistence")
-                 (idle)
-                 (let ((result (invoke "permissions" :auto)))
-                    (test-assert (and (null (getf result :result))
-                                      (null (getf result :delivery))
-                                      (eq ':auto (application-permission-mode application)))
-                                 "idle native invocation returns the command's NIL result"))
-                 (client-operation-tests--apply-cwd application)))
-           (sb-thread:signal-semaphore release)
-           (when waiter (join-thread waiter))
-           (world-terminal-client-close connection))))))
+  "Decode named and literal invocations before admitting durable channel work."
+  (with-test-configuration (configuration)
+    (let ((application (make-instance 'application :configuration configuration))
+          (admissions  nil))
+      (flet ((admit (operation invocation &key queue-p)
+               "Observe one decoded operation without running it."
+               (push (list (application-operation-name operation)
+                           (application-command-invocation-arguments invocation)
+                           queue-p)
+                     admissions)
+               '(:submission-id "accepted")))
+        (dolist (fields '((:operation "permissions" :arguments (:ask))
+                          (:input "(permissions :auto)")))
+          (test-assert (equal '(:submission-id "accepted")
+                              (application-client-dispatch application ':invoke fields :admit-function #'admit))
+                       "the dispatch reply is the admission result"))
+        (dolist (case '((:unsupported       (:operation "permissions" :arguments nil))
+                        (:unsupported       (:operation "auth" :arguments ("chatgpt")))
+                        (:invalid-arguments (:input "(permissions (quote :ask))"))
+                        (:invalid-arguments (:operation "permissions" :arguments (:ask) :input "(permissions)"))
+                        (:invalid-arguments (:input "(permissions :ask) (permissions :auto)"))))
+          (destructuring-bind (code fields) case
+            (test-assert (eq code (client-operation-tests--error-code
+                                   (lambda ()
+                                     (application-client-dispatch application ':invoke fields
+                                                                  :admit-function #'admit))))
+                         "invalid or terminal-owned input does not reach admission")))
+        (test-assert (equal '(("permissions" (:auto) t) ("permissions" (:ask) t)) admissions)
+                     "only explicit permission changes reached queue admission"))))
   nil)
 
 (-> test-client-operation-catalog-authority () null)
 (defun test-client-operation-catalog-authority ()
-  "Read semantic methods over the shared transport and derive choices from registration."
-  (world-server-tests--call
-   (lambda (server configuration root)
-     (declare (ignore server))
-     (let* ((entry      (world-client-entry configuration))
-            (channel    (getf (rest (world-server-tests--open
-                                     entry (world-tests--workspace root "catalog")))
-                             :session-id))
-            (connection (world-terminal-client-connect
-                         (world-terminal--find-record configuration channel) :name "catalog test"))
-            (command    (application-command-find "permissions")))
-       (labels ((request (command)
-                  "Call one registered native method without an ACP session."
-                  (getf (world-terminal-client-call connection command) :result)))
-         (unwind-protect
-              (progn
-                 (let ((state (request ':client-state)))
-                  (test-assert (eq ':ok (getf state :outcome))
-                               "state is a server-owned semantic endpoint")
-                  (test-assert (stringp (getf (getf state :value) :workspace))
-                             "state returns structured application data"))
-                 (let* ((catalog (request ':operations))
-                        (items   (getf (getf catalog :value) :items))
-                        (row     (find "permissions" items :test #'equal
-                                       :key                      (lambda (item) (getf item :name)))))
-                  (test-assert row "the registered command appears in the shared catalogue")
-                  (test-assert (equal (getf row :help) (application-command-tip command))
-                             "command help comes from registered metadata")
-                  (test-assert
-                     (equalp (getf row :choices)
-                             (application-command-static-options command))
-                   "supported textual choices use the structured client's argument encoding"))
-                 (test-call-with-function-replacements
-                  (list (list 'application--permission-mode-catalogue
-                              (lambda ()
-                                '((:full-access :full "Full access")
-                                  (:ask :ask "Ask")))))
-                  (lambda ()
-                    (test-assert (equal '(:full-access :ask)
-                                        (application-client-permission-modes))
-                                 "mode support and ordering follow the canonical permission catalogue")
-                    (test-assert
-                     (handler-case
-                         (progn (application-client-permission-input ':auto) nil)
-                       (application-client-operation-unavailable () t))
-                     "choices absent from the catalogue cannot be encoded as permission inputs")
-                    (test-assert
-                     (handler-case
-                         (progn (world-terminal-client-call connection ':mode :value ':auto) nil)
-                       (world-terminal-error () t))
-                     "structured mode admission honors the current supported choices"))))
-           (world-terminal-client-close connection))))))
+  "Project registered choices and distinguish busy command admission from idle-only tools."
+  (with-test-configuration (configuration)
+    (let* ((registry    (make-instance 'tool-registry))
+           (application (make-instance 'application :configuration configuration
+                                                    :tool-registry registry))
+           (command     (application-command-find "permissions"))
+           (tool        (make-instance 'application-operation-test-tool
+                                       :namespace   "client-test"
+                                       :name        "echo"
+                                       :description "Exercise idle-only tool admission."
+                                       :parameters  (tool-object-schema (json-object) nil)))
+           (tool-name   (tool-canonical-name tool))
+           (controller  (make-instance 'application-input-controller
+                                       :application application :main-thread (current-thread))))
+      (tool-registry-register registry tool)
+      (setf (application-input-controller application) controller)
+      (flet ((name (item) (getf item :name))
+             (admit (operation arguments &key queue-p)
+               "Refuse idle-only work at the transport admission boundary."
+               (declare (ignore operation arguments))
+               (unless queue-p
+                 (error 'application-client-operation-busy))))
+        (let ((items (getf (application-client-dispatch application ':operations nil) :items)))
+          (test-assert (getf (find tool-name items :key #'name :test #'equal) :admitted-p)
+                       "a registered tool is admissible while idle")
+          (test-assert (not (find "auth" items :key #'name :test #'equal))
+                       "a terminal-owned command is not offered for native invocation"))
+        (test-call-with-function-replacements
+         (list (list 'application-input-controller-busy-p (constantly t)))
+         (lambda ()
+           (let* ((items (getf (application-client-dispatch application ':operations nil) :items))
+                  (row   (find "permissions" items :key #'name :test #'equal)))
+             (test-assert (and row (getf row :admitted-p) (not (getf row :accepts-empty-p)))
+                          "permission changes can queue even while busy")
+             (test-assert (equal (getf row :choices) (application-command-static-options command))
+                          "choices are derived from command registration")
+             (test-assert (not (getf (find tool-name items :key #'name :test #'equal) :admitted-p))
+                          "the tool is not admissible while busy")
+             (test-assert (eq ':busy (client-operation-tests--error-code
+                                      (lambda ()
+                                        (application-client-dispatch application ':invoke
+                                                                     (list :operation tool-name :arguments nil)
+                                                                     :admit-function #'admit))))
+                          "the tool requires idle-only admission")))))))
+  nil)
+
+(-> test-client-upload-scope () null)
+(defun test-client-upload-scope ()
+  "Stage images in chunks and hand off scoped references at durable acceptance."
+  (with-test-configuration (configuration root)
+    (let* ((application (make-instance 'application :configuration configuration))
+           (owner       (application-client-upload-store-create :configuration configuration))
+           (stranger    (application-client-upload-store-create :configuration configuration))
+           (bytes       (base64-string-to-usb8-array *test-conversation-tiny-png*))
+           (split       12)
+           (first-chunk (usb8-array-to-base64-string (subseq bytes 0 split)))
+           (last-chunk  (usb8-array-to-base64-string (subseq bytes split)))
+           (spool       (application-client-upload--root configuration)))
+      (flet ((upload (&rest fields)
+               "Stage one chunk through the native dispatch."
+               (application-client-dispatch application ':upload fields :channel-id "owner" :upload-store owner)))
+        (unwind-protect
+             (let* ((partial (upload :name "tiny.png" :content first-chunk :more-p t))
+                    (id      (getf partial :resource-id)))
+               (test-assert (and (getf partial :more-p) (= split (getf partial :size)))
+                            "the first chunk returns its cumulative size")
+               (flet ((handoff (store channel identifiers)
+                        "Attempt to accept the identified uploads without retaining them."
+                        (application-client-upload-handoff store channel identifiers :function #'identity)))
+                 (test-assert (eq ':conflict (client-operation-tests--error-code
+                                              (lambda () (handoff owner "owner" (list id)))))
+                              "partial images cannot be handed off")
+                 (test-assert (eq ':conflict (client-operation-tests--error-code
+                                              (lambda ()
+                                                (upload :resource-id id :offset (1+ split) :content last-chunk))))
+                              "a wrong offset does not advance the upload")
+                 (let ((ready (upload :resource-id id :offset split :content last-chunk)))
+                   (test-assert (and (equal id (getf ready :resource-id))
+                                     (equal "image/png" (getf ready :mime))
+                                     (= (length bytes) (getf ready :size))
+                                     (not (getf ready :more-p)))
+                                "the final chunk completes the same image reference"))
+                 (dolist (scope (list (list stranger "owner") (list owner "other")))
+                   (test-assert (eq ':not-found (client-operation-tests--error-code
+                                                 (lambda () (handoff (first scope) (second scope) (list id)))))
+                                "another connection or channel cannot use the reference"))
+                 (test-assert (eq ':invalid-arguments (client-operation-tests--error-code
+                                                       (lambda () (handoff owner "owner" (list id id)))))
+                              "duplicate IDs are refused without consuming the reference")
+                 (catch 'acceptance-failed
+                   (application-client-upload-handoff
+                    owner "owner" (list id)
+                    :function (lambda (pathnames)
+                                (application-client-upload-drop owner "owner" (list id))
+                                (test-assert (probe-file (first pathnames)) "drop cannot discard a reserved image")
+                                (test-assert (eq ':busy (client-operation-tests--error-code
+                                                         (lambda () (handoff owner "owner" (list id)))))
+                                             "a concurrent handoff cannot use a reserved reference")
+                                (throw 'acceptance-failed nil))))
+                 (let ((source
+                         (application-client-upload-handoff
+                          owner "owner" (list id)
+                          :function
+                          (lambda (pathnames)
+                            (let ((source (first pathnames)))
+                              (with-open-file (stream source :element-type '(unsigned-byte 8))
+                                (let ((actual (make-array (file-length stream) :element-type '(unsigned-byte 8))))
+                                  (read-sequence actual stream)
+                                  (test-assert (equalp bytes actual) "retry receives the complete image bytes")))
+                              (test-assert
+                               (eq ':not-found (client-operation-tests--error-code
+                                                (lambda ()
+                                                  (application-client-upload-reinstate-pathnames
+                                                   owner "owner" (list source (merge-pathnames "missing.png" root))))))
+                               "recall fails when any queued image cannot be copied")
+                              (test-assert (= 1 (length (uiop:directory-files spool))) "failed recall discards its copies")
+                              (let ((restored (application-client-upload-reinstate-pathnames owner "owner" (list source))))
+                                (test-assert (and (= 1 (length restored)) (not (equal id (first restored))))
+                                             "recall issues a fresh reference")
+                                (application-client-upload-drop owner "other" restored)
+                                (test-assert (= 2 (length (uiop:directory-files spool)))
+                                             "another channel cannot drop the recalled copy")
+                                (application-client-upload-drop owner "owner" restored)
+                                (test-assert (= 1 (length (uiop:directory-files spool))) "rollback discards the copy"))
+                              source)))))
+                   (test-assert (not (probe-file source)) "acceptance removes the staged source")
+                   (test-assert (eq ':not-found (client-operation-tests--error-code
+                                                 (lambda () (handoff owner "owner" (list id)))))
+                                "an accepted reference cannot be reused")))
+               (upload :name "partial.png" :content first-chunk :more-p t)
+               (let ((id (getf (upload :name "ready.png" :content *test-conversation-tiny-png*) :resource-id)))
+                 (catch 'disconnect
+                   (application-client-upload-handoff
+                    owner "owner" (list id)
+                    :function (lambda (pathnames)
+                                (application-client-upload-store-close owner)
+                                (test-assert (and (probe-file (first pathnames)) (= 1 (length (uiop:directory-files spool))))
+                                             "disconnect discards unreserved sources but retains the active handoff")
+                                (throw 'disconnect nil))))
+                 (test-assert (null (uiop:directory-files spool)) "unwinding after disconnect discards the active source")))
+          (application-client-upload-store-close owner)
+          (application-client-upload-store-close stranger)))))
+  nil)
+
+(-> test-client-setting-revision () null)
+(defun test-client-setting-revision ()
+  "Refuse stale setting edits and return the revision needed to retry."
+  (with-test-configuration (configuration)
+    (let ((application (make-instance 'application :configuration configuration))
+          (name        "turn-timestamps-p"))
+      (test-call-with-function-replacements
+       (list (list 'application-clients-publish-state (constantly nil)))
+       (lambda ()
+         (let* ((before (find name (getf (application-client-dispatch application ':settings nil) :items)
+                              :key (lambda (item) (getf item :name)) :test #'equal))
+                (value  (not (getf before :value)))
+                (after  (application-client-dispatch application ':set-setting
+                                                     (list :name name :value value :revision (getf before :revision)))))
+           (test-assert (and (eq value (getf after :value))
+                             (not (equal (getf before :revision) (getf after :revision))))
+                        "a matching revision applies the native boolean and returns a new revision")
+           (test-assert
+            (handler-case
+                (progn
+                  (application-client-dispatch application ':set-setting
+                                               (list :name name :value (not value) :revision (getf before :revision)))
+                  nil)
+              (world-mux-request-error (condition)
+                (and (eq ':conflict (world-mux-request-error-code condition))
+                     (equal (getf after :revision) (getf (world-mux-request-error-details condition) :revision)))))
+            "stale edits report the current revision without applying the update")
+           (test-assert (eq value (application-turn-timestamps-p application)) "the applied value is authoritative"))
+         (let ((oversized (/ (ash 1 256))))
+           (setf (config :cost-limit configuration) oversized)
+           (let* ((reply (list :reply :id 1 :result (application-client-dispatch application ':settings nil)))
+                  (page  (getf (rest (world-frame-decode (world-frame-encode reply))) :result))
+                  (row   (find "cost-limit" (getf page :items)
+                               :key (lambda (item) (getf item :name)) :test #'equal)))
+             (test-assert (and row (null (getf row :value)) (null (getf row :adjustable-p))
+                               (non-empty-string-p (getf row :reason)))
+                          "an oversized cost limit is unavailable in an encodable settings reply")
+             (test-assert (eq ':permission-denied
+                              (client-operation-tests--error-code
+                               (lambda ()
+                                 (application-client-dispatch application ':set-setting
+                                                              (list :name "cost-limit" :value 0
+                                                                    :revision (getf row :revision))))))
+                          "the native setting editor cannot change the unavailable value")
+             (test-assert (= oversized (config :cost-limit configuration))
+                          "the local cost limit is preserved")))))))
+  nil)
+
+(-> test-client-usage-frame-bounds () null)
+(defun test-client-usage-frame-bounds ()
+  "Test the numeric boundary for channel usage and job rows."
+  (with-test-configuration (configuration)
+    (let* ((conversation (conversation-create configuration :identifier "usage-bounds"))
+           (application  (make-instance 'application :configuration configuration
+                                                     :conversation  conversation))
+           (oversized    (ash 1 256))
+           (largest      (1- oversized))
+           (usage        (list (list "input_tokens" oversized) (list "output_tokens" largest)
+                               (list "cached_input_tokens" 0)))
+           (state-usage  (application-client--usage application usage))
+           (job-row      (application-client--job-row
+                          (list :job-id "one" :state ':running :progress (list :usage usage)))))
+      (test-assert (equal (list :input nil :output largest :cached 0)
+                          (getf job-row :usage))
+                   "the job row omits out-of-range counts and preserves zero and the boundary")
+      (test-assert (and (null (getf state-usage :input)) (null (getf state-usage :context-used))
+                        (null (getf state-usage :context-measured-p))
+                        (eql (getf state-usage :output) largest) (eql (getf state-usage :cached) 0))
+                   "channel state treats oversized input as unavailable without losing bounded counts")))
   nil)

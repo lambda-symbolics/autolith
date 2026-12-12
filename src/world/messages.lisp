@@ -22,11 +22,6 @@
 (defparameter *world-outbox-version* 1
   "The readable outbox format version.")
 
-(defvar *world-message-unserved-function* nil
-  "A function called with each channel a message reached that no process serves, or NIL.
-
-The world server sets it while it runs, so a message wakes the agent it is for.")
-
 (deftype world-delivery-kind ()
   "The reason for delivery. The reader accepts :SUBSCRIPTION from older inboxes."
   '(member :post :subscription :mention :notice))
@@ -242,7 +237,7 @@ whether to write."
           (sexp-store:store-error (cause)
             (world--store-error cause)))
       (when changed-p
-        (world-change-notify configuration :domains '(:inbox :status))))))
+        (world-change-notify configuration :domains '(:inbox :status) :channel-id channel-identifier)))))
 
 (-> world-inbox-deliveries (configuration string) list)
 (defun world-inbox-deliveries (configuration channel-identifier)
@@ -712,36 +707,33 @@ provenance and steering intent."
 
 (-> world-message-notify (configuration list) list)
 (defun world-message-notify (configuration channel-identifiers)
-  "Tell the live process serving each of CHANNEL-IDENTIFIERS to read its inbox.
-
-Returns the identifiers that were reached. A channel nobody serves keeps its
-inbox until a process installs its conversation. When one of them is the
-person's inbox, every channel the world server serves shows the new unread
-count."
-  (let ((records (handler-case (world-terminal-endpoint-records configuration)
-                   (error ()
-                     nil)))
-        (reached nil))
-    (dolist (channel-identifier channel-identifiers)
-      (when-let ((record (find channel-identifier records
-                               :key  (lambda (entry) (getf (rest (rest entry)) :session-id))
-                               :test #'equal)))
+  "Notify the destination hosts after the inbox writes. Return the channels already served."
+  (let ((server   (world-server-local configuration))
+        (person-p (world-message--person-inbox-among-p configuration channel-identifiers))
+        (reached  nil))
+    (if server
+        (progn
+          (dolist (channel channel-identifiers)
+            (handler-case
+                (when (world-server-deliver-channel server channel)
+                  (push channel reached))
+              (autolith-error ()
+                nil)))
+          (when person-p (world-server-person-unread-changed server)))
         (handler-case
-            (let ((record (rest record)))
-              (when (eq (first (world-terminal-call
-                                (world-terminal--record-port record)
-                                (world-terminal--record-token record) ':message
-                                :arguments (list :action ':channel :id channel-identifier)))
-                        ':ok)
-                (push channel-identifier reached)))
-          (error ()
-            nil))))
-    (when (world-message--person-inbox-among-p configuration channel-identifiers)
-      (application-world-notify-person configuration))
-    (when *world-message-unserved-function*
-      (dolist (channel-identifier channel-identifiers)
-        (unless (member channel-identifier reached :test #'string=)
-          (funcall *world-message-unserved-function* channel-identifier))))
+            (when-let ((connection (world-startup-connect configuration)))
+              (unwind-protect
+                   (progn
+                     (dolist (channel channel-identifiers)
+                       (handler-case
+                           (when (world-mux-call connection ':wake-channel :channel-id channel)
+                             (push channel reached))
+                         (autolith-error ()
+                           nil)))
+                     (when person-p (world-mux-call connection ':person-unread)))
+                (world-mux-close connection)))
+          (autolith-error ()
+            nil)))
     (nreverse reached)))
 
 (-> world-message--person-inbox-among-p (configuration list) boolean)
@@ -756,19 +748,20 @@ count."
 
 (-> world-message-send
     (configuration &key (:sender string) (:channel string) (:text string) (:mentions list)
-                        (:notify-p boolean) (:now timestamp) (:post-p boolean)
+                        (:notify-p boolean) (:deliver-p boolean) (:now timestamp) (:post-p boolean)
                         (:source (option string)) (:images list) (:submission list)
                         (:intent (member nil :queue :steering)) (:local-channel (option string)))
     list)
 (defun world-message-send (configuration &key sender channel text mentions (notify-p t)
                                              (now (get-universal-time)) (post-p t) source images
-                                             submission intent local-channel)
+                                             submission intent local-channel (deliver-p t))
   "Send TEXT from participant SENDER to CHANNEL and return :ID, :CHANNELS, :PENDING and :NOTIFIED.
 
-The outbox records each send before delivery. A copy an inbox refuses, or a
-crash skips, resumes under the same ID. MENTIONS adds to the @mentions in TEXT.
-Without POST-P the target gets no post. LOCAL-CHANNEL is serviced by the caller
-and needs no notification."
+Record each send in the outbox before delivery. Retry pending deliveries
+under the original message ID. MENTIONS adds to the @mentions in TEXT.
+With POST-P NIL, omit the target post. Skip notification to LOCAL-CHANNEL.
+With DELIVER-P NIL, return the committed ID and pending destinations without
+delivering or notifying for this send."
   (world-message-resume configuration :notify-p notify-p :local-channel local-channel)
   (let* ((world       (world-load configuration))
          (participant (world--require-active-participant world sender ':send))
@@ -802,7 +795,7 @@ and needs no notification."
              (push (image-input-prepare
                     path (merge-pathnames "world/images/" (config :data-root configuration)))
                    attachments))
-           (when-let ((pairs (world-message-plan
+           (let ((pairs (world-message-plan
                               world
                               :sender     participant
                               :channel    target
@@ -817,24 +810,31 @@ and needs no notification."
                               :source     source
                               :submission submission
                               :intent     intent)))
-             (world-outbox-write configuration identifier pairs)
-             (setf published-p t))
-           (multiple-value-bind (delivered refused)
-               (world-message--deliver configuration identifier)
-             (list :id       identifier
-                   :channels delivered
-                   :pending  (mapcar #'first refused)
-                   :notified (and notify-p (world-message-notify
-                                            configuration (remove local-channel delivered :test #'equal))))))
+             (when pairs
+               (world-outbox-write configuration identifier pairs)
+               (setf published-p t))
+             (if deliver-p
+                 (multiple-value-bind (delivered refused)
+                     (world-message--deliver configuration identifier)
+                   (list :id       identifier
+                         :channels delivered
+                         :pending  (mapcar #'first refused)
+                         :notified (and notify-p (world-message-notify
+                                                  configuration (remove local-channel delivered :test #'equal)))))
+                 (list :id identifier :channels nil :pending (mapcar #'first pairs) :notified nil))))
       (unless published-p
         (conversation--delete-image-attachments attachments)))))
 
 (-> world-message-send-human
     (configuration &key (:channel string) (:input (or string user-message-input)) (:mentions list)
-                        (:source (option string)) (:prefer-steering-p boolean) (:local-channel (option string)))
+                        (:source (option string)) (:prefer-steering-p boolean) (:local-channel (option string))
+                        (:deliver-p boolean))
     list)
-(defun world-message-send-human (configuration &key channel input mentions source (prefer-steering-p t) local-channel)
-  "Send the person's INPUT through the channel outbox, preserving its attachments and submission."
+(defun world-message-send-human (configuration &key channel input mentions source (prefer-steering-p t)
+                                                   local-channel (deliver-p t))
+  "Send the person's INPUT through the channel outbox, preserving attachments and submission.
+
+With DELIVER-P NIL, defer delivery of the committed post to the caller."
   (let ((person (world-human-participant (world-load configuration))))
     (unless person
       (error 'world-error :message "No person is in the world yet." :operation ':send))
@@ -846,7 +846,8 @@ and needs no notification."
                                       :intent        (if prefer-steering-p ':steering ':queue)
                                       :mentions      mentions
                                       :source        source
-                                      :local-channel local-channel)))
+                                      :local-channel local-channel
+                                      :deliver-p     deliver-p)))
 
 (-> world-message-idle-wakeups (configuration string) null)
 (defun world-message-idle-wakeups (configuration channel)

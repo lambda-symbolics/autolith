@@ -190,13 +190,13 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
 (-> channel--quiesce (configuration list string) null)
 (defun channel--quiesce (configuration channels tool-name)
   "Ask the world to release idle unattended hosts before TOOL-NAME leases CHANNELS."
-  (when-let ((entry (world-client-entry configuration)))
-    (let ((states (getf (rest (world-terminal-query-record entry ':quiesce
-                                                    (list :channels channels)))
-                       :states)))
-      (dolist (state states)
-        (unless (member (second state) '(:closed :idle))
-          (channel--busy (first state) tool-name :state (second state))))))
+  (let* ((server (world-server-local configuration))
+         (reply  (if server
+                     (world-server-quiesce server channels)
+                     (world-startup-call configuration ':quiesce :fields (list :channels channels)))))
+    (dolist (state (getf reply :states))
+      (unless (member (second state) '(:closed :idle))
+        (channel--busy (first state) tool-name :state (second state)))))
   nil)
 
 (-> channel--busy (string string &key (:state keyword)) nil)

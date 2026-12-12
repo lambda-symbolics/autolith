@@ -446,14 +446,11 @@
   test-fullscreen-boot-linger
   test-fullscreen-boot-reader-diversion
   test-fullscreen-boot-idle-resize
-  test-terminal-fullscreen-relayed-wheel
-  test-detached-fullscreen-streaming
-  test-fullscreen-authentication-lifecycle
+  test-terminal-fullscreen-wheel
   test-terminal-fullscreen-clicks
   test-terminal-fullscreen-drag-copies
   test-terminal-fullscreen-drag-autoscroll
   test-terminal-fullscreen-submit-click
-  test-world-terminal-click-events
   test-terminal-fullscreen-message-jumps
   test-terminal-fullscreen-exit-epilogue)
 
@@ -465,32 +462,16 @@
   test-onboarding-state-publication-failure
   test-onboarding-state-process-merge)
 
-(define-test-suite onboarding-ui
-  test-onboarding-ui-session
-  test-onboarding-ui-restoration
-  test-onboarding-ui-geometry
-  test-onboarding-ui-logo
-  test-onboarding-ui-links
-  test-onboarding-ui-validation
-  test-onboarding-ui-idle-resize)
-
 (define-test-suite onboarding
   test-onboarding-source-rendering
   test-onboarding-source-validation
   test-onboarding-source-catalog
   test-onboarding-source-text
   test-onboarding-first-startup
-  test-startup-saved-model-selection-notice
-  test-onboarding-startup-input
-  test-onboarding-startup-exclusions
   test-onboarding-version-selection
   test-onboarding-incremental-interruption
-  test-onboarding-fullscreen-restoration
-  test-onboarding-startup-interruption
-  test-onboarding-settings-exercise
-  test-onboarding-authentication
-  test-onboarding-openai-api
-  test-onboarding-authentication-pending)
+  test-onboarding-exercises
+  test-onboarding-authentication)
 
 (define-test-suite job-completion-delivery
   test-job-cancellation-warning-once
@@ -559,9 +540,7 @@
 
 (define-test-suite fact-manager
   test-fact-manager-navigation
-  test-fact-manager-layout
   test-fact-manager-note-form
-  test-fact-manager-unsaved-form
   test-fact-manager-lifecycle
   test-fact-manager-command)
 
@@ -737,14 +716,13 @@
   test-world-generated-identifier-released)
 
 (define-test-suite world-server test-world-server-endpoint-recovery
- test-world-server-endpoint-precedence test-world-server-endpoint-escalation
  test-world-server-cold-channels test-world-server-child-maintenance
   test-world-server-child-message-activity
   test-world-server-idle-wakeup
   test-world-server-channel-permission-modes
  test-world-server-wake-channel test-world-server-stop-reason
  test-world-server-client-exit test-world-server-status-line
- test-world-client-stop-outcomes test-world-client-exit-observation
+  test-world-client-stop-outcomes
   test-world-client-new-command
  test-world-server-new-channel test-world-server-tell test-world-server-tell-input-dispatch
  test-world-server-hosting
@@ -754,38 +732,31 @@
  test-world-server-restart-checkpoint
  test-world-server-stop test-world-server-switch
  test-world-channel-command-admission
+ test-world-channel-interrupt-turn
  test-world-server-resume-order test-world-server-open-latest-touched
  test-world-server-startup-inbox
  test-world-server-open-passes-damage test-world-server-generation-warning-once
- test-world-server-open-constraints test-world-client-script-submissions
+  test-world-server-open-constraints
  test-world-client-script test-world-server-starting-host
+ test-world-independent-client-launch
  test-world-server-startup-reservations test-world-server-closing-reservation
  test-world-server-close-without-search-rebuild
  test-world-server-launch-options test-world-server-close-unattached
- test-world-server-attachment-moves-nobody
  test-world-server-person-unread test-world-server-open-before-checkpoint
- test-world-client-joins-winner test-world-client-switch-navigates
- test-world-client-refusal-ends-start test-world-client-switch-failures
- test-world-client-switch-wait test-world-client-open-wait
+  test-world-client-startup-reuses-world test-world-client-switch-navigates
+  test-world-client-refusal-ends-start
+  test-world-client-switch-wait
  test-world-host-health
  test-world-host-cleanup-retry
- test-world-terminal-client-accepted-setup-failure
- test-world-terminal-client-checkpoint-recovery
- test-main-world-client-cleanup-cause
  test-application-conversation-maintenance
  test-conversation-maintenance-admission-probe)
 
 (define-test-suite client-route-lifecycle
-  test-client-input-queue-lifecycle
-  test-channel-view-drafts
-  test-channel-view-history-delivery
+  test-client-route-transcript-recovery
   test-channel-view-input-fairness
-  test-channel-view-detach
-  test-channel-view-initial-replay
-  test-channel-view-durable-history
-  test-channel-view-interleaved-history
-  test-channel-view-stream-history-cut
-  test-channel-view-history-admission)
+  test-channel-view-accepted-setup-failure
+  test-channel-view-semantic-status
+  test-main-world-client-cleanup-cause)
 
 (define-test-suite portable-values
   test-portable-operation-values
@@ -796,50 +767,56 @@
   test-portable-operation-rejections)
 
 (define-test-suite presentation
-  test-presentation-wire-forms
-  test-presentation-model-publishes
-  test-presentation-idle-completion-refresh
-  test-presentation-idle-completion-retry
-  test-presentation-idle-status-phases
-  test-presentation-transport-batches
-  test-presentation-applies
-  test-presentation-pages-and-readers
-  test-presentation-client)
+  test-client-transcript-history
+  test-client-transcript-stream)
 
 (define-test-suite client-protocol
-  test-client-protocol-channel
   test-client-operation-admission
   test-client-operation-catalog-authority
+  test-client-upload-scope
+  test-client-setting-revision
+  test-client-usage-frame-bounds
   test-client-subscription-exact-completion
   test-client-subscription-early-completion
-  test-client-subscription-presentation-boundary
-  test-client-subscription-attachment-cursor
   test-client-subscription-closure-wakes-waiter
-  test-client-subscription-reconnect-drain-admission
-  test-client-subscription-replay-refusal-wakes-waiter
-  test-client-approval-terminal-arbitration
-  test-client-work-values
-  test-client-work-shutdown
-  test-client-protocol-disconnect
-  test-client-protocol-start-failure
   test-client-protocol-frames
-  test-client-protocol-packet-limit
-  test-client-protocol-cursor-tail
-  test-client-protocol-write-failure)
+  test-client-protocol-mux
+  test-client-protocol-checkpoint-output
+  test-independent-client-loopback)
+
+(define-test-suite client-interaction
+  test-semantic-interaction-claims
+  test-semantic-approval-admission
+  test-semantic-picker-revisions
+  test-semantic-restart-arguments)
+
+(define-test-suite terminal-channel-record
+  test-terminal-channel-record-stream
+  test-terminal-channel-record-script
+  test-terminal-channel-record-history)
+
+(define-test-suite channel-view-interaction
+  test-channel-view-interaction-lifecycle
+  test-channel-view-interaction-protected-answer
+  test-channel-view-interaction-form
+  test-channel-view-interaction-onboarding)
+
+(define-test-suite client-ledger
+  test-client-ledger-settlement
+  test-client-ledger-identity
+  test-client-ledger-sensitive
+  test-client-ledger-pressure
+  test-client-ledger-receipt-limits)
 
 (define-test-suite client-evaluation
   test-client-evaluation-request
-  test-client-evaluation-structured-client
-  test-client-evaluation-terminal-client
+  test-client-evaluation-native-route
   test-self-eval-client-target)
 
 (define-test-suite world-sidebar
   test-world-repository-groups
   test-world-repository-group-refresh
   test-world-sidebar-gathers-apart
-  test-world-sidebar-change-feed
-  test-world-change-feed-shutdown
-  test-world-sidebar-runtime-invalidations
   test-world-sidebar-rows
   test-world-sidebar-home
   test-world-sidebar-tree
@@ -847,9 +824,10 @@
   test-world-sidebar-keys
   test-world-sidebar-filter
   test-world-sidebar-command-events
-  test-world-sidebar-finds-conversations-once
   test-world-sidebar-visibility
   test-world-sidebar-freshness test-world-sidebar-first-failure
+  test-world-catalogue-pages
+  test-world-catalogue-resolve-context
   test-world-sidebar-unread)
 
 (define-test-suite preferences
@@ -970,7 +948,6 @@
   test-built-in-application-command-policies
   test-channel-command-admission-safety
   test-built-in-application-command-calls
-  test-open-command-direct
   test-rename-command
   test-channel-id-command
   test-application-typed-boolean-controls
@@ -980,7 +957,6 @@
   test-command-view-generations
   test-command-view-model-warnings
   test-command-view-permissions-and-conversations
-  test-terminal-authentication-streams
   test-application-authentication-command
   test-authentication-preserves-non-copilot-model)
 
@@ -1365,6 +1341,7 @@
   device-authentication-test--timeout
   device-authentication-test--error-echo-containment
   device-authentication-test--declined
+  device-authentication-test--protected-login
   device-authentication-test--missing-account)
 
 (define-test-suite nous-device-authentication
@@ -1550,40 +1527,24 @@
   test-terminal-non-tty-fallback)
 
 (define-test-suite world-terminal
-  test-world-terminal-stop-retry
-  test-world-terminal-endpoint-failure-isolation
-  test-world-terminal-message-dispatch
-  test-world-terminal-conversation-identity
-  test-world-terminal-picker-waits-for-relayed-input
-  test-world-terminal-remote-detach
-  test-world-terminal-checkpoint-source-precheck-order
-  test-world-terminal-checkpoint-reconnect-transition
-  test-world-terminal-checkpoint-reconnect-boundaries
-  test-world-terminal-detached-terminal-lifecycle
-  test-channel-endpoint-exit-relay
-  test-world-terminal-open-instruction-relay
-  test-world-terminal-relay-exit
   test-world-terminal-screen-paints-frames
   test-world-terminal-screen-loading
   test-world-terminal-screen-panel
   test-world-terminal-screen-geometry
-  test-world-terminal-cli-targets
-  test-channel-endpoint-prefixes
-  test-world-terminal-protocol
-  test-world-terminal-client-pids
-  test-world-startup-reader
-  test-world-terminal-attachments)
+  test-channel-view-semantic-panes
+  test-channel-view-recalled-uploads
+  test-channel-view-escape-interrupt
+  test-world-script-stream-settlement
+  test-channel-view-chunked-upload)
 
 (define-test-suite world-startup
   test-world-startup-site-arguments
-  test-world-terminal-lingering-session
-  test-world-startup-spawn)
-
-(define-test-suite world-startup-boundary
-  test-world-startup-cancellation)
+  test-world-startup-spawn
+  test-world-startup-cancellation
+  test-world-startup-readiness
+  test-world-startup-process-ownership)
 
 (define-test-suite session-cli
-  test-cli-resume-prefixes
   test-cli-startup-failure-line
   test-cli-product-identity
   test-cli-world-client-start
@@ -1759,7 +1720,6 @@
   test-application-lisp-evaluation
   test-application-debugger-diagnosis
   test-application-command-debugger
-  test-application-debugger-modal-recoveries
   test-application-lisp-activity
   test-application-lisp-input-routing
   test-application-prompt-marker-reader-order
@@ -1870,8 +1830,7 @@
 (define-test-suite acp
   test-acp-observer-tool-title-previews
   test-acp-observer-submission-provenance
-  test-acp-observer-catch-up-approval-identity
-  test-acp-prompt-submission-outcomes
+  test-acp-observer-recovery-gap
   test-acp-attachment-history-boundary
   test-acp-session-wire-new-prompt-replay-close
   test-acp-session-submission-sources
@@ -1879,6 +1838,8 @@
   test-acp-session-literal-presentations
   test-acp-session-busy-nonprose-prompts
   test-acp-session-cancel-blocked-provider-and-reuse
+  test-acp-session-cancel-before-native-admission
+  test-acp-session-approval-withdrawal
   test-acp-session-cwd-mode-and-unsupported-content
   test-acp-session-disconnect-releases-lease
   test-acp-session-disconnect-cancels-active-submission
@@ -1888,16 +1849,9 @@
   test-acp-session-replay-metadata-and-tool-statuses
   test-acp-session-flushes-thoughts-on-prompt-exit
   test-acp-session-checkpoint-reconnect
-  test-acp-session-disconnected-registration-reload
-  test-acp-session-reconnect-failure
-  test-acp-session-close-during-reconnect
-  test-world-terminal-checkpoint-interrupted-request
-  test-acp-session-close-during-greeting
   test-acp-session-close-preserves-replacement
-  test-acp-session-consecutive-checkpoint-race
   test-acp-session-setup-disconnection
   test-acp-request-interrupted-wire-data
-  test-channel-client-checkpoint-stop-failure
   test-acp-extension-portable-values
   test-acp-extension-wire-state-and-authority
   test-acp-extension-notification-order
@@ -1932,7 +1886,7 @@
   test-acp-launcher-source-stdio-roundtrip
   test-acp-launcher-failure-keeps-stdout-clean
   test-acp-pristine-refused
-  test-acp-launcher-failure-skips-recovery
+  test-protocol-launcher-exit-status
   test-acp-launcher-interrupt-exits-quietly)
 
 (define-test-suite acp-remote
@@ -2004,16 +1958,14 @@
   test-compaction-owner-reactive
   test-compaction-owner-schedule
   test-compaction-owner-terminal-idle
-  test-compaction-owner-acp-idle
   test-compaction-owner-no-fit-product-boundaries
-  test-compaction-owner-no-fit-acp
   test-compaction-owner-no-fit-acp-prompt
-  test-compaction-owner-no-fit-acp-queue
-  test-compaction-owner-no-fit-acp-completion
+  test-compaction-owner-no-fit-queue
+  test-compaction-owner-no-fit-completion
   test-compaction-owner-paid-arrival-fixture
   test-compaction-owner-paid-refusals
   test-compaction-owner-terminal-messages
-  test-compaction-owner-acp-matrix
+  test-compaction-owner-channel-matrix
   test-compaction-owner-idle-matrix
   test-compaction-owner-image-and-reuse
   test-compaction-owner-return-values

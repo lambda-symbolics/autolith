@@ -2,17 +2,17 @@
 
 (-> test-world-host-health () null)
 (defun test-world-host-health ()
-  "Use the same availability for channel status, named opens and retained ownership."
+  "Test that snapshots contain the health of unavailable hosts and that reservations block opens."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry      (world-client-entry configuration))
-            (workspace  (world-tests--workspace root "health"))
-            (identifier (getf (rest (world-server-tests--open entry workspace)) :session-id))
+     (declare (ignore configuration))
+     (let* ((workspace  (world-tests--workspace root "health"))
+            (identifier (getf (world-server-open server (list :directory workspace)) :channel-id))
             (host       (world-server--find-host server identifier))
             (owner      (world-host-thread host))
             (dead       (make-thread (constantly nil) :name "Finished health fixture")))
        (join-thread dead)
-       (test-assert (world-host-live-p host) "a published endpoint has a serving owner")
+       (test-assert (world-host-live-p host) "the host is available once the channel is open")
        (unwind-protect
             (dolist (kind '(:dead-owner :endpoint-failure :controller-failure :closing :checkpoint))
               (setf (world-host-thread host) (if (eq kind ':dead-owner) dead owner)
@@ -27,14 +27,14 @@
                               (constantly (make-condition 'simple-error))))))
                (lambda ()
                  (let* ((health (world-host-health host))
-                        (status (find identifier (world-server-channels server)
-                                      :key  (lambda (packet) (getf (rest packet) :session-id))
+                        (status (find identifier (world-server--channel-snapshots server)
+                                      :key  (lambda (snapshot) (getf snapshot :session-id))
                                       :test #'equal)))
                    (test-assert (and (not (world-host-live-p host))
-                                     (eq (getf (rest status) :host-health) health)
+                                     (eq (getf status :host-health) health)
                                      (world-host-reserved-p host)
                                      (eq host (world-server--find-host server identifier)))
-                                "unavailable endpoints retain one owner and expose their actual lifecycle")
+                                "the snapshot contains the health of the reserved host")
                    (test-assert
                     (handler-case (progn (world-server--check-host-opening host) nil)
                       (world-error () t))
@@ -47,12 +47,12 @@
 
 (-> test-world-host-cleanup-retry () null)
 (defun test-world-host-cleanup-retry ()
-  "Keep the lease through failed mandatory cleanup and retry after the owner exits."
+  "Test that a host retains the lease until mandatory cleanup succeeds."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((entry       (world-client-entry configuration))
-            (workspace   (world-tests--workspace root "cleanup-retry"))
-            (identifier  (getf (rest (world-server-tests--open entry workspace)) :session-id))
+     (declare (ignore configuration))
+     (let* ((workspace   (world-tests--workspace root "cleanup-retry"))
+            (identifier  (getf (world-server-open server (list :directory workspace)) :channel-id))
             (host        (world-server--find-host server identifier))
             (application (world-host-application host))
             (lease       (application-conversation-lease application))

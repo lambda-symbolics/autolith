@@ -1,163 +1,102 @@
 (in-package #:autolith)
 
-;;;; -- Channel Clients --
-
-;;; A channel client is a program that follows one channel through the
-;;; structured client protocol: the terminal client, an editor speaking ACP,
-;;; a GUI. It receives the channel's events as portable plists and sends
-;;; commands back. A client that presents, as the terminal client does, also
-;;; receives the channel's (:ui ...) presentation events and renders them
-;;; itself. An image-daemon attachment handles each client's bounded output
-;;; queue and writer.
-
-(defclass channel-client ()
-  ((identifier
-    :initform      (make-identifier)
-    :reader        channel-client-identifier
-    :type          string
-    :documentation "The identifier this client is known by while it stays attached.")
-   (name
-    :initarg       :name
-    :initform      "client"
-    :reader        channel-client-name
-    :type          string
-    :documentation "What the client says it is, such as acp.")
-   (approves-p
-    :initarg       :approves-p
-    :initform      t
-    :reader        channel-client-approves-p
-    :type          boolean
-    :documentation "Whether the client answers approvals, as an editor does and a script does not.")
-   (evaluates-p
-    :initarg       :evaluates-p
-    :initform      nil
-    :reader        channel-client-evaluates-p
-    :type          boolean
-    :documentation "Whether the client evaluates Common Lisp forms, as one written in Lisp may.")
-   (cancels-evaluation-p
-    :initarg       :cancels-evaluation-p
-    :initform      nil
-    :reader        channel-client-cancels-evaluation-p
-    :type          boolean
-    :documentation "Whether this client explicitly supports evaluation cancellation.")
-   (presents-p
-    :initarg       :presents-p
-    :initform      nil
-    :reader        channel-client-presents-p
-    :type          boolean
-    :documentation "Whether the client renders the channel's presentation, as a terminal client does.")
-   (watches-p
-    :initarg       :watches-p
-    :initform      nil
-    :reader        channel-client-watches-p
-    :type          boolean
-    :documentation "Whether a client that presents only watches: the channel takes no input from it and is not laid out for it.")
-   (pid
-    :initarg       :pid
-    :initform      nil
-    :reader        channel-client-pid
-    :type          (option (integer 1))
-    :documentation "The process a presenting client says it is, or NIL.")
-   (attachment
-    :accessor      channel-client-attachment
-    :type          image-daemon:attachment
-    :documentation "The attachment owning this client's output lifecycle.")
-   (hub
-    :initform      nil
-    :accessor      channel-client-hub
-    :documentation "The hub owning this client's registration, or NIL before attachment."))
-  (:documentation "One structured client following a channel."))
-
-(defclass channel-client-transport (image-daemon:attachment)
-  ((client
-    :initarg       :client
-    :reader        channel-client-transport-client
-    :type          channel-client
-    :documentation "The structured client notified when its transport stops."))
-  (:documentation "Attachment output with structured framing and daemon-owned closure."))
+;;;; -- Channel Event Hub --
 
 (defclass client-hub ()
   ((lock
-    :initform      (make-lock "Autolith channel clients")
+    :initform      (make-lock "Autolith channel subscriptions")
     :reader        client-hub-lock
-    :documentation "The lock guarding the client list.")
-   (change-function
-    :initform nil :accessor client-hub-change-function :type (option function)
-    :documentation "The hosting world's semantic-state invalidation callback, or NIL for a direct channel.")
-   (activity-states
-    :initform      (make-hash-table :test #'eq)
-    :reader        client-hub-activity-states
-    :type          hash-table
-    :documentation "Activity identities and states last invalidated, excluding elapsed time and progress text.")
-   (clients
+    :documentation "Serializes the subscription cut, publication and interaction admission.")
+   (routes
     :initform      nil
-    :accessor      client-hub-clients
-    :type          list
-    :documentation "The structured clients attached to the channel.")
-   (controller
+    :accessor      client-hub-routes
+    :documentation "Committed routes, newest first.")
+   (closed-p
     :initform      nil
-    :accessor      client-hub-controller
-    :documentation "The presenting client that attached or sent a command last, or NIL.")
-   (admitting-p
-    :initform      t
-    :accessor      client-hub-admitting-p
-    :documentation "Whether new structured attachments may join this running channel.")
-   (event-sequence
+    :accessor      client-hub-closed-p
+    :documentation "Whether this hub can no longer admit any routes.")
+   (epoch
+    :initform      (make-identifier)
+    :accessor      client-hub-epoch
+    :documentation "Opaque identity of this in-memory event history.")
+   (cursor
     :initform      0
-    :accessor      client-hub-event-sequence
-    :documentation "The last allocated channel event cursor, guarded by the hub lock.")
-   (event-journal
+    :accessor      client-hub-cursor
+    :documentation "Last allocated event cursor.")
+   (replay-floor
+    :initform      0
+    :accessor      client-hub-replay-floor
+    :documentation "Least cursor from which retained events can be replayed completely.")
+   (journal
     :initform      (make-deque)
-    :reader        client-hub-event-journal
-    :documentation "The bounded chronological tail of sequenced channel events.")
-   (condition-variable
-    :initform      (make-condition-variable :name "Autolith channel approvals")
-    :reader        client-hub-condition-variable
-    :documentation "Signaled when a client answers the pending approval or a client leaves.")
-   (approval
-    :initform      nil
-    :accessor      client-hub-approval
-    :documentation "The approval the channel waits on, or NIL.")
+    :reader        client-hub-journal
+    :documentation "Chronological replay rows, their byte costs and audience restrictions.")
+   (journal-bytes
+    :initform      0
+    :accessor      client-hub-journal-bytes
+    :documentation "Total serialized size of retained rows.")
+   (interactions
+    :initform      (make-hash-table :test #'equal)
+    :reader        client-hub-interactions
+    :documentation "Interaction descriptors and waiters, guarded by the hub lock.")
    (evaluations
     :initform      nil
     :accessor      client-hub-evaluations
-    :type          list
-    :documentation "The evaluations the channel waits for clients to finish.")
+    :documentation "Pending evaluator requests, guarded by the hub lock.")
+   (submissions
+    :initform      (make-hash-table :test #'equal)
+    :reader        client-hub-submissions
+    :documentation "Owner and operation metadata for unsettled submissions.")
+   (onboarding-route
+    :initform      nil
+    :accessor      client-hub-onboarding-route
+    :documentation "Exact route claiming the asynchronous startup tour.")
+   (change-function
+    :initform      nil
+    :accessor      client-hub-change-function
+    :documentation "World semantic-state invalidation callback, if hosted.")
+   (pending-input-publication
+    :initform      nil
+    :accessor      client-hub-pending-input-publication
+    :documentation "Latest accepted (controller generation counts), guarded by the hub lock.")
+   (activity-publication
+    :initform      nil
+    :accessor      client-hub-activity-publication
+    :documentation "Latest published activity replacement, guarded by the hub lock.")
+   (activity-published-at
+    :initform      0
+    :accessor      client-hub-activity-published-at
+    :documentation "Monotonic time of the last activity publication, guarded by the hub lock.")
+   (judgments
+    :initform      (make-hash-table :test #'eq)
+    :reader        client-hub-judgments
+    :documentation "Active judgment IDs and start times by exact route, guarded by the hub lock.")
    (usage
     :initform      nil
     :accessor      client-hub-usage
-    :type          list
-    :documentation "The latest provider usage the channel measured, as (NAME COUNT) pairs.")
+    :documentation "Latest provider usage, as an immutable list of (NAME COUNT) pairs.")
+   (keybinds-snapshot
+    :initform      nil
+    :accessor      client-hub-keybinds-snapshot
+    :documentation "The latest immutable keybinding snapshot for channel state.")
    (verified-models
     :initform      (make-hash-table :test #'equal :synchronized t)
     :reader        client-hub-verified-models
-    :documentation "Recent successful requests keyed by (registered provider name, exact model ID)."))
-  (:documentation "The structured clients of one application's channel."))
+    :documentation "Recent successful requests by provider and exact model identity."))
+  (:documentation "Semantic delivery and request ownership for one loaded channel."))
 
+(defvar *application-client-route* nil
+  "The exact admitted subscription for the current client operation, if any.")
 
-;;;; -- Policy --
+(defparameter *application-client-replay-count* 64
+  "Maximum retained channel events.")
 
-(defparameter *channel-client-journal-limit* 10000
-  "Maximum channel events retained for cursor-based reconnection.")
+(defparameter *application-client-replay-bytes* (* 256 1024)
+  "Maximum serialized byte cost of retained channel events.")
 
-(-> channel-client--queue-event (channel-client list) boolean)
-(defun channel-client--queue-event (client event)
-  "Queue EVENT without transport cleanup; return whether CLIENT must disconnect."
-  (handler-case
-      (eq (image-daemon:attachment-try-send (channel-client-attachment client) event) ':overflow)
-    ;; A malformed packet disconnects its recipient, not the publishing channel.
-    (error ()
-      t)))
-
-(-> application-clients--record-sequence (application) integer)
-(defun application-clients--record-sequence (application)
-  "Return the last durable sequence of APPLICATION's current conversation."
-  (if (and (slot-boundp application 'conversation) (application-conversation application))
-      (1- (conversation-next-sequence (application-conversation application)))
-      0))
-
-
-;;;; -- Publishing --
+(defparameter *application-interaction-topics*
+  '(:interaction-opened :interaction-updated :interaction-settled)
+  "Topics required to follow a live interaction from admission through settlement.")
 
 (-> client-hub-note-change (client-hub &optional list) null)
 (defun client-hub-note-change (hub &optional (domains '(:status)))
@@ -166,309 +105,542 @@
     (funcall function domains))
   nil)
 
-(-> application-clients (application) list)
-(defun application-clients (application)
-  "Return the structured clients attached to APPLICATION's channel."
-  (let ((hub (application-client-hub application)))
-    (with-lock-held ((client-hub-lock hub))
-      (copy-list (client-hub-clients hub)))))
-
 (-> application-clients-attached-p (application) boolean)
 (defun application-clients-attached-p (application)
-  "Return true while a structured client follows APPLICATION's channel."
-  (not (null (application-clients application))))
-
-(-> application-clients-approving-p (application) boolean)
-(defun application-clients-approving-p (application)
-  "Return true while a structured client that answers approvals follows APPLICATION's channel."
-  (not (null (some #'channel-client-approves-p (application-clients application)))))
-
-(-> channel-client--receives-p (channel-client list) boolean)
-(defun channel-client--receives-p (client event)
-  "Return true when EVENT is CLIENT's to receive.
-
-A client that presents receives the presentation events and nothing else; it
-renders what they describe. Every other client receives the rest: records,
-streamed text and status, which it presents its own way."
-  (eq (eq (first event) ':ui)
-      (channel-client-presents-p client)))
-
-(-> channel-client-controls-p (channel-client) boolean)
-(defun channel-client-controls-p (client)
-  "Return true when CLIENT presents the channel to someone who can answer it, not only watch it."
-  (and (channel-client-presents-p client)
-       (not (channel-client-watches-p client))))
-
-(-> application-clients-controlled-p (application &key (:except (option channel-client))) boolean)
-(defun application-clients-controlled-p (application &key except)
-  "Return true while a client whose user can answer the channel presents APPLICATION's channel.
-
-EXCEPT, a client that is leaving, does not count."
-  (not (null (some (lambda (client)
-                     (and (not (eq client except))
-                          (channel-client-controls-p client)))
-                   (application-clients application)))))
-
-(-> application-clients-note-controller (application channel-client) null)
-(defun application-clients-note-controller (application client)
-  "Remember CLIENT as the one its user is at, when it controls: questions and channel switches go to it."
-  (when (channel-client-controls-p client)
-    (let ((hub       (application-client-hub application))
-          (changed-p nil))
-      (with-lock-held ((client-hub-lock hub))
-        (unless (eq (client-hub-controller hub) client)
-          (setf (client-hub-controller hub) client
-                changed-p t)))
-      (when changed-p
-        (client-hub-note-change hub))))
-  nil)
-
-(-> application-controlling-client (application) (option channel-client))
-(defun application-controlling-client (application)
-  "Return the client APPLICATION's user is at, or NIL when none controls the channel.
-
-That is the controlling client that attached or sent a command last, while it
-stays attached, and otherwise the one that attached last. A client that only
-watches is never it."
+  "Return true while any route follows APPLICATION's channel."
   (let ((hub (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
-      (let ((controller (client-hub-controller hub)))
-        (if (and controller (member controller (client-hub-clients hub)))
-            controller
-            (find-if #'channel-client-controls-p (client-hub-clients hub)))))))
+      (not (null (client-hub-routes hub))))))
 
-(-> channel-client-tell (channel-client keyword &rest t) boolean)
-(defun channel-client-tell (client operation &rest fields)
-  "Send presentation OPERATION with FIELDS to CLIENT alone and return true while it is attached."
-  (unless (channel-client-closed-p client)
-      (channel-client-enqueue client (list* ':ui ':operation operation fields))
-    t))
+(-> client-hub--route-receives-p (t keyword t) boolean)
+(defun client-hub--route-receives-p (route topic audience)
+  "Check ROUTE's topic and the event's authorized audience."
+  (and (not (null (member topic (world-mux-route-topics route))))
+       (cond
+         ((eq audience t)
+          t)
+         ((eq (first audience) ':scope)
+          (and (second audience) (equal (second audience) (application-client--route-scope route))))
+         (t
+          (not (null (member (world-mux-route-principal route) audience :test #'equal)))))))
 
-(-> application-client-tell (application keyword &rest t) boolean)
-(defun application-client-tell (application operation &rest fields)
-  "Send presentation OPERATION with FIELDS to the controlling client alone and return true when it has one.
-
-Use this for what only the terminal its user is at should do, such as moving
-to another channel."
-  (let ((client (application-controlling-client application)))
-    (and client
-         (apply #'channel-client-tell client operation fields))))
-
-(-> application-clients-finish-presenting (application keyword &rest t) null)
-(defun application-clients-finish-presenting (application operation &rest fields)
-  "Tell every presenting client presentation OPERATION with FIELDS as the last thing it hears, then let it go.
-
-Each client is given the daemon's stop deadline to take what was queued for
-it, so the word reaches a client that reads before the endpoint closes."
-  (let ((event (list* ':ui ':operation operation fields)))
-    (dolist (client (remove-if-not #'channel-client-presents-p (application-clients application)))
-      (channel-client-finish client event)))
+(-> client-hub--drop-oldest (client-hub) null)
+(defun client-hub--drop-oldest (hub)
+  "Discard the oldest replay row and advance the replay floor."
+  (destructuring-bind (row size audience attribution) (deque-pop-front (client-hub-journal hub))
+    (declare (ignore audience attribution))
+    (decf (client-hub-journal-bytes hub) size)
+    (setf (client-hub-replay-floor hub) (getf row :cursor)))
   nil)
 
-(-> application-client-attached-p (application channel-client) boolean)
-(defun application-client-attached-p (application client)
-  "Return true while CLIENT follows APPLICATION's channel."
-  (not (null (member client (application-clients application)))))
+(-> client-hub--retain-event (client-hub list t &key (:attribution list)) null)
+(defun client-hub--retain-event (hub row audience &key attribution)
+  "Retain ROW if it fits. An oversized or unencodable row clears replay through its cursor."
+  (let* ((journal (client-hub-journal hub))
+         (size    (handler-case (length (world-frame-encode (append row (rest attribution))))
+                    (world-frame-error ()
+                      nil))))
+    (if (and size (<= size *application-client-replay-bytes*))
+        (progn
+          (deque-push-back journal (list row size audience attribution))
+          (incf (client-hub-journal-bytes hub) size)
+          (loop while (or (> (deque-count journal) *application-client-replay-count*)
+                          (> (client-hub-journal-bytes hub) *application-client-replay-bytes*))
+                do (client-hub--drop-oldest hub)))
+        (progn
+          (loop until (zerop (deque-count journal))
+                do (client-hub--drop-oldest hub))
+          (setf (client-hub-replay-floor hub) (getf row :cursor)))))
+  nil)
 
-(-> application-presenting-client-pids (application) (values (option integer) list))
-(defun application-presenting-client-pids (application)
-  "Return the controlling client's process and the sorted processes of the other presenting clients."
-  (let ((controller (application-controlling-client application)))
-    (values (and controller (channel-client-pid controller))
-            (sort (remove-duplicates
-                   (loop for client in (application-clients application)
-                         for pid = (channel-client-pid client)
-                         when (and pid (channel-client-presents-p client)
-                                   (not (eq client controller)))
-                           collect pid))
-                  #'<))))
+(-> client-hub--protected-route-p (t) boolean)
+(defun client-hub--protected-route-p (route)
+  "Return true if ROUTE has negotiated private interaction delivery."
+  (not (null (member ':protected-interactions
+                     (world-mux-connection-capabilities (world-mux-route-connection route))))))
 
-(-> client-hub--world-change-p (client-hub list) boolean)
-(defun client-hub--world-change-p (hub event)
-  "Report semantic runtime changes under HUB's lock without invalidating on activity age updates."
-  (if (eq (first event) ':ui)
-      (let ((operation (getf (rest event) :operation)))
-        (case operation
-          ((:agent-activities :command-activities)
-           (let ((states (loop for activity in (getf (rest event) :activities)
-                               collect (list (getf activity :id) (getf activity :state)))))
-             (unless (equal states (gethash operation (client-hub-activity-states hub)))
-               (setf (gethash operation (client-hub-activity-states hub)) states)
-               t)))
-          (otherwise
-           (not (null (member operation '(:turn :status :title :idle-details :pending-inputs
-                                          :program-status :local-activity)))))))
-      (not (null (member (first event) '(:state :record :status :work-finished :approval :approval-settled))))))
+(-> client-hub--publish-locked
+    (client-hub keyword t &key (:operation-id (option string)) (:operation-scope (option string)) (:audience t)
+                (:retain-p boolean) (:protected-p boolean))
+    null)
+(defun client-hub--publish-locked (hub topic data &key operation-id operation-scope (audience t) (retain-p t) protected-p)
+  "Allocate one cursor and enqueue authorized delivery while holding HUB's lock."
+  (unless (client-hub-closed-p hub)
+    (let ((cursor      (incf (client-hub-cursor hub)))
+          (attribution (when (and operation-id operation-scope)
+                         (list operation-scope :operation-id operation-id))))
+      (when (and retain-p (not protected-p))
+        (client-hub--retain-event
+         hub (append (list :topic topic :cursor cursor :data data)
+                     (when (and operation-id (null operation-scope)) (list :operation-id operation-id)))
+         audience :attribution attribution))
+      (dolist (route (client-hub-routes hub))
+        (when (and (client-hub--route-receives-p route topic audience)
+                   (or (not protected-p) (client-hub--protected-route-p route)))
+          (world-mux-route-publish route topic :cursor       cursor
+                                               :data         data
+                                               :operation-id (when (or (null operation-scope)
+                                                                       (equal operation-scope (application-client--route-scope route)))
+                                                               operation-id))))))
+  nil)
 
-(-> application-clients-publish (application list) null)
-(defun application-clients-publish (application event)
-  "Sequence and retain EVENT, then queue it for every subscriber in that same order."
-  (let ((hub       (application-client-hub application))
-        (changed-p nil)
-        (overflow  nil))
+(-> application-interaction-route-eligible-p (t keyword &key (:protected-p boolean)) boolean)
+(defun application-interaction-route-eligible-p (route kind &key protected-p)
+  "Return true if ROUTE can receive and answer interactions of KIND."
+  (when route
+    (let ((capabilities (world-mux-connection-capabilities (world-mux-route-connection route))))
+      (and (not (world-mux-route-watches-p route))
+           (subsetp *application-interaction-topics* (world-mux-route-topics route))
+           (if (eq kind ':approval)
+               (and (world-mux-route-approves-p route)
+                    (or (member ':approvals capabilities) (member ':interactions capabilities)))
+               (member ':interactions capabilities))
+           (or (not protected-p) (client-hub--protected-route-p route))
+           t))))
+
+(-> application-interaction-principals-locked (application keyword &key (:protected-p boolean)) list)
+(defun application-interaction-principals-locked (application kind &key protected-p)
+  "Return principals admitted for interaction KIND under the hub lock."
+  (remove-duplicates
+   (loop for route in (client-hub-routes (application-client-hub application))
+          when (application-interaction-route-eligible-p route kind :protected-p protected-p)
+           collect (world-mux-route-principal route))
+   :test #'equal))
+
+(-> application-interaction-publish-locked
+    (application keyword t &key (:operation-id (option string)) (:audience list)
+                  (:interaction-kind keyword) (:owner (or string keyword)) (:route t)
+                  (:retain-p boolean) (:protected-p boolean))
+    null)
+(defun application-interaction-publish-locked (application topic data
+                                                &key operation-id audience interaction-kind owner route
+                                                  (retain-p t) protected-p)
+  "Deliver current interaction data only to eligible exact routes."
+  (declare (ignore retain-p))
+  (let ((hub (application-client-hub application)))
+    (unless (client-hub-closed-p hub)
+      (let ((cursor (incf (client-hub-cursor hub))))
+        (dolist (candidate (client-hub-routes hub))
+          (when (and (client-hub--route-receives-p candidate topic audience)
+                     (application-interaction-route-eligible-p candidate interaction-kind :protected-p protected-p)
+                     (or (eq owner ':channel) (eq candidate route)))
+            (world-mux-route-publish candidate topic :cursor       cursor
+                                                     :data         data
+                                                     :operation-id (when (eq candidate route) operation-id)))))))
+  nil)
+
+(-> client-hub--activity-publication-matches-p (client-hub list) boolean)
+(defun client-hub--activity-publication-matches-p (hub state)
+  "Compare activity content and job count, excluding elapsed display fields."
+  (let ((prior (client-hub-activity-publication hub)))
+    (and (eql (getf state :live-job-count) (getf prior :live-job-count))
+         (application-client--activities-equal-p (getf state :activities) (getf prior :activities)))))
+
+(-> client-hub--note-state-activities-locked (client-hub list) null)
+(defun client-hub--note-state-activities-locked (hub state)
+  "Require another activity replacement if STATE can diverge from the live baseline."
+  (unless (client-hub--activity-publication-matches-p hub state)
+    (setf (client-hub-activity-publication hub) nil))
+  nil)
+
+(-> application-client-publish-activities (application &key (:progress-p boolean)) null)
+(defun application-client-publish-activities (application &key progress-p)
+  "Publish a non-retained replacement when activities change or make progress."
+  (let ((hub (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
-      (setf changed-p (client-hub--world-change-p hub event))
-      (let ((portable
-              (append event
-                      (list :sequence        (incf (client-hub-event-sequence hub))
-                            :record-sequence (application-clients--record-sequence application)))))
-       (deque-push-back (client-hub-event-journal hub) portable)
-       (loop while (> (deque-count (client-hub-event-journal hub)) *channel-client-journal-limit*)
-             do (deque-pop-front (client-hub-event-journal hub)))
-       (dolist (client (client-hub-clients hub))
-         (when (and (channel-client--receives-p client portable)
-                    (channel-client--queue-event client portable))
-           (push client overflow)))))
-    (dolist (client overflow)
-      (channel-client-close client))
-    (when changed-p
-      (client-hub-note-change hub
-                              (cond
-                                ((eq (first event) ':record)
-                                 '(:history :status))
-                                ((and (eq (first event) ':ui) (eq (getf (rest event) :operation) ':title))
-                                 '(:catalogue :status))
-                                (t
-                                 '(:status))))))
+      (when (and (not (client-hub-closed-p hub)) (client-hub-routes hub))
+        (let* ((activities (application-client--activities application))
+               (data       (list :activities activities :live-job-count (application-client-live-job-count application)))
+               (now        (get-internal-real-time)))
+          (when (or (not (client-hub--activity-publication-matches-p hub data))
+                    (and progress-p activities
+                         (>= (- now (client-hub-activity-published-at hub)) internal-time-units-per-second)))
+            (setf (client-hub-activity-publication hub)  data
+                  (client-hub-activity-published-at hub) now)
+            (client-hub--publish-locked hub ':activities data :retain-p nil))))))
   nil)
 
-(-> application-presentation (application) (option channel-presentation))
-(defun application-presentation (application)
-  "Return the presentation APPLICATION's channel publishes to its clients, or NIL in a direct session."
-  (let ((ui (and (slot-boundp application 'ui) (application-ui application))))
-    (and (typep ui 'channel-presentation) ui)))
+(-> client-hub--judgment-route-p (t) boolean)
+(defun client-hub--judgment-route-p (route)
+  "Check the private display opt-in of one exact non-watch route."
+  (and route
+       (not (world-mux-route-close-reason route))
+       (not (world-mux-route-watches-p route))
+       (member ':judgments (world-mux-route-topics route))
+       (client-hub--protected-route-p route)))
 
-(-> application-presentation-connect (application) null)
-(defun application-presentation-connect (application)
-  "Send what APPLICATION's presentation publishes to its clients, and let it ask whether someone can answer it."
-  (when-let ((presentation (application-presentation application)))
-    (setf (channel-presentation-publish-function presentation)
-          (lambda (event)
-            (application-clients-publish application event))
-          (channel-presentation-keybinds-function presentation)
-          (lambda ()
-            (if (slot-boundp application 'configuration)
-                (config :keybinds (application-configuration application))
-                *terminal-keybinds-default*))
-          (channel-presentation-turn-state-function presentation)
-          (lambda ()
-            (let ((controller (application-input-controller application)))
-              (and controller (application-input-controller-turn-state controller))))
-          (channel-presentation-record-boundary-function presentation)
-          (lambda ()
-            (when (and (slot-boundp application 'conversation)
-                       (application-conversation application))
-              (let ((conversation (application-conversation application)))
-                (list (conversation-identifier conversation)
-                      (application-clients--record-sequence application)))))
-          (channel-presentation-history-function presentation)
-          (lambda ()
-            (if (slot-boundp application 'conversation)
-                (application-input-history-window presentation (application-conversation application))
-                (values nil 0 nil)))
-          (presentation-terminal-interactive-function (terminal-ui-terminal presentation))
-          (lambda ()
-            (application-clients-controlled-p application))))
+(-> client-hub--route-judgments-locked (client-hub t) list)
+(defun client-hub--route-judgments-locked (hub route)
+  "Project only judgments started by this exact physical route."
+  (when (client-hub--judgment-route-p route)
+    (let ((now (get-internal-real-time)))
+      (loop for (identifier . started) in (gethash route (client-hub-judgments hub))
+            collect (list :id         identifier
+                          :label      "shell command"
+                          :elapsed-ms (floor (* 1000 (- now started)) internal-time-units-per-second))))))
+
+(-> client-hub--publish-judgments-locked (client-hub t) null)
+(defun client-hub--publish-judgments-locked (hub route)
+  "Send the replacement directly to ROUTE, never to the journal."
+  (when (and (not (client-hub-closed-p hub))
+             (member route (client-hub-routes hub))
+             (client-hub--judgment-route-p route))
+    (world-mux-route-publish route ':judgments :cursor (incf (client-hub-cursor hub))
+                                              :data    (client-hub--route-judgments-locked hub route)))
   nil)
 
-(-> application-clients-add
-    (application channel-client &key (:attached list) (:after-sequence t)) null)
-(defun application-clients-add (application client &key attached after-sequence)
-  "Atomically attach CLIENT after its greeting and any retained cursor tail.
-
-The greeting contains the event watermark and durable replay boundary. A
-cursor outside the retained tail is refused rather than skipping events."
-  (unless (or (null after-sequence) (typep after-sequence '(integer 0 *)))
-    (error 'world-terminal-error :operation ':client
-           :message                         "A channel event cursor must be a nonnegative integer."))
-  (let* ((hub          (application-client-hub application))
-         (conversation (and (slot-boundp application 'conversation)
-                            (application-conversation application)))
-         (presentation (and (channel-client-presents-p client)
-                            (application-presentation application))))
-    (flet ((subscribe (replay)
+(-> application-client-call-with-judgment (application function) (values &rest t))
+(defun application-client-call-with-judgment (application function)
+  "Call FUNCTION with optional live classifier status for its originating route."
+  (let ((hub   (application-client-hub application))
+        (route *application-client-route*)
+        (entry nil))
+    (unwind-protect
+         (progn
+           (when route
              (with-lock-held ((client-hub-lock hub))
-               (unless (client-hub-admitting-p hub)
-                 (error 'world-terminal-error :operation ':client :retry-p t
-                        :message "The channel is restarting; retry attachment after it resumes."))
-               (let* ((sequence (client-hub-event-sequence hub))
-                      (events   (and after-sequence
-                                    (deque->list (client-hub-event-journal hub))))
-                      (oldest   (if events
-                                    (getf (rest (first events)) :sequence)
-                                    (1+ sequence))))
-                 (when (and after-sequence
-                            (not (<= (1- oldest) after-sequence sequence)))
-                   (error 'world-terminal-error :operation ':client
-                          :message                         "The channel event cursor has expired or is ahead of the channel."))
-                 (when attached
-                   (when (channel-client--queue-event
-                          client
-                          (append attached
-                                  (list :sequence              sequence
-                                        :record-sequence       (application-clients--record-sequence application)
-                                        :presentation-replay-p (not (null replay)))))
-                     (error 'world-terminal-error :operation ':client
-                            :message                         "The client greeting queue is full.")))
-                 (dolist (event events)
-                   (when (and (> (getf (rest event) :sequence) after-sequence)
-                              (channel-client--receives-p client event)
-                              (channel-client--queue-event client event))
-                     (error 'world-terminal-error :operation ':client
-                            :message                         "The retained event tail exceeds the client queue.")))
-                 (dolist (event replay)
-                   (when (channel-client--queue-event client event)
-                     (error 'world-terminal-error :operation ':client
-                            :message                         "The channel's presentation exceeds the client queue.")))
-                 (with-lock-held ((image-daemon:attachment-lock
-                                   (channel-client-attachment client)))
-                   (unless (channel-client-closed-p client)
-                     (setf (channel-client-hub client) hub)
-                     (push client (client-hub-clients hub))))))))
-      (flet ((attach ()
-               (application-clients--follow-conversation application)
-               (subscribe
-                (and presentation (null after-sequence)
-                     (application-client-history-replay
-                      application presentation :character-limit
-                      (max 0 (- image-daemon:*attachment-queue-character-limit*
-                                (if attached
-                                    (or (application-client-history--frame-size attached) 0)
-                                    0))))))))
-        (flet ((attach-appending ()
-                 (if conversation
-                     (with-recursive-lock-held ((conversation-append-lock conversation))
-                       (attach))
-                     (attach))))
-          (if presentation
-              (with-recursive-lock-held ((application-render-lock application))
-                (with-terminal-ui-locked (presentation)
-                  (attach-appending)))
-              (attach-appending)))))
-    (image-daemon:attachment-start (channel-client-attachment client))
-    (client-hub-note-change hub))
+               (when (and (not (client-hub-closed-p hub))
+                          (member route (client-hub-routes hub))
+                          (client-hub--judgment-route-p route))
+                 (setf entry (cons (make-identifier) (get-internal-real-time)))
+                 (push entry (gethash route (client-hub-judgments hub)))
+                 (client-hub--publish-judgments-locked hub route))))
+           (funcall function))
+      (when entry
+        (with-lock-held ((client-hub-lock hub))
+          (let* ((judgments (client-hub-judgments hub))
+                 (entries   (gethash route judgments)))
+            (when entries
+              (if-let ((remaining (remove entry entries)))
+                (setf (gethash route judgments) remaining)
+                (remhash route judgments))
+              (client-hub--publish-judgments-locked hub route))))))))
+
+(-> application-client-note-pending-input (application-input-controller (integer 0) list) null)
+(defun application-client-note-pending-input (controller generation counts)
+  "Publish detached queue counts without reentering the controller."
+  (let* ((application (application-input-controller-application controller))
+         (hub         (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (let ((prior (client-hub-pending-input-publication hub)))
+        (when (and (eq controller (application-input-controller application))
+                   (or (not (eq controller (first prior))) (> generation (second prior))))
+          (setf (client-hub-pending-input-publication hub) (list controller generation counts))
+          (client-hub--publish-locked hub ':pending-input counts)))))
   nil)
 
-(-> application-clients--record->wire (list) list)
-(defun application-clients--record->wire (record)
-  "Return a client record with proper span rows for a display-only status."
-  (if (eq (first record) ':side-status)
-      (let ((fields (copy-list (rest record))))
-        (setf (getf fields :spans)
-              (loop for span in (getf fields :spans)
-                    collect (list (terminal-span-style span) (terminal-span-text span))))
-        (cons (first record) fields))
-      record))
+(-> application-client-publish-attributed-transcript
+    (application list &key (:record-sequence (option integer)) (:attribution list)) null)
+(defun application-client-publish-attributed-transcript (application data &key record-sequence attribution)
+  "Publish canonical transcript data, annotating it only for the submitting scope."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (client-hub--publish-locked hub ':transcript data :operation-id  (rest attribution)
+                                                      :operation-scope (first attribution)))
+    (when record-sequence
+      (client-hub-note-change hub '(:history :status))))
+  nil)
+
+(-> application-clients-publish
+    (application list &key (:record-sequence (option integer)) (:operation-id (option string)))
+    null)
+(defun application-clients-publish (application event &key record-sequence
+                                                          operation-id)
+  "Publish a semantic EVENT. A durable append invalidates the world's cached history and status."
+  (declare (ignore operation-id))
+  (let ((hub (application-client-hub application)))
+    (case (first event)
+      (:work-started
+       (let* ((data       (rest event))
+              (identifier (getf (getf data :submission) :id)))
+         (when identifier
+           (application-client--start-submission hub identifier (getf data :kind)))))
+      (:work-finished
+       (let* ((data       (rest event))
+              (identifier (getf (getf data :submission) :id))
+              (result     (nth-value 2 (get-properties data '(:result)))))
+         (when identifier
+           (apply #'application-client--settle-submission application identifier (getf data :outcome)
+                  :kind   (getf data :kind)
+                  :idle-p (getf data :idle-p)
+                  (when result (list :result (second result)))))))
+      (:ui
+       nil)
+      ((:navigate :detach :prefill)
+       (when *application-client-route*
+         (application-client-route-event application *application-client-route* (first event)
+                                         :data (getf (rest event) :data (rest event)))))
+      (otherwise
+       (with-lock-held ((client-hub-lock hub))
+         (client-hub--publish-locked hub (first event) (getf (rest event) :data (rest event))))))
+    (cond
+      (record-sequence
+       (client-hub-note-change hub '(:history :status)))
+      ((member (first event) '(:state :status :work-finished))
+       (client-hub-note-change hub))))
+  nil)
 
 (-> application-clients--follow-conversation (application) null)
 (defun application-clients--follow-conversation (application)
-  "Publish every record APPLICATION's current conversation appends to its clients."
+  "Feed raw appends from APPLICATION's current conversation to the transcript."
   (when (slot-boundp application 'conversation)
     (when-let ((conversation (application-conversation application)))
       (setf (conversation-record-listener conversation)
             (lambda (record)
-              (application-clients-publish
-               application (list :record :record (application-clients--record->wire record)))))))
+              (application-transcript-record application record)))))
+  nil)
+
+(-> application-client-hub-close (application keyword &key (:data list)) null)
+(defun application-client-hub-close (application reason &key data)
+  "Retire this channel's routes without closing their physical connections."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (unless (client-hub-closed-p hub)
+        (setf (client-hub-closed-p hub) t)
+        (clrhash (client-hub-judgments hub))
+        (dolist (route (shiftf (client-hub-routes hub) nil))
+          (world-mux-route-retire route reason :cursor (client-hub-cursor hub)
+                                              :data    data))
+        (client-evaluation--cancel-locked hub :reason ':client-left)
+        (application-interactions-admission-changed-locked application))))
+  nil)
+
+(-> application-client-hub-reopen (application) null)
+(defun application-client-hub-reopen (application)
+  "Reopen a quiesced hub with a fresh epoch when its event history was interrupted."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (when (client-hub-closed-p hub)
+        (deque-clear (client-hub-journal hub))
+        (setf (client-hub-epoch hub)                 (make-identifier)
+              (client-hub-cursor hub)                0
+              (client-hub-replay-floor hub)          0
+              (client-hub-journal-bytes hub)         0
+              (client-hub-activity-publication hub) nil
+              (client-hub-closed-p hub)              nil))))
+  nil)
+
+(-> application-client-route-attached-p (application t) boolean)
+(defun application-client-route-attached-p (application route)
+  "Return whether this exact route is registered on APPLICATION."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (not (null (member route (client-hub-routes hub)))))))
+
+(-> client-hub--interrupt-route-p (client-hub t) boolean)
+(defun client-hub--interrupt-route-p (hub route)
+  "Return true if ROUTE is registered in HUB and open for input."
+  (with-lock-held ((client-hub-lock hub))
+    (when (and (member route (client-hub-routes hub)) (not (world-mux-route-watches-p route)))
+      (let ((connection (world-mux-route-connection route)))
+        (with-lock-held ((world-mux-connection-lock connection))
+          (and (world-mux-route-ready-p route)
+               (not (world-mux-route-close-reason route))
+               (not (world-mux-connection-draining-p connection))))))))
+
+(-> application-client-interrupt-turn (application t string) keyword)
+(defun application-client-interrupt-turn (application route turn-token)
+  "Request cancellation of TURN-TOKEN from the exact attached ROUTE."
+  (if-let ((controller (application-input-controller application)))
+    (let* ((hub    (application-client-hub application))
+           (status (application-input-controller-interrupt-turn
+                    controller turn-token :route-valid-p (lambda () (client-hub--interrupt-route-p hub route)))))
+      (when (eq status ':accepted)
+        (with-lock-held ((client-hub-lock hub))
+          (client-evaluation--cancel-locked hub :turn-token turn-token :reason ':cancelled :notify-p t)))
+      status)
+    ':stale))
+
+(-> application-client-route-event (application t keyword &key (:data list)) boolean)
+(defun application-client-route-event (application route topic &key data)
+  "Send a live navigation, draft or detach event to one exact interactive route."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (and (member topic '(:navigate :prefill :detach))
+           (member route (client-hub-routes hub))
+           (not (world-mux-route-watches-p route))
+           (member topic (world-mux-route-topics route))
+           (not (null (world-mux-route-publish route topic :cursor (incf (client-hub-cursor hub))
+                                                          :data    data)))))))
+
+(-> application-client-route-navigate (application t string) boolean)
+(defun application-client-route-navigate (application route destination)
+  "Request movement of ROUTE alone, without changing any other subscription."
+  (application-client-route-event application route ':navigate :data (list :channel-id destination)))
+
+
+;;;; -- Subscription Cut --
+
+(-> client-hub--route-cleanup (application t keyword) null)
+(defun client-hub--route-cleanup (application route reason)
+  "Unregister ROUTE and wake callers awaiting evaluation on ROUTE before recomputing interaction admission."
+  (declare (ignore reason))
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (setf (client-hub-routes hub) (remove route (client-hub-routes hub)))
+      (remhash route (client-hub-judgments hub))
+      (unless (client-hub-routes hub)
+        (setf (client-hub-activity-publication hub) nil))
+      (client-evaluation--cancel-locked hub :route route :reason ':client-left)
+      (application-interactions-admission-changed-locked application))
+    (client-hub-note-change hub))
+  nil)
+
+(-> client-hub--replay (client-hub t integer) list)
+(defun client-hub--replay (hub route cursor)
+  "Collect journal rows after CURSOR that ROUTE may receive."
+  (loop for (row nil audience attribution) in (deque->list (client-hub-journal hub))
+        when (and (> (getf row :cursor) cursor)
+                  (client-hub--route-receives-p route (getf row :topic) audience))
+          collect (if (and attribution (equal (first attribution) (application-client--route-scope route)))
+                      (append row (rest attribution))
+                      row)))
+
+(-> application-client--route-interactions-locked (application t) list)
+(defun application-client--route-interactions-locked (application route)
+  "Project open descriptors for this exact route, excluding protected interactions."
+  (when (or (application-interaction-route-eligible-p route ':picker)
+            (application-interaction-route-eligible-p route ':approval))
+    (application-interactions-snapshot-locked application (world-mux-route-principal route) :route route)))
+
+(-> application-client--route-state-locked (application t list) list)
+(defun application-client--route-state-locked (application route pending-input)
+  "Project state with the interaction descriptors authorized for ROUTE."
+  (application-client-state application :pending-input pending-input
+                                        :interactions  (application-client--route-interactions-locked application route)))
+
+(-> application-client--subscribe-locked
+    (application &key (:route t) (:epoch t) (:cursor t) (:pending-input list) (:commit-function function)) boolean)
+(defun application-client--subscribe-locked (application &key route epoch cursor pending-input commit-function)
+  "Admit ROUTE after enqueuing the subscription reply, optional replay, and ready event."
+  (let ((hub (application-client-hub application)))
+    (when (client-hub-closed-p hub)
+      (world-mux-reject ':busy "The channel is shutting down."))
+    (let* ((watermark (client-hub-cursor hub))
+           (resumed-p (and (equal epoch (client-hub-epoch hub)) (typep cursor '(integer 0))
+                           (<= (client-hub-replay-floor hub) cursor watermark)))
+           (status    (cond
+                        (resumed-p
+                         ':resumed)
+                        ((or epoch cursor)
+                         ':reset-required)
+                        (t
+                         ':fresh)))
+           ;; Read replay under the hub lock used to capture WATERMARK.
+           (replay    (when resumed-p (client-hub--replay hub route cursor))))
+      (multiple-value-bind (history record-sequence)
+          (if resumed-p
+              (values nil (application-transcript--through application))
+              (application-client-history-snapshot application))
+        (let* ((state (application-client--route-state-locked application route pending-input))
+               (cut   (append (list :status          status
+                                    :epoch           (client-hub-epoch hub)
+                                    :cursor          (if resumed-p cursor watermark)
+                                    :snapshot        (unless resumed-p (list* :state state history))
+                                    :record-sequence record-sequence
+                                    :judgments       (client-hub--route-judgments-locked hub route))
+                              (when resumed-p
+                                (list :state state :interactions (getf state :interactions))))))
+          (unless (funcall commit-function
+                           (lambda ()
+                             (world-mux-route-commit
+                               route cut :replay                   replay
+                                         :ready-cursor             watermark
+                                         :unexpected-loss-function (lambda ()
+                                                                     (application-client-cancel-route-submissions
+                                                                      application route))
+                                         :cleanup-function         (lambda (reason)
+                                                                     (client-hub--route-cleanup application route reason)))))
+            (return-from application-client--subscribe-locked nil))
+          (client-hub--note-state-activities-locked hub state)
+          (push route (client-hub-routes hub))
+          (application-interactions-admission-changed-locked application)
+          t)))))
+
+(-> client-hub--pending-input-at-cut (client-hub &key (:controller t) (:generation (integer 0)) (:sample list)) list)
+(defun client-hub--pending-input-at-cut (hub &key controller generation sample)
+  "Use only the last published counts when SAMPLE and the live stream disagree."
+  (destructuring-bind (&optional published-controller published-generation published-counts)
+      (client-hub-pending-input-publication hub)
+    (cond
+      ((null controller)
+       sample)
+      ((eq controller published-controller)
+       (if (and (= generation published-generation)
+                (loop for (name value) on published-counts by #'cddr always (eql value (getf sample name))))
+           sample
+           published-counts))
+      (t
+       (list :queued 0 :steering 0 :applying 0)))))
+
+(-> application-client-subscribe
+    (application &key (:route t) (:epoch t) (:cursor t) (:commit-function function)) boolean)
+(defun application-client-subscribe (application &key route epoch cursor (commit-function #'funcall))
+  "Subscribe ROUTE with a snapshot taken at the same point as the replay watermark."
+  (let ((hub (application-client-hub application)))
+    (loop
+      (multiple-value-bind (pending-input controller generation)
+          (application-client-pending-input application)
+        (let ((committed-p
+                (with-recursive-lock-held ((application-render-lock application))
+                  (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
+                    (with-recursive-lock-held ((application-transcript-lock application))
+                      (with-lock-held ((client-hub-lock hub))
+                        (cond
+                          ((eq controller (application-input-controller application))
+                           (application-clients--follow-conversation application)
+                           (application-client--subscribe-locked
+                            application :route           route
+                                        :epoch           epoch
+                                        :cursor          cursor
+                                        :pending-input   (client-hub--pending-input-at-cut
+                                                          hub :controller controller
+                                                              :generation generation
+                                                              :sample     pending-input)
+                                        :commit-function commit-function))
+                          (t
+                           ':retry))))))))
+          (unless (eq committed-p ':retry)
+            (when committed-p
+              (client-hub-note-change hub))
+            (return committed-p)))))))
+
+(-> application-client-start-onboarding (application t) list)
+(defun application-client-start-onboarding (application route)
+  "Claim one asynchronous startup tour for an eligible admitted route."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (when (and (null (client-hub-onboarding-route hub))
+                 (member route (client-hub-routes hub))
+                 (application-interaction-route-eligible-p route ':onboarding))
+        (setf (client-hub-onboarding-route hub) route)
+        (flet ((release ()
+                 (with-lock-held ((client-hub-lock hub))
+                   (setf (client-hub-onboarding-route hub) nil))))
+          (handler-case
+              (make-thread (lambda ()
+                             (unwind-protect
+                                  (let ((*application-client-route* route))
+                                    (application-onboarding-startup application :owner (world-mux-route-principal route)))
+                               (release)))
+                           :name "Autolith channel onboarding")
+            (error (condition)
+              (setf (client-hub-onboarding-route hub) nil)
+              (error condition))))
+        (return-from application-client-start-onboarding (list :status ':started))))
+    (list :status ':unavailable)))
+
+(-> application-clients-publish-state (application) null)
+(defun application-clients-publish-state (application)
+  "Publish channel state without principal-specific interaction descriptors."
+  (let ((hub (application-client-hub application)))
+    ;; State projection reads usage under the append lock. Match the subscription lock order.
+    (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
+      (with-lock-held ((client-hub-lock hub))
+        (let ((state (application-client-state application)))
+          (client-hub--note-state-activities-locked hub state)
+          (client-hub--publish-locked hub ':state state))))
+    (client-hub-note-change hub))
   nil)
 
 
@@ -562,85 +734,3 @@ waiting caller owns the pool; cancellation never interrupts the channel thread."
     (when verified-model
       (setf (gethash verified-model (client-hub-verified-models hub)) (get-universal-time))))
   nil)
-
-
-;;;; -- One Client --
-
-(-> channel-client-create
-    (&key (:socket t) (:stream stream) (:transport-lock t) (:name string) (:approves-p boolean)
-          (:evaluates-p boolean) (:cancels-evaluation-p boolean) (:presents-p boolean)
-          (:watches-p boolean) (:pid (option (integer 1))))
-    channel-client)
-(defun channel-client-create
-    (&key socket stream transport-lock (name "client") (approves-p t) evaluates-p cancels-evaluation-p
-          presents-p watches-p pid)
-  "Create a structured client and its deferred output attachment."
-  (let ((client (make-instance 'channel-client :name name :approves-p approves-p
-                                               :evaluates-p          evaluates-p
-                                               :cancels-evaluation-p cancels-evaluation-p
-                                               :presents-p           presents-p
-                                               :watches-p            watches-p
-                                               :pid                  pid)))
-    (setf (channel-client-attachment client)
-          (make-instance 'channel-client-transport
-                          :client client :socket socket :mode ':read-only
-                          :stream        (make-instance 'world-frame-output-stream :stream stream)
-                         :transport-lock transport-lock))
-    client))
-
-(-> channel-client-closed-p (channel-client) boolean)
-(defun channel-client-closed-p (client)
-  "Return whether CLIENT's attachment has stopped accepting output."
-  (image-daemon:attachment-closed-p (channel-client-attachment client)))
-
-(-> channel-client-enqueue (channel-client list) null)
-(defun channel-client-enqueue (client event)
-  "Queue EVENT for CLIENT, disconnecting a client that fell too far behind."
-  (when (channel-client--queue-event client event)
-    (channel-client-close client))
-  nil)
-
-(-> channel-client-finish (channel-client list) null)
-(defun channel-client-finish (client event)
-  "Seal CLIENT with EVENT, then drain and reap its writer within the daemon deadline."
-  (image-daemon:attachment-finish (channel-client-attachment client) event))
-
-(-> channel-client-close (channel-client) null)
-(defun channel-client-close (client)
-  "Detach CLIENT and reap its writer outside hub and attachment locks."
-  (image-daemon:attachment-close (channel-client-attachment client)))
-
-(defmethod attachment-evaluates-p ((transport channel-client-transport))
-  "Return whether TRANSPORT's structured client said it evaluates Common Lisp forms."
-  (channel-client-evaluates-p (channel-client-transport-client transport)))
-
-(defmethod attachment-cancels-evaluation-p ((transport channel-client-transport))
-  "Return the cancellation support advertised by TRANSPORT's structured client."
-  (channel-client-cancels-evaluation-p (channel-client-transport-client transport)))
-
-(defmethod image-daemon:attachment-release-transport ((transport channel-client-transport))
-  "Shut down TRANSPORT, unregister its client and wake approvals; the daemon closes it."
-  (unwind-protect
-       (image-daemon:attachment-shutdown transport)
-    (let* ((client (channel-client-transport-client transport))
-           (hub    (channel-client-hub client)))
-      (when hub
-        (with-lock-held ((client-hub-lock hub))
-          (when (eq (channel-client-hub client) hub)
-            (setf (client-hub-clients hub) (cl:delete client (client-hub-clients hub))
-                  (channel-client-hub client) nil)
-            (sb-thread:condition-broadcast (client-hub-condition-variable hub))))
-        (client-hub-note-change hub))))
-  nil)
-
-(defmethod image-daemon:attachment-packet-string ((transport channel-client-transport) event)
-  "Frame EVENT, retaining reply identity or event cursors when its payload is too large."
-  (declare (ignore transport))
-  (handler-case (world-frame-queue-string event)
-    (world-frame-error ()
-      (world-frame-queue-string
-       (if (eq (first event) ':reply)
-           (list :reply :id (getf (rest event) :id) :error "The reply could not be encoded.")
-           (list :omitted         :kind (first event)
-                 :sequence        (getf (rest event) :sequence)
-                 :record-sequence (getf (rest event) :record-sequence)))))))

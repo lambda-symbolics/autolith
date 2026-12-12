@@ -2,37 +2,37 @@
 
 ;;;; -- Client Evaluation --
 
-;;; A client written in Common Lisp may say when it attaches that it
-;;; evaluates forms. The channel then sends it
-;;;
-;;;   (:evaluation :id ID :forms SOURCES [:restart NAME] [:restart-value SOURCE])
-;;;
-;;; and the client runs the forms in its own image and answers with the same
-;;; ID, whether they ran, and the rendered result or failure. This is how
-;;; self.eval reaches the half of the interface that lives in the client.
-;;; Clients in other languages never say they evaluate and are never asked.
-
 (defclass client-evaluation ()
   ((identifier
     :initform      (make-identifier)
     :reader        client-evaluation-identifier
-    :type          string
-    :documentation "The identifier the client answers the evaluation by.")
-   (attachment
-    :initarg       :attachment
-    :reader        client-evaluation-attachment
-    :type          image-daemon:attachment
-    :documentation "The attachment of the client asked to evaluate.")
+    :documentation "Opaque single-use answer identity.")
+   (route
+    :initarg       :route
+    :reader        client-evaluation-route
+    :documentation "The sole route authorized to answer.")
+   (operation-id
+    :initarg       :operation-id
+    :reader        client-evaluation-operation-id
+    :documentation "Operation waiting for the result, if known.")
+   (turn-token
+    :initarg       :turn-token
+    :initform      nil
+    :reader        client-evaluation-turn-token
+    :documentation "The activation that requested this evaluation, if any.")
    (condition-variable
     :initform      (make-condition-variable :name "Autolith client evaluation")
     :reader        client-evaluation-condition-variable
-    :documentation "Signaled when the client answers.")
+    :documentation "Signaled on answer, cancellation or route retirement.")
    (answer
     :initform      nil
     :accessor      client-evaluation-answer
-    :type          list
-    :documentation "The client's (SUCCEEDED-P TEXT &OPTIONAL SECTIONS) answer, or NIL while it has none."))
-  (:documentation "One evaluation a channel waits for a client to finish."))
+    :documentation "A successful or failed evaluator reply, for the waiter alone.")
+   (reason
+    :initform      nil
+    :accessor      client-evaluation-reason
+    :documentation "Why the request was abandoned instead of answered."))
+  (:documentation "One pending invocation in the client image for a native route."))
 
 (-> client-evaluation-sections-p (t) boolean)
 (defun client-evaluation-sections-p (sections)
@@ -73,135 +73,142 @@ The answer carries text and may include separately bounded evaluation sections."
                                               (list :indicator ':restart-value :validate #'stringp)))))
 
 
-;;;; -- Policy --
-
-(defparameter *client-evaluation-seconds* 120
-  "How long a channel waits for a client to evaluate the forms it was sent.")
-
-(defparameter *client-evaluation-poll-seconds* 0.25
-  "How often a waiting evaluation checks for a cancelled turn and a client that left.")
-
-
-;;;; -- Asking --
-
-(-> application-evaluating-attachment (application) (option image-daemon:attachment))
-(defun application-evaluating-attachment (application)
-  "Return the attachment of the client that evaluates forms for APPLICATION's channel, or NIL.
-
-The terminal client its user is at comes first, then the client attached last."
-  (let ((controller (application-controlling-client application)))
-    (find-if (lambda (attachment)
-               (and (attachment-evaluates-p attachment)
-                    (not (image-daemon:attachment-closed-p attachment))))
-             (mapcar #'channel-client-attachment
-                     (append (and controller (list controller))
-                             (application-clients application))))))
-
-(-> application-evaluate-on-client
-    (application list &key (:restart-name (option string))
-                 (:restart-value-source (option string)))
-    (values string list))
-(defun application-evaluate-on-client (application sources &key restart-name restart-value-source)
-  "Evaluate SOURCES in the image of APPLICATION's evaluating client and return the rendered result.
-
-Signal CLIENT-EVALUATION-ERROR when no attached client evaluates Lisp, when
-the forms fail there, and when the client leaves, the turn is cancelled, or
-*CLIENT-EVALUATION-SECONDS* pass without an answer."
-  (let* ((hub        (application-client-hub application))
-         (attachment (or (application-evaluating-attachment application)
-                         (client-evaluation--fail
-                          ':no-client
-                          "No attached client evaluates Lisp. Use target server.")))
-         (evaluation (make-instance 'client-evaluation :attachment attachment)))
-    (with-lock-held ((client-hub-lock hub))
-      (when (find attachment (client-hub-evaluations hub)
-                  :key #'client-evaluation-attachment :test #'eq)
-        (client-evaluation--fail ':busy "The attachment already has a pending evaluation."))
-      (push evaluation (client-hub-evaluations hub)))
-    (unwind-protect
-         (progn
-           (image-daemon:attachment-send
-            attachment
-            (list* :evaluation
-                   :id    (client-evaluation-identifier evaluation)
-                   :forms sources
-                   (append (and restart-name (list :restart restart-name))
-                           (and restart-value-source
-                                (list :restart-value restart-value-source)))))
-           (destructuring-bind (succeeded-p text &optional sections)
-               (application--await-evaluation application evaluation)
-             (if succeeded-p
-                 (values text sections)
-                 (client-evaluation--fail ':failed text))))
-      (let ((abandoned-p nil))
-        (with-lock-held ((client-hub-lock hub))
-          (setf abandoned-p (null (client-evaluation-answer evaluation))
-                (client-hub-evaluations hub) (remove evaluation (client-hub-evaluations hub))))
-        (when (and abandoned-p (attachment-cancels-evaluation-p attachment))
-          ;; Cancellation never waits for peer cooperation or sends unknown packets to old peers.
-          (handler-case
-              (image-daemon:attachment-try-send
-               attachment (list :cancel-evaluation :id (client-evaluation-identifier evaluation)))
-            (error () nil)))))))
-
-(-> application--await-evaluation (application client-evaluation) list)
-(defun application--await-evaluation (application evaluation)
-  "Wait for the client's answer to EVALUATION and return it, signaling when none will come."
-  (let ((hub        (application-client-hub application))
-        (controller (application-input-controller application))
-        (attachment (client-evaluation-attachment evaluation))
-        (deadline   (+ (get-internal-real-time)
-                       (* *client-evaluation-seconds* internal-time-units-per-second))))
-    (with-lock-held ((client-hub-lock hub))
-      (loop
-        (cond
-          ((client-evaluation-answer evaluation)
-           (return (client-evaluation-answer evaluation)))
-          ((image-daemon:attachment-closed-p attachment)
-           (client-evaluation--fail ':client-left "The client left before it answered."))
-          ((and controller (application-input-controller-turn-cancellation-p controller))
-           (client-evaluation--fail ':cancelled
-                                    "The turn was cancelled while the client evaluated."))
-          ((> (get-internal-real-time) deadline)
-           (client-evaluation--fail
-            ':timeout
-            (format nil "The client did not answer within ~D seconds; its evaluation may still run."
-                    *client-evaluation-seconds*)))
-          (t
-           (condition-wait (client-evaluation-condition-variable evaluation)
-                           (client-hub-lock hub)
-                           :timeout *client-evaluation-poll-seconds*)))))))
+;;;; -- Server Requests --
 
 (-> client-evaluation--fail (keyword string) nil)
 (defun client-evaluation--fail (code message)
   "Signal CLIENT-EVALUATION-ERROR with CODE and MESSAGE."
   (error 'client-evaluation-error :code code :message message))
 
+(-> client-evaluation--publish-locked (client-hub t keyword &key (:data list) (:operation-id t)) boolean)
+(defun client-evaluation--publish-locked (hub route topic &key data operation-id)
+  "Send a private evaluation event to ROUTE without adding a replay row."
+  (not (null (world-mux-route-publish route topic :cursor       (incf (client-hub-cursor hub))
+                                                  :data         data
+                                                  :operation-id operation-id))))
 
-;;;; -- Answering --
+(-> client-evaluation--cancel-locked
+    (client-hub &key (:route t) (:operation-id (option string)) (:turn-token (option string))
+                     (:reason keyword) (:notify-p boolean))
+    boolean)
+(defun client-evaluation--cancel-locked (hub &key route operation-id turn-token reason notify-p)
+  "Wake callers awaiting matching evaluations so they can fail with REASON.
+When NOTIFY-P is true, send a cancellation event to the evaluator for each cancelled request."
+  (let ((cancelled-p nil))
+    (dolist (evaluation (client-hub-evaluations hub))
+      (when (and (or (null route) (eq route (client-evaluation-route evaluation)))
+                 (or (null operation-id) (equal operation-id (client-evaluation-operation-id evaluation)))
+                 (or (null turn-token) (equal turn-token (client-evaluation-turn-token evaluation)))
+                 (null (client-evaluation-answer evaluation))
+                 (null (client-evaluation-reason evaluation)))
+        (setf cancelled-p t
+              (client-evaluation-reason evaluation) reason)
+        (condition-notify (client-evaluation-condition-variable evaluation))
+        (when notify-p
+          (client-evaluation--publish-locked
+           hub (client-evaluation-route evaluation) ':evaluation-cancelled
+           :data         (list :id (client-evaluation-identifier evaluation))
+           :operation-id (client-evaluation-operation-id evaluation)))))
+    cancelled-p))
 
-(-> application-answer-evaluation
-    (application t &key (:attachment (option image-daemon:attachment)) (:succeeded-p t)
-                 (:text t) (:sections list)) boolean)
-(defun application-answer-evaluation
-    (application identifier &key attachment (succeeded-p nil succeeded-p-p) text sections)
-  "Accept IDENTIFIER's answer only from its originating ATTACHMENT with an explicit boolean status.
-
-Unknown or answered evaluations, malformed answers and other attachments take nothing."
+(-> application-client-cancel-evaluations
+    (application &key (:operation-id (option string)) (:reason keyword)) boolean)
+(defun application-client-cancel-evaluations (application &key operation-id (reason ':cancelled))
+  "Cancel client evaluation on the channel without waiting for the evaluator."
   (let ((hub (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
-      (let ((evaluation (and (non-empty-string-p identifier)
-                             attachment succeeded-p-p (typep succeeded-p 'boolean)
-                             (stringp text)
+      (client-evaluation--cancel-locked hub :operation-id operation-id
+                                           :reason        reason
+                                           :notify-p      t))))
+
+(-> client-evaluation--route-locked (client-hub (option string)) t)
+(defun client-evaluation--route-locked (hub owner)
+  "Select the initiating route for owned work, or the newest evaluator for unowned work."
+  (find-if (lambda (route)
+             (and (world-mux-route-evaluates-p route)
+                  (not (world-mux-route-watches-p route))
+                  (member ':evaluation (world-mux-route-topics route))
+                  (cond
+                    (*application-client-route*
+                     (eq route *application-client-route*))
+                    (t
+                     (null owner)))))
+           (client-hub-routes hub)))
+
+(-> application-evaluate-on-client
+    (application list &key (:restart-name (option string)) (:restart-value-source (option string))
+                           (:turn-token (option string)))
+    (values string list))
+(defun application-evaluate-on-client (application sources &key restart-name restart-value-source turn-token)
+  "Evaluate SOURCES in an admitted client image and return the rendered result and sections.
+When TURN-TOKEN is supplied, admit the request only for that running activation."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (when turn-token
+        (multiple-value-bind (state token)
+            (application-input-controller-turn-observation (application-input-controller application))
+          (unless (and (eq state ':running) (equal token turn-token))
+            (client-evaluation--fail ':cancelled "The requesting turn is no longer running."))))
+      (let* ((route      (or (client-evaluation--route-locked hub *application-interaction-owner*)
+                             (client-evaluation--fail
+                               ':no-client
+                               "No eligible client is available for Lisp evaluation. In self.eval, pass \"target\": \"server\".")))
+             (evaluation (make-instance 'client-evaluation :route        route
+                                                           :operation-id *application-interaction-operation-id*
+                                                           :turn-token   turn-token)))
+        (when (find route (client-hub-evaluations hub) :key #'client-evaluation-route)
+          (client-evaluation--fail ':busy "The route already has a pending evaluation."))
+        (push evaluation (client-hub-evaluations hub))
+        (unwind-protect
+             (progn
+               (unless (client-evaluation--publish-locked
+                        hub route ':evaluation
+                        :data         (append (list :id (client-evaluation-identifier evaluation) :forms sources)
+                                              (when restart-name (list :restart restart-name))
+                                              (when restart-value-source (list :restart-value restart-value-source)))
+                        :operation-id (client-evaluation-operation-id evaluation))
+                 (client-evaluation--fail ':client-left "The evaluator route is unavailable."))
+               ;; Release the hub lock while waiting so the evaluator can answer.
+               (destructuring-bind (succeeded-p text &optional sections)
+                   (client-evaluation--await-locked hub evaluation)
+                 (if succeeded-p
+                     (values text sections)
+                     (client-evaluation--fail ':failed text))))
+          (unless (or (client-evaluation-answer evaluation) (client-evaluation-reason evaluation))
+            (client-evaluation--publish-locked
+             hub route ':evaluation-cancelled :data (list :id (client-evaluation-identifier evaluation))))
+          (setf (client-hub-evaluations hub) (remove evaluation (client-hub-evaluations hub))))))))
+
+(-> client-evaluation--await-locked (client-hub client-evaluation) list)
+(defun client-evaluation--await-locked (hub evaluation)
+  "Return the answer to EVALUATION or signal cancellation or route loss."
+  (loop
+    (when-let ((answer (client-evaluation-answer evaluation)))
+      (return answer))
+    (when-let ((reason (client-evaluation-reason evaluation)))
+      (if (eq reason ':cancelled)
+          (client-evaluation--fail ':cancelled "The client evaluation was cancelled.")
+          (client-evaluation--fail ':client-left "The evaluator route closed before answering.")))
+    (condition-wait (client-evaluation-condition-variable evaluation) (client-hub-lock hub))))
+
+(-> application-answer-evaluation
+    (application t &key (:route t) (:succeeded-p t) (:text t) (:sections t)) boolean)
+(defun application-answer-evaluation
+    (application identifier &key route (succeeded-p nil supplied-p) text sections)
+  "Accept one well-formed answer from the exact route that received IDENTIFIER."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (let ((evaluation (and route (non-empty-string-p identifier) supplied-p
+                             (typep succeeded-p 'boolean) (stringp text)
+                             (or (null sections) (and succeeded-p (client-evaluation-sections-p sections)))
                              (find identifier (client-hub-evaluations hub)
-                                   :key #'client-evaluation-identifier :test #'string=))))
+                                   :key #'client-evaluation-identifier :test #'equal))))
         (when (and evaluation
-                   (eq attachment (client-evaluation-attachment evaluation))
-                   (null (client-evaluation-answer evaluation)))
+                   (eq route (client-evaluation-route evaluation))
+                   (null (client-evaluation-answer evaluation))
+                   (null (client-evaluation-reason evaluation)))
           (setf (client-evaluation-answer evaluation)
-                (list* succeeded-p
-                       (bounded-string text :limit *self-evaluation-character-limit*)
-                       (when (and succeeded-p sections) (list sections))))
+                (list succeeded-p (bounded-string text :limit *self-evaluation-character-limit*) sections))
           (condition-notify (client-evaluation-condition-variable evaluation))
           t)))))
 

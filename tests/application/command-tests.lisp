@@ -395,18 +395,10 @@
                   :busy-behavior     ':execute
                   :terminal-behavior ':exclusive-without-arguments)))
              (register-application-command command :source ':runtime))
-           (let* ((inspection
-                    (application-client-command-invocation
-                     (application-command-find "I") nil))
-                  (inspection-with-argument
-                    (application-client-command-invocation
-                     (application-command-find "peek") '("alpha" "beta")))
-                  (picker
-                    (application-client-command-invocation
-                     (application-command-find "picker") nil))
-                  (conditional
-                    (application-client-command-invocation
-                     (application-command-find "conditional") '("value"))))
+           (let* ((inspection               (application-command-tests--invocation '(i)))
+                  (inspection-with-argument (application-command-tests--invocation '(peek "alpha" "beta")))
+                  (picker                   (application-command-tests--invocation '(picker)))
+                  (conditional              (application-command-tests--invocation '(conditional "value"))))
              (test-assert
               (and (string= (application-command-invocation-name inspection) "peek")
                    (eq (application-command-invocation-command inspection)
@@ -414,7 +406,7 @@
                    (equal (application-command-invocation-arguments
                            inspection-with-argument)
                           '("alpha" "beta")))
-              "structured invocations resolve aliases and preserve native arguments")
+              "native invocations resolve aliases and preserve their arguments")
             (test-assert
              (and
               (eq (application-command-busy-action
@@ -549,65 +541,6 @@
       (test-assert
        (eq (application--builtin-open-command application) ':continue)
        "noninteractive omission remains nonmodal")))
-  nil)
-
-(-> test-open-command-direct () null)
-(defun test-open-command-direct ()
-  "Test (open) resuming the named conversation in place when no server hosts the session."
-  (multiple-value-bind (application root terminal tool)
-      (application-operation-tests--application)
-    (declare (ignore terminal tool))
-    (let ((operation (application-operation-find application 'open)))
-      (test-assert
-       (and (typep operation 'application-command-operation)
-            (eq (application-operation-backend operation)
-                (application-command-find "open")))
-       "open resolves to the channel command")
-      (test-assert
-       (find "(open" (application-operation-completion-entries application)
-             :key (lambda (entry) (getf entry :name)) :test #'equal)
-       "the channel command is available through Lisp completion"))
-    (unwind-protect
-         (let* ((configuration (application-configuration application))
-                (other         (conversation-create configuration :identifier "switchtarget"))
-                (resumed       nil)
-                (presented     nil))
-           (conversation-append-user-message (application-conversation application) "stay")
-           (conversation-append-user-message other "go")
-           (dolist (conversation (list (application-conversation application) other))
-             (world-channel-register configuration (conversation-identifier conversation)
-                                     :workspace (world-workspace-name (config :working-directory configuration))))
-           (test-call-with-function-replacements
-            (list (list 'application-resume-conversation
-                        (lambda (candidate identifier)
-                          (declare (ignore candidate))
-                          (push identifier resumed)))
-                  (list 'application-render-records
-                        (lambda (candidate) (declare (ignore candidate)) nil))
-                  (list 'application-present
-                        (lambda (candidate entry &key identifier)
-                          (declare (ignore candidate identifier))
-                          (push entry presented))))
-            (lambda ()
-               (test-assert
-                (eq (application-lisp-evaluation-status
-                     (application-lisp-evaluate "(open \"switchtar\")" :application application))
-                    ':ok)
-                "the canonical open call executes through local Lisp")
-              (test-assert (and (equal resumed '("switchtarget"))
-                                (null presented))
-                           "a direct session resumes the channel a unique fragment names, without a line about it")
-              (application--builtin-open-command application "operation-surf")
-              (test-assert (and (equal resumed '("switchtarget"))
-                                (search "already" (terminal--spans-text (first presented))))
-                           "the current channel is reported without a resume")
-              (application--builtin-open-command application "zzzz")
-              (test-assert (and (equal resumed '("switchtarget"))
-                                (= 2 (length presented))
-                                (eq (terminal-span-style (first (first presented))) ':failure))
-                           "an unknown channel is refused visibly without resuming another conversation"))))
-      (tool-registry-close-runtime-state (application-tool-registry application))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
 (-> test-rename-command () null)
@@ -792,426 +725,101 @@
               "status and invalid controls do not change state or preferences")))))))
   nil)
 
-(defclass application-authentication-test-provider (model-provider)
-  ((stream
-    :initform      nil
-    :accessor      application-authentication-test-provider-stream
-    :type          (option stream)
-    :documentation "The direct stream received by the test authenticator.")
-   (input-file-descriptor
-    :initform      nil
-    :accessor      application-authentication-test-provider-input-file-descriptor
-    :type          (option integer)
-    :documentation "The dynamically supplied descriptor for hidden input.")
-   (styled-p
-    :initform      nil
-    :accessor      application-authentication-test-provider-styled-p
-    :type          boolean
-    :documentation "Whether semantic prompt styling was enabled for authentication.")
-   (open-browser-p
-    :initform      nil
-    :accessor      application-authentication-test-provider-open-browser-p
-    :type          boolean
-    :documentation "Whether the test authenticator was asked to open a browser.")
-   (read-input-p
-    :initarg       :read-input-p
-    :initform      nil
-    :reader        application-authentication-test-provider-read-input-p
-    :type          boolean
-    :documentation "Whether authentication reads one hidden API-key input line.")
-   (activity-callback
-    :initarg       :activity-callback
-    :initform      nil
-    :reader        application-authentication-test-provider-activity-callback
-    :type          (option function)
-    :documentation "An optional callback invoked while authentication owns the terminal.")
-   (input
-    :initform      nil
-    :accessor      application-authentication-test-provider-input
-    :type          (option string)
-    :documentation "The hidden input read by the test authenticator."))
-  (:documentation "A provider recording one application authentication call."))
-
-(defmethod provider-authenticate
-    ((provider application-authentication-test-provider)
-     &key stream open-browser-p)
-  "Write immediate public instructions for PROVIDER to STREAM."
-  (setf (application-authentication-test-provider-stream provider) stream
-        (application-authentication-test-provider-input-file-descriptor provider)
-        *api-key-input-file-descriptor*
-        (application-authentication-test-provider-styled-p provider)
-        *api-key-output-styled-p*
-        (application-authentication-test-provider-open-browser-p provider)
-        open-browser-p)
-  (format stream "Open the provider login page now.~%")
-  (finish-output stream)
-  (let ((callback
-          (application-authentication-test-provider-activity-callback provider)))
-    (when callback
-      (funcall callback)))
-  (when (application-authentication-test-provider-read-input-p provider)
-    (setf (application-authentication-test-provider-input provider)
-          (api-key-read-hidden "Example" :stream stream)))
-  "provider authentication was saved")
-
-(-> test-terminal-authentication-streams () null)
-(defun test-terminal-authentication-streams ()
-  "Test terminal classes select authentication streams through the protocol."
-  (let ((input  (make-string-input-stream ""))
-        (output (make-string-output-stream)))
-    (let ((*standard-input*  input)
-          (*standard-output* output))
-      (multiple-value-bind
-            (observed-input observed-output stop-ui-p echo-disabled-p descriptor)
-          (terminal-authentication-streams (make-instance 'terminal))
-        (test-assert
-         (and (eq observed-input input)
-              (eq observed-output output)
-              stop-ui-p
-              (not echo-disabled-p)
-              (null descriptor))
-         "base terminals use process streams and stop the UI"))))
-  (let* ((input  (make-string-input-stream ""))
-         (output (make-string-output-stream))
-         (terminal
-           (make-instance 'stream-terminal
-                          :input-stream          input
-                          :output-stream         output
-                          :input-file-descriptor 7)))
-    (multiple-value-bind
-          (observed-input observed-output stop-ui-p echo-disabled-p descriptor)
-        (terminal-authentication-streams terminal)
-      (test-assert
-       (and (eq observed-input input)
-            (eq observed-output output)
-            stop-ui-p
-            (not echo-disabled-p)
-            (= descriptor 7))
-       "stream terminals expose their direct authentication streams")))
-  (let ((terminal (terminal-ui-terminal (channel-presentation-create))))
-    (multiple-value-bind
-          (input output stop-ui-p echo-disabled-p descriptor)
-        (terminal-authentication-streams terminal)
-      (test-assert
-       (and (typep input 'application-authentication-input-stream)
-            (typep output 'presentation-output-stream)
-            (not stop-ui-p)
-            echo-disabled-p
-            (null descriptor))
-       "a presentation's terminal adapts its clients' events and transcript without stopping the UI")))
-  nil)
-
 (-> test-application-authentication-command () null)
 (defun test-application-authentication-command ()
-  "Test native auth selection, explicit naming, and direct output."
-  (test-assert
-   (handler-case
-       (progn
-         (application-operation-call (make-instance 'application)
-                                     'auth "grok" ':device-code ':typo)
-         nil)
-    (configuration-error () t))
-   "native auth rejects excess arguments before command effects")
-  (let ((application            (make-instance 'application))
-        (picked-p               nil)
-        (authenticated-provider nil)
-        (authenticated-method   nil))
-    (test-call-with-function-replacements
-     (list
-      (list 'application--pick-authentication-provider
-            (lambda (candidate) (declare (ignore candidate)) (setf picked-p t) "grok"))
-      (list 'application-authenticate
-            (lambda (candidate provider-name &optional method)
-              (declare (ignore candidate))
-              (setf authenticated-provider provider-name
-                    authenticated-method method)
-              nil)))
-     (lambda ()
-       (let ((*application-command-interactive-p* t))
-         (test-assert
-          (eq (application--builtin-authentication-command application) ':continue)
-          "argument-free auth completes through the canonical command")
-         (test-assert (and picked-p (string= authenticated-provider "grok"))
-          "argument-free auth picks and authenticates one provider")
-         (setf picked-p nil
-               authenticated-provider nil
-               authenticated-method nil)
-         (test-assert
-          (eq (application--builtin-authentication-command application "anthropic")
-              ':continue)
-          "named auth completes through the canonical command")
-         (test-assert
-          (and (not picked-p) (string= authenticated-provider "anthropic")
-               (null authenticated-method))
-          "named auth bypasses selection and preserves the provider name")
-         (setf authenticated-provider nil
-               authenticated-method nil)
-         (test-assert
-          (eq
-           (application--builtin-authentication-command application "chatgpt" ':device-code)
-           ':continue)
-          "auth accepts an explicit ChatGPT authentication method")
-         (test-assert
-          (and (string= authenticated-provider "chatgpt")
-               (eq authenticated-method ':device-code))
-          "auth passes the explicit authentication method through unchanged")))))
-  (let* ((configuration          (test-configuration))
-         (root                   (test-configuration-root configuration))
-         (conversation           (conversation-create configuration :identifier "callable-auth"))
-         (terminal
-          (make-instance 'stream-terminal :input-stream (make-string-input-stream "")
-                         :output-stream                 (make-string-output-stream)
-                         :input-file-descriptor -1 :columns 80))
-         (application
-          (make-instance 'application :configuration configuration :conversation
-                         conversation :ui (terminal-ui-create :terminal terminal)))
-         (picked-p               nil)
-         (authenticated-provider nil)
-         (authenticated-method   nil))
-    (unwind-protect
+  "Test that sign-in saves the API key without including it in interaction events or receipts."
+  (with-test-configuration (configuration)
+    (let* ((application (make-instance 'application :configuration configuration))
+           (hub         (application-client-hub application))
+           (principal   "owner")
+           (connection  (make-world-mux-connection :capabilities '(:interactions :protected-interactions)))
+           (route       (make-world-mux-route :connection connection :principal principal
+                                             :topics *application-interaction-topics*))
+           (other       (make-world-mux-route :connection connection :principal principal
+                                             :topics *application-interaction-topics*))
+           (fixture-key "synthetic-form-key")
+           (await       (symbol-function 'application-interaction-await))
+           (published   nil)
+           (presented   nil)
+           (picked-p    nil)
+           (receipt     nil))
+      (flet ((answer (route descriptor &key action (value ':null))
+               "Answer the advertised revision from ROUTE."
+               (application-interaction-answer application principal
+                                               :route          route
+                                               :interaction-id (getf descriptor :id)
+                                               :revision       (getf descriptor :revision)
+                                               :action         action
+                                               :value          value)))
         (test-call-with-function-replacements
          (list
-          (list 'application--pick-authentication-provider
-                (lambda (candidate)
-                  (declare (ignore candidate))
-                  (setf picked-p t)
-                  "grok"))
-          (list 'application-authenticate
-                (lambda (candidate provider-name &optional method)
-                  (declare (ignore candidate))
-                  (setf authenticated-provider provider-name
-                        authenticated-method method)
+          (list 'world-mux-route-publish
+                (lambda (target topic &key cursor data operation-id)
+                  (declare (ignore operation-id))
+                  (push (list target topic cursor data) published)
+                  t))
+          (list 'application-interaction-await
+                (lambda (interaction)
+                  (let ((descriptor (application-interaction-descriptor interaction)))
+                    (ecase (getf descriptor :kind)
+                      (:picker
+                         (let* ((choice (find "openai-api" (getf (getf descriptor :content) :choices)
+                                              :key (lambda (entry) (getf entry :label)) :test #'equal))
+                                (reply  (answer route descriptor :action ':choose :value (getf choice :id))))
+                           (setf picked-p (eq (getf reply :status) ':accepted))))
+                      (:form
+                       (test-assert (getf (getf descriptor :content) :masked-p) "The form masks the API key.")
+                       (with-lock-held ((client-hub-lock hub))
+                         (test-assert (null (application-interactions-snapshot-locked
+                                             application principal :route route))
+                                      "The snapshot omits the protected form."))
+                       (test-assert
+                        (handler-case
+                            (progn (answer other descriptor :action ':submit :value fixture-key) nil)
+                          (application-interaction-error (condition)
+                            (eq (application-interaction-error-code condition) ':conflict)))
+                        "A second route for the same principal cannot answer the form.")
+                       (setf receipt (answer route descriptor :action ':submit :value fixture-key)))))
+                  (funcall await interaction)))
+          (list 'provider-refresh-models
+                (lambda (target &key provider-name)
+                  (declare (ignore target provider-name))
+                  nil))
+          (list 'application-present
+                (lambda (target content)
+                  (declare (ignore target))
+                  (push content presented)
                   nil)))
          (lambda ()
-           (test-assert (eq (application-run-lisp-input application "(auth)") ':continue)
-            "callable auth with no provider completes through local Lisp")
-           (test-assert (and picked-p (string= authenticated-provider "grok"))
-            "callable auth with no provider opens provider selection")
-           (setf picked-p nil
-                 authenticated-provider nil
-                 authenticated-method nil)
-           (test-assert
-            (eq (application-run-lisp-input application "(auth \"anthropic\")")
-                ':continue)
-            "callable auth with a provider completes through local Lisp")
-           (test-assert
-            (and (not picked-p) (string= authenticated-provider "anthropic")
-                 (null authenticated-method))
-            "callable auth with a provider bypasses selection")
-           (setf authenticated-provider nil
-                 authenticated-method nil)
-           (test-assert
-            (eq (application-run-lisp-input application "(auth \"chatgpt\" :device-code)")
-                ':continue)
-            "callable auth accepts an explicit authentication method")
-           (test-assert
-            (and (string= authenticated-provider "chatgpt")
-                 (eq authenticated-method ':device-code))
-            "callable auth passes its authentication method through")
-           (test-assert
-            (eq (application-run-lisp-input application "(auth \"MiXeD provider\" :browser)")
-                ':continue)
-            "native auth accepts a literal provider and keyword method")
-           (test-assert
-            (and (string= authenticated-provider "MiXeD provider")
-                 (eq authenticated-method ':browser))
-            "native auth preserves provider case and the explicit method")))
-      (uiop/filesystem:delete-directory-tree root :validate t :if-does-not-exist
-                                             ':ignore)))
-  (let ((application (make-instance 'application :ui nil))
-        (effects     nil))
-    (test-call-with-function-replacements
-     (list
-      (list 'application--authentication-provider
-            (lambda (candidate name)
-              (declare (ignore candidate name))
-              (make-instance 'codex-subscription-provider)))
-      (list 'application-present
-            (lambda (&rest arguments)
-              (declare (ignore arguments))
-              (push ':present effects)))
-      (list 'application--authentication-streams
-            (lambda (candidate)
-              (declare (ignore candidate))
-              (push ':streams effects))))
-     (lambda ()
-       (dolist (method '("device" :device :unknown 1))
-         (test-assert
-          (handler-case
-              (progn (application-authenticate application "chatgpt" method) nil)
-            (authentication-error () t))
-          "native auth rejects an invalid method"))
-       (test-assert (null effects)
-        "invalid methods fail before presentation or terminal ownership"))))
-  (let* ((terminal-output (make-string-output-stream))
-         (captured-output (make-string-output-stream))
-         (terminal
-          (make-instance 'stream-terminal :input-stream (make-string-input-stream "")
-                         :output-stream terminal-output :input-file-descriptor -1
-                         :styled-p t :columns 80))
-         (ui              (terminal-ui-create :terminal terminal))
-         (application     (make-instance 'application :ui ui :configuration (make-configuration)))
-         (provider        (make-instance 'application-authentication-test-provider))
-         (stopped-p       nil)
-         (started-p       nil))
-    (test-call-with-function-replacements
-     (list
-      (list 'application--authentication-provider
-            (lambda (candidate provider-name)
-              (declare (ignore candidate))
-              (test-assert (string= provider-name "grok")
-               "auth forwards the selected provider name")
-              provider))
-      (list 'terminal-ui-stop
-            (lambda (candidate) (declare (ignore candidate)) (setf stopped-p t) nil))
-      (list 'terminal-ui-start
-            (lambda (candidate) (declare (ignore candidate)) (setf started-p t) nil)))
-     (lambda ()
-       (let ((*standard-output* captured-output))
-         (application-authenticate application "grok"))))
-    (let ((terminal-text (get-output-stream-string terminal-output))
-          (captured-text (get-output-stream-string captured-output)))
-      (test-assert
-       (and stopped-p started-p
-            (eq (application-authentication-test-provider-stream provider)
-                terminal-output)
-            (application-authentication-test-provider-styled-p provider)
-            (application-authentication-test-provider-open-browser-p provider)
-            (= (application-authentication-test-provider-input-file-descriptor provider)
-               -1))
-       "auth uses the direct styled terminal and restores terminal ownership")
-      (test-assert
-       (and (search "authenticating provider grok" terminal-text)
-            (search "Open the provider login page now." terminal-text)
-            (search "provider authentication was saved" terminal-text))
-       "auth immediately presents provider identity, instructions, and completion")
-      (test-assert (not (search "Open the provider login page now." captured-text))
-       "callable auth does not buffer login instructions in local Lisp output")))
-  (with-test-configuration (configuration)
-    (let* ((conversation                      (conversation-create configuration :identifier "hosted-auth"))
-           (secret                            "SYNTHETIC-HIDDEN-INPUT")
-           (captured                          (make-string-output-stream))
-           (ui                                (application-terminal-ui-create
-                                               :client-pane   '(:rows 24 :columns 80)
-                                               :configuration configuration))
-           (terminal                          (terminal-ui-terminal ui))
-           (application                       (make-instance 'application :configuration configuration
-                                                                          :conversation  conversation
-                                                                          :ui            ui))
-           (keys                              nil)
-           (modal-during-authentication-p     nil)
-           (suspended-during-authentication-p nil)
-           (provider
-             (make-instance 'application-authentication-test-provider
-                            :read-input-p      t
-                            :activity-callback
-                            (lambda ()
-                              (setf modal-during-authentication-p
-                                    (plusp (presentation-terminal-modal-depth terminal))
-                                    suspended-during-authentication-p
-                                    (terminal-ui-live-output-suspended-p ui))
-                              (terminal-ui-append-finalized ui (list ':during-authentication (make-identifier))
-                                                            "Row shown during authentication.")
-                              ;; The client's keys arrive while the provider waits for them.
-                              (dolist (event (shiftf keys nil))
-                                (presentation-terminal-offer-event terminal event)))))
-           (stopped-p                         nil)
-           (started-p                         nil)
-           (paste-input                       nil)
-           (line-input                        nil))
-      (flet ((typed (events function)
-               "Call FUNCTION, which authenticates, while a client types EVENTS, and return the hidden input read."
-               (setf keys events)
-               (funcall function)
-               (shiftf (application-authentication-test-provider-input provider) nil))
-
-             (published ()
-               "Return every event the channel published to its clients, printed."
-               (with-standard-io-syntax
-                 (prin1-to-string
-                  (deque->list (client-hub-event-journal (application-client-hub application)))))))
-        ;; A client is at the channel, so somebody can type.
-        (setf (presentation-terminal-interactive-function terminal) (constantly t))
-        (terminal-ui-start ui)
-        (unwind-protect
-             (progn
-               (test-call-with-function-replacements
-                (list
-                 (list 'application--authentication-provider
-                       (lambda (candidate provider-name)
-                         (declare (ignore candidate provider-name))
-                         provider))
-                 (list 'terminal-ui-stop
-                       (lambda (candidate)
-                         (declare (ignore candidate))
-                         (setf stopped-p t)
-                         nil))
-                 (list 'terminal-ui-start
-                       (lambda (candidate)
-                         (declare (ignore candidate))
-                         (setf started-p t)
-                         nil)))
-                (lambda ()
-                  (setf paste-input (typed (list '(:paste "sek") ':backspace '(:insert "cret") ':submit)
-                                           (lambda () (application-authenticate application "grok")))
-                        line-input  (typed (list '(:line "line-secret"))
-                                           (lambda () (application-authenticate application "grok"))))))
-               (test-assert
-                (and (not stopped-p) (not started-p) (terminal-ui-started-p ui))
-                "hosted auth keeps the channel's presentation running")
-               (test-assert
-                (and modal-during-authentication-p
-                     (not suspended-during-authentication-p)
-                     (zerop (presentation-terminal-modal-depth terminal))
-                     (not (terminal-ui-live-output-suspended-p ui)))
-                "hosted auth takes the clients' events and keeps the transcript showing, then gives both back")
-               (test-assert
-                (and
-                 (typep (application-authentication-test-provider-stream provider)
-                        'presentation-output-stream)
-                 (null
-                  (application-authentication-test-provider-input-file-descriptor provider))
-                 (string= paste-input "secret") (string= line-input "line-secret"))
-                "hosted auth accepts pasted, edited, and completed hidden lines")
-               (let* ((transcript (test-world-terminal--presented-text application))
-                      (positions  (mapcar (lambda (text) (search text transcript))
-                                          '("authenticating provider grok"
-                                            "Open the provider login page now."
-                                            "Row shown during authentication."
-                                            "provider authentication was saved"))))
-                 (test-assert
-                  (and (every #'integerp positions) (apply #'< positions))
-                  "hosted auth shows provider output and what the channel presents meanwhile in order"))
-               (test-call-with-function-replacements
-                (list (list 'application--authentication-provider
-                            (lambda (candidate provider-name)
-                              (declare (ignore candidate provider-name))
-                              provider)))
-                (lambda ()
-                  (let* ((*standard-output* captured)
-                         (outcome           nil)
-                         (input             (typed (list (list :paste secret) ':submit)
-                                                   (lambda ()
-                                                     (setf outcome
-                                                           (application-run-lisp-input
-                                                            application "(auth \"grok\")"))))))
-                    (test-assert (and (eq outcome ':continue) (string= input secret))
-                                 "callable hosted auth reads the client's events"))))
-               (test-assert
-                (and (search "Open the provider login page now." (published))
-                     (not (search secret (published)))
-                     (not (search "line-secret" (published))))
-                "provider instructions reach the clients without echoing hidden input")
-               (test-assert
-                (notany (lambda (text)
-                          (or (search secret text)
-                              (search "Open the provider login page now." text)))
-                        (list (get-output-stream-string captured)
-                              (with-standard-io-syntax
-                                (prin1-to-string
-                                 (conversation-records-from conversation 0 most-positive-fixnum)))))
-                "provider I/O is absent from Lisp output and durable conversation records"))
-          (terminal-ui-stop ui)))))
+           (let ((*application-client-route*      route)
+                 (*application-interaction-owner* principal))
+             (with-lock-held ((client-hub-lock hub))
+               (setf (client-hub-routes hub) (list route other)))
+             (unwind-protect
+                   (progn
+                     (application-operation-call application 'auth)
+                     (test-assert picked-p
+                                  "The route can select openai-api in the provider picker opened by (auth)."))
+               (with-lock-held ((client-hub-lock hub))
+                 (setf (client-hub-routes hub) nil)))))))
+      (let* ((provider (provider-authentication-provider configuration "openai-api"))
+             (source   (credential-manager-primary-source (provider-credential-manager provider)))
+             (saved    (credential-source-load source)))
+        (test-assert (and saved (equal (oauth-credentials-access-token saved) fixture-key))
+                     "The selected provider can reload the protected key from the private store."))
+      (let* ((form   (find-if (lambda (entry) (getf (fourth entry) :protected-p)) published))
+             (id     (getf (fourth form) :id))
+             (events (remove-if-not (lambda (entry) (equal (getf (fourth entry) :id) id)) published)))
+        (test-assert (and form (every (lambda (entry) (eq (first entry) route)) events))
+                     "Only the route that opened the form receives form events.")
+        (with-lock-held ((client-hub-lock hub))
+          (test-assert (and form
+                            (notany (lambda (row) (equal (getf (getf row :data) :id) id))
+                                    (client-hub--replay hub route 0)))
+                       "Replay omits the protected form events.")))
+      (test-assert (and receipt presented
+                        (not (search fixture-key (prin1-to-string (list receipt (mapcar #'rest published) presented)))))
+                   "The receipt, events, and presentation omit the API key.")))
   nil)
 
 (-> test-application-typed-action-controls () null)
@@ -1436,7 +1044,7 @@
 
 (-> test-application-settings-command () null)
 (defun test-application-settings-command ()
-  "Test the settings page lists, shows, changes, and refuses settings."
+  "Test that the settings command lists, shows, changes and validates settings."
   (test-application-typed-settings)
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
@@ -1447,19 +1055,14 @@
          (application   (make-instance 'application
                                        :configuration configuration
                                        :ui            ui))
-         (presented     nil)
-         (picks         nil))
+         (presented     nil))
     (unwind-protect
          (test-call-with-function-replacements
           (list
            (list 'terminal-ui-append-finalized
                  (lambda (candidate identifier entry &key group)
                    (push entry presented)
-                   (funcall finalize candidate identifier entry :group group)))
-           (list 'application--pick-identifier
-                 (lambda (candidate &rest arguments)
-                   (declare (ignore candidate arguments))
-                   (pop picks))))
+                   (funcall finalize candidate identifier entry :group group))))
           (lambda ()
             (test-assert
              (eq (application--builtin-settings-command application) ':continue)
@@ -1507,36 +1110,9 @@
                    (application--builtin-settings-command application "compaction-threshold-percent" "abc")
                    nil)
                (setting-invalid () t))
-             "values are validated by the setting")
-            (let ((*application-command-interactive-p* t))
-              (setf picks (list "turn-timestamps-p" "on" "context-window" nil))
-              (application--builtin-settings-command application)
-              (test-assert
-               (application-turn-timestamps-p application)
-               "the page applies a picked option")
-              (test-application--setting-value-entry
-               configuration (second presented) ':turn-timestamps-p)
-              (test-assert
-               (search "read-only" (test-entry-text (first presented)))
-               "the page explains why a read-only setting cannot change")
-              (test-assert
-               (null picks)
-               "the page loops until the picker is cancelled")
-              (setf presented nil
-                    (recording-terminal-chunks terminal) nil
-                    picks (list "turn-timestamps-p" "off" "cache-miss-notices-p" "off" nil))
-              (application-command--call-with-presentation
-                (application-command-tests--invocation '(settings))
-               (lambda ()
-                  (application--builtin-settings-command application)))
-              (test-assert (and (= (length presented) 2)
-                                (= (count #\Newline (recording-terminal-output terminal)) 2))
-                           "two picker changes produce exactly two consecutive output rows")
-              (loop for entry in (reverse presented)
-                    for name in '(:turn-timestamps-p :cache-miss-notices-p)
-                    do (test-application--setting-value-entry configuration entry name)))))
+             "values are validated by the setting")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
- nil)
+  nil)
 
 (-> test-authentication-preserves-non-copilot-model () null)
 (defun test-authentication-preserves-non-copilot-model ()
@@ -1864,35 +1440,17 @@
 (-> test-channel-command-admission-safety () null)
 (defun test-channel-command-admission-safety ()
   "Respect command lanes while deferring computed Lisp arguments."
-  (with-test-configuration (configuration)
-    (let* ((terminal     (make-instance 'recording-terminal :columns 80))
-           (ui           (terminal-ui-create :terminal terminal))
-           (conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration
-                                                     :conversation  conversation
-                                                     :ui            ui))
-           (controller   (application-input-controller-create application :start-reader-p nil)))
-      (unwind-protect
-           (progn
-             (dolist (case '(("(model)" :apply-interactive)
-                             ("(effort)" :apply-interactive)
-                             ("(permissions)" :apply-interactive)
-                             ("(effort (read-line))" :defer)
-                             ("(compact)" :apply)
-                             ("(cwd \"elsewhere\")" :apply)
-                             ("(cwd)" :execute)
-                             ("(cwd (read-line))" :defer)
-                             ("(tell (read-line) \"message\")" :defer)))
-               (destructuring-bind (source expected) case
-                 (test-assert (eq (application-operation-source-active-turn-action application source) expected)
-                              (format nil "~A has channel admission ~S" source expected))))
-             (application-input-controller-begin-external-work controller)
-             (unwind-protect
-                   (let ((source "(new)"))
-                    (application-input-controller--handle-submission controller source)
-                    (test-assert (and (eq (application-conversation application) conversation)
-                                      (application-input-controller-turn-active-p controller))
-                                 "new cannot replace a standalone session's active conversation"))
-               (application-input-controller-finish-external-work controller)))
-        (application-input-controller-stop controller))))
+  (let ((application (make-instance 'application)))
+    (dolist (case '(("(model)" :apply-interactive)
+                    ("(effort)" :apply-interactive)
+                    ("(permissions)" :apply-interactive)
+                    ("(effort (read-line))" :defer)
+                    ("(compact)" :apply)
+                    ("(cwd \"elsewhere\")" :apply)
+                    ("(cwd)" :execute)
+                    ("(cwd (read-line))" :defer)
+                    ("(tell (read-line) \"message\")" :defer)))
+      (destructuring-bind (source expected) case
+        (test-assert (eq (application-operation-source-active-turn-action application source) expected)
+                     (format nil "~A has channel admission ~S" source expected)))))
   nil)

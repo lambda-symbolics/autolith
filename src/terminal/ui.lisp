@@ -689,6 +689,14 @@ count."
         (subseq text 0 (line-editor-cursor editor))
         text)))
 
+(defgeneric terminal-completion-matches (terminal ui)
+  (:documentation "Return cached matches for the draft in UI and whether TERMINAL supplied them."))
+
+(defmethod terminal-completion-matches ((terminal terminal) ui)
+  "Use local matching unless the terminal supplies a completion snapshot."
+  (declare (ignore ui))
+  (values nil nil))
+
 (-> terminal-ui--matching-completions (terminal-ui) list)
 (defun terminal-ui--matching-completions (ui)
   "Return command, operation, or workspace path completions for UI's input.
@@ -698,6 +706,10 @@ so finite options and aliases appear once the typed text passes the canonical
 name. Path completions apply when no command prefix matches."
   (unless (terminal-interactive-p (terminal-ui-terminal ui))
     (return-from terminal-ui--matching-completions nil))
+  (multiple-value-bind (matches supplied-p)
+      (terminal-completion-matches (terminal-ui-terminal ui) ui)
+    (when supplied-p
+      (return-from terminal-ui--matching-completions (terminal-ui--validate-completions matches))))
   (let* ((editor (terminal-ui-editor ui))
          (text   (terminal-ui--completion-text editor))
          (cursor (line-editor-cursor editor))
@@ -3324,6 +3336,31 @@ start of the activity; the live paint adds the running elapsed seconds."
   (terminal-ui--paint-live ui)
   nil)
 
+(-> terminal-ui-set-route-judgments (terminal-ui list) null)
+(defun terminal-ui-set-route-judgments (ui rows)
+  "Replace the private route judgments in UI with ROWS. Keep local judgment scopes.
+
+Use the elapsed milliseconds to initialize the local clock for each new ID.
+Reuse that clock until the ID disappears."
+  (with-terminal-ui-locked (ui)
+    (let* ((current (terminal-ui-judgments ui))
+           (now     (funcall (terminal-ui-clock-function ui)))
+           (route   (loop for row in rows
+                          for id = (getf row :id)
+                          for label = (text-cell-prefix
+                                       (sanitize-text (getf row :label) :single-line-p t) 48)
+                          for old = (find id current :test #'equal
+                                                     :key  (lambda (item) (getf item :route-id)))
+                          collect (list :route-id id :label label
+                                        :started-at (if old
+                                                        (getf old :started-at)
+                                                        (- now (/ (getf row :elapsed-ms) 1000))))))
+           (next    (append (remove-if (lambda (item) (getf item :route-id)) current) route)))
+      (unless (equal next current)
+        (setf (terminal-ui-judgments ui) next)
+        (terminal-ui--note-judgments ui))))
+  nil)
+
 (-> terminal-ui-call-with-judgment ((option terminal-ui) string function) (values &rest t))
 (defun terminal-ui-call-with-judgment (ui label function)
   "Show permission judging of LABEL while calling FUNCTION, returning all its values.
@@ -3537,6 +3574,31 @@ thread."
                   (terminal-ui--bounded-command-completions
                    (append pending removed-unpainted))))))))
   ui)
+
+(-> terminal-ui--route-activity-rows (list list function &key (:now real)) list)
+(defun terminal-ui--route-activity-rows (rows current sanitize &key (now 0))
+  "Sanitize ROWS in index order and keep the observation time of unchanged rows."
+  (sort (loop for row in rows
+              for id = (sanitize-text (getf row :id) :single-line-p t)
+              for old = (find id current :test #'string= :key (lambda (item) (getf item :id)))
+              collect (if (and old (equal old (funcall sanitize row (getf old :observed-at))))
+                          old
+                          (funcall sanitize row now)))
+        #'< :key (lambda (row) (getf row :index))))
+
+(-> terminal-ui-set-route-activities (terminal-ui list list) null)
+(defun terminal-ui-set-route-activities (ui commands agents)
+  "Replace the route activity in UI with valid rows from COMMANDS and AGENTS.
+Keep the observation time of unchanged rows. Do not queue completion rows."
+  (with-terminal-ui-locked (ui)
+    (let ((now (funcall (terminal-ui-clock-function ui))))
+      (setf (terminal-ui-command-activities ui)
+            (terminal-ui--route-activity-rows commands (terminal-ui-command-activities ui)
+                                             #'terminal-ui--sanitize-command-activity :now now)
+            (terminal-ui-agent-activities ui)
+            (terminal-ui--route-activity-rows agents (terminal-ui-agent-activities ui)
+                                             #'terminal-ui--sanitize-agent-activity :now now))))
+  nil)
 
 (defgeneric terminal-ui-clear-command-activities (ui)
   (:documentation

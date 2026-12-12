@@ -261,7 +261,7 @@
                 (and (consp result) (eq (first result) ':skipped)))
         (application-side-status-present
          application "mission schedule"
-         (application-notice-line
+         (terminal-notice-line
           (format nil "mission schedule ~A occurrence ~S: ~A (~A)"
                   (getf wakeup :schedule) (getf wakeup :id)
                   (if (eq result ':stale-mission) "cancelled" "skipped")
@@ -548,7 +548,7 @@ Explicit failure/unknown keywords are never treated as successful execution."
                           "scheduled work admission refused; not retried")
                          (:interrupted
                           "scheduled work interrupted; outcome unknown; effects may be partial")))
-         (spans        (application-failure-line (format nil "scheduled occurrence: ~A" body)))
+         (spans        (terminal-failure-line (format nil "scheduled occurrence: ~A" body)))
          (record       nil))
     (with-recursive-lock-held (*mission-schedule-notice-lock*)
       (with-recursive-lock-held ((mission-schedule-lock service))

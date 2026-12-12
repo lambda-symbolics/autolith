@@ -2869,6 +2869,39 @@ A nonlocal callback exit leaves older segments unread. Return the active
 segment's incomplete-tail flag and the number of records visited."
   (conversation--map-storage-records-reverse (conversation-pathname conversation) function))
 
+(-> conversation--map-record-window
+    (conversation function &key (:forward-p boolean) (:boundary (option (integer 0))))
+    (values boolean integer))
+(defun conversation--map-record-window (conversation function &key forward-p boundary)
+  "Call FUNCTION for validated records in CONVERSATION.
+
+If FORWARD-P is true, visit records from oldest to newest. Otherwise, visit
+records from newest to oldest. If BOUNDARY is supplied, start with the last
+segment that starts at or before BOUNDARY. If BOUNDARY precedes every segment,
+start at the oldest segment in forward order and visit no records in reverse
+order. FUNCTION can filter individual records and exit nonlocally.
+
+The first value is true if the newest segment visited has an incomplete tail.
+The second value is the number of records passed to FUNCTION."
+  (let* ((identity (conversation-storage-identity-pathname (conversation-pathname conversation)))
+         (segments (conversation-storage-pathnames identity)))
+    (when boundary
+      (if forward-p
+          (loop while (and (rest segments)
+                           (<= (conversation-chunk-start-sequence (second segments)) boundary))
+                do (pop segments))
+          (setf segments (loop for segment in segments
+                               while (<= (or (conversation-chunk-start-sequence segment) 1) boundary)
+                               collect segment))))
+    (conversation--call-with-record-mapper
+     function
+     (lambda (visit)
+       (multiple-value-bind (incomplete-p count next)
+           (apply (if forward-p #'sexp-store:segments-map #'sexp-store:segments-map-reverse)
+                  visit segments (conversation--segment-options identity))
+         (declare (ignore next))
+         (values incomplete-p count))))))
+
 (-> conversation-pending-input-identifiers (conversation) list)
 (defun conversation-pending-input-identifiers (conversation)
   "Return detached pending-input identifiers durably recorded in CONVERSATION, oldest first.

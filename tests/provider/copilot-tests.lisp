@@ -296,7 +296,7 @@
 
 (-> copilot-test--login-selects-backend () null)
 (defun copilot-test--login-selects-backend ()
-  "Login through startup and the application, then send a prompt without ChatGPT credentials."
+  "Test that sign-in selects Copilot and a prompt works without ChatGPT credentials."
   (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" nil) ("AUTOLITH_MODEL" nil))
     (with-test-configuration (configuration)
       (let ((snapshot         (provider--registry-snapshot))
@@ -308,37 +308,37 @@
             (streams          0))
         (unwind-protect
              (test-call-with-function-replacements
-              (list
-               (list 'device-authentication-login
+               (list
+                (list 'device-authentication-login
                      (lambda (client manager &key stream open-browser-p)
                        (declare (ignore client manager stream open-browser-p))
                        (when deny-p
                          (error 'authentication-error :message "Synthetic login denial."))
                        (copilot-test--credentials configuration)))
-               (list 'dexador:get
-                     (lambda (url &rest arguments)
-                       (declare (ignore arguments))
-                      (test-assert (search "githubcopilot.com/models" url)
-                                   "login discovers the Copilot account catalog")
-                      (values (if models-p
-                                  "{\"data\":[{\"id\":\"chat-test\",\"model_picker_enabled\":true},{\"id\":\"other-test\",\"model_picker_enabled\":true}]}"
-                                  "{\"data\":[]}")
-                              200 nil)))
-               (list (copilot-test--http-backend-request)
-                     (lambda (url &rest arguments)
-                       (declare (ignore arguments))
-                       (test-assert (search "githubcopilot.com/models/session" url)
-                                    "Auto resolves before the first chat request")
-                       (values "{\"selected_model\":\"chat-test\",\"session_token\":\"auto-session-secret\"}"
+                (list 'dexador:get
+                      (lambda (url &rest arguments)
+                        (declare (ignore arguments))
+                       (test-assert (search "githubcopilot.com/models" url)
+                                    "login discovers the Copilot account catalog")
+                       (values (if models-p
+                                   "{\"data\":[{\"id\":\"chat-test\",\"model_picker_enabled\":true},{\"id\":\"other-test\",\"model_picker_enabled\":true}]}"
+                                   "{\"data\":[]}")
                                200 nil)))
-               (list 'provider-post-event-stream
-                     (lambda (url body &key headers)
-                       (declare (ignore body))
-                       (incf streams)
-                       (test-assert (and (search "githubcopilot.com/chat/completions" url)
-                                         (search "Bearer tid=test" (rest (assoc "Authorization" headers :test #'string-equal))))
-                                    "the first prompt uses the saved Copilot credentials and endpoint")
-                       (values (copilot-test--stream url) 200 nil))))
+                (list (copilot-test--http-backend-request)
+                      (lambda (url &rest arguments)
+                        (declare (ignore arguments))
+                        (test-assert (search "githubcopilot.com/models/session" url)
+                                     "Auto resolves before the first chat request")
+                        (values "{\"selected_model\":\"chat-test\",\"session_token\":\"auto-session-secret\"}"
+                                200 nil)))
+                (list 'provider-post-event-stream
+                      (lambda (url body &key headers)
+                        (declare (ignore body))
+                        (incf streams)
+                        (test-assert (and (search "githubcopilot.com/chat/completions" url)
+                                          (search "Bearer tid=test" (rest (assoc "Authorization" headers :test #'string-equal))))
+                                     "the first prompt uses the saved Copilot credentials and endpoint")
+                        (values (copilot-test--stream url) 200 nil))))
               (lambda ()
                 (let ((*standard-output* output))
                   (main-authenticate configuration "copilot"))
@@ -368,15 +368,30 @@
                                                         :terminal (make-instance 'stream-terminal
                                                                                  :input-stream (make-string-input-stream "")
                                                                                  :output-stream output :input-file-descriptor -1
-                                                                                 :columns      80)))))
-                  (application-authenticate application "copilot")
-                  (test-assert (and (typep (application-provider application) 'copilot-auto-provider)
-                                    (eq (agent-provider (application-agent application)) (application-provider application))
-                                    (equal (conversation-model conversation) "copilot/auto"))
-                               "in-session login replaces the live provider, agent, and conversation selection")
-                  (test-assert (equal (provider-result-assistant-text
-                                       (agent-run-user-turn (application-agent application) "hello" :tools-p nil)) "ok")
-                               "a prompt after login succeeds without any ChatGPT credentials")
+                                                                                :columns       80))))
+                       (hub          (application-client-hub application))
+                       (connection   (make-world-mux-connection
+                                      :capabilities '(:interactions :protected-interactions)))
+                       (route        (make-world-mux-route :connection connection :principal "owner"
+                                                          :topics *application-interaction-topics*)))
+                   (with-lock-held ((client-hub-lock hub))
+                     (push route (client-hub-routes hub)))
+                   (unwind-protect
+                        (let ((*application-client-route*      route)
+                              (*application-interaction-owner* "owner"))
+                          (test-assert (eq (application-authenticate application "copilot") ':authenticated)
+                                       "In-session sign-in succeeds on the admitted route."))
+                     (client-hub--route-cleanup application route ':test-finished))
+                   (let ((agent (and (slot-boundp application 'agent) (application-agent application))))
+                     (test-assert (and agent
+                                       (typep (application-provider application) 'copilot-auto-provider)
+                                       (eq (agent-provider agent) (application-provider application))
+                                       (equal (conversation-model conversation) "copilot/auto"))
+                                  "Sign-in updates the provider, agent, and model of the conversation.")
+                     (test-assert (and agent
+                                       (equal (provider-result-assistant-text
+                                               (agent-run-user-turn agent "hello" :tools-p nil)) "ok"))
+                                  "A prompt succeeds without ChatGPT credentials."))
                   (test-assert (= streams 1) "the prompt makes exactly one Copilot request")
                   (setf (config :model-provider configuration) initial-provider
                         (config :model configuration)          initial-model

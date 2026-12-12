@@ -44,33 +44,30 @@
                (setf start end)))
     octets))
 
-(-> world-frame--read-source (stream) (option string))
-(defun world-frame--read-source (stream)
-  "Read one bounded UTF-8 payload. Return NIL at clean end of input."
+(-> world-frame--payload-octets (stream) (option (vector (unsigned-byte 8))))
+(defun world-frame--payload-octets (stream)
+  "Read one bounded payload. Return NIL at clean end of input."
   (when-let ((header (world-frame--read-octets stream 4 :allow-end-p t)))
     (let ((size (reduce (lambda (accumulator octet) (+ (ash accumulator 8) octet))
                         header :initial-value 0)))
       (unless (<= 1 size (world-frame--octet-limit))
         (world-frame--fail ':size))
-      (handler-case
-          (utf8-octets-to-string (world-frame--read-octets stream size))
-        (utf8-conversion-failed ()
-          (world-frame--fail ':encoding))))))
+      (world-frame--read-octets stream size))))
 
-(-> world-frame--keyword-name-p (string) boolean)
-(defun world-frame--keyword-name-p (name)
-  "Return true if NAME contains only the characters allowed in keyword tokens."
-  (and (<= 1 (length name) 128)
-       (every (lambda (character)
-                (or (char<= #\A character #\Z) (char<= #\a character #\z)
-                    (char<= #\0 character #\9) (find character "-+*/<>=!?._%")))
-              name)))
+(defvar *world-frame-keywords* nil
+  "The closed keyword table for the current transport operation.")
 
-(-> world-frame--legacy-keyword (string) (option keyword))
-(defun world-frame--legacy-keyword (name)
-  "Resolve an existing keyword in a legacy payload without interning NAME."
-  (when (world-frame--keyword-name-p name)
-    (nth-value 0 (find-symbol (string-upcase name) '#:keyword))))
+(-> world-frame--keyword (string) (option keyword))
+(defun world-frame--keyword (name)
+  "Return the explicitly declared protocol keyword for NAME."
+  (gethash name *world-frame-keywords*))
+
+(-> world-frame-rational-p (t) boolean)
+(defun world-frame-rational-p (value)
+  "Return true if VALUE is a rational with frame-sized components."
+  (and (rationalp value)
+       (<= (integer-length (abs (numerator value))) 256)
+       (<= (integer-length (denominator value)) 256)))
 
 (-> world-frame--integer (string &key (:start (integer 0)) (:end (option (integer 0))))
     (option integer))
@@ -82,7 +79,7 @@
                (loop for index from digits below end
                      always (char<= #\0 (char source index) #\9)))
       (let ((value (parse-integer source :start start :end end)))
-        (when (<= (integer-length (abs value)) 256)
+        (when (world-frame-rational-p value)
           value)))))
 
 (-> world-frame--finite-float-p (float) boolean)
@@ -132,7 +129,7 @@
     ((string-equal token "t")
      t)
     ((and (plusp (length token)) (char= (char token 0) #\:))
-     (or (world-frame--legacy-keyword (subseq token 1)) (world-frame--fail ':keyword)))
+     (or (world-frame--keyword (subseq token 1)) (world-frame--fail ':keyword)))
     (t
      (let ((slash (position #\/ token)))
        (or (if slash
@@ -206,14 +203,34 @@
           (world-frame--fail ':trailing))
         value))))
 
-(-> world-frame-read (stream) list)
+(-> world-frame--decode-payload ((vector (unsigned-byte 8)) &key (:start (integer 0))) list)
+(defun world-frame--decode-payload (octets &key (start 0))
+  "Decode the bounded payload portion of OCTETS."
+  (let* ((*world-frame-keywords* (or *world-frame-keywords* (world-mux--wire-table :shared-p t)))
+         (source                 (handler-case (utf8-octets-to-string octets :start start)
+                                   (utf8-conversion-failed () (world-frame--fail ':encoding))))
+         (message                (world-frame--parse source)))
+    (unless (consp message)
+      (world-frame--fail ':syntax))
+    message))
+
+(-> world-frame-read (stream) (values list (integer 0)))
 (defun world-frame-read (stream)
-  "Read one world message from STREAM. Return NIL at clean end of input."
-  (when-let ((source (world-frame--read-source stream)))
-    (let ((message (world-frame--parse source)))
-      (unless (consp message)
-        (world-frame--fail ':syntax))
-      message)))
+  "Read one frame. Return the decoded message and frame size in octets, or NIL and zero at clean EOF."
+  (if-let ((octets (world-frame--payload-octets stream)))
+    (values (world-frame--decode-payload octets) (+ 4 (length octets)))
+    (values nil 0)))
+
+(-> world-frame-decode ((vector (unsigned-byte 8))) list)
+(defun world-frame-decode (octets)
+  "Decode OCTETS as exactly one complete frame."
+  (unless (>= (length octets) 4)
+    (world-frame--fail ':truncated))
+  (let ((length (reduce (lambda (accumulator octet) (+ (ash accumulator 8) octet))
+                        octets :end 4 :initial-value 0)))
+    (unless (and (<= 1 length (world-frame--octet-limit)) (= (+ 4 length) (length octets)))
+      (world-frame--fail ':size))
+    (world-frame--decode-payload octets :start 4)))
 
 (-> world-frame--render (list) string)
 (defun world-frame--render (message)
@@ -244,15 +261,14 @@
                   (write-char #\" stream))
                  (keyword
                   (let ((name (symbol-name value)))
-                    (unless (eq (world-frame--legacy-keyword name) value)
+                   (unless (eq (world-frame--keyword name) value)
                       (world-frame--fail ':keyword))
-                    (write-char #\: stream)
-                    (write-string (string-downcase name) stream)))
+                   (write-char #\: stream)
+                   (write-string (string-downcase name) stream)))
                  ((member t nil)
                   (write-string (if value "t" "nil") stream))
                  (rational
-                  (unless (and (<= (integer-length (abs (numerator value))) 256)
-                               (<= (integer-length (denominator value)) 256))
+                  (unless (world-frame-rational-p value)
                     (world-frame--fail ':number))
                   (princ value stream))
                  (float
@@ -273,9 +289,10 @@
   "Return the binary header and UTF-8 payload of MESSAGE as one frame."
   (unless (consp message)
     (world-frame--fail ':syntax))
-  (let* ((payload (handler-case (utf8-string-to-octets (world-frame--render message))
-                    (utf8-conversion-failed () (world-frame--fail ':encoding))))
-         (size    (length payload)))
+  (let* ((*world-frame-keywords* (or *world-frame-keywords* (world-mux--wire-table :shared-p t)))
+         (payload                (handler-case (utf8-string-to-octets (world-frame--render message))
+                                   (utf8-conversion-failed () (world-frame--fail ':encoding))))
+         (size                   (length payload)))
     (unless (<= size (world-frame--octet-limit))
       (world-frame--fail ':size))
     (let ((frame (make-array (+ 4 size) :element-type '(unsigned-byte 8))))
@@ -294,81 +311,24 @@
 
 ;;;; -- World Socket Streams --
 
-(defclass world-frame-output-stream (trivial-gray-streams:fundamental-character-output-stream)
-  ((stream :initarg       :stream
-           :reader        world-frame-output-stream--stream
-           :documentation "The binary stream used to write the queued frames."))
-  (:documentation "An output adapter for the image-daemon attachment queue."))
-
-(defmethod trivial-gray-streams:stream-write-string
-    ((stream world-frame-output-stream) string &optional (start 0) end)
-  "Write the octets represented by the given range of STRING."
-  (write-sequence (map '(vector (unsigned-byte 8)) #'char-code
-                       (if (and (zerop start) (null end)) string (subseq string start end)))
-                  (world-frame-output-stream--stream stream))
-  string)
-
-(defmethod trivial-gray-streams:stream-finish-output ((stream world-frame-output-stream))
-  "Flush the binary stream."
-  (finish-output (world-frame-output-stream--stream stream)))
-
-(-> world-frame-queue-string (list) string)
-(defun world-frame-queue-string (message)
-  "Return a frame whose octets are represented as characters for the attachment queue."
-  (map 'string #'code-char (world-frame-encode message)))
-
-(-> world-terminal--socket-stream (sb-bsd-sockets:socket) stream)
-(defun world-terminal--socket-stream (socket)
-  "Return a buffered octet stream for SOCKET."
+(-> world-mux--socket-stream (sb-bsd-sockets:socket) stream)
+(defun world-mux--socket-stream (socket)
+  "Return the buffered octet stream for SOCKET."
   (sb-bsd-sockets:socket-make-stream socket :input t :output t
                                            :element-type '(unsigned-byte 8)
                                            :buffering    ':full))
 
-(-> world-terminal-connect (t) (values sb-bsd-sockets:socket stream))
-(defun world-terminal-connect (port)
-  "Connect to the world endpoint on loopback at PORT."
+(-> world-mux--connect-socket (string (integer 1 65535)) sb-bsd-sockets:socket)
+(defun world-mux--connect-socket (host port)
+  "Connect to the numeric IPv4 endpoint at HOST and PORT."
   (let ((socket (make-instance 'sb-bsd-sockets:inet-socket :type ':stream :protocol ':tcp)))
     (handler-case
         (progn
           (setf (sb-bsd-sockets:sockopt-tcp-nodelay socket) t)
-          (sb-bsd-sockets:socket-connect socket (sb-bsd-sockets:make-inet-address "127.0.0.1") port)
-          (values socket (world-terminal--socket-stream socket)))
+          (sb-bsd-sockets:socket-connect socket (sb-bsd-sockets:make-inet-address host) port)
+          socket)
       (error (condition)
         ; mallet:suppress no-ignore-errors -- cleanup must not mask a connection failure
         (ignore-errors (sb-bsd-sockets:socket-close socket))
         (error 'world-terminal-error :operation ':connect :cause condition
-                                     :message (format nil "Could not connect to world port ~D." port))))))
-
-(-> world-terminal--read-response (stream keyword) list)
-(defun world-terminal--read-response (stream operation)
-  "Read one required response for OPERATION."
-  (or (world-frame-read stream)
-      (error 'world-terminal-error :operation operation
-                                   :message   "The world endpoint closed without a response.")))
-
-(-> world-terminal--write-request (stream keyword &key (:token t) (:arguments t)) null)
-(defun world-terminal--write-request (stream operation &key token arguments)
-  "Send an authenticated OPERATION with ARGUMENTS on STREAM."
-  (world-frame-write stream (list operation :token token :arguments arguments)))
-
-(-> world-terminal-call (t t keyword &key (:arguments t)) list)
-(defun world-terminal-call (port token operation &key arguments)
-  "Send an authenticated OPERATION with ARGUMENTS and return the response."
-  (multiple-value-bind (socket stream) (world-terminal-connect port)
-    (declare (ignore socket))
-    (unwind-protect
-         (progn
-           (world-terminal--write-request stream operation :token token :arguments arguments)
-           (world-terminal--read-response stream operation))
-      ; mallet:suppress no-ignore-errors -- cleanup must not mask the response or the failure
-      (ignore-errors (close stream :abort t)))))
-
-(-> world-terminal-runtime-notify (image-daemon:daemon-runtime) boolean)
-(defun world-terminal-runtime-notify (runtime)
-  "Wake the loopback listener for RUNTIME after a host deadline changes."
-  (and (image-daemon:daemon-runtime-live-p runtime)
-       (or (eq (image-daemon:daemon-runtime-server-thread runtime) (current-thread))
-           (equal (world-terminal-call
-                   (image-daemon:daemon-runtime-port runtime)
-                   (image-daemon:daemon-runtime-token runtime) ':runtime-notify)
-                  '(:runtime-notified)))))
+                                     :message "Could not connect to the world endpoint.")))))

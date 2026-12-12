@@ -1041,12 +1041,13 @@ The first value is the number of updated channels. If the second value is
 after addressing the inventory problem. A complete pass leaves channels under
 their workspace paths if the saved evidence is missing or ambiguous.
 
-*** Session endpoints
+*** Manage channels from the shell
 
-Run =autolith status= to list live sessions or =autolith status --sexp= for use
-in Lisp scripts. The controlling terminal has its own PID, distinct from the
-server PID. In the S-expression, use =:terminal-client-pid= for the controller,
-=:observer-client-pids= for read-only clients and =:pid= for the host.
+Run =autolith status= to see which channels the server hosts. Use
+=autolith status --sexp= in Lisp scripts. If the server is running, read
+one =:world-status= form followed by a property list for each hosted channel.
+Use =:server-id= in the first form and =:channel-id= in the channel records.
+See the [[file:client-protocol.org][native protocol]] to connect a client to the server.
 
 #+BEGIN_SRC sh
 autolith start
@@ -1056,11 +1057,12 @@ autolith pause researcher
 autolith detach researcher
 #+END_SRC
 
-Use =start= to launch the server in the background, =tell= to submit input,
-=pause= to cancel active work and hold queued work, or =detach= to disconnect
-the client. You may omit the target from =pause= and =detach= when exactly one
-endpoint is reachable. Use =tell= for an unloaded channel too. Its agent is
-started without a terminal.
+- Use =start= to launch the server in the background.
+- Use =tell= to submit input. If the channel is not loaded, the server
+  starts the agent without a terminal.
+- Use =pause= to cancel active work and hold queued work.
+- Use =detach= to disconnect the terminal from the channel. If several
+  terminals are attached, detach from the terminal you want to close.
 
 A message beginning with =(= is evaluated as Lisp in the target. Supply all
 arguments and read the result or error in the target transcript. The shell
@@ -2069,11 +2071,11 @@ symbol or set =package= to choose the reader package. Use qualified symbols
 with =self.set= when changing global bindings in other packages. Autolith
 restores package locks after installation, discard or replay.
 
-Use =self.eval= to evaluate in the active image. In a world, that is the server
-image. Set =target= to =client= to evaluate in the controlling terminal or, if
-there is no eligible terminal, the most recently attached eligible structured
-client. The client must advertise Lisp evaluation. Client evaluations are not
-journaled and do not survive the client process.
+Use =self.eval= to evaluate Lisp in the server image. Set =target= to
+=client= to evaluate Lisp in the client that owns the interaction. For
+work without an owner, the server selects the most recently attached client
+that accepts evaluations. Changes to the client image last until you exit
+that process.
 
 *Tracked source takes precedence.* On startup, Autolith skips a private
 definition if the tracked definition changed, appeared or disappeared, or if

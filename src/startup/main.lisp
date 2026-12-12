@@ -168,7 +168,7 @@ presents the warning in the first channel it opens only."
                              (generation-health-warning
                               (generation-health-summary configuration)))))
     (when warning
-      (application-present application (application-notice-line (format nil "checkpoints: ~A" warning)))
+      (application-present application (terminal-notice-line (format nil "checkpoints: ~A" warning)))
       t)))
 
 (-> application--expected-error-entry
@@ -176,7 +176,7 @@ presents the warning in the first channel it opens only."
     list)
 (defun application--expected-error-entry (condition)
   "Return the failure line describing expected CONDITION."
-  (application-failure-line
+  (terminal-failure-line
    (format nil "~A~:[~;~%(auth) authenticates ~A directly~]"
            condition (typep condition 'credentials-unavailable) (product-name))))
 
@@ -201,7 +201,7 @@ presents the warning in the first channel it opens only."
 (-> application--client-reports-exit-p (application) boolean)
 (defun application--client-reports-exit-p (application)
   "Return whether APPLICATION has no terminal of its own and its clients report its exit."
-  (not (null (application-presentation application))))
+  (application-hosted-p application))
 
 (-> application--present-open-instruction (application) boolean)
 (defun application--present-open-instruction (application)
@@ -225,15 +225,12 @@ Attached clients report their own channel after releasing their shared screen."
 
 (-> application-call-with-session-quiesced (application function) t)
 (defun application-call-with-session-quiesced (application function)
-  "Call FUNCTION while APPLICATION's reader, update check and endpoint threads are stopped.
-
-Attached clients reconnect to the endpoint restarted afterwards. Without a
-controller, only the update check and the endpoint are quiesced."
+  "Pause the local reader and wait for the update check before calling FUNCTION."
   (let ((controller (application-input-controller application)))
     (flet ((quiesced ()
-             "Join the update check and quiesce the endpoint around FUNCTION."
+             "Join the update check before running FUNCTION."
              (application--quiesce-update-check application)
-             (application-call-with-world-terminal-quiesced application function)))
+             (funcall function)))
       (if controller
           (application-input-controller-call-with-reader-paused controller #'quiesced)
           (quiesced)))))
@@ -260,29 +257,20 @@ controller, only the update check and the endpoint are quiesced."
                       (:quiescer (option function))
                       (:ready-function (option function))
                       (:resume-p boolean)
-                      (:world-terminal-identity list)
-                      (:notice (or null string list))
-                      (:boot-screen-p boolean))
+                      (:notice (or null string list)))
     (option keyword))
 (defun application-serve
     (application &key initial-command initial-input
                       adaptation-offer-p quiescer ready-function
-                      resume-p world-terminal-identity notice (boot-screen-p t))
+                      resume-p notice)
   "Serve APPLICATION's world-owned channel on this thread until it exits.
 
 The world server owns process services and final resource cleanup. QUIESCER,
 a function of one thunk, runs checkpoint work with every hosted channel
-stopped. READY-FUNCTION, when supplied, is called with APPLICATION once its
-endpoint is published.
-
-A session that exits for a checkpoint keeps its resources: its endpoint
-stops, so its thread can end for the fork, and the same application is
-served again with RESUME-P, which skips the startup presentation and
-recovery, WORLD-TERMINAL-IDENTITY, the :TOKEN, :CREATED-AT and
-:CHECKPOINT-RECONNECT-ID its clients wait for, and NOTICE, presented once
-the session shows again. Without BOOT-SCREEN-P the session opens without
-the boot screen, as for a terminal that switched to it. Return the
-controller's exit reason."
+stopped. Call READY-FUNCTION once APPLICATION can admit subscriptions.
+Resources are retained for channels paused for a checkpoint. Those channels
+resume without repeating startup recovery. Present NOTICE once. Return the
+exit reason of the controller."
   (let* ((ui               (application-ui application))
          (input-controller nil)
          (exit-reason      nil))
@@ -295,8 +283,6 @@ controller's exit reason."
     (labels ((pause-resources ()
                "Stop only the session's own threads, keeping APPLICATION ready to serve again."
                (application-conversation-maintenance-stop application)
-               ; mallet:suppress no-ignore-errors -- best-effort shutdown must close every runtime
-               (ignore-errors (world-terminal-stop application))
                ; mallet:suppress no-ignore-errors -- a failed join must not keep the pause from completing
                (ignore-errors (application--quiesce-update-check application))
                nil)
@@ -311,6 +297,7 @@ controller's exit reason."
 
              (finish-shutdown ()
                "Preserve accepted input and retire the controller while closing runtimes."
+               (application-stop-keybinds-publication application)
                (if input-controller
                    (progn
                      (application-input-controller--prepare-shutdown input-controller ':shutdown)
@@ -328,7 +315,7 @@ controller's exit reason."
                                    (update-availability-notice
                                     (application-update-availability application)
                                     :world-server-p (not (null (application-world-server application))))))
-                        (application-present application (application-notice-line update-notice))))
+                        (application-present application (terminal-notice-line update-notice))))
                     (when-let ((provenance
                                  (application-installation-provenance application)))
                       (setf (application-update-check-thread application)
@@ -365,24 +352,26 @@ controller's exit reason."
                        application)
                       (application-present-generation-health-warning
                        application))
-                    (apply #'world-terminal-start application world-terminal-identity)
+                    (world-terminal-start application)
+                    (application-start-keybinds-publication application)
                     (when ready-function
                       (funcall ready-function application))
-                    (if resume-p
-                        (when notice
-                          (application-present application notice))
-                        (application-startup-presentation
-                         application input-controller
-                          :onboarding-p t
-                         :boot-screen-p boot-screen-p))
+                    (when notice
+                      (application-present application notice))
+                    (let* ((configuration    (application-configuration application))
+                           (selection-notice (config :saved-model-selection-notice configuration)))
+                      (when (non-empty-string-p selection-notice)
+                        (configuration-unset configuration :saved-model-selection-notice)
+                        (application-present application (terminal-notice-line selection-notice))))
                     (when (and (terminal-ui-fullscreen-p ui) (not resume-p))
                       (with-terminal-ui-locked (ui)
                         (setf (terminal-ui-live-output-suspended-p ui) nil)
                         (terminal-ui--paint-live ui)))
                     (application-input-controller--open-prompt-if-ready
                      input-controller)
-                    (application-input-controller--start-reader
-                     input-controller)
+                     ;; Clients supply input for hosted channels through their routes.
+                    (unless (application-hosted-p application)
+                      (application-input-controller--start-reader input-controller))
                     (application-conversation-maintenance-start application :resume-p resume-p)
                     ;; A channel served for a message, or opened while
                     ;; messages waited, reads them now.
@@ -677,10 +666,7 @@ server loads every layer itself when it creates an application."
             (getopt* command ':world-startup)))
          (effective-open-requested-p
            (and (null handoff-record) open-requested-p))
-         (effective-open-id
-           (when (and (null handoff-record) open-id)
-             (main-resolve-conversation configuration open-id)))
-         (conversation-id          effective-open-id)
+         (conversation-id          (and (null handoff-record) open-id))
          (latest-p                 (and effective-open-requested-p (null conversation-id)))
          (inbox-p                  (not (or effective-open-requested-p conversation-id handoff-record new-directory)))
          (image-state-loaded-p
@@ -703,7 +689,7 @@ server loads every layer itself when it creates an application."
     (when handoff-record
       (world-startup-begin-startup handoff-record))
     (when handoff-record
-      (let* ((*world-startup-record* handoff-record)
+      (let* ((*world-startup-record* (shiftf handoff-record nil))
              (status                 (world-server-run configuration
                                                        :permission-mode
                                                        (or explicit-permission-mode permission-mode))))
@@ -737,68 +723,24 @@ server loads every layer itself when it creates an application."
          :welcome-p       inbox-p
          :launch          (main--launch-options
                            command :permission-mode explicit-permission-mode))
-        (apply #'world-client-run-script configuration
-               :conversation-id conversation-id
-               :permission-mode permission-mode
-               :immutable-p     immutable-p
-               :launch          (main--launch-options
-                                 command :permission-mode explicit-permission-mode)
-               (when latest-p (list :latest-p t)))))
+        (let ((connection (world-startup-connect configuration :start-p         t
+                                                               :permission-mode permission-mode
+                                                               :immutable-p     immutable-p)))
+          (unwind-protect
+               (world-client-run-script connection
+                                        :directory       (config :working-directory configuration)
+                                        :conversation-id conversation-id
+                                        :permission-mode permission-mode
+                                        :launch          (main--launch-options
+                                                          command :permission-mode explicit-permission-mode)
+                                        :latest-p        latest-p)
+            (world-mux-close connection)))))
   nil)
 
 (-> main--interactive-input-p () boolean)
 (defun main--interactive-input-p ()
   "Return true when standard input is a terminal someone types at, not piped input."
   (not (null (interactive-stream-p *standard-input*))))
-
-(-> main--open-world-channel
-    (configuration &key (:permission-mode keyword) (:immutable-p boolean)
-                        (:conversation-id (option string))
-                        (:pick-channel-p boolean)
-                        (:inbox-p boolean) (:latest-p boolean) (:attach-expected-p boolean)
-                        (:launch list)
-                        (:new-p boolean))
-    (values string boolean (option cons)))
-(defun main--open-world-channel
-    (configuration &key (permission-mode ':ask) immutable-p conversation-id
-                        pick-channel-p launch new-p inbox-p latest-p
-                        (attach-expected-p t))
-  "Open this terminal's channel in the world server and return its session identifier.
-
-CONVERSATION-ID opens that channel. Otherwise the launch directory selects
-or creates one, and NEW-P creates one. The second value says whether the
-server started the channel. The third is the endpoint entry for the first
-attachment, if supplied. If ATTACH-EXPECTED-P is false, prepare the channel
-without a client view or endpoint handoff."
-  (handler-case
-      (world-client-open configuration
-                         :directory          (config :working-directory configuration)
-                         :channel            conversation-id
-                         :permission-mode    permission-mode
-                         :immutable-p        immutable-p
-                         :pick-channel-p     pick-channel-p
-                         :inbox-p            inbox-p
-                         :latest-p           latest-p
-                         :attach-expected-p  attach-expected-p
-                         :endpoint-handoff-p attach-expected-p
-                         :switch-p           (not attach-expected-p)
-                         :launch             launch
-                         :new-p              new-p)
-    (error (condition)
-      (when (main--world-refusal-p condition)
-        (error condition))
-      (error 'world-terminal-error
-             :message   (format nil "The world server is not available: ~A"
-                                (bounded-string (princ-to-string condition) :limit 400))
-             :operation ':open))))
-
-(-> main--world-refusal-p (condition) boolean)
-(defun main--world-refusal-p (condition)
-  "Return true when CONDITION is the world server's answer refusing an open, not a failure to reach it."
-  (and (typep condition 'world-terminal-error)
-       (eq (image-daemon:daemon-error-operation condition) ':open)
-       (null (image-daemon:daemon-error-cause condition))
-       (not (world-terminal-error-retry-p condition))))
 
 (-> main--launch-options (clingon:command &key (:permission-mode (option keyword))) list)
 (defun main--launch-options (command &key permission-mode)
@@ -923,65 +865,68 @@ request it conflicts with from one that says nothing."
      &key (:start-p boolean) (:boot-p boolean) (:agent-name (option string)) (:cancellable-p boolean)) t)
 (defun main--call-with-channel-loading
     (screen title function &key start-p boot-p agent-name cancellable-p)
-  "Call FUNCTION with loading milestones, optionally serving a cancellable switch wait."
+  "Pass FUNCTION a callback to update the loading screen as the channel opens.
+
+With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
   (flet ((description (text)
            (if cancellable-p (format nil "~A (Esc: return)" text) text)))
     (world-terminal-screen-show-loading screen title :start-p start-p :boot-p boot-p
-                                                :agent-name  agent-name
-                                                :description (description "Connecting to world"))
-    (handler-bind
-        ((channel-loading-progress
-           (lambda (progress)
-             (world-terminal-client-check-cancellation)
-             (world-terminal-screen-show-loading
-              screen title :step        (channel-loading-progress-step progress)
-                           :description (description (channel-loading-progress-description progress))
-                           :agent-name  agent-name))))
+                                                    :agent-name  agent-name
+                                                    :description (description "Connecting to world"))
+    (flet ((load-channel ()
+             (funcall function
+                      (lambda (step text)
+                        (world-terminal-screen-show-loading screen title
+                                                           :step        step
+                                                           :description (description text)
+                                                           :agent-name  agent-name)))))
       (if cancellable-p
-          (main--call-with-channel-wait screen function)
-          (funcall function)))))
+          (main--call-with-channel-wait screen #'load-channel)
+          (load-channel)))))
 
 (-> main--attach-world-channel
-    (configuration string keyword
+    (t string keyword
      &key (:screen world-terminal-screen) (:notice (option string)) (:client-version (option string))
-           (:attached-function (option function)) (:wait-p boolean) (:initial-input list)
-           (:update-notice (option string)) (:endpoint (option cons)))
+          (:attached-function (option function)) (:wait-p boolean) (:initial-input list)
+          (:update-notice (option string)) (:incarnation (option string)))
     list)
 (defun main--attach-world-channel
-    (configuration identifier mode &key screen notice client-version attached-function wait-p initial-input
-                                       update-notice endpoint)
-  "Show channel IDENTIFIER on SCREEN until this terminal leaves it, and return why it left.
+    (connection identifier mode &key screen notice client-version attached-function wait-p initial-input
+                                     update-notice incarnation)
+  "Show channel IDENTIFIER on SCREEN until the terminal leaves it."
+  (let ((boot-p (not (null (world-terminal-screen-boot-ui screen)))))
+    (channel-view-run (channel-view-create connection identifier screen
+                                           :read-only-p (eq mode ':read-only)
+                                           :incarnation incarnation)
+                      :notice            notice
+                      :update-notice     update-notice
+                      :client-version    client-version
+                      :boot-p            boot-p
+                      :boot-linger-p     (and boot-p (not wait-p))
+                      :wait-function     (when wait-p
+                                           (lambda (function)
+                                             (main--call-with-channel-wait screen function)))
+                      :attached-function attached-function
+                      :initial-input     initial-input)))
 
-The terminal follows the channel as a client that renders it: a view applies
-what the channel presents and sends it the user's input. MODE :READ-ONLY
-watches without sending any. NOTICE is shown in the transcript once attached,
-and so is a note when CLIENT-VERSION differs from the server's. A screen that
-still shows the boot panel keeps it until the user starts the session."
-  (channel-view-run (channel-view-create configuration identifier screen
-                                         :read-only-p (eq mode ':read-only))
-                    :endpoint           (shiftf endpoint nil)
-                    :notice             notice
-                    :update-notice      update-notice
-                    :client-version     client-version
-                    :boot-p             (not (null (world-terminal-screen-boot-ui screen)))
-                    :wait-function      (when wait-p
-                                          (lambda (function)
-                                            (main--call-with-channel-wait screen function)))
-                     :attached-function attached-function
-                     :initial-input     initial-input))
-
-(-> main--welcome-agent-counts (world string) (values integer integer))
-(defun main--welcome-agent-counts (world directory)
-  "Return durable agent totals and the number residing in DIRECTORY, including idle agents."
-  (loop for participant in (world-participants world)
-        for agent-p = (eq (participant-kind participant) ':agent)
-        for residence = (and agent-p (participant-residence participant))
-        for channel = (and residence (world-channel-find world residence))
-        count agent-p into total
-        count (and channel
-                   (equal (uiop:ensure-directory-pathname directory)
-                          (uiop:ensure-directory-pathname (channel-workspace channel)))) into local
-        finally (return (values total local))))
+(-> main--welcome-agent-counts (t string) (values integer integer))
+(defun main--welcome-agent-counts (connection directory)
+  "Return the total number of agents and the number in DIRECTORY as two values."
+  (let ((workspaces (make-hash-table :test #'equal))
+        (agents     nil)
+        (workspace  (uiop:ensure-directory-pathname directory)))
+    (main--map-catalogue
+     connection
+     (lambda (row)
+       (case (getf row :kind)
+         (:channel
+          (when-let ((name (getf row :workspace)))
+            (setf (gethash (getf row :channel-id) workspaces) (uiop:ensure-directory-pathname name))))
+         (:participant
+          (when (eq (getf row :participant-kind) ':agent)
+            (push (getf row :channel-id) agents))))))
+    (values (length agents)
+            (count workspace agents :key (lambda (channel) (gethash channel workspaces)) :test #'equal))))
 
 (-> main--welcome-frame
     (world-terminal-screen string &key (:total (option integer)) (:local (option integer))
@@ -1056,12 +1001,12 @@ still shows the boot panel keeps it until the user starts the session."
              :height height :width width :complete-p t)))))))
 
 (-> main--welcome-world-client
-    (world-terminal-screen configuration string
-     &key (:immutable-p boolean) (:notice (option string)) (:update-notice (option string))
+    (world-terminal-screen configuration &key (:connection t) (:directory string)
+     (:immutable-p boolean) (:notice (option string)) (:update-notice (option string))
      (:launch list) (:input t))
     (option list))
 (defun main--welcome-world-client
-    (screen configuration directory &key immutable-p notice launch input update-notice)
+    (screen configuration &key connection directory immutable-p notice launch input update-notice)
   "Show startup information above the normal composer and retain its first input for a new channel."
   (let* ((overrides     (loop for key in '(:model :provider)
                               for value = (getf launch key)
@@ -1073,8 +1018,8 @@ still shows the boot panel keeps it until the user starts the session."
          (local         nil))
     (handler-case
         (multiple-value-setq (total local)
-          (main--welcome-agent-counts (world-load configuration) directory))
-      (world-error ()
+          (main--welcome-agent-counts connection directory))
+      (autolith-error ()
         nil))
     (welcome-view-run
      screen configuration
@@ -1090,170 +1035,154 @@ still shows the boot panel keeps it until the user starts the session."
      (:launch list))
     (values boolean list))
 (defun main--run-world-client
-       (configuration
-        &key (permission-mode ':ask) immutable-p conversation-id (attachment-mode ':control)
-        pick-channel-p new-p inbox-p latest-p welcome-p launch)
-  "Serve one terminal across channel switches, committing navigation after attachment acknowledgment.
-Interactive switches wait for discovery and attachment until completion or cancellation.
-A failed switch restores its source, or reports a disconnected terminal if that source disappeared.
-Return success and bounded secondary cleanup metadata without replacing a primary condition or exit."
-  (let* ((panel            (world-sidebar-create configuration))
-         (screen           (world-terminal-client-screen-create :panel panel :configuration configuration))
-         (launch-directory (namestring (uiop:getcwd)))
-         (update-notice
-           (update-availability-notice
-            (update-availability-current configuration (installation-provenance-detect configuration))))
-         (last-channel     nil)
-         (final-exit       nil)
-         (cleanup-failures nil))
+    (configuration &key (permission-mode ':ask) immutable-p conversation-id (attachment-mode ':control)
+                        pick-channel-p new-p inbox-p latest-p welcome-p launch)
+  "Serve one terminal and restore the previous terminal view if a channel switch fails."
+  (let ((connection       nil)
+        (panel            nil)
+        (screen           nil)
+        (last-channel     nil)
+        (final-exit       nil)
+        (cleanup-failures nil)
+        (launch-directory (namestring (config :working-directory configuration)))
+        (update-notice    (update-availability-notice
+                           (update-availability-current
+                            configuration (installation-provenance-detect configuration)))))
     (unwind-protect
-        (progn
-         (unless welcome-p
-           (world-sidebar-start panel))
-         (multiple-value-bind (session-id started-p endpoint)
-                (main--call-with-channel-loading
-                 screen (if welcome-p "Loading home" "Opening channel")
-                 (lambda ()
-                   (if welcome-p
-                       (progn
-                         (main--open-world-channel configuration
-                                                   :permission-mode   permission-mode
-                                                   :immutable-p       immutable-p
-                                                   :inbox-p           t
-                                                   :attach-expected-p nil)
-                         (values nil nil))
-                       (main--open-world-channel configuration
-                                                 :permission-mode permission-mode
-                                                 :immutable-p     immutable-p
-                                                 :conversation-id conversation-id
-                                                 :pick-channel-p  pick-channel-p
-                                                 :new-p           new-p
-                                                 :inbox-p         inbox-p
-                                                 :latest-p        latest-p
-                                                 :launch          launch)))
-                 :start-p (not (null (terminal--terminal-mode-or-nil
-                                      (world-terminal-screen-terminal screen))))
-                 :boot-p  t)
-           (when welcome-p
-             (world-sidebar-start panel))
-           (loop with origin = nil
-                 with switching-p = nil
-                 with restoring-p = nil
-                 with client-version = *autolith-version*
-                 with notice = nil
-                 with pending-input = nil
-                 do (let ((exit
-                           (handler-case
-                             (if (null session-id)
-                                 (main--welcome-world-client
-                                  screen configuration launch-directory
-                                   :immutable-p   immutable-p
-                                   :notice        (shiftf notice nil)
-                                   :update-notice update-notice
-                                   :launch        launch
-                                   :input         (getf pending-input :payload))
-                                 (prog1
-                                     (main--attach-world-channel
-                                      configuration session-id attachment-mode
-                                      :endpoint          (shiftf endpoint nil)
-                                      :initial-input     pending-input
-                                      :screen            screen
-                                      :notice            (shiftf notice nil)
-                                      :client-version    (shiftf client-version nil)
-                                      :update-notice     (unless welcome-p (shiftf update-notice nil))
-                                      :wait-p            switching-p
-                                      :attached-function (lambda ()
-                                                           (setf (world-sidebar-current panel) session-id
-                                                                 last-channel session-id
-                                                                 origin nil
-                                                                 switching-p nil
-                                                                 restoring-p nil
-                                                                 started-p nil)))
-                                  (setf pending-input nil)))
-                            (error (condition)
-                                   (when started-p
-                                     ; mallet:suppress no-ignore-errors -- preserve attachment failure while closing an unattached new channel
-                                     (ignore-errors
-                                      (when-let ((world (world-client-entry configuration)))
-                                        (world-terminal-query-record world ':close
-                                                                 (list :channel           session-id
-                                                                       :unattached-only-p t)))))
-                                   (cond
-                                    (switching-p
-                                     (setf notice (main--switch-failure session-id condition))
-                                     (list ':return))
-                                    (restoring-p
-                                     (setf (world-sidebar-current panel) nil
-                                           last-channel nil)
-                                     (world-terminal-screen-show-loading screen "Disconnected")
-                                     (list ':disconnected :status 1 :message
-                                           (format nil
-                                                   "Disconnected: the source channel is no longer available. ~A"
-                                                   condition)))
-                                    (t
-                                     (error condition)))))))
-                       (cond
-                        ((and (consp exit) (eq (first exit) ':attachment-lost))
-                         (setf final-exit
-                               (list :status 1 :message
-                                     (format nil "Channel ~A disconnected: ~A"
-                                             (conversation-identifier-display session-id)
-                                             (bounded-string
-                                              (or (getf (rest exit) :message) "The attachment was lost.")
-                                              :limit 400))))
+         (progn
+           (setf connection (world-startup-connect configuration :start-p        t
+                                                                :permission-mode permission-mode
+                                                                :immutable-p     immutable-p
+                                                                :capabilities    '(:interactions :protected-interactions
+                                                                                   :evaluation :evaluation-cancel)))
+           (setf panel (world-client-sidebar connection))
+           (setf screen
+                 (world-terminal-client-screen-create
+                  :panel    panel
+                  :keybinds (config :keybinds configuration)))
+           (multiple-value-bind (session-id started-p incarnation)
+               (main--call-with-channel-loading
+                screen (if welcome-p "Loading home" "Opening channel")
+                (lambda (progress)
+                  (world-client-open connection :directory         launch-directory
+                                                :channel           conversation-id
+                                                :permission-mode   permission-mode
+                                                :pick-channel-p    pick-channel-p
+                                                :new-p             new-p
+                                                :inbox-p           inbox-p
+                                                :latest-p          latest-p
+                                                :launch            (unless welcome-p launch)
+                                                :progress-function progress))
+                :start-p (not (null (terminal--terminal-mode-or-nil (world-terminal-screen-terminal screen))))
+                :boot-p  t)
+             (when welcome-p
+               (setf session-id nil started-p nil incarnation nil))
+             (loop with origin = nil
+                   with origin-incarnation = nil
+                   with switching-p = nil
+                   with restoring-p = nil
+                   with client-version = *autolith-version*
+                   with notice = nil
+                   with pending-input = nil
+                   for exit =
+                     (handler-case
+                         (if (null session-id)
+                             (main--welcome-world-client
+                               screen configuration :connection connection :directory launch-directory
+                              :immutable-p   immutable-p
+                              :notice        (shiftf notice nil)
+                              :update-notice update-notice
+                              :launch        launch
+                              :input         (getf pending-input :payload))
+                             (prog1
+                                 (main--attach-world-channel
+                                  connection session-id attachment-mode
+                                  :incarnation       incarnation
+                                  :initial-input     pending-input
+                                  :screen            screen
+                                  :notice            (shiftf notice nil)
+                                  :client-version    (shiftf client-version nil)
+                                  :update-notice     (unless welcome-p (shiftf update-notice nil))
+                                  :wait-p            switching-p
+                                  :attached-function (lambda ()
+                                                       (setf (world-sidebar-current panel) session-id
+                                                             last-channel session-id
+                                                             switching-p nil
+                                                             restoring-p nil
+                                                             started-p nil)))
+                               (setf pending-input nil)))
+                       (error (condition)
+                         (when started-p
+                            (handler-case (world-mux-call connection ':park :channel-id session-id)
+                              ((or world-mux-request-error world-mux-interrupted) ()
+                                nil)))
+                         (cond
+                           (switching-p
+                             (setf notice (main--switch-failure session-id condition)
+                                   pending-input nil)
+                            (list ':return))
+                           (restoring-p
+                            (setf last-channel nil)
+                            (list :status 1 :message
+                                  (format nil "Could not restore the source channel: ~A" condition)))
+                           (t
+                            (error condition)))))
+                   do (case (first exit)
+                        (:attachment-lost
+                         (setf final-exit (list :status 1 :message (getf (rest exit) :message)))
                          (return))
-                        ((and (consp exit) (eq (first exit) ':return))
+                        (:return
                          (setf session-id origin
-                               endpoint nil
+                               incarnation origin-incarnation
                                restoring-p (not (null origin))
-                               origin nil
                                switching-p nil
                                started-p nil))
-                        ((and (consp exit) (eq (first exit) ':disconnected))
-                         (setf final-exit (rest exit)) (return))
-                        ((and (consp exit) (eq (first exit) ':switch))
-                         (let ((left session-id) (target (getf (rest exit) :session-id)))
+                        (:switch
+                         (let ((target (getf (rest exit) :session-id)))
+                           (setf origin session-id
+                                 origin-incarnation incarnation
+                                 pending-input (getf (rest exit) :initial-input))
                            (handler-case
-                            (progn
-                             (setf pending-input (getf (rest exit) :initial-input))
-                             (multiple-value-setq (session-id started-p endpoint)
-                                (main--call-with-channel-loading
-                                 screen (if target "Loading channel" "Opening channel")
-                                 (lambda ()
-                                   (world-client-open configuration
-                                                      :channel            target
-                                                      :directory          (unless left launch-directory)
-                                                      :new-p              (getf (rest exit) :new-p)
-                                                      :launch             (unless left launch)
-                                                      :permission-mode    permission-mode
-                                                      :immutable-p        immutable-p
-                                                      :endpoint-handoff-p t
-                                                      :switch-p           (not (null target))))
-                                 :cancellable-p t
-                                 :agent-name    (when target (world-sidebar-agent-name panel target))))
-                             (setf origin left switching-p t))
-                            (error (condition)
-                                   (setf notice (if target
-                                                    (main--switch-failure target condition)
-                                                    (format nil "Could not open a channel: ~A" condition))
-                                         session-id left
-                                         endpoint nil
-                                         origin nil
-                                         switching-p nil
-                                         started-p nil
-                                         restoring-p (not (null left)))))))
-                        (t
-                         (setf final-exit exit) (return)))))))
+                               (progn
+                                 (multiple-value-setq (session-id started-p incarnation)
+                                   (main--call-with-channel-loading
+                                    screen (if target "Loading channel" "Opening channel")
+                                    (lambda (progress)
+                                      (world-client-open connection :channel           target
+                                                                    :directory         (unless origin launch-directory)
+                                                                    :new-p             (getf (rest exit) :new-p)
+                                                                    :launch            (unless origin launch)
+                                                                    :permission-mode   permission-mode
+                                                                    :switch-p          (not (null target))
+                                                                    :progress-function progress))
+                                    :cancellable-p t
+                                    :agent-name    (when target (world-sidebar-agent-name panel target))))
+                                 (setf switching-p t))
+                             (error (condition)
+                               (setf notice (if target
+                                                (main--switch-failure target condition)
+                                                (format nil "Could not open a channel: ~A" condition))
+                                     session-id origin
+                                     incarnation origin-incarnation
+                                      pending-input nil
+                                     restoring-p (not (null origin))
+                                     switching-p nil
+                                     started-p nil)))))
+                        (otherwise
+                         (setf final-exit exit)
+                         (return))))))
       (flet ((cleanup (stage function)
                (handler-case (funcall function)
-                             (error (condition)
-                                    (push (world-terminal--client-cleanup-failure stage condition)
-                                          cleanup-failures)))))
-        (cleanup "client-screen" (lambda () (world-terminal-client-screen-release screen)))
-        (cleanup "sidebar" (lambda () (world-sidebar-stop panel))))
-      (setf cleanup-failures (nreverse cleanup-failures)))
+                 (error (condition)
+                   (push (world-terminal--client-cleanup-failure stage condition) cleanup-failures)))))
+        (when screen
+          (cleanup "client-screen" (lambda () (world-terminal-client-screen-release screen))))
+        (when connection
+          (cleanup "world-connection" (lambda () (world-mux-close connection))))
+        (when panel
+          (cleanup "sidebar" (lambda () (world-sidebar-stop panel))))))
     (world-terminal-relay-exit final-exit attachment-mode :session-id last-channel)
-    (values t (when cleanup-failures (list :cleanup-failures cleanup-failures)))))
+    (values t (when cleanup-failures (list :cleanup-failures (nreverse cleanup-failures))))))
 
 (-> main--session-options () list)
 (defun main--session-options ()
@@ -1360,16 +1289,7 @@ Return success and bounded secondary cleanup metadata without replacing a primar
          (error 'configuration-error :message
                 (format nil "The directory ~A does not exist." directory)))
        (if (getopt command ':detached)
-           (let* ((configuration (world-terminal--client-configuration))
-                  (identifier    (world-client-open
-                                  configuration
-                                  :directory         directory
-                                  :permission-mode   (or (config :permission-mode configuration) ':ask)
-                                  :new-p             t
-                                  :attach-expected-p nil)))
-             (world-terminal--write-styled-line
-              *standard-output* (channel-open-instruction identifier)
-              (world-terminal--status-output-styled-p *standard-output*)))
+           (main--new-detached directory)
            (main--start-session command :new-directory directory))))))
 
 (-> main--auth-command () clingon:command)
@@ -1605,12 +1525,12 @@ secure: traffic is unencrypted, so put a TLS proxy in front."
        (error 'configuration-error
               :message (format nil "ACP opens channels in the world server. The world server does not run pristine. Start a pristine rescue session with ~A resume --pristine."
                                (product-command-name))))
-     (let ((endpoint        (main--acp-endpoint command))
-           (configuration   (configuration-create :defer-provider-validation-p t))
-           (permission-mode (or (getopt* command ':permissions) ':ask)))
-       (acp-run configuration
+     (let* ((remote-endpoint (main--acp-endpoint command))
+            (configuration   (main--world-configuration))
+            (permission-mode (or (getopt* command ':permissions) ':ask)))
+       (acp-run (world-startup-ensure-locator configuration :permission-mode permission-mode)
                 :permission-mode permission-mode
-                :endpoint        endpoint)))))
+                :remote-endpoint remote-endpoint)))))
 
 (-> main--top-level-command () clingon:command)
 (defun main--top-level-command ()
@@ -1630,6 +1550,7 @@ release and exits without starting a session.
    :sub-commands (list (main--open-command)
                        (main--new-command)
                        (main--acp-command)
+                       (main--client-command)
                        (main--auth-command)
                        (main--models-command)
                        (main--update-command)
@@ -1637,14 +1558,12 @@ release and exits without starting a session.
                        (main--data-command)
                        (main--usage-command)
                        (main--run-job-command)
-                       (world-terminal--status-command)
-                       (world-client--tell-command)
-                       (world-terminal--operation-command
-                        "detach" "detach a hosted channel from its terminal" ':detach)
-                       (world-terminal--operation-command
-                        "pause" "pause a hosted channel" ':pause)
-                       (world-client--start-command)
-                       (world-client--stop-command))
+                       (main--world-status-command)
+                       (main--world-tell-command)
+                       (main--world-channel-command "detach" "detach a hosted channel from its terminal" ':detach)
+                       (main--world-channel-command "pause" "pause a hosted channel" ':pause)
+                       (main--world-start-command)
+                       (main--world-stop-command))
    :handler
    (lambda (command)
      (when (command-arguments command)
@@ -1656,6 +1575,12 @@ release and exits without starting a session.
 (-> main-dispatch (list) null)
 (defun main-dispatch (arguments)
   "Dispatch validated Autolith ARGUMENTS inside the active process."
+  (when (equal (first arguments) "client")
+    (let ((program (rest arguments)))
+      (when (equal (first program) "--")
+        (unless (rest program)
+          (error 'configuration-error :message "client requires a program after --."))
+        (uiop:quit (main--run-independent-client (rest program) (main--world-configuration))))))
   (setf arguments (main--normalize-update-arguments arguments))
   (cond
     ((and (= (length arguments) 3)
@@ -1686,55 +1611,20 @@ release and exits without starting a session.
        (funcall (command-handler command) command))))
   nil)
 
-(-> main--conversation-owner-record (conversation-in-use) (option pathname))
-(defun main--conversation-owner-record (condition)
-  "Return the channel record pathname for the state root in CONDITION and this image selection."
-  (let* ((lease      (conversation-in-use-lease-pathname condition))
-         (identifier (conversation-in-use-identifier condition))
-         (directory  (pathname-directory lease))
-         (state-root (conversation-in-use-state-root condition)))
-    (when (and state-root
-               (uiop:absolute-pathname-p state-root)
-               (uiop:directory-pathname-p state-root)
-               (eq (first directory) ':absolute)
-               (equal (first (last directory)) "conversation-leases")
-               (equal (pathname-name lease) identifier)
-               (equal (pathname-type lease) "lock"))
-      (image-daemon:daemon-registry-pathname
-       (merge-pathnames "channels/" (world--endpoint-directory state-root))
-       identifier))))
-
 (-> main--startup-error-text (condition) string)
 (defun main--startup-error-text (condition)
-  "Enrich busy errors only at startup; failed diagnostics preserve the original error."
+  "Include the observed lease owner when reporting a busy conversation."
   (let ((original (princ-to-string condition)))
-    (handler-case
-        (if (typep condition 'conversation-in-use)
-            (let ((pid (conversation-in-use-owner-pid condition)))
-              (cond
-                ((null pid)
-                 (format nil "~A The lock owner could not be identified. Recheck before retrying."
-                         original))
-                ((= pid (current-process-id))
-                 (format nil "~A This process holds the conversation lease." original))
-                (t
-                 (let* ((record       (main--conversation-owner-record condition))
-                        (reachability (if record
-                                          (world-terminal-owner-reachability
-                                           record (conversation-in-use-identifier condition) pid)
-                                          ':unknown)))
-                   (format nil "~A Observed lock owner PID ~D. ~A" original pid
-                           (case reachability
-                             (:reachable
-                              (format nil "A matching channel endpoint is reachable in this image selection. Inspect it with ~A status or attach with ~:*~A open ID."
-                                      (product-command-name)))
-                             (:no-reachable-endpoint
-                              (format nil "No matching channel endpoint was found under this state root for this image selection. Inspect and recheck PID ~D. If you choose to stop it, run kill ~D, then retry. The owner may have changed since this snapshot." pid pid))
-                             (otherwise
-                              "Channel endpoint reachability is unknown. Inspect and recheck the observed PID before retrying; the owner may have changed since this snapshot.")))))))
-            original)
-      ((or sb-sys:deadline-timeout error) ()
-        original))))
+    (if (typep condition 'conversation-in-use)
+        (let ((pid (conversation-in-use-owner-pid condition)))
+          (cond
+            ((null pid)
+             original)
+            ((= pid (current-process-id))
+             (format nil "~A This process holds the conversation lease." original))
+            (t
+             (format nil "~A Process ~D held the conversation lease when checked." original pid))))
+        original)))
 
 (-> main--restore-caller-asdf-environment () null)
 (defun main--restore-caller-asdf-environment ()

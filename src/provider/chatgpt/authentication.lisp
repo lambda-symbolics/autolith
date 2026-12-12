@@ -29,13 +29,13 @@
 
 (-> chatgpt-oauth--rfc8252-client
     (&key (:request-function function) (:issuer string) (:client-id string)
-          (:token-endpoint string) (:originator string))
+           (:token-endpoint string) (:originator string) (:display-function function))
     browser-authentication-client)
 (defun chatgpt-oauth--rfc8252-client
     (&key (request-function #'chatgpt-oauth--request)
        (issuer *openai-oauth-issuer*) (client-id *openai-oauth-client-id*)
        (token-endpoint *openai-oauth-token-endpoint*)
-       (originator *openai-oauth-originator*))
+       (originator *openai-oauth-originator*) (display-function #'chatgpt-oauth--display-login))
   "Create a browser OAuth client with ChatGPT's provider policy."
   (make-instance 'cl-rfc8252:browser-authentication-client
                  :authorization-endpoint
@@ -57,7 +57,7 @@
                  :error-function          #'chatgpt-oauth--fail
                  :error-type              'authentication-error
                  :bounded-string-function #'bounded-string
-                 :display-function        #'chatgpt-oauth--display-login
+                 :display-function        display-function
                  :secret-function #'call-with-secret-use :label "ChatGPT"
                  :success-response        "ChatGPT authorization was received. Return to Autolith."
                  :failure-response        "ChatGPT authorization failed. Return to Autolith."
@@ -180,8 +180,23 @@
        (request-function #'chatgpt-oauth--request)
        (timeout *chatgpt-oauth-callback-timeout*))
   "Authenticate ChatGPT through the shared RFC 8252 browser flow."
-  (cl-rfc8252:browser-authentication-login
-   (chatgpt-oauth--rfc8252-client :request-function request-function)
-   manager :stream stream :open-browser-p open-browser-p
-   :browser-function browser-function :callback-function callback-function
-   :timeout timeout))
+  (let ((present *provider-authentication-challenge-function*)
+        (url     nil))
+    (labels ((record-url (value &key redirect-uri timeout stream)
+               "Capture the authorization URL for the local callback wait."
+               (declare (ignore redirect-uri timeout stream))
+               (setf url value))
+
+             (await-callback (listener state &key timeout)
+               "Present the private URL and await the local callback."
+               (funcall present "ChatGPT browser sign-in"
+                        (format nil "Open this link in a browser on the server host:~%~A~%For a browser on another machine, use device sign-in instead." url)
+                        (lambda () (funcall callback-function listener state :timeout timeout)))))
+      (cl-rfc8252:browser-authentication-login
+       (chatgpt-oauth--rfc8252-client
+        :request-function request-function
+        :display-function (if present #'record-url #'chatgpt-oauth--display-login))
+       manager :stream stream :open-browser-p (and open-browser-p (not present))
+       :browser-function  browser-function
+       :callback-function (if present #'await-callback callback-function)
+       :timeout           timeout))))

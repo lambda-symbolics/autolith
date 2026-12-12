@@ -1,156 +1,587 @@
-#+TITLE: Client protocol redesign
+#+TITLE: Native client protocol, version 1
 
-* Contract
+Use one authenticated connection to the world server for all channels.
+The terminal and ACP adapter use the same service. The server stores durable
+channels and runs agents. Clients control navigation, editing and layout.
 
-This document defines the replacement client protocol. Implementation proceeds in
-reviewed slices. The terminal client and the ACP adapter consume the same
-semantic service.
+* Frames
 
-The world server owns durable channels, participants, workspaces, repositories,
-unread markers, inboxes, history, agent execution and interactions. A channel
-exists independently of whether its application is loaded. A client owns its
-screen, navigation, composer, key bindings and terminal geometry.
+Prefix each message with the length of the payload in octets. Encode the
+length as an unsigned 32-bit integer in big-endian order. Encode the payload
+as one nonempty list in UTF-8. For example, the payload =(:status :id 2)=
+has the four header bytes =00 00 00 0f= in hexadecimal.
 
-* Connection and values
+Use the following subset of S-expressions:
 
-A client maintains one authenticated world connection. Requests, responses,
-progress and subscriptions share that connection. A channel identifier routes a
-request to a channel. Opening a channel does not return another listener.
+- Write proper lists in parentheses. Separate values with spaces, tabs,
+  carriage returns or newlines. Records are property lists with unique
+  keyword keys.
+- Write strings in double quotes. Escape double quotes and backslashes
+  with a backslash. Write newlines literally.
+- Use keywords from the vocabulary in =world-mux--wire-keywords= in
+  [[file:../src/world/transport/protocol.lisp][protocol.lisp]]. Keywords and the booleans =t= and =nil= are case
+  insensitive. The empty list is equivalent to =nil=.
+- Use decimal integers, ratios with positive denominators and finite
+  decimal floats. The magnitude of an integer, numerator or denominator
+  fits in 256 bits. Float exponents range from -400 to 400. Exponent
+  markers are =e=, =s=, =f=, =d= and =l= in either case.
 
-Each frame contains one UTF-8 S-expression. Use proper lists, protocol keywords,
-strings, decimal integers, =t= and =nil=. Numeric fields also admit finite floats
-and exact ratios. Integers, numerators and denominators have at most 256 bits.
-A record is a property list with unique keyword keys.
+Use ordinary lists for sequences. In tool arguments and other fields that
+allow arbitrary structured data, distinguish objects from arrays. For
+example, in =(:object ("items" (:array)) ("enabled" nil) ("cursor" :null))=
+the values are an empty array, false and null.
 
-Use the method name as the first element of a request. Follow it with =:id= and
-the request number, then the named arguments. Use =:job-id= to select a job.
+Reject lengths outside 1 to 8,388,608 octets before allocating the payload.
+Count each list and atom as one value. The limits are 262,144 values and a
+maximum depth of 64. The outer list has depth zero. Close the connection on
+an invalid frame, including invalid UTF-8 or an unknown keyword.
 
-Use ordinary lists for sequences. In fields that can contain arbitrary structured
-values, distinguish objects from arrays. For example, a tool argument can be
-=(:object ("items" (:array)) ("enabled" nil) ("cursor" :null))=. The three
-values in this example are an empty array, false and null.
+* Handshake and requests
 
-To resolve a mention, send the participant identifier from the mention. Match
-the reply by request identifier. Replies can arrive out of order.
+Start a trusted client with =autolith client -- PROGRAM [ARG ...]=. In the
+client, read one frame from standard input, then expect EOF. For example:
 
 #+begin_src lisp
-(:resolve :id 7 :participant-id "p42")
-(:reply :id 7 :result (:channel-id "c23" :path ":/work"))
+(:endpoint :host "127.0.0.1" :port 49152 :token "example" :version 1 :server-id "w1")
 #+end_src
 
-If the participant has no active residence, the reply contains an error:
+The host, token and server identifier are strings. The port and protocol
+version are integers. Open a TCP connection to the loopback address and
+port in the frame. Send =:hello= first. Replace the example token with the
+token from the launcher. Keep it out of logs. Request only capabilities
+you support.
 
 #+begin_src lisp
-(:reply :id 7 :error (:code :not-found :message "No active participant."))
+(:hello :id 1 :token "example" :versions (1) :capabilities (:interactions))
 #+end_src
 
-Paths refer to resources on the server. Pass source for evaluation as a string.
-Decode messages with a bounded data grammar. Accept only the keywords in the
-protocol vocabulary.
+The =:result= of the handshake contains =:server-id=, =:connection-id=, the
+selected =:version= and =:capabilities=, =:methods=, =:interaction-types=,
+=:operation-scope=, =:operation-counter=, =:resume-token= and =:limits=.
+Verify that =:server-id= matches the identifier from the launcher. Keep the
+resume token private. Check the returned capabilities before you subscribe.
+For approval requests alone, request =:approvals=. For general
+dialogs, request =:interactions=. Add =:protected-interactions= if you can
+handle secrets. Request =:evaluation= and =:evaluation-cancel= only if you
+intend to run Lisp on the client.
 
-Each request has one response containing either a result or an error. An
-asynchronously accepted operation returns an operation identifier. Subsequent
-progress and settlement events refer to that identifier. Acceptance does not
-mean execution has completed. Notifications do not perform mutations that need
-an acknowledgement.
+| Limit in the reply | Default |
+|--------------------+---------|
+| =:frame-octets= | 8388608 |
+| =:frame-values= | 262144 |
+| =:frame-depth= | 64 |
+| =:queued-octets= | 16777216 |
+| =:queued-frames= | 256 |
+| =:pending-requests= | 64 |
+| =:subscriptions= | 32 |
 
-Initialization negotiates the protocol version and capabilities. The response
-contains the selected version, server identity, connection identity, supported
-methods, supported interaction types and resource limits. Capabilities determine
-availability. Product version strings are informational.
+Start each request with the method keyword followed by =:id= and a positive
+64-bit unsigned integer. Increase the identifier on every request on that
+connection. Put named arguments directly after the identifier. Match replies
+by identifier because they can arrive out of order. Continue to process
+events while you wait for replies.
 
-Use the same framing for requests, replies and events. Bound the frame size,
-nesting depth, number of values and queued output. Close the connection on a
-broken frame. Return a protocol error for an invalid message if its request
-identifier is unambiguous. Reject duplicate keys.
+#+begin_src lisp
+(:resolve :id 2 :participant-id "p42")
+(:reply :id 2 :result (:channel-id "c23" :path ":/work"))
+#+end_src
 
-Errors contain a stable code, a public message and structured details relevant
-to recovery. Domain codes distinguish invalid arguments, missing resources,
-permission denial, busy channels, cancelled operations, stale cursors,
-conflicting revisions and unsupported capabilities. Unexpected failures return
-a diagnostic identifier. Internal condition class names are not protocol codes.
+Replies contain exactly one of =:result= and =:error=. Check for the key
+even if the result is =nil=. Use the error code for recovery. The message
+is for display. Some errors include =:details=.
+
+#+begin_src lisp
+(:reply :id 2 :error (:code :not-found :message "No active participant."))
+#+end_src
+
+If the identifier is missing, ambiguous or out of order, the connection
+closes. Invalid arguments to an identifiable request result in an error
+reply. Authentication and version errors end the handshake.
 
 * Service methods
 
-| Area | Required behavior |
-|------+-------------------|
-| World catalogue | Return durable channels, workspaces, repository groups, participants, parent relationships, titles, activity, unread counts, mention counts and pending inbox counts. Include unloaded channels. |
-| Resolution | Resolve stable channel identifiers, aliases and participant mentions on the server. Return navigation targets rather than local domain objects. |
-| Channel lifecycle | Create, load, park, resume, rename and remove channels through acknowledged operations. Detaching a subscription does not close a channel. |
-| Channel state | Return one state schema containing execution state, model, effort, permission mode, usage, context, goal, plan, pending input, activities and open interactions. |
-| History | Return bounded semantic record pages with stable record identities and cursors. Support channels that are not loaded. Return content and metadata rather than rendered terminal events. |
-| Submission | Accept text and uploaded resource references. Distinguish queued, steering and immediately admitted input. Return a submission identity and emit correlated settlement. |
-| Cancellation | Cancel the identified submission or operation. Report the resulting state instead of assuming that requesting cancellation finished it. |
-| Operations | List operation schemas, complete input, inspect input completeness and invoke operations through the same admission rules used for submitted input. |
-| Settings | List and change admitted settings. Check the revision if concurrent changes can conflict. |
-| Jobs and resources | List, inspect and cancel jobs. Read bounded resource pages. Upload content without requiring a shared filesystem. |
-| Interactions | Describe choices, forms, confirmations, approvals, pages and restart choices as data. Accept identified answers and explicit cancellation. |
-| Administration | Report server state and accept explicit stop or checkpoint operations. Server startup and OS process management belong to the launcher. |
+Use =:channel-id= to address a channel. Include =:operation-id= on the
+mutations described below. All paths refer to the server unless you are
+selecting a local file for upload.
 
-Every mutation that can outlive a response carries a client-generated operation
-identity. Repeating an identity with different arguments is a conflict. The
-server reports the retained outcome for a repeated identical operation. If the
-outcome is unavailable after a restart, the client queries state instead of
-silently resubmitting an uncertain mutation.
+** World
+
+1. Request =:catalogue= with =:offset= zero and a =:limit= from 1 to 128.
+   Read =:records= from each page. Repeat the request with the returned
+   =:revision= and =:next-offset= as the new offset until =:next-offset= is
+   =nil=. If =:stale-p= is true, discard the partial result and start over.
+2. Use =:resolve= with =:designator= for a path, name or identifier.
+   Paths start at the world root. To resolve =@parent=, include the current
+   =:channel-id=. To follow a mention, use =:participant-id= instead of
+   =:designator=.
+3. Read =:history= directly for earlier records, even for an unloaded
+   channel. Supply =:before= and =:limit= to page backwards. The result
+   contains =:records= in chronological order. If =:more-p= is true, use
+   =:next-cursor= as the next exclusive =:before=.
+4. To open a channel, send =:open= with an =:operation-id=. Put the
+   designator or the identifier from the catalogue in =:channel= instead
+   of =:channel-id=. Use =:directory= to select a workspace on the server.
+   To open or create the inbox, omit =:channel= and pass =:inbox-p t=.
+5. When the channel is ready, use =:channel-id= and =:incarnation= from
+   the reply to subscribe. If =:started-p= is true, the server started a
+   host for the channel. The channel itself may already have existed.
+
+For world events, omit =:channel-id= and =:incarnation= from =:subscribe=.
+Choose =:world-changed= for changes to the catalogue. For progress during
+=:open=, subscribe to =:open-progress= and wait for =:subscription-ready=
+before you send =:open=. Match events by the top-level =:operation-id=.
+
+To refresh the catalogue, start at offset zero with the last revision.
+If =:unchanged-p= is true, reuse your copy. To refresh activity and counts,
+include =:status-only-p t= and the last =:topology-revision=. Check =:kind=
+on the first page:
+
+- If it is =:full=, omit =:status-only-p= on subsequent pages. Replace the
+  entire catalogue.
+- If it is =:status=, repeat both arguments on subsequent pages. Only
+  replace the status records.
+
+For channel previews, add =:details-p t= to every request for a full page.
+If you already have a catalogue without details, omit =:revision= on the
+first request. Read the following fields on channel records:
+
+- =:preview= and =:user-turn-count= come from the latest metadata available
+  at the time of each page request. Either can be =nil=.
+- =:live-p= and =:model= refer to the requested catalogue revision.
+- =:created-at= is the creation time. The value of =:last-activity-at= also
+  accounts for updates to the conversation and the channel.
+
+Use =:status= to inspect the server. To close one of your subscriptions,
+send =:unsubscribe=. To disconnect the sole interactive client that listens
+for =:detach=, send =:detach= with the channel identifier. If several such
+clients are attached, the result is a =:conflict= error.
+
+World mutations include =:open=, =:close=, =:pause=, =:resume=, =:park=,
+=:detach=, =:tell=, =:quiesce=, =:checkpoint= and =:stop=.
+
+Before sending =:stop=, read outstanding replies. If output is pending on
+the connection, you may receive =:busy=. Drain the pending output and retry
+with a new operation identifier. Check for =:status :stopped= in the result
+before EOF. EOF alone does not confirm shutdown.
+
+To schedule a checkpoint, send =:checkpoint= with =:operation-id=. You can
+include =:channel-id= to select an open channel. Otherwise the server uses
+the first open channel. If no such channel is open, the error is =:not-found=.
+You do not need a subscription. The =:message= in the reply confirms that
+the checkpoint was scheduled. Check the channel for the result of the save.
+
+Close any channels that use literal MCP environment variables or HTTP
+headers from an ACP client before scheduling a checkpoint. Otherwise the
+saved image could contain credentials. The server checks for these values
+before scheduling and again before saving. The first check can result in
+an immediate =:busy= error.
+
+** Channel
+
+Address the channel by =:channel-id=. Include =:subscription-id= for
+mutations and to see the interactions available to that subscription.
+Request =:state= for a snapshot of the channel. The result includes:
+
+- =:workspace= and =:title= for the channel header. Check =:inbox-p= to
+  distinguish the inbox from other channels.
+- =:provider=, =:model=, =:effort=, =:permission-mode= and =:permission-modes=
+  for the current configuration.
+- =:turn-state=, =:turn-token=, =:usage=, =:goal= and =:plan= for the current turn.
+- =:compacting-p= to indicate whether context compaction is in progress.
+- =:live-job-count= and =:activities= for jobs and child agents.
+- =:pending-input= for the active submission and the input queue. Read
+  =:active-submission-id= for the current submission.
+- =:interactions= for the requests that you can answer.
+- =:terminal-theme= for the name of the configured terminal theme.
+- =:keybinds= for optional terminal shortcuts. Each row contains the action
+  name as a string, a list of key labels and an optional description.
+  Use local bindings for =:default= and no bindings for =nil=. Apply changes
+  to the current pane. Ignore actions that you do not support.
+
+The list in =:activities= contains up to 32 jobs and 32 child agents.
+The number of live jobs can exceed the number of job rows. Read =:kind=
+for the type of row. Both types include =:id=, =:title=, =:state=, =:index=,
+=:duration-ms= and =:detached=.
+
+- For =:job=, read =:tool=, =:description= and =:activity-age-ms=.
+- For =:child=, read =:agent=, =:assignment=, =:request-count=, =:current-tool=,
+  =:current-tool-duration-ms= and =:recent-tools=.
+
+Use the durations as elapsed times in milliseconds. To update the display
+between events, measure the time since you received the sample.
+
+Subscribe to =:activities= for live updates. Replace =:activities= and
+=:live-job-count= with the values in =:data=. Clear the rows if the list
+is =nil=.
+
+In channel state and job rows, read =nil= for a usage counter that is
+unavailable or exceeds the framing limits. When =:context-used= is =nil=,
+=:context-measured-p= is false. The context limit can be available separately.
+
+Use =:models= and =:settings= for available choices. To change a setting,
+send =:set-setting= with =:name=, =:value= and the =:revision= from the setting.
+If the current numeric value exceeds the framing limits, the row contains
+=:value nil=, =:adjustable-p nil= and a =:reason=. To change that value,
+use the configuration directly.
+
+For completion, send =:complete= with =:input= and the character offset in
+=:cursor=. Read the candidates from =:items=. To check the input before
+submission, send =:input-complete-type= with =:input=. The result contains
+=:type= and =:complete-p=.
+
+Use =:operations= to inspect command and tool schemas. Send =:invoke= with
+=:operation= and =:arguments=. For commands, supply a positional list. For
+tools, alternate unique string keys and values, as in =("name" "value")=.
+The reply confirms admission. Match =:work-finished= by =:submission-id=
+and read =:outcome= and the optional =:result= from =:data=.
+For scalar results, distinguish an explicit =:false= from =nil=.
+
+Send text in =:submit= with =:text= and the identifier of your subscription.
+The default source is =:prompt=. For an explicit queue request, add
+=:source :queue=. For steering, use =:steer-p t= instead.
+
+Include =:cancel-on-disconnect-p t= to request cancellation if the connection
+used to submit the input is lost unexpectedly. You can only use this option
+on non-steering submissions. The server delivers prose through the ordinary
+queue, even during an active turn. This option does not change the source.
+A planned reconnect for a checkpoint does not count as a disconnect.
+
+Before you send the request, register the operation identifier so you can
+match a =:work-finished= event even if it arrives before the reply. The
+admission result contains =:operation-id=, =:submission-id= and =:status=.
+The status can be =:admitted=, =:queued=, =:steering= or =:pending-delivery=.
+In the last case, the input is saved for later delivery. Do not resubmit it.
+
+Match =:operation-id= on the event or =:submission-id= in =:data=. Read
+=:outcome= from =:data= for the final status: =:done=, =:failed= or
+=:cancelled=. You may receive this event without a prior =:work-started=.
+Apply preceding events before displaying the result. To cancel work, send =:cancel=
+with =:submission-id= or =:target-operation-id=. A reply of =:cancelling=
+confirms the request. Wait for =:work-finished= to find out whether the
+work was cancelled. If the server crashes before cancellation completes,
+it can recover the original queued input.
+
+To interrupt the turn on screen, send =:interrupt-turn= on the same
+writable subscription. Include the opaque =:turn-token= from the last
+channel state that you applied. You can interrupt a turn even if another
+client started it. If the token is =nil= or absent, skip the request.
+
+A result of =(:status :cancelling)= means that cancellation is in progress.
+If the turn or subscription has changed, expect =:conflict=. Do not retry
+on a new connection or use the token of the next turn. Interruption does
+not pause the channel or cancel queued work.
+
+To retrieve editable input, request =:state= with your writable subscription
+identifier. Read =:entries= in =:pending-input=. The list contains up to 64
+of your queued inputs and 64 of your steering inputs. Within each group,
+the oldest input comes first. Choose an entry by =:status= and send
+=:recall-input= with the =:submission-id= of that entry in =:input-id=.
+The reply contains =:text= and =:uploads=.
+
+To recall editable text from earlier submissions, send =:input-history=
+with =:channel-id= and the =:subscription-id= of a writable subscription.
+Omit =:start= for the most recent entries. Otherwise use a zero-based index
+to read forward from that entry. Set =:limit= to a value from 1 to 100.
+The default is 100.
+
+Read the strings in =:entries= in chronological order. If =:complete-p= is
+true, =:offset= is the index of the first entry. To read up to 100 earlier
+entries, subtract 100 from the offset and use zero if the result is
+negative. Use that index as =:start= and the difference between the offset
+and the index as =:limit=. Stop at offset zero. If =:complete-p= is false,
+only the recent entries are available. Long entries can be shortened to
+fit the page in 1 MiB. Their positions do not change.
+
+Subscribe to =:pending-input= for the channel counts in =:queued=,
+=:steering= and =:applying=. These counts include input from other clients.
+
+For jobs, use =:jobs= with =:cursor= and =:limit=. Supply =:job-id= to
+=:job=, =:job-transcript= or =:job-cancel=. For =:job-transcript=, choose
+one of the following page formats:
+
+- For text, specify =:offset= and =:limit= in characters.
+- To read backwards, set =:output :structured=. If =:more-p= is true,
+  pass =:next-cursor= as =:before= on the next request.
+- To read forwards, set =:output :structured= and =:offset 0=. Continue
+  from =:next-offset= until =:complete= is true.
+
+Read resources with =:resource= and =:uri=. Request lines with =:start-line=
+and =:line-count= or bytes with =:byte-offset= and =:byte-count=.
+
+Channel mutations include =:set-setting=, =:invoke=, =:submit=, =:cancel=,
+=:interrupt-turn=, =:recall-input=, =:job-cancel=, =:upload=,
+=:answer-interaction= and =:evaluate=.
+
+** Common Lisp evaluation
+
+To submit Lisp to the channel, send =:evaluate= with up to 65,536 characters
+of source text in =:source=. Match the completion event as for =:submit=.
+
+To accept requests to evaluate Lisp in the client process, negotiate both
+evaluation capabilities. Include =:evaluates-p t= and the topics =:evaluation=
+and =:evaluation-cancelled= in the channel subscription.
+
+1. On =:evaluation=, read =:id= and the list of source strings in =:forms=
+   from the event data. Optional fields are =:restart= and =:restart-value=.
+2. Reply on the same subscription with =:evaluated=. Put the evaluation
+   identifier in =:evaluation=. Include =:succeeded-p= and =:text=.
+3. On =:evaluation-cancelled=, discard the result for the specified =:id=.
+   Evaluation requests are private to the subscription and are not replayed.
+
+** Upload images
+
+1. Send =:upload= with a file name in =:name=, optional =:mime= and
+   base64 data in =:content=. Limit each chunk to 2 MiB before encoding.
+   Limit each image to 1 GiB. Set =:more-p t= if more bytes follow.
+2. For each subsequent chunk, use a new operation identifier. Omit =:name=
+   and =:mime=. Include the returned =:resource-id= and set =:offset= to the
+   cumulative =:size= in the previous reply. Omit =:more-p= on the final chunk.
+3. Pass the identifiers of completed uploads in =:uploads= on =:submit=.
+   Use each identifier once on the same connection and channel. For images
+   alone, include =:text ""=. Send Lisp input without attachments.
+
+* Mutation identifiers
+
+For each new mutation, append a colon and a positive decimal counter to
+=:operation-scope=. Start above the returned =:operation-counter=. Use
+increasing unsigned 64-bit counters in the order of transmission. Request
+numbers and operation counters are independent.
+
+For example, if the scope is =s7= and the counter is zero, open a channel
+and request the outcome as follows:
+
+#+begin_src lisp
+(:open :id 3 :operation-id "s7:1" :channel "c23")
+(:operation-status :id 4 :operation-id "s7:1")
+#+end_src
+
+After a disconnect, include the previous =:operation-scope= and
+=:resume-token= in =:hello=. Only one connection can use a scope at a time.
+If the previous connection still has the scope, the handshake fails with
+=:busy=. Reconnect and retry the handshake with the same resume fields.
+If the scope has expired, the server assigns a new one. Compare the returned
+scope with the previous one before you query an earlier operation.
+
+Read =:status= in the result of =:operation-status=:
+
+- =:pending= means that the server accepted the operation and has no final result yet.
+- =:settled= means that =:outcome= contains a result or an error.
+- =:unavailable= means that you need to check the current state. The
+  operation may already have succeeded. Sending the same mutation under
+  a new identifier can apply it twice.
+
+The server retains up to 1,024 recent outcomes within an 8 MiB budget.
+For ordinary mutations, a repeated identifier with the same arguments can
+return the retained outcome. Changed arguments cause a conflict. After
+an outcome expires, an old counter cannot start another operation in the
+same scope.
+
+For =:open=, =:evaluate=, =:upload=, =:recall-input= and =:answer-interaction=,
+request the status instead of repeating the request. A repeated identifier
+causes a conflict while the operation is pending or the server has the
+receipt. The receipt contains the outcome without the original arguments.
+After a successful =:open=, read =:channel-id=, =:incarnation= and
+=:started-p= from =:result= in =:outcome=.
 
 * Subscriptions and recovery
 
-A subscription names world or channel topics and receives semantic events over
-the existing connection. Every event contains a subscription identity, an epoch,
-a cursor, a topic, an optional channel identity and a typed payload. A response
-and a later event use the same operation identity when they describe one action.
+For each subscription, choose a positive unsigned 64-bit integer. Send it
+as a decimal string in =:subscription-id= without leading zeros. Increase
+it for each new subscription on the connection. For channel events, supply
+=:channel-id= and the =:incarnation= from =:open=. For example:
 
-Initial state and live delivery have an explicit cut. Subscription registration,
-the snapshot cut and retained events must prevent lost updates. Events at or
-before the accepted cut are not applied twice. Replay passes through the normal
-reader and event queue. A client never takes temporary ownership of the socket
-to consume initialization packets.
+#+begin_src lisp
+(:subscribe :id 5 :subscription-id "1" :channel-id "c23" :incarnation "h7"
+            :approves-p t
+            :topics (:state :transcript :pending-input :work-started :work-finished :detach
+                     :activities :judgments
+                     :interaction-opened :interaction-updated :interaction-settled))
+#+end_src
 
-The server retains a bounded event tail. Reconnection supplies the last applied
-cursor and epoch. If replay is unavailable, the server reports reset-required
-and supplies a fresh bounded snapshot. Durable history is fetched separately.
-A slow subscriber cannot create an unbounded attachment buffer or block channel
-execution. Queue overflow closes that subscription with a recoverable reason.
-A new connection can restore several channel subscriptions without endpoint
-registry polling.
+To answer interactions, subscribe to all three interaction topics as in
+this example. For approvals, set =:approves-p t= and negotiate =:approvals=
+or =:interactions=. For a read-only view, use =:watches-p t= instead.
 
-A disconnected request has an unknown outcome unless the server has retained a
-settlement for its operation identity. Planned checkpoints publish a semantic
-transition. Reconnection uses the configured world address and authentication.
-The client does not inspect server PIDs or read checkpoint marker files.
+To submit text and read the output without handling approvals, send
+=:capabilities nil= in =:hello=. After opening the channel, subscribe to
+the transcript and completion events:
+
+#+begin_src lisp
+(:subscribe :id 5 :subscription-id "1" :channel-id "c23" :incarnation "h7"
+            :topics (:transcript :work-finished))
+#+end_src
+
+Wait for =:subscription-ready= before submitting input:
+
+#+begin_src lisp
+(:submit :id 6 :channel-id "c23" :subscription-id "1" :operation-id "s7:2"
+         :text "What changed?")
+#+end_src
+
+To detach, send =:unsubscribe= with the subscription identifier.
+
+The subscription result contains =:status=, =:epoch= and =:cursor=. A cursor
+marks the boundary between the snapshot and later events. Keep the epoch
+and the last cursor you applied for each subscription. Send both fields on
+reconnect. Handle the three possible results as follows:
+
+- For =:fresh=, install the initial snapshot.
+- For =:resumed=, apply the replay to the existing state in delivery order.
+  When you receive =:subscription-ready= for a channel, apply the current
+  =:state= from the top level of the subscription reply. It includes the
+  latest activities. Activity updates are not replayed.
+- For =:reset-required=, replace the previous state with the new snapshot.
+  Fetch earlier records separately through =:history=.
+
+Process the reply before any events for the subscription. The server sends
+=:subscription-ready= after replay and before live events. Save the cursor
+on this event after you apply the replay. Cursors can skip numbers or
+repeat the last number you applied.
+
+#+begin_src lisp
+(:event :subscription-id "1" :channel-id "c23" :epoch "e9"
+        :cursor 42 :topic :subscription-ready :data nil)
+#+end_src
+
+To display automatic permission checks, negotiate =:protected-interactions=.
+Include =:judgments= in the topics of the writable subscription you use
+for commands. Read the initial list from =:judgments= in the subscription
+reply. Replace it with =:data= on subsequent =:judgments= events. Each row
+contains an =:id=, a generic =:label= and the elapsed time in =:elapsed-ms=.
+Only the originating subscription receives these updates. Clear the list
+on disconnect.
+
+If you receive =:subscription-closed=, check =:reason= in =:data=. For
+example, the server can close a single subscription with =:slow-consumer=.
+Resume from the last applied cursor, not the cursor on the close event.
+Use a new subscription identifier. If you receive =:stale-incarnation=,
+reopen the channel with a new operation identifier. Subscribe with the
+new incarnation.
+
+Before a planned checkpoint you may receive a final frame:
+
+#+begin_src lisp
+(:goaway :reason :checkpoint :reconnect-id "r2")
+#+end_src
+
+If you receive =:goaway=, reconnect to the same address with the original
+endpoint token. Include the previous scope and resume token in =:hello=.
+Check that =:server-id= matches the previous server. If you received a
+=:reconnect-id=, compare it with =:transition-id= in the reply. Restore
+subscriptions from the last epoch and cursor you applied. If you recovered
+the previous scope, check interrupted mutations with =:operation-status=.
+Treat EOF without =:goaway= as an ordinary disconnect.
+
+* Transcript
+
+On a fresh subscription or reset, read =:state=, =:history= and =:streams=
+from =:snapshot=. Merge the records in the history page and the active
+streams by =:id=. Sort the records by =:order=. The first number is the
+sequence of a durable record. The second number is zero for that record
+and positive for later volatile records. Treat the =:cursor= of a record
+as an opaque position for history requests. Event cursors are separate.
+
+Use =:kind= to interpret =:data=. Record times in =:time= are Common Lisp
+universal times, in seconds since 1900-01-01 00:00 UTC, or =nil= if unknown.
+Text can include a range from =:start= up to but excluding =:end=. These
+positions count characters. If =:truncated-p= is true, indicate that only
+part of the record is visible.
+
+| Kind | Fields in the record data |
+|------+---------------------------|
+| =:message= | =:role=, =:text= and =:format= |
+| =:thought=, =:notice=, =:compaction= | =:text= |
+| =:tool-call= | =:name=, =:arguments= and =:call-id= |
+| =:tool-result= | =:call-id= of the matching call, =:status= and =:text= |
+
+Apply each =:transcript= event according to =:op= in the event data:
+
+- =:insert=: merge =:records= by identifier.
+- =:append=: append =:text= to the record with the given =:id= if =:offset=
+  equals the current end. Discard text before =:retain-from=. If the record
+  is missing or the offset differs, subscribe again without =:epoch= or
+  =:cursor= to obtain a fresh snapshot.
+- =:replace=: remove the records in =:remove-ids= and merge =:records= in
+  one update. Each entry in =:streams= associates an earlier stream =:id=
+  with the identifiers of the replacement records in =:records=.
+
+For example, display one assistant message for these three events. Append
+“ passing.” at character 13. Replace the streamed message with the saved
+record at sequence 18.
+
+#+begin_src lisp
+(:event :subscription-id "1" :channel-id "c23" :epoch "e9"
+ :cursor 43 :topic :transcript
+ :data (:op :insert :records
+        ((:id (:volatile "scope" "g1" 17 1)
+          :cursor (:volatile "scope" "g1" 17 1) :order (17 1)
+          :kind :message :time 4006080700
+          :data (:format :markdown :text "The tests are" :start 0 :end 13
+                 :active-p t :role :assistant)))))
+(:event :subscription-id "1" :channel-id "c23" :epoch "e9"
+ :cursor 44 :topic :transcript
+ :data (:op :append :id (:volatile "scope" "g1" 17 1)
+        :offset 13 :text " passing." :retain-from 0))
+(:event :subscription-id "1" :channel-id "c23" :epoch "e9"
+ :cursor 45 :topic :transcript
+ :data (:op :replace :remove-ids ((:volatile "scope" "g1" 17 1))
+        :records ((:id (:durable "scope" 18) :cursor (:durable "scope" 18)
+                   :order (18 0) :kind :message :time 4006080701
+                   :data (:format :markdown :text "The tests are passing."
+                          :start 0 :end 22 :role :assistant)))
+        :streams ((:id (:volatile "scope" "g1" 17 1)
+                   :records ((:durable "scope" 18))))))
+#+end_src
+
+To read backwards, check =:more-p= in the history page of the snapshot,
+even if =:records= is empty. If true, pass =:next-cursor= as =:before=.
+
+For forward paging through durable records, send =:history= with =:after nil=
+and the =:record-sequence= of the subscription in =:through-record-sequence=.
+Use =:next-cursor= as the next exclusive =:after=. Only use durable cursors
+in this direction. The upper limit is inclusive. Read =:through-record-sequence=
+in the final reply for the last sequence the server verified.
+Request up to 128 records per page. Check =:more-p= even on short pages.
+If =:volatile-loss-p= is true, some earlier volatile records are unavailable.
 
 * Interactions and rendering
 
-An interaction contains an identity, revision, kind, title, structured content,
-available actions and an answer schema. Choices have stable identities. Forms
-contain typed fields. Pages contain semantic content and named actions. A
-restart choice includes its argument schema when arguments are required.
+For a fresh subscription or reset, start with =:interactions= in the state
+of the snapshot. On resume, replace the ordinary dialogs with the top-level
+=:interactions= from the subscription reply when you receive
+=:subscription-ready=.
 
-The server validates each answer against the current interaction revision and
-available actions. Exactly one answer settles a revision. Other clients receive
-the settlement. Late or conflicting answers receive a conflict response. The
-server cancels connection-owned interactions on disconnect. Channel-owned
-approvals can be answered by another admitted client. Cancellation releases the
-waiting operation without a terminal event loop or an execution deadline.
+To offer onboarding, send =:start-onboarding= with the channel and
+subscription identifiers. Read =:status= in the reply. If it is =:started=,
+follow the interaction events. Otherwise the status is =:unavailable=.
 
-The terminal client renders semantic records, live text, reasoning, tool
-activity, child activity, context, compaction, pending input and permission
-judgments. Each client lays out the same content at its own width. Resizing one
-client does not change server transcript state or another client.
+Display the descriptor from =:interaction-opened=. Replace it on
+=:interaction-updated= and remove it on =:interaction-settled=. Descriptors
+contain =:id=, =:revision=, =:kind=, =:title=, =:content=, =:actions= and
+=:answer-schema=. Use action identifiers from the descriptor. For choices,
+use the choice identifier rather than the index in the local list.
 
-The client handles local editing and key events. It sends semantic actions and
-answers. History navigation requests history pages. Mention activation requests
-resolution. The sidebar displays the world catalogue received through the
-connection. The ACP adapter translates these same values and events to ACP.
+For example, cancel an interaction that offers =:cancel= as follows:
 
-* Qualification boundaries
+#+begin_src lisp
+(:answer-interaction :id 7 :channel-id "c23" :subscription-id "1"
+                     :operation-id "s7:3" :interaction-id "i8"
+                     :revision 1 :action :cancel :value :null)
+#+end_src
 
-A client that has no access to the server data directory must be able to list
-unloaded channels, resolve mentions, fetch history, submit content and complete
-an interactive operation. Two clients must use independent terminal sizes and
-observe one interaction settlement. Reconnection must exercise retained replay,
-reset-required recovery and an interrupted mutation. Slow-client and malformed
-message checks must establish bounded retention and explicit failure behavior.
+Include =:value= according to the schema for the action. For actions with
+schema =(:type :null)=, use =:value :null= even without user input.
+If the descriptor includes =:protected-p t=, collect secrets in a masked
+field. Exclude secrets from history and logs. Only send them as answers
+to protected interactions.
 
-Focused checks run for each reviewed slice. The completed redesign requires
-end-to-end terminal and ACP checks plus native platform qualification.
+At most one answer succeeds for each revision. On =:conflict=, check the
+latest event or request =:state= for ordinary interactions. Dismiss the
+dialog if the interaction has ended. Protected descriptors are only sent
+as live events. If the owner disconnects, the server cancels interactions
+owned by that connection. Another eligible client can answer a shared
+approval.
+
+Handle key bindings, editing and layout locally. To display more history,
+request older pages until the transcript fills the pane or you reach the
+first record. Lay out the same records again after a resize.

@@ -56,6 +56,10 @@ if [[ $uninstall_requested == true ]]; then
   autolith_uninstall "$autolith_installation_kind" "" "$source_root"
   exit $?
 fi
+if [[ $client_requested == true && $recovery_requested == true ]]; then
+  printf '%s\n' 'The client command cannot start through interactive recovery.' >&2
+  exit 64
+fi
 source_checksums_path=$source_root/sbcl-source-releases.sha256
 terminal_state=
 state_home=$(xdg_base_directory "${XDG_STATE_HOME:-}" "$HOME/.local/state")
@@ -153,7 +157,7 @@ recovery_manifest=$(dirname -- "$recovery_core")/manifest.sexp
 active_core=${AUTOLITH_ACTIVE_CORE:-$data_home/$directory_name/active/autolith-active.core}
 active_manifest=$(dirname -- "$active_core")/manifest.sexp
 
-if [[ -t 0 ]]; then
+if [[ $client_requested == false && -t 0 ]]; then
   terminal_state=$(stty -g 2>/dev/null || true)
 fi
 
@@ -162,7 +166,7 @@ launcher_dim=
 launcher_notice=
 launcher_failure=
 launcher_reset=
-if [[ -t 2 && -z ${NO_COLOR:-} ]]; then
+if [[ $client_requested == false && -t 2 && -z ${NO_COLOR:-} ]]; then
   launcher_brand=$'\033[35;1m'
   launcher_dim=$'\033[2m'
   launcher_notice=$'\033[33m'
@@ -309,7 +313,7 @@ run_active()
     run_active_source "$@"
   elif active_image_valid; then
     run_active_core "$@"
-  elif [[ -t 0 && -t 2 ]]; then
+  elif [[ $client_requested == false && -t 0 && -t 2 ]]; then
     if offer_bootstrap; then
       run_active_core "$@"
     else
@@ -326,6 +330,10 @@ run_active()
   fi
 }
 
+if [[ $client_requested == true ]]; then
+  run_active ${remaining_arguments[@]+"${remaining_arguments[@]}"}
+  exit $?
+fi
 trap finish_launcher EXIT HUP INT TERM
 
 if [[ "$recovery_requested" == true ]]; then

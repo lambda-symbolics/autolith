@@ -65,6 +65,12 @@ authenticate runtime shutdown."
   (with-lock-held (*active-secret-use-lock*)
     (plusp *active-secret-use-count*)))
 
+(defparameter *provider-authentication-read-key-function* nil
+  "The optional function that reads a private API key given a provider label and note.")
+
+(defparameter *provider-authentication-challenge-function* nil
+  "The optional function that presents a private challenge and calls a wait function.")
+
 (-> jwt-account-id (string) (option string))
 (defun jwt-account-id (token)
   "Return the ChatGPT account identifier carried by TOKEN, if any."

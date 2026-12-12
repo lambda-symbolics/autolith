@@ -19,62 +19,77 @@
    "modes"
    (agentcomms:acp-session-mode-state
     (string-downcase (symbol-name (acp-session-mode session)))
-    (loop for mode in (application-client-permission-modes)
-          for identifier = (string-downcase (symbol-name mode))
-          collect (agentcomms:acp-session-mode
-                   identifier (string-capitalize (substitute #\Space #\- identifier)))))))
+    (loop for mode in (acp-session-modes session)
+         for identifier = (string-downcase (symbol-name mode))
+         collect (agentcomms:acp-session-mode
+                  identifier (string-capitalize (substitute #\Space #\- identifier)))))))
 
 (-> acp-service--open-session
     (acp-service &key (:cwd string) (:identifier (option string)) (:mcp-servers t)) acp-session)
 (defun acp-service--open-session (service &key cwd identifier mcp-servers)
-  "Open the channel of IDENTIFIER, or a new one for CWD, in the world server and return its session.
-
-The editor's MCP-SERVERS join the tools of a channel the server starts for
-this session. A loaded session subscribes before replay and drains the
-subsequent events after its bounded history snapshot."
-  (when (>= (hash-table-count (acp-service-sessions service)) *acp-session-maximum-count*)
-    (error 'agentcomms:acp-state-error :message "The live session limit is reached."))
-  (when (and identifier (gethash identifier (acp-service-sessions service)))
-    (agentcomms:acp-invalid-params "Session ~A is already open." identifier))
+  "Open a channel for CWD and return the attached ACP session."
+  (with-lock-held ((acp-service-lock service))
+    (when (acp-service-closed-p service)
+      (error 'agentcomms:acp-connection-closed))
+    (when (>= (hash-table-count (acp-service-sessions service)) *acp-session-maximum-count*)
+      (error 'agentcomms:acp-state-error :message "The live session limit is reached."))
+    (when (and identifier (gethash identifier (acp-service-sessions service)))
+      (agentcomms:acp-invalid-params "Session ~A is already open." identifier)))
   (agentcomms:acp-validate-absolute-path cwd "cwd")
-  (unless (uiop:directory-exists-p cwd)
-    (agentcomms:acp-invalid-params "The working directory does not exist: ~A." cwd))
-  (let* ((directory     (platform-truename *platform* (uiop:ensure-directory-pathname cwd)))
-         (configuration (configuration-copy (acp-service-configuration service)
-                                            :working-directory directory))
-         (servers       (and mcp-servers (coerce mcp-servers 'list))))
-    (multiple-value-bind (channel started-p)
-        (handler-case
-            (world-client-open configuration
-                               :directory       directory
-                               :channel         identifier
-                               :new-p           (null identifier)
-                               :permission-mode (acp-service-permission-mode service)
-                               :mcp-servers     (mapcar #'acp-extension--copy servers))
-          (world-terminal-error (condition)
-            (error 'agentcomms:acp-state-error :message (autolith-error-message condition))))
-      (let ((session     (make-instance 'acp-session
-                                        :service       service
-                                        :identifier    channel
-                                        :configuration configuration
-                                        :started-p     started-p
-                                        :mode          (acp-service-permission-mode service)))
-            (completed-p nil))
-        (setf (acp-session-update-buffer session)
-              (agentcomms:make-agent-update-buffer service channel))
-        (unwind-protect
-             (progn
-               (when (and identifier (not (equal identifier channel)))
-                 (agentcomms:acp-invalid-params "Use the canonical conversation identifier."))
-               (channel-subscription-attach session :replay-p (not (null identifier)))
-               (with-lock-held ((acp-service-lock service))
-                 (when (or (acp-service-closed-p service) (channel-subscription-closed-p session))
-                   (error 'agentcomms:acp-connection-closed))
-                 (setf (gethash channel (acp-service-sessions service)) session
-                       completed-p                                      t))
-               session)
-          (unless completed-p
-            (channel-subscription-close session)))))))
+  (let* ((connection  (acp-service-connection service))
+         (opened      (handler-case
+                          (world-mux-call connection ':open
+                                          :fields (list :directory cwd :channel identifier :new-p (null identifier)
+                                                        :permission-mode (acp-service-permission-mode service)
+                                                         :mcp-servers    (map 'list #'acp-json->native mcp-servers)))
+                        (world-mux-request-error (condition)
+                          (error 'agentcomms:acp-state-error :message (autolith-error-message condition)))
+                        (world-mux-interrupted (condition)
+                          (acp-mux-interrupted condition))))
+         (channel     (getf opened :channel-id))
+         (session     (make-instance 'acp-session :service service :identifier channel :connection connection
+                                     :topics    '(:transcript :state :work-started :work-finished
+                                                  :interaction-opened :interaction-updated :interaction-settled)
+                                      :fields   (list :incarnation (getf opened :incarnation) :approves-p t)
+                                      :loaded-p (not (null identifier))
+                                      :mode     (acp-service-permission-mode service)))
+         (completed-p nil))
+    (setf (acp-session-update-buffer session) (agentcomms:make-agent-update-buffer service channel))
+    (unwind-protect
+         (progn
+           (when (and identifier (not (equal identifier channel)))
+             (agentcomms:acp-invalid-params "Use the canonical conversation identifier."))
+           (handler-case
+               (if identifier
+                   (acp-session--attach-load session)
+                   (channel-subscription-attach session))
+             (world-mux-interrupted (condition)
+               (acp-mux-interrupted condition))
+             (world-mux-request-error (condition)
+               (error 'agentcomms:acp-state-error :message (autolith-error-message condition)))
+             (channel-subscription-unavailable (condition)
+               (error 'agentcomms:acp-state-error :message (autolith-error-message condition))))
+           (acp-session-flush session)
+           (with-lock-held ((acp-service-lock service))
+             (when (or (acp-service-closed-p service) (channel-subscription-closed-p session))
+               (error 'agentcomms:acp-connection-closed))
+             (setf (gethash channel (acp-service-sessions service)) session
+                   completed-p t))
+           session)
+      (unless completed-p (channel-subscription-close session)))))
+
+(-> acp-session--attach-load (acp-session) list)
+(defun acp-session--attach-load (session)
+  "Capture a cut and finish durable replay before attaching the live route."
+  (multiple-value-bind (route cut)
+      (world-mux-subscribe (channel-subscription-connection session)
+                           :channel-id (channel-subscription-identifier session)
+                           :topics     nil
+                           :fields     (list :incarnation (getf (channel-subscription-fields session) :incarnation)))
+    (world-mux-unsubscribe route)
+    (acp-session--replay-through session (getf cut :record-sequence))
+    (setf (acp-session-load-cut session) cut)
+    (channel-subscription-attach session :epoch (getf cut :epoch) :cursor (getf cut :cursor))))
 
 (defmethod agentcomms:agent-new-session
     ((service acp-service) &key cwd mcp-servers additional-directories params)
@@ -84,102 +99,6 @@ subsequent events after its bounded history snapshot."
     (agentcomms:acp-invalid-params "Additional directories are not supported."))
   (let ((session (acp-service--open-session service :cwd cwd :mcp-servers mcp-servers)))
     (values (channel-subscription-identifier session) (acp-service--modes session))))
-
-(-> acp-replay--record-producer (list integer) (option function))
-(defun acp-replay--record-producer (record turn-sequence)
-  "Classify RECORD, returning a lazy constructor for its canonical ACP update."
-  (let ((fields (rest record)))
-    (case (first record)
-      (:message
-       (unless (getf fields :automatic-p)
-         (lambda ()
-           (funcall (if (eq (getf fields :role) ':user)
-                        #'agentcomms:acp-update-user-message
-                        #'agentcomms:acp-update-agent-message)
-                    (agentcomms:acp-text-content (getf fields :content))))))
-      (:side-status
-       (lambda ()
-         (agentcomms:acp-update-agent-message
-          (agentcomms:acp-text-content
-           (acp-plain-text->markdown
-            (format nil "~{~A~}" (mapcar #'terminal-span-text (getf fields :spans))))))))
-      (:provider-item
-       (let* ((item (json-decode (getf fields :wire-json)))
-              (type (json-get item "type")))
-         (cond
-           ((member type '("message" "reasoning") :test #'equal)
-            (when-let ((text (if (equal type "message")
-                                 (response-item-assistant-text item)
-                                 (response-item-reasoning-summary item))))
-              (lambda ()
-                (funcall (if (equal type "message")
-                             #'agentcomms:acp-update-agent-message
-                             #'agentcomms:acp-update-agent-thought)
-                         (agentcomms:acp-text-content text)))))
-           ((equal type "function_call")
-            (lambda ()
-              (let ((name      (function-call-canonical-name item))
-                    (arguments (json-decode (json-get item "arguments"))))
-                (agentcomms:acp-update-tool-call
-                 (agentcomms:acp-tool-call
-                  (acp-tool-identifier turn-sequence (json-get item "call_id"))
-                  (acp-tool-title name arguments)
-                  :name name :kind (acp-tool-kind name) :status ':pending
-                  :raw-input arguments))))))))
-      (:tool-result
-       (lambda ()
-         (let ((output (getf fields :output)))
-           (agentcomms:acp-update-tool-call-progress
-            (agentcomms:acp-tool-call-update
-             (acp-tool-identifier turn-sequence (getf fields :call-id))
-             :status     (if (member (getf fields :status) '(:ok :success)) ':completed ':failed)
-             :raw-output output
-             :content    (list (agentcomms:acp-tool-call-content
-                                (agentcomms:acp-text-content output)))))))))))
-
-(-> acp-replay--record-update (list integer) (option hash-table))
-(defun acp-replay--record-update (record turn-sequence)
-  "Project one durable record into the canonical ACP transcript update."
-  (when-let ((producer (acp-replay--record-producer record turn-sequence))) (funcall producer)))
-
-(-> acp-replay--map-records
-    (conversation function &key (:through-sequence (option integer))) (values null integer))
-(defun acp-replay--map-records (conversation function &key through-sequence)
-  "Call FUNCTION on records and their turn sequences; return NIL and the last turn."
-  (let ((turn-sequence 0))
-    (conversation-replay--map-records
-     conversation
-     (lambda (record)
-       (when (or (null through-sequence) (<= (getf (rest record) :seq) through-sequence))
-         (when (and (eq (first record) ':message)
-                    (eq (getf (rest record) :role) ':user))
-           (setf turn-sequence (getf (rest record) :seq)))
-         (funcall function record turn-sequence))))
-    (values nil turn-sequence)))
-
-(-> acp-replay-map-updates
-    (conversation function &key (:through-sequence (option integer))) (values null integer))
-(defun acp-replay-map-updates (conversation function &key through-sequence)
-  "Call FUNCTION on updates through the durable watermark and return NIL and the last turn sequence."
-  (acp-replay--map-records
-   conversation
-   (lambda (record turn-sequence)
-     (when-let ((update (acp-replay--record-update record turn-sequence))) (funcall function update)))
-   :through-sequence through-sequence))
-
-(-> acp-session-replay (acp-session &key (:through-sequence (option integer))) null)
-(defun acp-session-replay (session &key through-sequence)
-  "Replay durable history through THROUGH-SEQUENCE, then the channel's current plan."
-  (let ((conversation (conversation-replay-load (channel-subscription-configuration session)
-                                                (channel-subscription-identifier session))))
-    (with-lock-held ((channel-subscription-lock session))
-      (setf (acp-session-turn-sequence session)
-            (nth-value 1 (acp-replay-map-updates
-                          conversation (lambda (update) (acp-session--send session update))
-                          :through-sequence through-sequence)))
-      (acp-session--plan session)))
-  (acp-session-flush session)
-  nil)
 
 (defmethod agentcomms:agent-load-session
     ((service acp-service) &key session-id cwd mcp-servers additional-directories params)
@@ -215,11 +134,10 @@ subsequent events after its bounded history snapshot."
 (-> acp-session-prompt (acp-session string) keyword)
 (defun acp-session-prompt (session text)
   "Submit TEXT and await this client's fully delivered terminal outcome."
+  (when (zerop (length (string-trim *line-whitespace* text)))
+    (return-from acp-session-prompt ':end-turn))
   (handler-case
-      (let ((fields (progn
-                      (with-lock-held ((channel-subscription-lock session))
-                        (setf (acp-session-cancelled-p session) nil))
-                      (channel-subscription-await-submission session text))))
+      (let ((fields (channel-subscription-await-submission session text :cancel-on-disconnect-p t)))
         (acp-session-flush session)
         (case (getf fields :outcome)
           (:cancelled
@@ -227,11 +145,19 @@ subsequent events after its bounded history snapshot."
           (:failed
            (error 'agentcomms:acp-method-error
                   :code    -32603
-                  :message "The turn failed; the channel's transcript has its report."))
+                  :message "The turn failed. See the channel transcript for details."))
           (t
            ':end-turn)))
+    (world-mux-interrupted (condition)
+      (acp-mux-interrupted condition))
     (channel-subscription-unavailable (condition)
+      (error 'agentcomms:acp-state-error :message (autolith-error-message condition)))
+    (world-mux-request-error (condition)
       (error 'agentcomms:acp-state-error :message (autolith-error-message condition)))))
+
+(defmethod channel-subscription-check-prompt-admission ((session acp-session))
+  "Reject a cancelled prompt before enqueuing the native operation."
+  (agentcomms:agent-check-cancelled (acp-session-service session) (channel-subscription-identifier session)))
 
 (defmethod agentcomms:agent-prompt ((service acp-service) session-id prompt &key params)
   "Run one editor prompt in the session's channel."
@@ -239,35 +165,60 @@ subsequent events after its bounded history snapshot."
   (acp-session-prompt (acp-service--session service session-id) (acp-prompt->text prompt)))
 
 (defmethod agentcomms:agent-cancel ((service acp-service) session-id)
-  "Cancel channel work, restricting endpoint shutdown to this editor's pending submissions."
-  (let ((session (acp-service--session service session-id)))
-    (when (or (not (acp-service-closed-p service))
-              (with-lock-held ((channel-subscription-lock session))
-                (channel-subscription-submission-active-p session)))
-      (acp-session-cancel session))))
+  "Enqueue exact cancellation without waiting in the ACP notification reader."
+  (let ((session (with-lock-held ((acp-service-lock service))
+                   (unless (acp-service-closed-p service)
+                     (gethash session-id (acp-service-sessions service))))))
+    (when session (acp-session-begin-cancel session)))
+  nil)
 
 (defmethod agentcomms:agent-set-mode ((service acp-service) session-id mode-id &key params)
   "Request a permission mode through channel admission; follow actual state events."
   (declare (ignore params))
   (let* ((session (acp-service--session service session-id))
-         (mode    (find mode-id (application-client-permission-modes)
-                        :key (lambda (value) (string-downcase (symbol-name value))) :test #'equal)))
+         (mode    (find mode-id (acp-session-modes session) :test #'string-equal :key #'symbol-name)))
     (unless mode
       (agentcomms:acp-invalid-params "Unknown mode ~A." mode-id))
-    (channel-subscription-call session ':mode :value mode))
+    (handler-case
+        (let ((result (acp-session-await-invocation
+                       session (list :operation "permissions" :arguments
+                                     (list (case mode
+                                             (:sandboxed
+                                              ':sandbox)
+                                             (:full-access
+                                              ':full)
+                                             (otherwise
+                                              mode)))))))
+          (unless (and (eq (getf result :outcome) ':done)
+                       (eq mode (getf (channel-subscription-call session ':state) :permission-mode)))
+            (error 'agentcomms:acp-state-error :message "The requested permission mode was not applied.")))
+      (world-mux-request-error (condition)
+        (error 'agentcomms:acp-state-error :message (autolith-error-message condition)))))
   nil)
 
 (defmethod agentcomms:agent-close-session ((service acp-service) session-id params)
   "Leave the session's channel."
   (declare (ignore params))
-  (channel-subscription-close (acp-service--session service session-id))
-  nil)
+  (acp-session-close (acp-service--session service session-id)))
 
 (defmethod agentcomms:peer-connection-closed :before ((service acp-service) connection reason)
-  "Stop admission before the library cancels sessions and joins request handlers."
+  "Stop ACP admission and interrupt native I/O before the library joins handlers."
   (declare (ignore connection reason))
   (with-lock-held ((acp-service-lock service))
-    (setf (acp-service-closed-p service) t)))
+    (setf (acp-service-closed-p service) t))
+  (world-mux-begin-close (acp-service-connection service)))
+
+(defmethod channel-subscription-forget ((session acp-session) &key wire-p reason)
+  "Remove SESSION from the service and ACP library registries."
+  (declare (ignore wire-p reason))
+  (acp-session--withdraw-approvals session)
+  (let ((service    (acp-session-service session))
+        (identifier (channel-subscription-identifier session)))
+    (with-lock-held ((acp-service-lock service))
+      (when (eq session (gethash identifier (acp-service-sessions service)))
+        (remhash identifier (acp-service-sessions service))
+        (agentcomms:acp-agent-forget-session service identifier))))
+  nil)
 
 (defmethod agentcomms:agent-extension-request ((service acp-service) method params)
   "Run the editor's extension METHOD: in the ACP process, or in the session's channel.
@@ -286,16 +237,17 @@ its way, answers with a typed :CONDITION outcome; a closed service refuses."
        (handler-case
            (let ((session (acp-service--session
                            service (agentcomms:acp-field params "sessionId" :type ':string :required-p t))))
-             (if (eq (third entry) ':client)
-                 (handler-case (acp-extension-result ':ok :value (funcall (second entry) session params))
-                   (acp-extension-unavailable (condition)
-                     (acp-extension-result ':unsupported :report (acp-extension-unavailable-reason condition))))
-                 (let ((command (second entry)))
-                   (acp-extension--server-result command (acp-extension-call session command params)))))
-         (error (condition)
-           (acp-extension-result ':condition
-                                 :report         (princ-to-string condition)
-                                 :condition-type (string-downcase (symbol-name (type-of condition))))))))))
+              (if (eq (third entry) ':client)
+                  (acp-extension-result ':ok :value (funcall (second entry) session params))
+                  (acp-extension-call session (second entry) params)))
+          (acp-extension-unavailable (condition)
+            (acp-extension-result ':unsupported :report (acp-extension-unavailable-reason condition)))
+          (world-mux-request-error (condition)
+            (acp-extension-rpc-error condition))
+          (acp-request-interrupted (condition)
+            (error condition))
+          (agentcomms:acp-error (condition)
+            (acp-extension-result ':condition :report (princ-to-string condition))))))))
 
 (defmethod agentcomms:peer-handle-request :around ((service acp-service) connection method &key params)
   "Keep diagnostics off stdout and reconcile transport failure during session setup."
@@ -327,15 +279,10 @@ its way, answers with a typed :CONDITION outcome; a closed service refuses."
 
 (-> acp-service-close (acp-service) null)
 (defun acp-service-close (service)
-  "Stop admission and leave every session's channel."
-  (let ((sessions nil))
-    (with-lock-held ((acp-service-lock service))
-      (setf (acp-service-closed-p service) t
-            sessions (loop for session being the hash-values of (acp-service-sessions service)
-                           collect session))
-      (clrhash (acp-service-sessions service)))
-    (mapc #'channel-subscription-close sessions))
-  nil)
+  "Stop admission, close native I/O and join delivery outside the ACP reader."
+  (with-lock-held ((acp-service-lock service))
+    (setf (acp-service-closed-p service) t))
+  (world-mux-close (acp-service-connection service)))
 
 (-> acp-service-serve (acp-service agentcomms:acp-channel) null)
 (defun acp-service-serve (service channel)
@@ -347,16 +294,10 @@ its way, answers with a typed :CONDITION outcome; a closed service refuses."
       (agentcomms:channel-close channel)))
   nil)
 
-(-> acp-run (configuration &key (:permission-mode keyword) (:endpoint (or null acp-endpoint)))
-    null)
-(defun acp-run (configuration &key (permission-mode ':ask) endpoint)
-  "Serve editors as clients of the world server until they leave or Ctrl-C.
-
-Without ENDPOINT, the one editor speaks on UTF-8 standard I/O. With ENDPOINT,
-remote editors connect over the network. Every editor gets its own service,
-and every session is a channel of the world server, which this process
-starts when none runs."
-  (let* ((channel           (and (null endpoint) (agentcomms:acp-standard-io-channel)))
+(-> acp-run (list &key (:permission-mode keyword) (:remote-endpoint (or null acp-endpoint))) null)
+(defun acp-run (endpoint &key (permission-mode ':ask) remote-endpoint)
+  "Serve editors over standard I/O or REMOTE-ENDPOINT. Connect to the world at ENDPOINT."
+  (let* ((channel           (unless remote-endpoint (agentcomms:acp-standard-io-channel)))
          (*standard-output* *error-output*)
          (*trace-output*    *error-output*)
          (*standard-input*  (make-string-input-stream ""))
@@ -364,29 +305,15 @@ starts when none runs."
          (*query-io*        *terminal-io*)
          (*debug-io*        *terminal-io*))
     (unwind-protect
-         (progn
-           (configuration-ensure-directories configuration)
-           (flet ((serve (client-channel)
-                    ;; Client declarations can contain credentials for the client's lifetime.
-                    (call-with-secret-use
-                     (lambda ()
-                       (acp-service-serve (make-instance 'acp-service :configuration   configuration
-                                                                      :permission-mode permission-mode)
-                                          client-channel)))))
-             (if endpoint
-                 (acp-serve-remote endpoint #'serve)
-                 (serve channel))))
-      (when channel
-        (agentcomms:channel-close channel))))
-  nil)
-
-(defmethod channel-subscription-prepare-attachment ((session acp-session) greeting &key replay-p)
-  "Set the editor's mode and durable replay watermark before draining live callbacks."
-  (let* ((fields   (rest greeting))
-         (boundary (getf fields :record-sequence))
-         (mode     (getf (rest (getf fields :state)) :permission-mode)))
-    (when (keywordp mode) (setf (acp-session-mode session) mode))
-    (setf (acp-session-replay-boundary session) boundary
-          (acp-session-catch-up-p session) t)
-    (when replay-p (acp-session-replay session :through-sequence boundary)))
+         (flet ((serve (client-channel)
+                  (call-with-secret-use
+                   (lambda ()
+                     (acp-service-serve (make-instance 'acp-service
+                                                       :connection     (world-mux-connect endpoint :capabilities '(:approvals))
+                                                      :permission-mode permission-mode)
+                                        client-channel)))))
+           (if remote-endpoint
+               (acp-serve-remote remote-endpoint #'serve)
+               (serve channel)))
+      (when channel (agentcomms:channel-close channel))))
   nil)

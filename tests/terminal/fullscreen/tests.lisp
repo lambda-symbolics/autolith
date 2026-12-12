@@ -680,26 +680,21 @@
                      "releasing and reentering balance alternate keyboard modes"))))
   nil)
 
-(-> test-terminal-fullscreen-relayed-wheel () null)
-(defun test-terminal-fullscreen-relayed-wheel ()
-  "Take only well-formed wheel events from a client and scroll the viewport with them."
-  (let ((terminal (make-instance 'recording-terminal :columns 40 :rows 12))
-        (events   (remove-if-not #'world-terminal--terminal-event-p
-                                 '((:scroll 0) (:scroll "up") (:scroll -1 :extra)
-                                   (:scroll -1) (:scroll 1)))))
-    (test-assert (equal events '((:scroll -1) (:scroll 1)))
-                 "malformed wheel events are rejected")
+(-> test-terminal-fullscreen-wheel () null)
+(defun test-terminal-fullscreen-wheel ()
+  "Test that local wheel input scrolls the viewport without changing the draft."
+  (let ((terminal (make-instance 'recording-terminal :columns 40 :rows 12)))
     (with-terminal-ui (active (fullscreen-test--ui terminal))
       (terminal-ui-set-input active "draft")
       (terminal-ui-append-finalized-batch
        active (loop for index below 30 collect (list index (format nil "row ~D" index))))
-      (terminal-ui-process-event active (first events))
+      (terminal-ui-process-event active '(:scroll -1))
       (test-assert (= (- (clinedi:transcript-viewport-maximum-top
                           (fullscreen-terminal-ui-viewport active))
                          3)
                       (fullscreen-test--top active))
                    "a wheel-up event scrolls three rows")
-      (terminal-ui-process-event active (second events))
+      (terminal-ui-process-event active '(:scroll 1))
       (test-assert (null (fullscreen-test--top active)) "a wheel-down event returns to the tail")
       (test-assert (string= "draft" (line-editor-text (terminal-ui-editor active)))
                    "wheel input preserves the draft")))
@@ -712,89 +707,6 @@
       (test-assert (some (lambda (chunk) (search (format nil "~C[?1006h" #\Escape) chunk))
                          (recording-terminal-chunks terminal))
                    "prompt reopening restores mouse reporting")))
-  nil)
-
-(-> test-detached-fullscreen-streaming () null)
-(defun test-detached-fullscreen-streaming ()
-  "Present a completed streamed answer exactly once to a client that attaches late."
-  (dolist (initially-attached-p '(nil t))
-    (with-test-configuration (configuration)
-      (let* ((conversation (conversation-create configuration))
-             (ui           (application-terminal-ui-create
-                            :client-pane   '(:rows 36 :columns 67)
-                            :configuration configuration))
-             (application  (make-instance 'application
-                                          :configuration configuration
-                                          :conversation  conversation
-                                          :ui            ui))
-             (observer     (application-agent-observer application))
-             (send-text    (callback-agent-observer-text-callback observer))
-             (send-status  (callback-agent-observer-status-callback observer))
-             (question     "May I proceed with the startup wrapper?")
-             (answer       (format nil "The patch is verified.~%~A" question))
-             (client       nil))
-        (labels ((present (event)
-                   "Apply one presentation EVENT to the attached client's UI as it arrives over the wire."
-                   (apply #'presentation-apply client (getf (rest event) :operation) (rest event)))
-
-                 (attach ()
-                   "Attach a fresh client, which is replayed what the channel shows and then follows it."
-                   (with-terminal-ui-locked (ui)
-                     (setf client (fullscreen-test--ui
-                                   (make-instance 'recording-terminal :columns 67 :rows 36)))
-                     (terminal-ui-start client)
-                     (mapc #'present (channel-presentation-replay ui))))
-
-                 (detach ()
-                   "Let the attached client leave."
-                   (with-terminal-ui-locked (ui)
-                     (terminal-ui-stop (shiftf client nil))))
-
-                 (shown ()
-                   "Return how many rows of the attached client's frame show the question."
-                   (count-if (lambda (row) (search question (clinedi:ansi-strip row)))
-                             (terminal-ui-fullscreen--frame client nil))))
-          (setf (channel-presentation-publish-function ui)
-                (lambda (event)
-                  (when client
-                    (present event))))
-          (unwind-protect
-               (progn
-                 (terminal-ui-start ui)
-                 (application-render-records application)
-                 (when initially-attached-p
-                   (attach))
-                 (funcall send-status :provider-request-started nil)
-                 (funcall send-text (format nil "The patch is verified.~%"))
-                 (when initially-attached-p
-                   (detach))
-                 (funcall send-text question)
-                 (conversation-append-provider-item
-                  conversation
-                  (json-object "type" "message"
-                               "role" "assistant"
-                               "status" "completed"
-                               "phase" "final_answer"
-                               "content" (json-array
-                                          (json-object "type" "output_text"
-                                                       "text" answer))))
-                 (funcall send-status :provider-request-completed nil)
-                 (application-render-records application)
-                 (attach)
-                 (test-assert (= 1 (shown))
-                              "A late client is shown the final permission question once")
-                 (application-render-records application)
-                 (channel-presentation-set-geometry ui :rows 20 :columns 50)
-                 (terminal-ui-resize client 50 :rows 20)
-                 (test-assert (= 1 (shown))
-                              "Reconciliation and reflow present the completed answer without duplication")
-                 (detach)
-                 (attach)
-                 (test-assert (= 1 (shown))
-                              "A client that attaches after the reflow is shown the answer once"))
-            (when client
-              (terminal-ui-stop client))
-            (terminal-ui-stop ui))))))
   nil)
 
 
@@ -1006,25 +918,6 @@
       (terminal-ui--paint-live ui)
       (test-assert (null (fullscreen-terminal-ui-pinned-actions ui))
                    "completed commands expose no cancellation hit regions")))
-  nil)
-
-(-> test-world-terminal-click-events () null)
-(defun test-world-terminal-click-events ()
-  "Test relayed click, drag and release packets are accepted only with bounded one-based coordinates."
-  (dolist (case '(((:click 3 7) t)
-                  ((:click 1 1) t)
-                  ((:click 0 7) nil)
-                  ((:click 3 0) nil)
-                  ((:click 3 7 1) nil)
-                  ((:click "3" 7) nil)
-                  ((:click 3 10001) nil)
-                  ((:drag 3 7) t)
-                  ((:release 3 7) t)
-                  ((:drag 0 7) nil)
-                  ((:scroll -1) t)))
-    (destructuring-bind (event expected) case
-      (test-assert (eq expected (world-terminal--terminal-event-p event))
-                   (format nil "relay validation of ~S" event))))
   nil)
 
 
@@ -1252,18 +1145,16 @@
 
 (-> test-terminal-client-compaction-recovery () null)
 (defun test-terminal-client-compaction-recovery ()
-  "Keep the recovery stages visible on attach and resize."
+  "Test that a client renders the recovery stage from semantic history after a resize."
   (with-test-configuration (configuration)
-    (let* ((server      (fullscreen-test--ui (make-instance 'recording-terminal :columns 170 :rows 12)))
-           (client      (fullscreen-test--ui (make-instance 'recording-terminal :columns 67 :rows 12)))
-           (application (make-instance 'application :configuration configuration
-                                                     :conversation (conversation-create configuration)
-                                                     :ui           server))
-           (record      (list :summary :seq 1 :time 0 :through-seq 0 :summary "older work"
-                              :recovery '(:outcome :success :stages ((:tier :metadata)))))
-           (wire        (presentation-record->wire (application--record-presentation application record) 170)))
+    (let* ((conversation (conversation-create configuration))
+           (client       (fullscreen-test--ui (make-instance 'recording-terminal :columns 67 :rows 12)))
+           (record       (list :summary :seq 1 :time 0 :through-seq 0 :summary "older work"
+                               :recovery '(:outcome :success :stages ((:tier :metadata)))))
+           (semantic     (application-transcript--durable (application-client-history--scope conversation)
+                                                          record)))
       (with-terminal-ui (active client)
-        (presentation-apply active ':records :presentations (list wire))
+        (terminal-channel-records-reset (terminal-channel-records-create active) (list semantic) nil)
         (dolist (columns '(nil 105 49 170))
           (when columns
             (terminal-ui-resize active columns :rows 12))

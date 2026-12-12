@@ -43,13 +43,13 @@
          (entry         (knowledge-base-rule (knowledge-base-read configuration) identifier
                                              :workspace (knowledge--workspace configuration))))
     (if (null entry)
-        (application-failure-line (format nil "no rule ~S exists; (rules) lists them" identifier))
+        (terminal-failure-line (format nil "No rule ~S exists. Use (rules) to list rules." identifier))
         (handler-case
             (let ((version (knowledge-retire-rule configuration identifier :scope (getf entry :scope))))
               (list (terminal-span ':success "✓ retired  ")
                     (terminal-span ':strong (format nil "~A v~D~%" identifier version))))
           (knowledge-error (condition)
-            (application-failure-line (autolith-error-message condition)))))))
+            (terminal-failure-line (autolith-error-message condition)))))))
 
 
 ;;;; -- Command Definitions --
@@ -77,5 +77,5 @@
    application
    (if identifier
        (application-knowledge-retire-rule-entry application identifier)
-       (application-failure-line "usage: (retire-rule \"ID\"); (rules) lists rules")))
+       (terminal-failure-line "Use (retire-rule \"ID\") to retire a rule. Use (rules) to list rules.")))
   ':continue)

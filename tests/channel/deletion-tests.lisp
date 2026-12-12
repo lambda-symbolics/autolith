@@ -7,15 +7,14 @@
   "Call FUNCTION with a standalone application holding its real conversation lease."
   (multiple-value-bind (application root terminal tool)
       (application-operation-tests--application)
-    (declare (ignore tool))
+    (declare (ignore terminal tool))
     (unwind-protect
          (let* ((configuration (application-configuration application))
                 (conversation  (application-conversation application)))
            (conversation-append-user-message conversation "delete command fixture")
            (world-register-conversation configuration conversation)
            (setf (application-conversation-lease application)
-                 (conversation-lease-acquire configuration (conversation-identifier conversation))
-                 (terminal-interactive-p terminal) t)
+                 (conversation-lease-acquire configuration (conversation-identifier conversation)))
            (funcall function application configuration))
       (application-release-conversation-lease application)
       (tool-registry-close-runtime-state (application-tool-registry application))
@@ -24,13 +23,13 @@
 
 (-> channel-deletion-tests--choose ((member nil :keep :remove) function) t)
 (defun channel-deletion-tests--choose (choice function)
-  "Run FUNCTION with the real approval boundary and a terminal choosing CHOICE."
+  "Call FUNCTION with CHOICE as the answer to the deletion approval."
   (test-call-with-function-replacements
-   (list (list 'terminal-ui-select
-               (lambda (ui &key status-kind title items resize-callback external-event-function on-event)
-                 (declare (ignore ui status-kind title resize-callback external-event-function on-event))
-                 (test-assert (equal (getf (first items) :name) "keep")
-                              "the confirmation defaults to keeping the channel")
+   (list (list 'application-select-approval
+               (lambda (application &key kind title entry items)
+                 (declare (ignore application title entry))
+                 (test-assert (and (eq kind ':channel-deletion) (equal (getf (first items) :name) "keep"))
+                              "The first choice is to keep the channel.")
                  choice)))
    function))
 
@@ -228,9 +227,32 @@
             "After deletion, the application has a fresh runtime and only the inbox lease."))))))
   nil)
 
+(-> channel-deletion-tests--set-routes (application list) null)
+(defun channel-deletion-tests--set-routes (application routes)
+  "Set the test ROUTES of APPLICATION without opening a transport."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (setf (client-hub-routes hub) routes)))
+  nil)
+
+(-> channel-deletion-tests--invoke (application world-mux-route (member nil :keep :remove)
+                                    &key (:target (option string))) t)
+(defun channel-deletion-tests--invoke (application route choice &key target)
+  "Invoke deletion of TARGET as ROUTE with CHOICE as the approval answer."
+  (channel-deletion-tests--choose
+   choice
+   (lambda ()
+     (application-clients-call-as-work
+      application
+      (lambda ()
+        (let ((*application-client-route* route))
+          (if target
+              (application-operation-call application "delete" target)
+              (application-operation-call application "delete"))))))))
+
 (-> test-delete-channel-hosted () null)
 (defun test-delete-channel-hosted ()
-  "Test hosted cancellation and an ancestor deletion after a real asynchronous terminal handoff."
+  "Test that confirmed removal waits for the invoking route to leave the channel."
   (world-server-tests--call
    (lambda (server configuration root)
      (declare (ignore root))
@@ -238,192 +260,126 @@
      (world-tests--child-conversation configuration "delete-child" :root "delete-root"
                                       :parent "delete-root" :name "delete-helper"
                                       :created-at                        1001)
-     (world-server-open server (list :channel "delete-child" :switch-p t))
-     (let* ((host        (world-server--find-host server "delete-child"))
-            (application (world-host-application host))
-            (inbox       (channel-identifier (world-inbox-channel (world-load configuration)))))
-       (multiple-value-bind (connection seen await)
-           (test-world-terminal--present
-            (world-server-tests--session server "delete-child"))
-         (declare (ignore seen))
-         (unwind-protect
-             (let ((client (application-controlling-client application)))
-               (test-assert client "the invoking client controls its original channel")
-               (channel-deletion-tests--choose nil
-                                               (lambda ()
-                                                 (application-clients-call-as-work
-                                                  application
-                                                  (lambda ()
-                                                    (application-operation-call
-                                                     application "delete")))))
-               (test-assert
-                (and (application-client-attached-p application client)
-                     (world-channel-find (world-load configuration) "delete-child")
-                     (null (world-server--find-host server inbox)))
-                "hosted cancellation neither opens an inbox nor changes the client's attachment")
+     (world-server-open server (list :channel "delete-child"))
+     (let* ((source    (world-host-application (world-server--find-host server "delete-child")))
+            (inbox     (channel-identifier (world-inbox-channel (world-load configuration))))
+            (route     (make-world-mux-route :channel-id "delete-child" :topics '(:navigate)))
+            (publish-p nil)
+            (notices   nil))
+       (channel-deletion-tests--set-routes source (list route))
+       (unwind-protect
+            (test-call-with-function-replacements
+             (list (list 'world-mux-route-publish
+                         (lambda (recipient topic &key cursor data operation-id)
+                           (declare (ignore cursor operation-id))
+                           (push (list recipient topic data) notices)
+                           publish-p)))
+             (lambda ()
+               (channel-deletion-tests--invoke source route nil)
+               (test-assert (and (null notices) (null (world-server--find-host server inbox)))
+                            "Dismissing the approval does not start navigation.")
                (let ((cancelled-p nil))
                  (test-call-with-function-replacements
-                  (list
-                   (list 'world-server-open
-                         (lambda (candidate request)
-                           (declare (ignore candidate request))
-                           (error 'configuration-error :message
-                                  "Destination unavailable.")))
-                   (list 'application-input-controller--request-active-turn-cancellation
-                         (lambda (controller &key pause-queued-work-p)
-                           (declare (ignore controller pause-queued-work-p))
-                           (setf cancelled-p t))))
+                  (list (list 'application-input-controller--request-active-turn-cancellation
+                              (lambda (controller &key pause-queued-work-p)
+                                (declare (ignore controller pause-queued-work-p))
+                                (setf cancelled-p t))))
                   (lambda ()
-                    (channel-deletion-tests--choose ':remove
-                                                    (lambda ()
-                                                      (test-assert
-                                                       (handler-case
-                                                        (progn
-                                                         (application-operation-call
-                                                          application "delete")
-                                                         nil)
-                                                        (configuration-error nil t))
-                                                       "an unavailable destination prevents deletion")))))
-                 (test-assert
-                  (and (not cancelled-p)
-                       (application-client-attached-p application client))
-                  "a failed handoff does not cancel source work or move its terminal"))
-               (channel-deletion-tests--choose ':remove
-                                               (lambda ()
-                                                 (application-clients-call-as-work
-                                                  application
-                                                  (lambda ()
-                                                    (application-operation-call
-                                                     application "delete"
-                                                     "delete-root")))))
-               (test-assert
-                (and (world-channel-find (world-load configuration) "delete-child")
-                     (application-client-attached-p application client))
-                "sending a switch request does not delete a channel before the client leaves")
-               (test-assert
-                (funcall await ':switch
-                         (lambda (event) (equal (getf (rest event) :session-id) inbox)))
-                "the invoking client is asked to move to the inbox")
-               (world-terminal-client-close connection)
-               (let ((destination
-                      (world-host-application (world-server--find-host server inbox)))
-                     (moved
-                      (test-world-terminal--present
-                       (world-server-tests--session server inbox))))
-                 (unwind-protect
-                     (progn
-                      (test-assert (application-controlling-client destination)
-                                   "the client can attach to its usable destination")
-                      (test-assert
-                       (task-tests--wait-until
-                        (lambda ()
-                          (null
-                           (world-channel-find (world-load configuration)
-                                               "delete-root")))
-                        30)
-                       "destination work deletes the selected ancestor and its formerly displayed child")
-                      (test-assert
-                       (and
-                        (null
-                         (world-channel-find (world-load configuration) "delete-child"))
-                        (null (world-server--find-host server "delete-child"))
-                        (application-controlling-client destination)
-                        (not (world-terminal-client-connection-closed-p moved))
-                        (not
-                         (application-input-controller-stopping-p
-                          (application-input-controller destination))))
-                       "the old host releases its lease while the invoking client keeps a live inbox"))
-                   (world-terminal-client-close moved))))
-           (world-terminal-client-close connection))))))
+                    (test-call-with-function-replacements
+                     (list (list 'world-server-open
+                                 (lambda (server arguments)
+                                   (declare (ignore server arguments))
+                                   (error 'configuration-error :message "Destination unavailable."))))
+                     (lambda ()
+                       (test-assert (handler-case
+                                        (progn (channel-deletion-tests--invoke source route ':remove) nil)
+                                      (configuration-error () t))
+                                    "Deletion is refused if the destination cannot be opened.")))
+                    (test-assert (null notices) "No navigation is sent if the destination failed to open.")
+                    (test-assert (handler-case
+                                     (progn (channel-deletion-tests--invoke source route ':remove) nil)
+                                   (configuration-error () t))
+                                 "Deletion is refused if navigation fails.")))
+                 (test-assert (and (not cancelled-p)
+                                   (application-client-route-attached-p source route))
+                              "A failed handoff leaves the source work and subscription in place."))
+               (setf notices nil publish-p t)
+               (channel-deletion-tests--invoke source route ':remove :target "delete-root")
+               (test-assert (equal notices (list (list route ':navigate (list :channel-id inbox))))
+                            "Only the invoking route receives navigation to the inbox.")
+               (test-assert (world-channel-find (world-load configuration) "delete-child")
+                            "The channel is not removed before the route leaves.")
+               (channel-deletion-tests--set-routes source nil)
+               (test-assert (task-tests--wait-until
+                             (lambda () (not (world-channel-find (world-load configuration) "delete-root"))) 30)
+                            "The selected ancestor is removed after the route leaves.")
+               (test-assert (and (null (world-channel-find (world-load configuration) "delete-child"))
+                                 (null (world-server--find-host server "delete-child"))
+                                 (world-host-live-p (world-server--find-host server inbox)))
+                            "Removal releases the child host and leaves a live inbox.")))
+         (channel-deletion-tests--set-routes source nil)))))
   nil)
 
 (-> test-delete-channel-hosted-refusals () null)
 (defun test-delete-channel-hosted-refusals ()
-  "Test that removal refuses other attached clients, running work and queued execution."
+  "Test that removal refuses another attached route, running work and queued execution."
   (world-server-tests--call
    (lambda (server configuration root)
      (declare (ignore root))
      (dolist (mode '(:observer :running :execution))
-      (let ((identifier (format nil "delete-~(~A~)" mode)))
-        (world-tests--persisted-conversation configuration identifier 1000)
-        (world-server-open server (list :channel identifier :switch-p t))
-        (let* ((application (world-host-application (world-server--find-host server identifier)))
-               (controller  (application-input-controller application))
-               (session     (world-server-tests--session server identifier))
-               (presented   nil)
-               (refusals    nil)
-               (busy        (fdefinition 'channel--busy))
-               (queued-job  nil)
-               (external-p  nil))
-          ;; The terminal that attached last is the one its user is at.
-          (multiple-value-bind (observer observer-seen)
-              (if (eq mode ':observer)
-                  (test-world-terminal--present session)
-                  (values nil nil))
-            (multiple-value-bind (connection seen await) (test-world-terminal--present session)
-              (declare (ignore seen))
-              (unwind-protect
-                   (test-call-with-function-replacements
-                    (list (list 'application-present
-                                (lambda (candidate entry &key identifier)
-                                  (declare (ignore candidate identifier))
-                                  (when (and (consp entry) (terminal-span-p (first entry))
-                                             (eq (terminal-span-style (first entry)) ':failure))
-                                    (push entry presented))))
-                          (list 'channel--busy
-                                (lambda (channel tool-name &key (state ':leased))
-                                  (push (list channel state) refusals)
-                                  (funcall busy channel tool-name :state state))))
-                    (lambda ()
-                      (let ((inbox (channel-identifier (world-inbox-channel (world-load configuration)))))
-                        (channel-deletion-tests--choose
-                         ':remove
-                         (lambda ()
-                           (application-clients-call-as-work
-                            application
-                            (lambda () (application-operation-call application "delete")))))
-                        (test-assert (and (funcall await ':switch
-                                                   (lambda (event)
-                                                     (equal (getf (rest event) :session-id) inbox)))
-                                          (or (null observer)
-                                              (notany (lambda (event)
-                                                        (and (eq (first event) ':ui)
-                                                             (eq (getf (rest event) :operation) ':switch)))
-                                                      (funcall observer-seen))))
-                                     "only the invoking terminal is asked to move to the inbox")
-                        (when (eq mode ':running)
-                          (test-assert (task-tests--wait-until
-                                        (lambda () (not (application-input-controller-busy-p controller))) 5)
-                                       "the initiating command finishes before unrelated work starts")
-                          (application-input-controller-begin-external-work controller)
-                          (setf external-p t))
-                        (when (eq mode ':execution)
-                          (let ((orchestrator (application--task-orchestrator application)))
-                            (setf queued-job
-                                  (job-pool-submit (task-orchestrator-execution-pool orchestrator)
-                                                   (lambda (job) (declare (ignore job)) nil)
-                                                   :inline-only-p t))
-                            (test-assert (= 1 (task-orchestrator-session-live-count orchestrator))
-                                         "a queued execution prevents channel deletion")))
-                        (world-terminal-client-close connection)
-                        (test-assert (task-tests--wait-until (lambda () presented) 15)
-                                     "a failed removal is reported as a failure in the destination")
-                        (test-assert (and (world-channel-find (world-load configuration) identifier)
-                                          (world-host-live-p (world-server--find-host server inbox))
-                                          (null (uiop:directory-files (channel--removal-root configuration) "*.sexp"))
-                                          (or (null observer)
-                                              (and (not (world-terminal-client-connection-closed-p observer))
-                                                   (application-clients-controlled-p application))))
-                                     "a refusal preserves the channel, other clients, work and usable inbox")
-                        (test-assert (equal (first refusals)
-                                            (list identifier (if observer ':attached ':running)))
-                                     "fresh removal validation refuses the actual busy state"))))
-                (when queued-job
-                  (job-cancel queued-job)
-                  (job-await queued-job :timeout-seconds 5))
-                (when external-p (application-input-controller-finish-external-work controller))
-                (world-terminal-client-close connection)
-                (when observer (world-terminal-client-close observer))))))))))
+       (let ((identifier (format nil "delete-~(~A~)" mode)))
+         (world-tests--persisted-conversation configuration identifier 1000)
+         (world-server-open server (list :channel identifier))
+         (let* ((source         (world-host-application (world-server--find-host server identifier)))
+                (controller     (application-input-controller source))
+                (route          (make-world-mux-route :channel-id identifier :topics '(:navigate)))
+                (observer       (when (eq mode ':observer) (make-world-mux-route :channel-id identifier)))
+                (refused        (sb-thread:make-semaphore))
+                (busy           (fdefinition 'channel--busy))
+                (observed-state nil)
+                (queued-job     nil)
+                (external-p     nil))
+           (channel-deletion-tests--set-routes source (if observer (list route observer) (list route)))
+           (unwind-protect
+                (test-call-with-function-replacements
+                 (list (list 'world-mux-route-publish
+                             (lambda (recipient topic &key cursor data operation-id)
+                               (declare (ignore cursor data operation-id))
+                               (test-assert (and (eq recipient route) (eq topic ':navigate))
+                                            "Navigation is sent to the invoking route.")
+                               t))
+                       (list 'channel--busy
+                             (lambda (channel tool-name &key (state ':leased))
+                               (when (equal channel identifier)
+                                  (setf observed-state state)
+                                  (sb-thread:signal-semaphore refused))
+                               (funcall busy channel tool-name :state state))))
+                 (lambda ()
+                   (channel-deletion-tests--invoke source route ':remove)
+                   (when (eq mode ':running)
+                     (test-assert (task-tests--wait-until
+                                   (lambda () (not (application-input-controller-busy-p controller))) 5)
+                                  "The deletion command finishes before unrelated work starts.")
+                     (application-input-controller-begin-external-work controller)
+                     (setf external-p t))
+                   (when (eq mode ':execution)
+                     (let ((orchestrator (application--task-orchestrator source)))
+                       (setf queued-job
+                             (job-pool-submit (task-orchestrator-execution-pool orchestrator)
+                                              (lambda (job) (declare (ignore job)) nil)
+                                              :inline-only-p t))))
+                   (channel-deletion-tests--set-routes source (when observer (list observer)))
+                   (test-assert (sb-thread:wait-on-semaphore refused :timeout 15)
+                                "Removal is refused after the invoking route leaves.")
+                   (test-assert (and (eq observed-state (if observer ':attached ':running))
+                                     (world-channel-find (world-load configuration) identifier))
+                                "Removal is refused for the current channel state.")))
+             (when queued-job
+               (job-cancel queued-job)
+               (job-await queued-job :timeout-seconds 5))
+             (when external-p
+               (application-input-controller-finish-external-work controller))
+             (channel-deletion-tests--set-routes source nil)))))))
   nil)
 
 (-> test-delete-channel-standalone-refusals () null)

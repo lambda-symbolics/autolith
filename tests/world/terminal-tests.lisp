@@ -2,270 +2,6 @@
 
 ;;;; -- World-Terminal Tests --
 
-(-> test-world-terminal--application (configuration &key (:presented-p boolean))
-    (values application application-input-controller))
-(defun test-world-terminal--application (configuration &key presented-p)
-  "Return a minimal APPLICATION and responsive controller for world-terminal tests.
-
-With PRESENTED-P it has no terminal of its own, as a detached session: its UI
-is a presentation, which the clients of its endpoint render. Otherwise it
-shows on a test terminal."
-  (let* ((conversation (conversation-create configuration))
-         (ui           (if presented-p
-                           (application-terminal-ui-create
-                            :client-pane   '(:rows 24 :columns 80)
-                            :configuration configuration)
-                           (terminal-ui-create
-                            :terminal (make-instance 'recording-terminal :columns 80))))
-         (application
-           (make-instance 'application
-                          :configuration configuration
-                          :conversation  conversation
-                          :ui            ui))
-         (controller
-           (make-instance 'application-input-controller
-                          :application application
-                          :main-thread (current-thread))))
-    (setf (application-input-controller application) controller)
-    (values application controller)))
-
-(-> test-world-terminal--read-packet (stream) list)
-(defun test-world-terminal--read-packet (stream)
-  "Read one framed packet from STREAM. Signal an error at EOF."
-  (or (world-frame-read stream)
-      (error "The world-terminal connection closed before the next packet.")))
-
-(-> test-world-terminal--present
-    ((or channel-endpoint cons)
-     &key (:rows integer) (:columns integer) (:styled-p boolean) (:evaluates-p boolean)
-          (:watches-p boolean) (:client-pid (option integer)))
-    (values world-terminal-client-connection function function))
-(defun test-world-terminal--present
-    (endpoint &key (rows 31) (columns 91) (styled-p t) evaluates-p watches-p client-pid)
-  "Attach a client that presents to the channel at ENDPOINT, a session or its endpoint entry.
-
-The client states a pane of ROWS by COLUMNS and, when given, the process
-CLIENT-PID, as a terminal client does. With WATCHES-P it only watches. It has
-answered one command when this returns, so the channel has finished what it
-does for a terminal that just attached.
-
-Return its connection, a function returning the events it has seen, oldest
-first, and a function that waits for a presentation event. That function
-takes an operation and optionally a test of the event; it returns the first
-(:ui :operation OPERATION ...) event the test accepts, or NIL when none came
-in time. The caller closes the connection with WORLD-TERMINAL-CLIENT-CLOSE."
-  (let* ((lock       (make-lock "presenting test client"))
-         (events     nil)
-         (entry      (if (typep endpoint 'channel-endpoint)
-                         (cons (image-daemon:daemon-runtime-registry-pathname endpoint)
-                               (image-daemon:daemon-runtime-record endpoint))
-                         endpoint))
-         (connection (world-terminal-client-connect
-                      entry
-                      :name           "terminal"
-                      :evaluates-p    evaluates-p
-                      :arguments      (list :presents-p t
-                                            :watches-p  watches-p
-                                            :rows       rows
-                                            :columns    columns
-                                            :styled-p   styled-p
-                                            :client-pid client-pid)
-                      :event-function (lambda (event)
-                                        (with-lock-held (lock)
-                                          (push event events))))))
-    (flet ((seen ()
-             "Return the events seen so far, oldest first."
-             (with-lock-held (lock)
-               (reverse events))))
-      ;; The channel reads this client's commands only after it settled the attachment.
-      (world-terminal-client-call connection ':state)
-      (values connection
-              #'seen
-              (lambda (operation &optional (test (constantly t)))
-                (let ((found nil))
-                  (task-tests--wait-until
-                   (lambda ()
-                     (setf found
-                           (find-if (lambda (event)
-                                      (and (eq (first event) ':ui)
-                                           (eq (getf (rest event) :operation) operation)
-                                           (funcall test event)))
-                                    (seen))))
-                   20)
-                  found))))))
-
-(-> test-world-terminal--await-served (channel-endpoint &optional (integer 0)) boolean)
-(defun test-world-terminal--await-served (session &optional (remaining 0))
-  "Wait until SESSION serves only REMAINING connections and return whether it came to that.
-
-A connection's serving thread ends after what the session does for a client that left."
-  (task-tests--wait-until
-   (lambda ()
-     (with-lock-held ((image-daemon:daemon-runtime-lock session))
-       (= remaining (length (image-daemon:daemon-runtime-client-threads session)))))
-   10))
-
-(-> test-world-terminal--status (channel-endpoint) list)
-(defun test-world-terminal--status (session)
-  "Return the fields of the status SESSION's endpoint answers a request with."
-  (rest (getf (rest (world-terminal-call (image-daemon:daemon-runtime-port session)
-                                 (image-daemon:daemon-runtime-token session) ':status))
-              :status)))
-
-(-> test-world-terminal--event-text (list) string)
-(defun test-world-terminal--event-text (event)
-  "Return the plain text transcript presentation EVENT shows, or the empty string for any other event.
-
-An :APPEND shows its entry and a :RECORDS each record's entry on a line of its own."
-  (flet ((entry-text (entry)
-           "Return styled wire ENTRY without its styles."
-           (if (stringp entry)
-               entry
-               (format nil "~{~A~}" (mapcar #'second entry)))))
-    (let ((fields (rest event)))
-      (case (and (eq (first event) ':ui) (getf fields :operation))
-        (:append
-         (entry-text (getf fields :entry)))
-        (:records
-         (format nil "~{~A~^~%~}"
-                 (mapcar (lambda (presentation) (entry-text (second presentation)))
-                         (getf fields :presentations))))
-        (otherwise
-         "")))))
-
-(-> test-world-terminal--presented-text (application) string)
-(defun test-world-terminal--presented-text (application)
-  "Return the transcript text a client attaching to APPLICATION's hosted channel now would be replayed.
-
-Each transcript event takes a line of its own."
-  (let ((presentation (application-presentation application)))
-    (format nil "~{~A~%~}"
-            (remove "" (mapcar #'test-world-terminal--event-text
-                               (with-terminal-ui-locked (presentation)
-                                 (channel-presentation-replay presentation)))
-                    :test #'string=))))
-
-(-> test-world-terminal-stop-retry () null)
-(defun test-world-terminal-stop-retry ()
-  "Test that failed endpoint cleanup retains ownership for a later stop."
-  (let* ((application (make-instance 'application))
-         (session     (make-instance 'channel-endpoint :application application))
-         (cause       (make-condition 'simple-error :format-control "Cleanup failed."))
-         (fail-p      t))
-    (setf (application-channel-endpoint application) session)
-    (test-call-with-function-replacements
-     (list (list 'image-daemon:daemon-runtime-stop
-                 (lambda (runtime)
-                   (test-assert (eq runtime session) "cleanup uses the owned endpoint")
-                   (when fail-p (error cause)))))
-     (lambda ()
-       (let ((failure (handler-case (world-terminal-stop application)
-                        (world-terminal-stop-error (condition) condition))))
-         (test-assert
-          (and (eq session (application-channel-endpoint application))
-               (eq cause (second (first (world-terminal-stop-error-failures failure)))))
-          "the original cleanup failure is reported without releasing ownership"))
-       (setf fail-p nil)
-       (world-terminal-stop application)
-       (test-assert (null (application-channel-endpoint application))
-                    "a successful retry releases the endpoint"))))
-  nil)
-
-(-> test-world-terminal-endpoint-failure-isolation () null)
-(defun test-world-terminal-endpoint-failure-isolation ()
-  "Test channel listener repair and isolation if a timer fails."
-  (world-server-tests--call
-   (lambda (server configuration root)
-     (let* ((entry       (world-client-entry configuration))
-            (failed-id
-              (getf (rest (world-server-tests--open
-                           entry (world-tests--workspace root "failed-endpoint"))) :session-id))
-            (healthy-id
-              (getf (rest (world-server-tests--open
-                           entry (world-tests--workspace root "healthy-endpoint"))) :session-id))
-            (host        (world-server--find-host server failed-id))
-            (application (world-host-application host))
-            (controller  (application-input-controller application))
-            (session     (application-channel-endpoint application))
-            (healthy     (world-server-tests--session server healthy-id))
-            (runtime     (world-server-runtime server))
-            (pathname    (image-daemon:daemon-runtime-registry-pathname session))
-            (generation  (image-daemon:daemon-runtime-server-thread session))
-            (failure     (make-condition 'image-daemon:daemon-error
-                                         :message "Injected timer failure." :operation ':timer))
-            (record      nil))
-       (with-lock-held ((image-daemon:daemon-runtime-lock session))
-         (setf (channel-endpoint-paused-p session) t
-               (channel-endpoint-checkpoint-reconnect-id session) "checkpoint-reconnect")
-         (world-terminal--publish-registry session)
-         (setf record (image-daemon:daemon-registry-read pathname)))
-       (test-assert (and (application-input-controller--enqueue controller ':message "accepted before failure")
-                         (application-input-controller--enqueue controller ':lisp "(help)"))
-                    "the paused channel accepts input before its endpoint fails")
-       (world-server-tests--call-with-endpoint-failure
-        session nil (lambda (inject) (funcall inject)))
-       (test-assert
-        (task-tests--wait-until
-         (lambda ()
-           (and (not (eq generation (image-daemon:daemon-runtime-server-thread session)))
-                (image-daemon:daemon-runtime-live-p session))) 10)
-        "the world owner replaces the closed channel listener")
-       (let ((replacement (image-daemon:daemon-registry-read pathname))
-             (expected    (copy-list record)))
-         (setf (getf (rest expected) :port) (image-daemon:daemon-runtime-port session))
-         (test-assert
-          (and (eq session (application-channel-endpoint application))
-               (eq host (world-server--find-host server failed-id))
-               (equal replacement expected)
-               (equal (getf (rest replacement) :checkpoint-reconnect-id) "checkpoint-reconnect")
-               (eq (first (world-terminal-query-record (cons pathname replacement) ':status)) ':ok))
-          "the same channel serves requests from a discovery record with the new port and original metadata"))
-       (world-server-tests--call-with-endpoint-failure
-        session failure (lambda (inject) (funcall inject)))
-       (test-assert
-        (task-tests--wait-until
-         (lambda () (null (world-server--find-host server failed-id))) 10)
-        "the timer failure ends only its channel")
-       (test-assert
-        (and (eq (application-input-controller-failure controller) failure)
-             (application-input-controller-failure-backtrace controller)
-             (eq runtime (world-server-runtime server))
-             (not (world-server-stopping-p server))
-             (world-server-running-p configuration)
-             (eq (first (world-terminal-query-record
-                         (cons (image-daemon:daemon-runtime-registry-pathname healthy)
-                               (image-daemon:daemon-runtime-record healthy)) ':status)) ':ok))
-        "failure keeps its original condition and frames while the other channel and owner answer")
-       (let ((restored (make-instance 'application-input-controller
-                                      :application application :main-thread (current-thread))))
-         (application-input-controller--load-pending restored)
-         (test-assert
-          (equal (application-input-controller--state restored :work-items)
-                 '((:message "accepted before failure") (:lisp "(help)")))
-          "a fresh controller restores accepted pending input once and in order")))))
-  nil)
-
-(-> test-world-terminal-message-dispatch () null)
-(defun test-world-terminal-message-dispatch ()
-  "Test daemon messages reach a channel's inbox or its mission events, and nothing else is accepted."
-  (with-test-configuration (configuration)
-    (let ((application (make-instance 'application
-                                      :configuration configuration
-                                      :conversation  (conversation-create configuration :identifier "bself11"))))
-      (flet ((rejected-p (envelope)
-               "Return true when ENVELOPE is rejected as a daemon message."
-               (handler-case (progn (world-terminal--message-dispatch application envelope) nil)
-                 (image-daemon:daemon-message-error ()
-                   t))))
-        (test-assert (equal (world-terminal--message-dispatch application (list :action ':channel :id "m1"))
-                            '(:ok :queued 0))
-                     "a channel notice delivers the inbox, empty before the conversation persists")
-        (test-assert (rejected-p (list :action ':event :id "e1" :receiver "bother11" :payload "tick"))
-                     "a mission event for another conversation is rejected")
-        (test-assert (rejected-p (list :action ':send :id "p1" :receiver "bself11" :payload "hello"))
-                     "a message of any other kind is rejected"))))
-  nil)
-
 (-> test-world-terminal--show-rows
     (world-terminal-screen list
      &key (:height integer) (:width integer) (:cursor-row integer) (:cursor-column integer)
@@ -589,8 +325,9 @@ Each transcript event takes a line of its own."
 (defun test-world-terminal-screen-geometry ()
   "Test frame, layout and cursor installation across boot hints, toggles and terminal resizes."
   (with-test-configuration (configuration)
+    (declare (ignore configuration))
     (let* ((terminal (make-instance 'recording-terminal :columns 120 :rows 8))
-           (sidebar  (world-sidebar-create configuration))
+           (sidebar  (world-sidebar-create (constantly nil)))
            (screen   (world-terminal-screen-create :terminal terminal :panel sidebar)))
       (labels ((send-frame (width text &key whole-p (height 8))
                  "Show a frame with an explicit geometry and whole-screen hint."
@@ -654,1316 +391,257 @@ Each transcript event takes a line of its own."
         (world-terminal-screen-close screen))))
   nil)
 
-(-> test-world-terminal-picker-waits-for-relayed-input () null)
-(defun test-world-terminal-picker-waits-for-relayed-input ()
-  "Test a modal picker blocks until the client that controls its channel sends a fresh event."
-  (with-test-configuration (configuration)
-    (multiple-value-bind (application controller)
-        (test-world-terminal--application configuration :presented-p t)
-      (let ((ui            (application-ui application))
-            (result        ':pending)
-            (connection    nil)
-            (picker-thread nil))
-        (unwind-protect
-             (progn
-               (configuration-ensure-directories configuration)
-               (terminal-ui-start ui)
-               (multiple-value-bind (client seen await)
-                   (test-world-terminal--present (world-terminal-start application))
-                 (declare (ignore seen))
-                 (setf connection    client
-                       picker-thread (make-thread
-                                      (lambda ()
-                                        (setf result
-                                              (terminal-ui-select
-                                               ui
-                                               :title "pick one"
-                                               :items '((:name        "default"
-                                                         :argument    nil
-                                                         :description "the default choice")))))
-                                      :name "Autolith relayed picker test"))
-                 (test-assert (funcall await ':modal (lambda (event) (getf (rest event) :open-p)))
-                              "the picker opens on its client before receiving input")
-                 (test-assert (and (not (task-tests--wait-until
-                                         (lambda () (not (eq result ':pending)))
-                                         (* 2 *presentation-terminal-poll-seconds*)))
-                                   (thread-alive-p picker-thread))
-                              "an attached client that sends nothing neither submits nor cancels the picker")
-                 (test-assert (getf (world-terminal-client-call connection ':event :event ':submit) :accepted-p)
-                              "the open picker takes its client's key")
-                 (test-assert (task-tests--wait-until (lambda () (not (eq result ':pending))) 10)
-                              "a fresh submit event from the client completes the picker")
-                 (test-assert (equal result "default")
-                              "the fresh submit accepts the selected item")))
-          (when connection (world-terminal-client-close connection))
-          (when picker-thread (join-thread picker-thread))
-          (world-terminal-stop application)
-          (application-input-controller-stop controller)
-          (terminal-ui-stop ui)))))
-  nil)
-
-(-> test-world-terminal-remote-detach () null)
-(defun test-world-terminal-remote-detach ()
-  "Test that remote detach releases the controlling terminal without ending the session."
-  (with-test-configuration (configuration)
-    (multiple-value-bind (application controller)
-        (test-world-terminal--application configuration :presented-p t)
-        (flet ((refusal (session)
-                 "Return the message a detach of SESSION is refused with, or NIL when it is taken."
-                 (handler-case (progn (world-terminal--detach-terminal session) nil)
-                   (world-terminal-error (condition)
-                     (autolith-error-message condition)))))
-          (unwind-protect
-               (progn
-                 (configuration-ensure-directories configuration)
-                 (terminal-ui-start (application-ui application))
-                 (let* ((session    (world-terminal-start application))
-                        (identifier (image-daemon:daemon-runtime-identifier session))
-                        (entry      (cons (image-daemon:daemon-runtime-registry-pathname session)
-                                          (world-terminal--registry-record session))))
-                   (test-assert (search "No terminal shows" (refusal session))
-                                "a channel nobody shows has no terminal to detach")
-                   (let ((watcher (test-world-terminal--present session :watches-p t)))
-                     (unwind-protect
-                          (test-assert (search "No terminal shows" (refusal session))
-                                       "a client that only watches is no terminal to detach")
-                       (world-terminal-client-close watcher)))
-                   (world-server-tests--call-with-terminal-client
-                    configuration identifier
-                    (lambda (type await-exit view)
-                      (declare (ignore type view))
-                      (let ((result (world-terminal-query-record entry ':detach)))
-                        (test-assert (and (eq (first result) ':ok)
-                                          (not (getf (rest result) :scheduled-p)))
-                                     "a remote detach is answered at once"))
-                      (test-assert (multiple-value-bind (exit ended-p) (funcall await-exit)
-                                     (and ended-p (null exit)))
-                                   "the controlling terminal client leaves as after its own detach")))
-                   (test-assert (test-world-terminal--await-served session)
-                                "the session finishes serving the client that left")
-                   (test-assert (and (not (application-terminal-attached-p application))
-                                     (null (application-input-controller-exit-reason controller)))
-                                "a session whose terminal was told to leave keeps running without it")))
-            (world-terminal-stop application)
-            (application-input-controller-stop controller)
-            (terminal-ui-stop (application-ui application))))))
-  nil)
-
-(-> test-channel-endpoint-identifiers () null)
-(defun test-channel-endpoint-identifiers ()
-  "Test retained legacy endpoint discovery and handoff validation."
-  (let ((timestamp (encode-universal-time 5 4 3 2 1 2025 0)))
-    (let ((configuration (test-configuration)))
-      (unwind-protect
-          (progn
-           (configuration-ensure-directories configuration)
-           (let ((pathname (world-channel-endpoint-pathname configuration "abcdef012345")))
-             (snapshot-write pathname
-                             (image-daemon:daemon-registry-record :identifier "abcdef012345" :token "legacy-token" :port 1
-                                     :created-at timestamp :pid 1))
-             (test-assert
-              (string=
-               (world-terminal--record-session-id
-                (rest (world-terminal--find-record configuration "ABCDEF012345")))
-               "abcdef012345")
-              "legacy hexadecimal identifiers remain discoverable through normalized input")))
-        (test-assert
-         (world-startup--record-p
-          (list :world-startup :launch-id "abcdef012345" :version *world-startup-version* :token
-           "legacy-token" :created-at timestamp :state ':pending :old-pid 1 :replacement-pid nil))
-         "legacy session identifiers remain valid in detached handoff records")
-        (uiop/filesystem:delete-directory-tree (test-configuration-root configuration)
-                                               :validate t :if-does-not-exist
-                                               ':ignore))))
-  nil)
-
-(-> test-world-terminal-cli-targets () null)
-(defun test-world-terminal-cli-targets ()
-  "Exercise top-level operations, optional targets, discovery, and CLI validation."
-  (with-test-configuration (configuration root)
-    (declare (ignore root))
-    (configuration-ensure-directories configuration)
-    (let ((calls             nil)
-          (probes            nil)
-          (live-ports        nil)
-          (*standard-output* (make-string-output-stream)))
-      (labels ((publish (session-id port)
-                 "Publish a private endpoint using PORT as its test identity."
-                 (snapshot-write
-                  (world-channel-endpoint-pathname configuration session-id)
-                  (image-daemon:daemon-registry-record :identifier session-id :token "cli-test-token" :port port
-                                     :created-at (get-universal-time) :pid 1)))
-
-               (invoke (arguments)
-                 "Dispatch ARGUMENTS through the actual top-level CLI tree."
-                 (setf calls nil probes nil)
-                 (let ((command (parse-command-line (main--top-level-command) arguments)))
-                   (funcall (command-handler command) command))
-                 (reverse calls))
-
-               (reject (arguments operation candidates)
-                 "Require structured failure and the applicable discovery candidates."
-                 (let ((condition
-                         (handler-case (progn (invoke arguments) nil)
-                           (world-terminal-error (condition) condition))))
-                   (test-assert (and condition
-                                     (eq (daemon-error-operation condition) operation)
-                                     (null calls))
-                                (format nil "CLI ~S expected operation ~S and no calls, got condition ~S and calls ~S."
-                                        arguments operation condition calls))
-                   (when condition
-                     (test-assert
-                      (every (lambda (candidate)
-                               (search (session-identifier-display candidate)
-                                       (autolith-error-message condition)))
-                             candidates)
-                      (format nil "CLI ~S expected candidates ~S in ~S."
-                              arguments candidates (autolith-error-message condition))))
-                   (when (eq operation ':arguments)
-                     (test-assert (null probes)
-                                  "argument errors fail before discovering sessions"))))
-
-               (check-targets (selector)
-                 "Exercise every targeted command with an omitted or explicit selector."
-                 (dolist (case '(("pause" :pause) ("detach" :detach)))
-                   (destructuring-bind (name operation) case
-                     (test-assert
-                      (equal (invoke (cons name (when selector (list selector))))
-                             (list (list 1 operation nil)))
-                      "top-level operations and optional selectors route each request")))))
-        (test-call-with-function-replacements
-         (list
-          (list 'world-terminal--client-configuration (lambda () configuration))
-          ;; Keep fragment selectors independent of a randomly generated inbox ID.
-          (list 'conversation-identifier-generate
-                (lambda (root &key timestamp)
-                  (declare (ignore root timestamp))
-                  "h777777"))
-          ;; Routing tests model already exited fixture processes.
-          (list 'ls-compat.posix:process-state
-                (lambda (pid) (declare (ignore pid)) ':dead))
-          (list 'world-terminal-call
-                (lambda (port token operation &key arguments)
-                  (declare (ignore token))
-                  (when (eq operation ':status) (push port probes))
-                  (unless (member port live-ports)
-                    (error "Test endpoint is unreachable."))
-                  (unless (eq operation ':status)
-                    (push (list port operation arguments) calls))
-                  (list :ok         :operation operation
-                        :session-id (nth (1- port) '("b6uouHJ" "c6uouHJ" "d6uouHJ")))))
-          (list 'world-terminal--run-status
-                (lambda (&key sexp-p) (push (list :status sexp-p) calls) nil)))
-         (lambda ()
-           (test-assert (equal (invoke '("status")) '((:status nil)))
-                        "status dispatches directly from the root")
-           (test-assert (equal (invoke '("status" "--sexp")) '((:status t)))
-                        "top-level status accepts its output option")
-           (dolist (arguments '(("tell") ("tell" "a" "b" "c")
-                                ("pause" "a" "b") ("detach" "a" "b")
-                                ("status" "extra")
-                                ("start" "extra") ("stop" "extra")))
-             (reject arguments ':arguments nil))
-           (let ((arguments '("unknown")))
-             (test-assert
-              (handler-case (progn (invoke arguments) nil)
-                (configuration-error () (and (null calls) (null probes))))
-              "unknown top-level commands fail before contacting a server"))
-           ;; No registered endpoints, then only a stale endpoint.
-           (dolist (arguments '(("pause") ("detach")))
-             (reject arguments ':discover nil))
-           (publish "d6uouHJ" 3)
-           (reject '("pause") ':discover nil)
-           (test-assert (not (probe-file (world-channel-endpoint-pathname configuration "d6uouHJ")))
-                        "implicit discovery prunes stale endpoints")
-           ;; A stale endpoint does not make a sole live endpoint ambiguous.
-           (publish "d6uouHJ" 3)
-           (publish "b6uouHJ" 1)
-           (setf live-ports '(1))
-           (world-tests--persisted-conversation configuration "b6uouHJ" 1000)
-           (world-tests--persisted-conversation configuration "c6uouHJ" 2000)
-           (world-tests--persisted-conversation configuration "e6uouHJ" 3000)
-           (world-ensure-inbox configuration)
-           (world-participant-rename configuration "b6uouHJ" "builder")
-           (world-participant-rename configuration "e6uouHJ" "cold-agent")
-           (check-targets nil)
-           (dolist (selector '("b6uouHJ" "b-6uouHJ" "b-6" "builder" "BUILDER"
-                               "@builder" "@BUILDER"))
-             (check-targets selector))
-           (test-assert (not (probe-file (world-channel-endpoint-pathname configuration "d6uouHJ")))
-                        "a stale endpoint is removed while selecting the sole live endpoint")
-           ;; Multiple reachable endpoints require a selector for every operation.
-           (publish "c6uouHJ" 2)
-           (setf live-ports '(1 2))
-           (dolist (arguments '(("pause") ("detach")))
-             (reject arguments ':discover '("b6uouHJ" "c6uouHJ")))
-           (check-targets "b6uou")
-           (reject '("pause" "6uouHJ") ':discover '("b6uouHJ" "c6uouHJ" "e6uouHJ"))
-           (dolist (selector '("cold-agent" "@cold-agent" "@nobody" "inbox"))
-             (reject (list "pause" selector) ':discover nil))
-           ;; Explicit unavailable targets fail rather than falling back to a live one.
-           (publish "d6uouHJ" 3)
-           (reject '("pause" "d") ':pause '("d6uouHJ"))
-           (test-assert (not (probe-file (world-channel-endpoint-pathname configuration "d6uouHJ")))
-                        "explicit operations prune an unreachable target")
-           (reject '("pause" "z") ':discover '("z")))))))
-  nil)
-
-(-> test-channel-endpoint-prefixes () null)
-(defun test-channel-endpoint-prefixes ()
-  "Test CLI session selection by unique canonical, displayed, and legacy prefixes."
-  (with-test-configuration (configuration root)
-    (declare (ignore root))
-    (configuration-ensure-directories configuration)
-    (let ((calls             nil)
-          (*standard-output* (make-string-output-stream)))
-      (labels ((publish (session-id)
-                 "Publish a private discovery record for SESSION-ID."
-                 (snapshot-write
-                  (world-channel-endpoint-pathname configuration session-id)
-                  (image-daemon:daemon-registry-record :identifier session-id :token "prefix-test-token" :port 1
-                                     :created-at (get-universal-time) :pid 1)))
-
-               (invoke (arguments)
-                 "Run one CLI command and return its single endpoint call."
-                 (setf calls nil)
-                 (let ((command (parse-command-line (main--top-level-command)
-                                                    arguments)))
-                   (funcall (command-handler command) command))
-                 (test-assert (= (length calls) 1)
-                              "a selected session receives exactly one operation")
-                 (first calls))
-
-               (select (selector session-id)
-                 "Verify SELECTOR routes a pause request to SESSION-ID."
-                 (test-assert
-                  (equal (invoke (list "pause" selector))
-                         (list session-id ':pause nil))
-                  "a unique selector routes the request to its session"))
-
-               (reject (selector candidates)
-                 "Verify SELECTOR fails before an endpoint call, naming CANDIDATES."
-                 (let ((condition
-                         (handler-case
-                             (progn
-                               (invoke (list "pause" selector))
-                               nil)
-                           (world-terminal-error (condition)
-                             condition))))
-                   (test-assert
-                    (and condition
-                         (eq (daemon-error-operation condition) ':discover)
-                         (string= (daemon-error-session-id condition) selector)
-                         (null calls)
-                         (every (lambda (session-id)
-                                  (search (session-identifier-display session-id)
-                                          (autolith-error-message condition)))
-                                candidates))
-                    "a failed selector reports discovery details without an endpoint call"))))
-        (test-call-with-function-replacements
-         (list
-          (list 'world-terminal--client-configuration (lambda () configuration))
-          ;; Prefix routing uses fixture records whose processes have exited.
-          (list 'ls-compat.posix:process-state
-                (lambda (pid) (declare (ignore pid)) ':dead))
-          (list 'world-terminal-query-record
-                (lambda (entry operation &optional arguments)
-                  (let ((session-id (world-terminal--record-session-id (rest entry))))
-                    (push (list session-id operation arguments) calls)
-                    (list :ok :operation operation :session-id session-id)))))
-         (lambda ()
-           (reject "b" nil)
-           (publish "b6uouHJ")
-           (dolist (selector '("b" "B" "b-" "b6" "b-6" "b6uou" "b-6uou" "uou" "UOUHJ"
-                               "b6uouHJ" "b-6uouHJ"))
-             (select selector "b6uouHJ"))
-           (dolist (selector '("" "z" "b--6" "b6uouHJx" "-"))
-             (reject selector nil))
-           (dolist (session-id '("b6uouHK" "c6uouHJ" "abcdef1"
-                                 "abcdef123456" "abcdef234567"))
-             (publish session-id))
-           (dolist (selector '("b" "b-" "b6" "b-6" "b6uouH" "b-6uouH"))
-             (reject selector '("b6uouHJ" "b6uouHK")))
-           (dolist (selector '("a" "abc" "ABC" "a-b"))
-             (reject selector '("abcdef1" "abcdef123456" "abcdef234567")))
-           (dolist (case '(("b6uouHJ" "b6uouHJ")
-                           ("b-6uouHJ" "b6uouHJ")
-                           ("abcdef1" "abcdef1")
-                           ("a-bcdef1" "abcdef1")
-                           ("abcdef12" "abcdef123456")
-                           ("DEF12" "abcdef123456")
-                           ("ABCDEF12" "abcdef123456")
-                           ("ABCDEF123456" "abcdef123456")))
-             (select (first case) (second case)))
-           (reject "c" '("c6uouHJ" "abcdef1" "abcdef123456" "abcdef234567"))
-           (dolist (case '((("pause" "c-6") ("c6uouHJ" :pause nil))
-                           (("detach" "C6") ("c6uouHJ" :detach nil))))
-             (test-assert (equal (invoke (first case)) (second case))
-                          "each CLI operation resolves its session fragment")))))))
-  nil)
-
-(-> test-world-terminal-protocol () null)
-(defun test-world-terminal-protocol ()
-  "Test bounded safe packets, private discovery, status, and control routing."
-  (test-channel-endpoint-identifiers)
-  (let* ((timestamp     (encode-universal-time 5 4 3 2 1 2025 0))
-         (status
-          (list :world-terminal-status :session-id (identifier-from-seed timestamp 0) :pid
-                41234 :terminal-client-pid 51234 :state ':idle :created-at timestamp :conversation-display-id
-                "n-ew1234" :queued-input-count 0 :steering-input-count 0 :job-live-count
-                0 :cwd "/tmp/example"))
-         (titled-status (append status (list :conversation-title "Named local session")))
-         (plain-output
-          (with-output-to-string (stream)
-            (world-terminal-print-statuses (list status titled-status) :stream stream :styled-p nil
-                                       :columns 100)))
-         (styled-output
-          (with-output-to-string (stream)
-            (world-terminal-print-statuses (list status) :stream stream :styled-p t :columns
-                                       100)))
-         (title-output
-          (with-output-to-string (stream)
-            (world-terminal-print-statuses (list titled-status) :stream stream :styled-p nil
-                                       :columns 80)))
-         (fallback-output
-          (with-output-to-string (stream)
-            (world-terminal-print-statuses (list status) :stream stream :styled-p nil
-                                       :columns 52)))
-         (narrow-output
-          (with-output-to-string (stream)
-            (world-terminal-print-statuses (list titled-status status) :stream stream :styled-p nil
-                                       :columns 24))))
-    (test-assert
-     (and (search (identifier-display (getf (rest status) :session-id)) plain-output)
-          (search "51234" plain-output) (search "/tmp/example" plain-output)
-          (not (search (string #\Esc) plain-output)))
-     "world-terminal status renders session fields without ANSI controls")
-    (test-assert
-     (and (search "Named local session" title-output)
-          (search "Named local session" narrow-output)
-          (search "n-ew1234" fallback-output)
-          (eq (world-terminal--status-field-style titled-status ':conversation) ':plain)
-          (eq (world-terminal--status-field-style status ':conversation) ':code))
-     "world-terminal status shows titles at every width and falls back to coded IDs")
-    (labels ((separator-positions (line separator)
-               "Return the character offsets of SEPARATOR within LINE."
-               (loop for character across line
-                     for index from 0
-                     when (char= character separator)
-                       collect index)))
-      (dolist (case (list (cons 100 plain-output) (cons 80 title-output)
-                         (cons 52 fallback-output)))
-        (let* ((columns   (first case))
-               (output    (rest case))
-               (lines     (remove "" (uiop/utility:split-string output :separator '(#\Newline))
-                                  :test #'string=))
-               (table     (rest lines))
-               (positions (separator-positions (first table) #\Box_Drawings_Light_Vertical)))
-          (test-assert
-           (and positions
-                (find #\Box_Drawings_Light_Vertical_And_Horizontal (second table))
-                (find #\Box_Drawings_Light_Vertical (first (last table)))
-                (notany (lambda (character) (find character "┌┐└┘├┤┬┴")) output)
-                (every
-                 (lambda (line)
-                   (and (= (text-cell-width line) columns)
-                        (not (char= (char line 0) #\Box_Drawings_Light_Vertical))
-                        (not (char= (char line (1- (length line)))
-                                    #\Box_Drawings_Light_Vertical))
-                        (equal positions
-                               (separator-positions
-                                line (if (find #\Box_Drawings_Light_Vertical_And_Horizontal line)
-                                         #\Box_Drawings_Light_Vertical_And_Horizontal
-                                         #\Box_Drawings_Light_Vertical)))))
-                 table))
-           (format nil "world-terminal columns align without outer borders at ~D columns" columns)))))
-    (test-assert
-     (and (search (terminal-style-sequence ':brand) styled-output)
-          (search (terminal-style-sequence ':success) styled-output))
-     "world-terminal status applies semantic ANSI styles only when requested")
-    (test-assert
-     (and (search "2025-01-02T03:04Z" styled-output)
-          (notany (lambda (character) (find character "│┌┐└┘├┤┬┴┼")) narrow-output)
-          (search (make-string 24 :initial-element #\Box_Drawings_Light_Horizontal)
-                  narrow-output)
-          (every (lambda (line) (<= (text-cell-width line) 24))
-                 (uiop/utility:split-string narrow-output :separator '(#\Newline))))
-     "world-terminal status exposes start times and fits separated borderless narrow cards"))
-  (with-test-configuration (configuration)
-    (let ((screen (world-terminal-screen-create
-                   :terminal (make-instance 'recording-terminal :columns 80))))
-      (test-call-with-function-replacements
-       (list
-        (list 'terminal--terminal-mode-or-nil
-              (lambda (terminal)
-                (declare (ignore terminal))
-                nil))
-        (list 'world-terminal-connect
-              (lambda (port)
-                (declare (ignore port))
-                (error "Noninteractive attach reached the network."))))
-       (lambda ()
-         (test-assert
-          (handler-case
-              (progn
-                (channel-view-run (channel-view-create configuration "NONTTY" screen :read-only-p t))
-                nil)
-            (world-terminal-error (condition)
-              (and (eq (daemon-error-operation condition) ':attach)
-                   (search "interactive terminal" (autolith-error-message condition)))))
-          "a terminal client rejects noninteractive input before connecting")))))
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration))
-         (application   nil)
-         (controller    nil)
-         (session       nil))
+(-> test-channel-view-semantic-panes () null)
+(defun test-channel-view-semantic-panes ()
+  "Test that two panes use their own dimensions and that switching preserves a draft."
+  (let* ((left-terminal  (make-instance 'recording-terminal :rows 12 :columns 80))
+         (right-terminal (make-instance 'recording-terminal :rows 24 :columns 120))
+         (left-screen    (world-terminal-screen-create :terminal left-terminal))
+         (right-screen   (world-terminal-screen-create :terminal right-terminal))
+         (left           (channel-view-create nil "channel" left-screen))
+         (right          (channel-view-create nil "channel" right-screen :read-only-p t))
+         (ui             (channel-view-ui left)))
     (unwind-protect
-        (progn
-         (configuration-ensure-directories configuration)
-         (multiple-value-setq (application controller)
-           (test-world-terminal--application configuration))
-         (conversation-append-user-message (application-conversation application)
-                                           "named world-terminal session")
-         (setf session (world-terminal-start application))
-         (let* ((record-pathname (image-daemon:daemon-runtime-registry-pathname session))
-                (record          (image-daemon:daemon-registry-read record-pathname))
-                (response
-                 (world-terminal-call (image-daemon:daemon-runtime-port session)
-                              (image-daemon:daemon-runtime-token session) ':status))
-                (status          (getf (rest response) :status)))
-           (test-assert (image-daemon:daemon-registry-record-p record)
-            "world-terminal start publishes one valid private record")
-           (test-assert
-            (and (eq (first response) ':ok)
-                 (identifier-p (image-daemon:daemon-runtime-identifier session))
-                 (string= (image-daemon:daemon-runtime-identifier session)
-                          (conversation-identifier
-                           (application-conversation application)))
-                 (string= (getf (rest status) :session-id)
-                          (image-daemon:daemon-runtime-identifier session))
-                 (string= (getf (rest status) :conversation-title)
-                          "Named world-terminal session")
-                 (getf (rest status) :idle-p) (getf (rest status) :waiting-for-input-p)
-                 (zerop (getf (rest status) :job-live-count)))
-            "new world-terminal endpoints publish their active conversation identity")
-           (test-call-with-function-replacements
-            (list (list 'world-terminal--live-job-count
-                        (lambda (owner) (declare (ignore owner)) 1)))
-            (lambda ()
-              (let ((properties (rest (world-terminal-status-snapshot session))))
-                (test-assert
-                 (and (eq (getf properties :state) ':working)
-                      (not (getf properties :idle-p))
-                      (getf properties :waiting-for-input-p)
-                      (= 1 (getf properties :job-live-count)))
-                 "a channel waiting for a background job is working"))))
-           (test-assert
-            (eq
-             (first
-              (world-terminal-call (image-daemon:daemon-runtime-port session) "wrong-token"
-                           ':status))
-             ':error)
-            "an invalid capability token receives no successful status"))
-         (let ((identifier (image-daemon:daemon-runtime-identifier session))
-               (token      (image-daemon:daemon-runtime-token session))
-               (created-at (image-daemon:daemon-runtime-created-at session)))
-           (test-assert
-            (eq
-             (application-call-with-world-terminal-quiesced application
-                                                        (lambda ()
-                                                          (and
-                                                           (null
-                                                            (application-channel-endpoint
-                                                             application))
-                                                           ':quiesced)))
-             ':quiesced)
-            "checkpoint quiescence removes every world-terminal runtime thread")
-           (setf session (application-channel-endpoint application))
-           (test-assert
-            (and (string= (image-daemon:daemon-runtime-identifier session) identifier)
-                 (string= (image-daemon:daemon-runtime-token session) token)
-                 (= (image-daemon:daemon-runtime-created-at session) created-at))
-            "checkpoint quiescence preserves the active conversation identity"))
-         (world-terminal-call (image-daemon:daemon-runtime-port session)
-                      (image-daemon:daemon-runtime-token session) ':pause)
-         (test-assert (application-world-terminal-paused-p application)
-          "world-terminal pause holds queued primary work")
-         (let ((kill-response-state nil)
-               (write-packet        (symbol-function 'world-frame-write)))
-           (test-call-with-function-replacements
-            (list
-             (list 'world-frame-write
-                   (lambda (stream packet)
-                     (let ((result (funcall write-packet stream packet)))
-                       (when (and (eq (first packet) ':ok)
-                                  (eq (getf (rest packet) :operation) ':kill))
-                         (setf kill-response-state
-                               (cons :written
-                                     (not
-                                      (application-input-controller-stopping-p
-                                       controller)))))
-                       result))))
-            (lambda ()
-              (let ((response
-                      (world-terminal-call (image-daemon:daemon-runtime-port session)
-                                   (image-daemon:daemon-runtime-token session) ':kill)))
-                (test-assert (eq (first response) ':ok)
-                             "world-terminal kill returns its acknowledgement")
-                (test-assert
-                 (task-tests--wait-until (lambda () kill-response-state) 10)
-                 "world-terminal kill writes its acknowledgement")
-                (test-assert (rest kill-response-state)
-                             "world-terminal kill writes its acknowledgement before shutdown")
-                (test-assert
-                 (task-tests--wait-until
-                  (lambda () (application-input-controller-stopping-p controller)) 10)
-                 "world-terminal kill requests ordinary graceful shutdown after acknowledgement"))))))
-      (when application (world-terminal-stop application))
-      (uiop/filesystem:delete-directory-tree root :validate t :if-does-not-exist
-                                             ':ignore)))
+         (progn
+           (terminal-ui-set-input ui "draft")
+           (terminal-ui-edit-input ui ':left)
+           (terminal-set-dimensions left-terminal 91 :rows 15)
+           (world-terminal-screen-resized left-screen)
+           (let ((*terminal-resize-pending-p* nil))
+             (channel-view--follow-size left))
+           (test-assert (= 91 (terminal-columns (terminal-ui-terminal ui)))
+                        "The resized terminal uses its new pane width.")
+           (test-assert (= 120 (terminal-columns (terminal-ui-terminal (channel-view-ui right))))
+                        "The other terminal keeps its own pane width.")
+           (channel-subscription-present-event left '(:event :topic :navigate :data (:channel-id "other")))
+           (test-assert (equal (channel-view-exit left) '(:switch :session-id "other"))
+                        "A navigation event requests a local channel switch.")
+           (channel-view--save-draft left)
+           (let* ((reopened (channel-view-create nil "channel" left-screen))
+                  (editor   (terminal-ui-editor (channel-view-ui reopened))))
+             (channel-view--restore-draft reopened)
+             (test-assert (and (string= "draft" (line-editor-text editor)) (= 4 (line-editor-cursor editor)))
+                          "Returning to the channel restores the draft and cursor.")))
+      (world-terminal-screen-close left-screen)
+      (world-terminal-screen-close right-screen)))
   nil)
 
-(-> test-world-terminal-checkpoint-reconnect-transition () null)
-(defun test-world-terminal-checkpoint-reconnect-transition ()
-  "Test repeated checkpoint reconnects of a controlling and a watching terminal client over real sockets."
-  (with-test-configuration (configuration)
-    (multiple-value-bind (application controller)
-        (test-world-terminal--application configuration :presented-p t)
-      (let ((presentation (application-ui application)))
-        (unwind-protect
-             (progn
-               (configuration-ensure-directories configuration)
-               (terminal-ui-start presentation)
-               (let* ((session    (world-terminal-start application))
-                      (identifier (image-daemon:daemon-runtime-identifier session))
-                      (pathname   (image-daemon:daemon-runtime-registry-pathname session))
-                      (entry      (cons pathname (world-terminal--registry-record session))))
-                 (world-server-tests--call-with-terminal-client
-                  configuration identifier
-                  (lambda (type await-controlling-exit controlling)
-                    (declare (ignore type))
-                    (world-server-tests--call-with-terminal-client
-                     configuration identifier
-                     (lambda (type await-watching-exit watching)
-                       (declare (ignore type))
-                       (labels ((present (marker iteration)
-                                  "Show a line naming MARKER and ITERATION in the channel's transcript."
-                                  (terminal-ui-append-finalized
-                                   presentation (list ':checkpoint-test marker iteration)
-                                   (format nil "~A-~D" marker iteration)))
-
-                                (attached-p ()
-                                  "Return true while the controlling and the watching client follow the channel."
-                                  (and (application-controlling-client application)
-                                       (= 2 (length (application-clients application)))))
-
-                                (disconnected-p (view)
-                                  "Return true once VIEW's connection to the old endpoint ended."
-                                  (world-terminal-client-connection-closed-p
-                                   (channel-subscription-connection view)))
-
-                                (shown (view text)
-                                  "Return how many rows of VIEW's pane show TEXT."
-                                  (presentation-tests--shown (channel-view-ui view) text)))
-                         (dotimes (iteration 2)
-                           (test-assert (task-tests--wait-until #'attached-p 10)
-                                        "the controlling and the watching client attach before each checkpoint")
-                           (test-assert
-                            (equal (multiple-value-list (application-presenting-client-pids application))
-                                   (list (current-process-id) (list (current-process-id))))
-                            "the terminal clients state their processes on the first attach and on reconnect")
-                           (present "old" iteration)
-                           (test-assert
-                            (eq (handler-case
-                                    (application-call-with-world-terminal-quiesced
-                                     application
-                                     (lambda ()
-                                       (test-assert (null (application-channel-endpoint application))
-                                                    "the endpoint is absent in the saver context")
-                                       (present "gap" iteration)
-                                       (test-assert (task-tests--wait-until
-                                                     (lambda ()
-                                                       (and (disconnected-p controlling)
-                                                            (disconnected-p watching)))
-                                                     10)
-                                                    "both clients lose the endpoint that stopped for the checkpoint")
-                                       (when (= iteration 1)
-                                         (error 'world-terminal-error :message "Synthetic save failure."
-                                                                  :operation   ':checkpoint))
-                                       ':saved))
-                                  (world-terminal-error ()
-                                    ':failed))
-                                (if (zerop iteration) ':saved ':failed))
-                            "checkpoint success and failure restore the parent endpoint")
-                           (test-assert (task-tests--wait-until #'attached-p 10)
-                                        "both clients reconnect to the parent endpoint")
-                           (setf session (application-channel-endpoint application))
-                           (let ((status (rest (world-terminal-status-snapshot session))))
-                             (test-assert
-                              (and (eql (getf status :terminal-client-pid) (current-process-id))
-                                   (equal (getf status :observer-client-pids) (list (current-process-id)))
-                                   (eq (getf status :terminal-attachment) ':remote))
-                              "successful and failed checkpoints restore both attached clients' PIDs"))
-                           (test-assert (null (application-input-controller-exit-reason controller))
-                                        "a controlling client that leaves for a checkpoint is no lost terminal")
-                           (test-assert
-                            (equal (world-terminal--wait-for-checkpoint-entry
-                                    entry (channel-endpoint-checkpoint-reconnect-id session))
-                                   (cons pathname (world-terminal--registry-record session)))
-                            "the persistent transition accepts another authenticated client")
-                           (present "new" iteration))
-                         (dolist (view (list controlling watching))
-                           (test-assert (task-tests--wait-until (lambda () (plusp (shown view "new-1"))) 10)
-                                        "each client follows the channel after the last reconnect")
-                           (dolist (marker '("old-0" "gap-0" "new-0" "old-1" "gap-1" "new-1"))
-                             (test-assert (= 1 (shown view marker))
-                                          "each client shows queued, reconnect and live output exactly once")))
-                         (test-assert (and (<= (shown controlling "version mismatch") 1)
-                                           (zerop (shown watching "version mismatch")))
-                                      "a reconnect shows a client of another version no further version note")
-                         (world-terminal-finish-attachments application :status 0 :message "done")
-                         (dolist (await-exit (list await-controlling-exit await-watching-exit))
-                           (test-assert (equal (funcall await-exit) '(:status 0 :message "done" :details nil))
-                                        "the reconnected client receives the normal application exit"))))
-                     :read-only-p t))
-                  :client-version "0.0.0")
-                 (world-terminal-stop application)
-                 (test-assert (null (image-daemon:daemon-registry-read pathname))
-                              "stopping a checkpoint endpoint removes its extended registry record")))
-          (world-terminal-stop application)
-          (application-input-controller-stop controller)
-          (terminal-ui-stop presentation)
-          (application-release-conversation-lease application)))))
+(-> test-channel-view-escape-interrupt () null)
+(defun test-channel-view-escape-interrupt ()
+  "Test that Escape interrupts the observed turn once on the ready writable route."
+  (let* ((screen     (world-terminal-screen-create :terminal (make-instance 'recording-terminal :rows 12 :columns 80)))
+         (connection (make-world-mux-connection :scope "test"))
+         (view       (channel-view-create connection "channel" screen))
+         (route      (make-world-mux-route :connection connection :identifier "route" :channel-id "channel"))
+         (requests   nil)
+         (rejection  nil))
+    (unwind-protect
+         (test-call-with-function-replacements
+          (list (list 'world-mux-call
+                      (lambda (connection method &key channel-id connection-id route fields (wait-for-recovery-p t))
+                        (push (list connection method channel-id connection-id route fields wait-for-recovery-p) requests)
+                        (when rejection
+                          (world-mux-reject rejection "The observed turn is no longer available."))
+                        '(:status :cancelling))))
+          (lambda ()
+            (setf (channel-subscription-route view) route
+                  (channel-subscription-connection-id view) "physical")
+            (channel-subscription-attachment-ready view '(:status :attached) "physical")
+            (channel-subscription-present-event
+             view '(:event :topic :state :data (:turn-state :running :turn-token "turn/MiXeD")))
+            (dolist (code '(nil :conflict :unavailable))
+              (setf rejection code
+                    requests nil)
+              (test-assert (input-port-apply view ':escape)
+                           "Escape consumes an interrupt of the observed turn, including a stale or withdrawn turn.")
+              (test-assert (equal requests (list (list connection ':interrupt-turn "channel" "physical" route
+                                                     '(:turn-token "turn/MiXeD") nil)))
+                           "Escape sends only the exact opaque token on the captured route and physical connection.")
+              (test-assert (null (terminal-ui-notice (channel-view-ui view)))
+                           "The interrupt does not present a local failure notice."))
+            (setf requests nil
+                  (channel-subscription-connection-id view) "replacement")
+            (input-port-apply view ':escape)
+            (test-assert (null requests) "Escape does not use a route whose attachment has changed.")
+            (setf (channel-subscription-connection-id view) "physical")
+            (channel-subscription-present-event view '(:event :topic :state :data (:turn-state :idle)))
+            (input-port-apply view ':escape)
+            (test-assert (null requests) "Escape sends no request after the applied state clears the token.")))
+      (world-terminal-screen-close screen)))
   nil)
 
-(-> test-world-terminal-checkpoint-reconnect-boundaries () null)
-(defun test-world-terminal-checkpoint-reconnect-boundaries ()
-  "Keep checkpoint identity and authentication checks active until cancellation."
-  (with-test-configuration (configuration)
-   (multiple-value-bind (application controller)
-       (test-world-terminal--application configuration)
-     (unwind-protect
-         (let* ((session
-                 (world-terminal-start application :checkpoint-reconnect-id
-                                   "expected"))
-                (record                                (world-terminal--registry-record session))
-                (entry
-                 (cons (image-daemon:daemon-runtime-registry-pathname session)
-                       record)))
-           (dolist
-               (change
-                (list (list :checkpoint-reconnect-id "stale")
-                      (list :session-id "different") (list :token "different")
-                      (list :created-at
-                            (1+
-                             (image-daemon:daemon-runtime-created-at session)))
-                      (list :missing nil) (list :authentication "invalid")))
-              (let ((candidate (copy-list record)) (old-entry entry) (polls 0))
-               (case (first change)
-                 (:missing
-                  (setf candidate nil))
-                 (:authentication
-                  (setf (getf (rest candidate) :token) (second change)
-                        old-entry (cons (first entry) (copy-list candidate))))
-                 (otherwise
-                  (setf (getf (rest candidate) (first change))
-                        (second change))))
-               (test-call-with-function-replacements
-                (list
-                 (list 'image-daemon:daemon-registry-read
-                       (lambda (pathname)
-                         (declare (ignore pathname))
-                         (incf polls)
-                         candidate)))
-                (lambda ()
-                  (test-assert
-                   (handler-case
-                       (progn
-                         (world-terminal--wait-for-checkpoint-entry
-                          old-entry "expected" :cancelled-p (lambda () (>= polls 2)))
-                         nil)
-                     (world-terminal-error (condition)
-                        (and (eq (image-daemon:daemon-error-operation condition) ':attach)
-                            (= polls 2))))
-                   "A missing, mismatched or unauthenticated endpoint is never accepted before cancellation."))))))
-       (world-terminal-stop application)
-       (application-input-controller-stop controller)
-       (application-release-conversation-lease application))))
+(-> test-channel-view-recalled-uploads () null)
+(defun test-channel-view-recalled-uploads ()
+  "Test that a refused cycle preserves both drafts and a retry queues the old uploads once."
+  (let* ((screen      (world-terminal-screen-create :terminal (make-instance 'recording-terminal :rows 12 :columns 80)))
+         (view        (channel-view-create (make-world-mux-connection :scope "test") "channel" screen))
+         (ui          (channel-view-ui view))
+         (recalls     0)
+         (state-reads 0)
+         (accepted    nil)
+         (refuse-p    t))
+    (unwind-protect
+         (test-call-with-function-replacements
+           (list (list 'channel-view--physical-call
+                       (lambda (subscription method &key connection-id fields)
+                         (declare (ignore subscription connection-id))
+                         (ecase method
+                           (:state
+                            (incf state-reads)
+                            '(:pending-input (:queued 2 :steering 1
+                                              :active-submission-id "active"
+                                              :entries              ((:submission-id "steer" :status :steering)
+                                                                     (:submission-id "next" :status :queued)))))
+                           (:recall-input
+                            (test-assert (equal (getf fields :input-id) "next")
+                                         "Recall uses the queued entry from the fresh route state, not the resident state.")
+                            (incf recalls)
+                            '(:input-id "next" :status :recalled :text "second" :uploads ("image-b"))))))
+                (list 'channel-subscription-submit
+                      (lambda (subscription text &key uploads &allow-other-keys)
+                        (declare (ignore subscription))
+                        (when refuse-p
+                          (error 'channel-subscription-unavailable :message "Queue admission refused."))
+                        (push (list text uploads) accepted)
+                        '(:status :queued))))
+          (lambda ()
+            (setf (channel-view-state view)
+                  '(:pending-input (:queued 1 :active-submission-id "old"
+                                    :entries ((:submission-id "old" :status :queued)))))
+            (channel-subscription-present-event view '(:event :topic :pending-input :data (:queued 2 :steering 1 :applying 0)))
+            (channel-subscription-present-event view '(:event :topic :state :data (:turn-state :running)))
+            (let ((pending (getf (channel-view-state view) :pending-input)))
+              (test-assert (and (= 2 (getf pending :queued))
+                                (equal "old" (getf (first (getf pending :entries)) :submission-id)))
+                           "The live counts survive a state event that omits pending input."))
+            (channel-view--show-recalled view '(:text "first" :uploads ("image-a")))
+            (terminal-ui-set-input ui "edited first")
+            (terminal-ui-dispatch-event ui view ':complete-previous)
+            (test-assert (and (null accepted) (string= "edited first" (line-editor-text (terminal-ui-editor ui))))
+                         "A refused queue admission leaves the prior draft in the composer.")
+            (setf refuse-p nil)
+            (terminal-ui-dispatch-event ui view ':complete-previous)
+            (test-assert (and (= state-reads 1) (= recalls 1)
+                              (equal accepted '(("edited first" ("image-a"))))
+                              (string= "second" (line-editor-text (terminal-ui-editor ui))))
+                         "The prior draft is queued once with both drafts' attachments accounted for.")
+            (input-port-apply view ':submit "edited second")
+            (test-assert (equal (first accepted) '("edited second" ("image-b")))
+                         "Submitting the recalled draft uses its returned upload references.")))
+      (world-terminal-screen-close screen)))
   nil)
 
-(-> test-world-terminal-checkpoint-source-precheck-order () null)
-(defun test-world-terminal-checkpoint-source-precheck-order ()
-  "Test a source-validation failure leaves the attached client connected."
-  (unless (or (platform-supports-p *platform* ':forked-image-saver)
-              (platform-supports-p *platform* ':restartable-image-saver))
-    (test-withheld ':forked-image-saver
-                   "checkpoint source validation with an attached client")
-    (return-from test-world-terminal-checkpoint-source-precheck-order nil))
-  (with-test-configuration (configuration)
-    (let* ((application   nil)
-           (controller    nil)
-           (session       nil)
-           (connection    nil)
-           (quiesce-count 0))
-      (unwind-protect
-           (progn
-             (configuration-ensure-directories configuration)
-             (multiple-value-setq (application controller)
-               (test-world-terminal--application configuration :presented-p t))
-             (terminal-ui-start (application-ui application))
-             (setf session (world-terminal-start application))
-             (multiple-value-bind (client seen await)
-                 (test-world-terminal--present session)
-               (declare (ignore seen))
-               (setf connection client)
-               (let ((*checkpoint-thread-quiescer*
-                       (lambda (function)
-                         (declare (ignore function))
-                         (incf quiesce-count)
-                         (error "The quiescer must not run after precheck failure")))
-                     (backend (checkpoint-backend-create configuration nil)))
-                 (test-assert
-                  (handler-case
-                      (test-call-with-function-replacements
-                       (list
-                        (list
-                         'checkpoint--source-snapshot
-                         (lambda (active-configuration &key allow-dirty-p)
-                           (declare (ignore active-configuration allow-dirty-p))
-                           (error 'checkpoint-error
-                                  :message  "Synthetic source check failure."
-                                  :stage    ':validation
-                                  :pathname nil))))
-                       (lambda ()
-                         (checkpoint-create backend)))
-                    (checkpoint-error (condition)
-                      (and (eq (checkpoint-error-stage condition) ':validation)
-                           (search "Synthetic source check failure."
-                                   (autolith-error-message condition)))))
-                  "source-check failure is reported before session quiescence")
-                 (test-assert (zerop quiesce-count)
-                              "source-check failure does not invoke session quiescence")
-                 (test-assert (eq (application-channel-endpoint application) session)
-                              "source-check failure preserves the active world-terminal session"))
-               (terminal-ui-append-finalized (application-ui application) ':after-source-failure
-                                             "after-source-failure")
-               (test-assert (and (funcall await ':append
-                                          (lambda (event)
-                                            (search "after-source-failure"
-                                                    (test-world-terminal--event-text event))))
-                                 (not (world-terminal-client-connection-closed-p connection)))
-                            "the original connection receives output after the failure")))
-        (when connection (world-terminal-client-close connection))
-        (when application (world-terminal-stop application))
-        (when controller (application-input-controller-stop controller))
-        (when application
-          (terminal-ui-stop (application-ui application))
-          (application-release-conversation-lease application)))))
+(-> test-world-script-stream-settlement () null)
+(defun test-world-script-stream-settlement ()
+  "Test that scripts print live assistant text and previously unprinted settlement text."
+  (let* ((output (make-string-output-stream))
+         (script (make-instance 'script-channel-subscription :connection nil :identifier "channel"
+                                                            :topics '(:transcript) :output output)))
+    (channel-subscription-prepare-attachment
+     script '(:status :fresh :snapshot
+              (:streams ((:id (:stream 1) :kind :message :data
+                          (:role :assistant :text "earlier " :end 8 :active-p t))))))
+    (channel-subscription-present-event
+     script '(:event :topic :transcript :data (:op :append :id (:stream 1) :offset 8 :text "live")))
+    (channel-subscription-present-event
+     script '(:event :topic :transcript :data
+              (:op :replace :remove-ids ((:stream 1))
+               :streams ((:id (:stream 1) :records ((:message 1))))
+               :records ((:id (:message 1) :kind :message :data (:role :assistant :text "earlier live" :end 12))
+                         (:id (:thought 1) :kind :thought :data (:text "hidden"))))))
+    (channel-subscription-present-event
+     script '(:event :topic :transcript :data
+              (:op :insert :records ((:id (:stream 2) :kind :message :data
+                                      (:role :assistant :text "tail" :start 4 :end 8 :active-p t))))))
+    (channel-subscription-present-event
+     script '(:event :topic :transcript :data
+              (:op :replace :remove-ids ((:stream 2))
+               :streams ((:id (:stream 2) :records ((:stream 2))))
+               :records ((:id (:stream 2) :kind :message :data
+                          (:role :assistant :text "tail" :start 4 :end 8))))))
+    (test-assert (string= (format nil "live~%tail~%") (get-output-stream-string output))
+                 "The output contains only the live assistant text."))
+  (let* ((terminal (make-instance 'recording-terminal :columns 80 :rows 24))
+         (ui       (terminal-ui-create :terminal terminal))
+         (renderer (terminal-channel-records-create ui)))
+    (with-terminal-ui-locked (ui)
+      (terminal-channel-records-reset
+       renderer nil '((:id (:stream 1) :order (0 1) :kind :message :data
+                       (:format :plain :role :assistant :text "waiting" :start 0 :end 7 :active-p t))))
+      (test-assert (string= "" (recording-terminal-output terminal))
+                   "Attaching does not print the snapshot seed.")
+      (terminal-channel-records-apply
+       renderer '(:op :replace :remove-ids ((:stream 1))
+                  :streams ((:id (:stream 1) :records ((:message 1))))
+                  :records ((:id (:message 1) :order (1 0) :kind :message :data
+                             (:format :plain :role :assistant :text "waiting finished" :start 0 :end 16)))))
+      (test-assert (search "waiting finished" (recording-terminal-output terminal))
+                   "The canonical record prints in full when none of the seed was printed.")
+      (recording-terminal-reset terminal)
+      (terminal-channel-records-apply
+       renderer '(:op :insert :records ((:id (:stream 2) :order (1 1) :kind :message :data
+                                         (:format :plain :role :assistant :text "pr" :start 0 :end 2 :active-p t)))))
+      (terminal-channel-records-apply
+       renderer '(:op :append :id (:stream 2) :offset 2 :text "efix" :retain-from 2))
+      (test-assert (string= "prefix" (recording-terminal-output terminal))
+                   "The seed and append print before settlement even if retained text is clipped.")
+      (terminal-channel-records-apply
+       renderer '(:op :replace :remove-ids ((:stream 2))
+                  :streams ((:id (:stream 2) :records ((:message 2) (:message 3))))
+                  :records ((:id (:message 2) :order (2 0) :kind :message :data
+                             (:format :plain :role :assistant :text "pre" :start 0 :end 3))
+                            (:id (:message 3) :order (3 0) :kind :message :data
+                             (:format :plain :role :assistant :text "fix suffix" :start 0 :end 10)))))
+      (test-assert (string= "prefix suffix" (recording-terminal-output terminal))
+                   "Settlement skips the printed prefix across both records and prints the new suffix.")
+      (recording-terminal-reset terminal)
+      (terminal-channel-records-reset
+       renderer nil '((:id (:stream 3) :order (3 1) :kind :message :data
+                       (:format :plain :role :assistant :text "before " :start 0 :end 7 :active-p t))))
+      (terminal-channel-records-apply
+       renderer '(:op :append :id (:stream 3) :offset 7 :text "live " :retain-from 4))
+      (test-assert (string= "live " (recording-terminal-output terminal))
+                   "An append prints without reprinting the snapshot seed.")
+      (recording-terminal-reset terminal)
+      (terminal-channel-records-apply
+       renderer '(:op :replace :remove-ids ((:stream 3))
+                  :streams ((:id (:stream 3) :records ((:message 4))))
+                  :records ((:id (:message 4) :order (4 0) :kind :message :data
+                             (:format :plain :role :assistant :text "before live after" :start 0 :end 17)))))
+      (test-assert (string= "before after" (recording-terminal-output terminal))
+                   "Settlement prints the unprinted text on either side of the live append.")))
   nil)
 
-(-> test-world-terminal-detached-terminal-lifecycle () null)
-(defun test-world-terminal-detached-terminal-lifecycle ()
-  "Test a detached session meeting its first terminal client and bounded shutdown with idle clients."
-  (with-test-configuration (configuration)
-    (multiple-value-bind (application controller)
-        (test-world-terminal--application configuration :presented-p t)
-      (let ((ui            (application-ui application))
-            (session       nil)
-            (connection    nil)
-            (stop-thread   nil)
-            (wedged-thread nil)
-            (stopped-p     nil)
-            (stop-failure  nil))
-        (unwind-protect
-             (progn
-               (configuration-ensure-directories configuration)
-               (terminal-ui-start ui)
-               (setf session (world-terminal-start application))
-               (test-assert (and (not (application-terminal-attached-p application))
-                                 (eq (getf (test-world-terminal--status session) :terminal-attachment)
-                                     ':detached))
-                            "a detached session is at no terminal before a client attaches")
-               (setf connection (test-world-terminal--present session))
-               (test-assert (and (application-terminal-attached-p application)
-                                 (eq (getf (test-world-terminal--status session) :terminal-attachment)
-                                     ':remote))
-                            "the first controlling client puts the detached session at a terminal")
-               (setf wedged-thread
-                     (make-thread (lambda () (loop (sleep 60)))
-                                  :name "Autolith wedged world-terminal test client"))
-               (with-lock-held ((image-daemon:daemon-runtime-lock session))
-                 (push wedged-thread (image-daemon:daemon-runtime-client-threads session)))
-               (setf stop-thread
-                     (make-thread
-                      (lambda ()
-                        (handler-case (world-terminal-stop application)
-                          (error (condition)
-                            (setf stop-failure condition)))
-                        (setf stopped-p t))
-                      :name "Autolith world-terminal stop test"))
-               (test-assert (task-tests--wait-until (lambda () stopped-p) 3)
-                            "world-terminal shutdown never waits indefinitely for idle clients")
-               (test-assert
-                (and (null stop-failure) (not (thread-alive-p wedged-thread))
-                     (null (application-channel-endpoint application))
-                     (not (probe-file (image-daemon:daemon-runtime-registry-pathname session))))
-                "bounded shutdown reaps clients and unpublishes the session")
-               (test-assert (task-tests--wait-until
-                             (lambda () (world-terminal-client-connection-closed-p connection))
-                             10)
-                            "the idle client's connection ends with the endpoint")
-               (test-assert (null (application-input-controller-exit-reason controller))
-                            "a client the stopping endpoint let go is no lost terminal"))
-          (when connection (world-terminal-client-close connection))
-          (image-daemon:daemon-stop-thread stop-thread)
-          (image-daemon:daemon-stop-thread wedged-thread)
-          (when (application-channel-endpoint application) (world-terminal-stop application))
-          (application-input-controller-stop controller)
-          (terminal-ui-stop ui)
-          (application-release-conversation-lease application)))))
-  nil)
-
-(-> test-world-terminal-client-pids () null)
-(defun test-world-terminal-client-pids ()
-  "Exercise client PID and attachment reporting through watching, control, detach and connection loss."
-  (with-test-configuration (configuration)
-    (multiple-value-bind (application controller)
-        (test-world-terminal--application configuration :presented-p t)
-      (let ((session     nil)
-            (connections nil))
-        (labels ((attach (&rest arguments)
-                   "Attach a presenting test client and retain its connection for cleanup."
-                   (multiple-value-bind (connection seen await)
-                       (apply #'test-world-terminal--present session arguments)
-                     (declare (ignore seen))
-                     (push connection connections)
-                     (values connection await)))
-
-                 (reported-p (pid observers attachment)
-                   "Check the controlling PID, observer PIDs, attachment kind and CLI projection together."
-                   (let ((status (test-world-terminal--status session)))
-                     (and (eql (getf status :terminal-client-pid) pid)
-                          (equal (getf status :observer-client-pids) observers)
-                          (= (getf status :observer-count) (length observers))
-                          (eq (getf status :terminal-attachment) attachment)
-                          (eq (getf status :terminal-attached-p) (eq attachment ':remote))
-                          (string= (world-terminal--status-field-text (cons :world-terminal-status status) ':pid)
-                                   (if pid (princ-to-string pid) "-")))))
-
-                 (await-report (pid observers attachment)
-                   "Wait for the endpoint to report exactly these clients and this attachment."
-                   (test-assert (task-tests--wait-until
-                                 (lambda () (reported-p pid observers attachment)) 5)
-                                "status reports exactly the active controlling and observing clients")))
-          (unwind-protect
-               (progn
-                 (configuration-ensure-directories configuration)
-                 (terminal-ui-start (application-ui application))
-                 (setf session (world-terminal-start application))
-                 (await-report nil nil ':detached)
-                 (let ((watcher (attach :watches-p t :client-pid 1201)))
-                   (await-report nil '(1201) ':detached)
-                   (attach :watches-p t :client-pid 1202)
-                   (await-report nil '(1201 1202) ':detached)
-                   (test-assert (null (application-controlling-client application))
-                                "clients that only watch are never the controlling client")
-                   (let ((earlier (attach :client-pid 2201)))
-                     (await-report 2201 '(1201 1202) ':remote)
-                     (test-assert
-                      (and (= (getf (test-world-terminal--status session) :pid) (current-process-id))
-                           (eq (world-terminal-owner-reachability
-                                (image-daemon:daemon-runtime-registry-pathname session)
-                                (image-daemon:daemon-runtime-identifier session) (current-process-id))
-                               ':reachable))
-                      "the endpoint's process identity and owner reachability use the server PID")
-                     (let ((later (attach :client-pid 3301)))
-                       (await-report 3301 '(1201 1202 2201) ':remote)
-                       (world-terminal-client-call earlier ':state)
-                       (await-report 2201 '(1201 1202 3301) ':remote)
-                       (world-terminal-client-call watcher ':state)
-                       (await-report 2201 '(1201 1202 3301) ':remote)
-                       (world-terminal-client-close later)
-                       (await-report 2201 '(1201 1202) ':remote))
-                     (world-terminal-client-call earlier ':detach)
-                     (world-terminal-client-close earlier)
-                     (await-report nil '(1201 1202) ':detached))
-                   (multiple-value-bind (control await) (attach :client-pid 4401)
-                     (await-report 4401 '(1201 1202) ':remote)
-                     (world-terminal--detach-terminal session)
-                     (test-assert (funcall await ':detach)
-                                  "a remote detach tells the controlling client to leave")
-                     (world-terminal-client-close control)
-                     (await-report nil '(1201 1202) ':detached))
-                   (let ((control (attach :client-pid 5501)))
-                     (await-report 5501 '(1201 1202) ':remote)
-                     (world-terminal-client-close control)
-                     (await-report nil '(1201 1202) ':detached))
-                   (world-terminal-client-close watcher)
-                   (await-report nil '(1202) ':detached))
-                 (dolist (pid '(nil 0 -1 "123" 1.5))
-                   (let ((connection (world-terminal-client-connect
-                                      (cons (image-daemon:daemon-runtime-registry-pathname session)
-                                            (image-daemon:daemon-runtime-record session))
-                                      :name      "terminal"
-                                      :arguments (list :presents-p t :rows 31 :columns 91
-                                                       :client-pid pid))))
-                     (push connection connections)
-                     (test-assert (task-tests--wait-until
-                                   (lambda () (reported-p nil '(1202) ':remote)) 5)
-                                  (format nil "a controlling client that states the process ~S is reported without one"
-                                          pid))
-                     (world-terminal-client-close connection)
-                     (await-report nil '(1202) ':detached))))
-            (mapc #'world-terminal-client-close connections)
-            (when session (world-terminal-stop application))
-            (application-input-controller-stop controller)
-            (terminal-ui-stop (application-ui application))
-            (application-release-conversation-lease application))))))
-  nil)
-
-(-> test-world-terminal-attachments () null)
-(defun test-world-terminal-attachments ()
-  "Test a client that watches and a client that controls a session's presentation over the endpoint."
-  (with-test-configuration (configuration)
-    (multiple-value-bind (application controller)
-        (test-world-terminal--application configuration :presented-p t)
-      (let* ((ui       (application-ui application))
-             (terminal (terminal-ui-terminal ui))
-             (session  nil)
-             (watcher  nil)
-             (control  nil))
-        (flet ((shows-p (await text)
-                 "Wait for a transcript event that shows TEXT and return whether one came."
-                 (not (null (funcall await ':append
-                                     (lambda (event)
-                                        (search text (test-world-terminal--event-text event)))))))
-
-               (refusal (connection command &rest arguments)
-                 "Return the message COMMAND is refused with, or NIL when the channel takes it."
-                 (handler-case (progn (apply #'world-terminal-client-call connection command arguments) nil)
-                   (world-terminal-error (condition)
-                     (autolith-error-message condition))))
-
-               (work-items ()
-                 "Return the work the session's controller has queued."
-                 (with-lock-held ((application-input-controller-lock controller))
-                   (application-input-controller--state controller :work-items))))
-          (unwind-protect
-               (progn
-                 (configuration-ensure-directories configuration)
-                 (terminal-ui-start ui)
-                 (terminal-ui-append-finalized ui ':before-attachment "before attachment")
-                 (setf session (world-terminal-start application))
-                 (multiple-value-bind (connection seen await)
-                     (test-world-terminal--present session :rows 11 :columns 41 :watches-p t)
-                   (declare (ignore seen))
-                   (setf watcher connection)
-                   (test-assert (shows-p await "before attachment")
-                                "a watching client is replayed what the channel shows")
-                   (terminal-ui-append-finalized ui ':observer-output "observer output")
-                   (test-assert (shows-p await "observer output")
-                                "a watching client receives what the channel presents")
-                   (test-assert (and (= (terminal-rows terminal) 24) (= (terminal-columns terminal) 80))
-                                "the channel is not laid out for a pane that only watches")
-                   (test-assert (and (not (terminal-interactive-p terminal))
-                                     (not (application-terminal-attached-p application))
-                                     (null (application-controlling-client application)))
-                                "a channel that is only watched has no controlling client and is at no terminal")
-                   (dolist (command '((:input :action :submit :text "ignored")
-                                      (:submit :text "ignored")
-                                      (:event :event :submit)
-                                      (:geometry :rows 50 :columns 150)
-                                      (:cancel)
-                                      (:mode :value :ask)
-                                      (:invoke :operation "permissions" :arguments (:auto))
-                                      (:detach)))
-                     (test-assert (search "only watches" (apply #'refusal watcher command))
-                                  (format nil "a watching client's ~(~A~) command is refused" (first command))))
-                   (test-assert (and (null (work-items))
-                                    (= (terminal-columns terminal) 80))
-                                "what a watching client was refused changed nothing")
-                   (test-assert (and (eq (first (getf (world-terminal-client-call watcher ':state) :state))
-                                         ':world-terminal-status)
-                                     (null (refusal watcher ':input-history :start 0 :limit 5)))
-                                "a watching client may ask for the channel's state and input history"))
-                 (multiple-value-bind (connection seen await)
-                     (test-world-terminal--present session :rows 31 :columns 91)
-                   (setf control connection)
-                   (test-assert (and (terminal-interactive-p terminal)
-                                     (application-terminal-attached-p application)
-                                     (= (terminal-rows terminal) 31)
-                                     (= (terminal-columns terminal) 91)
-                                     (eq (getf (test-world-terminal--status session) :terminal-attachment)
-                                         ':remote))
-                                "a controlling client puts the channel at a terminal and lays it out for its pane")
-                   (test-assert (shows-p await "observer output")
-                                "a controlling client is replayed what the channel showed before it")
-                   (world-terminal-client-call control ':input :action ':submit :text "remote")
-                   (test-assert (equal (mapcar (lambda (work)
-                                                 (list (first work) (user-message-input-text (second work))))
-                                               (work-items))
-                                       (list (list ':message "remote")))
-                                "a controlling client's submission uses the ordinary input queue")
-                   (application-input-controller--next-work controller)
-                   (dolist (command '((:submit :text "(effort)")
-                                      (:input :action :submit :text "(effort)")))
-                     (let ((earlier   (funcall seen))
-                           (reply     nil)
-                           (submitter nil)
-                           (reader    nil))
-                       (unwind-protect
-                            (progn
-                              (setf submitter
-                                    (make-thread
-                                     (lambda ()
-                                       (setf reply (apply #'world-terminal-client-call control command)))
-                                     :name "submit a picker"))
-                              (test-assert
-                               (funcall await ':modal
-                                        (lambda (event)
-                                          (and (getf (rest event) :open-p)
-                                               (not (member event earlier)))))
-                               "the wire submission opens its picker during the active turn")
-                              (if (eq (first command) ':submit)
-                                  (test-assert (getf (world-terminal-client-call control ':event :event ':escape)
-                                                     :accepted-p)
-                                               "the connection answers its picker before its submit reply")
-                                  (setf reader
-                                        (make-thread
-                                         (lambda ()
-                                           (application-input-controller-call-with-reader-paused
-                                            controller
-                                            (lambda ()
-                                              (terminal-ui-append-finalized ui ':handoff "prompt took input"))))
-                                         :name "take input for a turn prompt")))
-                              (when reader
-                                (test-assert (shows-p await "prompt took input")
-                                             "a turn prompt takes input without waiting for a choice"))
-                              (join-thread submitter)
-                              (setf submitter nil)
-                              (test-assert (and (getf reply (if reader ':handled-p ':busy-p))
-                                                (application-input-controller-busy-p controller))
-                                           "the submission returns before the active turn ends"))
-                         (when submitter
-                           (world-terminal-client-close control)
-                           (join-thread submitter))
-                         (when reader (join-thread reader)))))
-                   (test-assert
-                    (equal (mapcar (lambda (record) (getf (rest record) :status))
-                                   (deque->list (conversation-user-operation-records
-                                                 (application-conversation application))))
-                           '(:ok :aborted))
-                    "the explicit dismissal and prompt preemption each record one outcome")
-                   (application-input-controller--finish-work controller)
-                   (world-terminal-client-call control ':geometry :rows 44 :columns 120)
-                   (test-assert (and (= (terminal-rows terminal) 44) (= (terminal-columns terminal) 120))
-                                "a controlling client's new pane size lays the channel out again")
-                   (world-terminal-client-call control ':detach)
-                   (world-terminal-client-close control)
-                   (test-assert (test-world-terminal--await-served session 1)
-                                "the session finishes serving the client that left"))
-                 (test-assert (and (eq (getf (test-world-terminal--status session) :terminal-attachment)
-                                       ':detached)
-                                   (null (application-input-controller-exit-reason controller)))
-                              "a client that says it leaves on purpose leaves the session running without a terminal")
-                 ;; More history than a pane holds, as a channel in use has.
-                 (dotimes (index 60)
-                   (terminal-ui-append-finalized ui (list ':history-line index)
-                                                 (format nil "history line ~D" index)))
-                 (dolist (case (list (list nil nil) (list "" nil) (list *autolith-version* nil)
-                                     (list "0.0.0" t) (list "99.0.0" t)))
-                   (destructuring-bind (client-version noted-p) case
-                     (world-server-tests--call-with-terminal-client
-                      configuration (image-daemon:daemon-runtime-identifier session)
-                      (lambda (type await-exit view)
-                        (declare (ignore await-exit))
-                        (let ((view-ui (channel-view-ui view))
-                              (marker  (format nil "attached as ~S" client-version)))
-                          ;; The channel's replay comes before what it presents afterwards,
-                          ;; and the view reads a key only once it runs.
-                          (funcall type '(:insert "typed"))
-                          (terminal-ui-append-finalized ui (list ':attached-marker client-version) marker)
-                          (test-assert
-                           (and (task-tests--wait-until
-                                 (lambda ()
-                                   (string= "typed" (line-editor-text (terminal-ui-editor view-ui))))
-                                 10)
-                                (task-tests--wait-until
-                                 (lambda () (plusp (presentation-tests--shown view-ui marker))) 10))
-                           "the view follows its channel and reads its keys")
-                          (when noted-p
-                            (task-tests--wait-until
-                             (lambda () (plusp (presentation-tests--shown view-ui "version mismatch"))) 5))
-                          (let* ((rows    (with-terminal-ui-locked (view-ui)
-                                            (let ((viewport (fullscreen-terminal-ui-viewport view-ui)))
-                                              (loop for row below (clinedi:transcript-viewport-row-count viewport)
-                                                    collect (clinedi:transcript-viewport-row-text viewport row)))))
-                                 (notes   (loop for row in rows
-                                                for index from 0
-                                                when (search "version mismatch" row)
-                                                  collect index))
-                                 (history (position-if (lambda (row) (search "history line 59" row)) rows)))
-                            (test-assert
-                             (if noted-p
-                                 (and history
-                                      (= 1 (length notes))
-                                      (< history (first notes))
-                                      (search client-version (nth (first notes) rows))
-                                      (search *autolith-version* (nth (first notes) rows)))
-                                 (null notes))
-                             (format nil "a terminal client of version ~S shows ~:[no version note~;one note of both versions below the channel's transcript~]"
-                                     client-version noted-p)))))
-                      :client-version client-version))))
-            (when control (world-terminal-client-close control))
-            (when watcher (world-terminal-client-close watcher))
-            (when session (world-terminal-stop application))
-            (application-input-controller-stop controller)
-            (terminal-ui-stop ui)
-            (application-release-conversation-lease application))))))
-  nil)
-
-(-> test-world-terminal-open-instruction-relay () null)
-(defun test-world-terminal-open-instruction-relay ()
-  "Test the terminal client reports reopen advice after its channel told it that the session exits."
-  (with-test-configuration (configuration)
-    (multiple-value-bind (application controller)
-        (test-world-terminal--application configuration :presented-p t)
-      (let* ((conversation (application-conversation application))
-             (identifier   (conversation-identifier conversation)))
-        (unwind-protect
-             (progn
-               (configuration-ensure-directories configuration)
-               (conversation-append-user-message conversation "keep this conversation")
-               (terminal-ui-start (application-ui application))
-               (world-terminal-start application)
-               (world-server-tests--call-with-terminal-client
-                configuration identifier
-                (lambda (type await-exit view)
-                  (declare (ignore type view))
-                  (test-assert (null (application--present-open-instruction application))
-                               "The server leaves attached-channel reopen advice to the client")
-                  (world-terminal-finish-attachments application :status 0 :message "Channel closed.")
-                  (multiple-value-bind (exit ended-p) (funcall await-exit)
-                     (let* ((command  (channel-open-command identifier))
-                            (output   (with-output-to-string (*error-output*)
-                                        (world-terminal-relay-exit exit ':read-only
-                                                               :session-id identifier)))
-                            (position (search command output)))
-                      (test-assert (and ended-p
-                                        (eql (getf exit :status) 0)
-                                        (equal (getf exit :message) "Channel closed."))
-                                   "The exit the client is told carries no server-generated reopen command")
-                      (test-assert (and position
-                                        (not (search command output :start2 (+ position (length command)))))
-                                   "The client reports the attached channel's reopen command exactly once"))))))
-          (when (application-channel-endpoint application) (world-terminal-stop application))
-          (application-input-controller-stop controller)
-          (terminal-ui-stop (application-ui application))
-          (application-release-conversation-lease application)))))
-  nil)
-
-(-> test-channel-endpoint-exit-relay () null)
-(defun test-channel-endpoint-exit-relay ()
-  "Test a detached session's launcher exit reaches its controlling terminal client."
-  (with-test-configuration (configuration)
-    (multiple-value-bind (application controller)
-        (test-world-terminal--application configuration :presented-p t)
-      (let ((message "Autolith will update to 9.9.9 after restoring the terminal.")
-            (details (list :crash-capsule "/tmp/capsule.sexp")))
-        (unwind-protect
-             (progn
-               (configuration-ensure-directories configuration)
-               (terminal-ui-start (application-ui application))
-               (world-server-tests--call-with-terminal-client
-                configuration (image-daemon:daemon-runtime-identifier (world-terminal-start application))
-                (lambda (type await-exit view)
-                  (declare (ignore type view))
-                  (test-assert (world-terminal-finish-attachments application
-                                                              :status  76
-                                                              :message message
-                                                              :details details)
-                               "a detached session tells its terminal clients that it exits")
-                  (test-assert (equal (funcall await-exit)
-                                      (list :status 76 :message message :details details))
-                               "the controlling terminal receives the launcher status, message and details")))
-               (multiple-value-bind (plain plain-controller)
-                   (test-world-terminal--application configuration)
-                 (unwind-protect
-                      (test-assert
-                       (not (world-terminal-finish-attachments plain :status 76 :message message))
-                       "a session on its own terminal has no clients to tell")
-                   (application-input-controller-stop plain-controller)
-                   (application-release-conversation-lease plain))))
-          (when (application-channel-endpoint application) (world-terminal-stop application))
-          (application-input-controller-stop controller)
-          (terminal-ui-stop (application-ui application))
-          (application-release-conversation-lease application)))))
-  nil)
-
-(-> test-world-terminal-relay-exit () null)
-(defun test-world-terminal-relay-exit ()
-  "Test controlling terminal exit status and launcher metadata."
-  (let ((statuses nil)
-        (exit     (list :status 76 :message "Autolith will update to 9.9.9."))
-        (crash    (list :status 70 :details '(:crash-capsule "/tmp/capsule.sexp"))))
-    (test-call-with-function-replacements
-     (list (list 'uiop:quit (lambda (&optional (status 0) &rest ignored)
-                              (declare (ignore ignored))
-                              (push status statuses))))
-     (lambda ()
-       (dolist (case (list (list exit ':control) (list exit ':read-only)
-                           (list nil ':control) (list nil ':read-only)))
-         (destructuring-bind (result mode) case
-           (let* ((report   (with-output-to-string (*error-output*)
-                              (world-terminal-relay-exit result mode :session-id "bopen1")))
-                  (command  (channel-open-command "bopen1"))
-                  (position (search command report)))
-             (test-assert (and position
-                               (not (search command report :start2 (+ position (length command)))))
-                          "Controllers and observers report one reopen command, including detach or connection loss")
-             (test-assert (eq (not (null (search (getf exit :message) report)))
-                              (not (null result)))
-                          "An attachment's exit message is reported only when one was received"))))
-       (test-assert (equal statuses '(76))
-                    "Only the controlling terminal exits with the session's status")
-       (let* ((command  (channel-open-command "bopen1"))
-              (message  (format nil "Channel closed. Run ~A" command))
-              (report   (with-output-to-string (*error-output*)
-                          (world-terminal-relay-exit (list :status 78 :message message)
-                                                     ':control :session-id "bopen1")))
-              (position (search command report)))
-         (test-assert (and position
-                           (not (search command report :start2 (+ position (length command)))))
-                      "A legacy server's reopen command is reported once")
-         (test-assert (eql (first statuses) 78)
-                      "Already-reported advice preserves the controlling exit status"))
-       (with-output-to-string (*error-output*)
-         (world-terminal-relay-exit crash ':read-only))
-       (test-assert (eql (first statuses) 78)
-                    "An observer does not exit on a fatal session")
-       (with-output-to-string (*error-output*)
-         (world-terminal-relay-exit crash ':control))
-       (test-assert (eql (first statuses) 70)
-                    "The controlling terminal receives the fatal session status"))))
-  (dolist (case '((:update 76 :notice)
-                  (:rollback 75 :notice)
-                  (:fatal 70 :failure)))
-    (destructuring-bind (kind status style) case
-      (multiple-value-bind (actual-status message actual-style details)
-          (main--launcher-exit
-           (ecase kind
-             (:update
-              (make-condition 'update-requested :message "Update." :tag "v1.2.3"))
-             (:rollback
-              (make-condition 'rollback-requested :message "Roll back." :generation-id "G1"))
-             (:fatal
-              (make-condition 'fatal-control-path-error
-                              :message "Fatal." :cause (make-condition 'simple-error)
-                              :capsule-pathname #P"/tmp/capsule.sexp"))))
-        (declare (ignore message))
-        (test-assert (and (= actual-status status) (eq actual-style style))
-                     "The launcher exit preserves status and style")
-        (test-assert (equal details (and (eq kind :fatal)
-                                         '(:crash-capsule "/tmp/capsule.sexp")))
-                     "The fatal exit retains its crash capsule metadata"))))
+(-> test-channel-view-chunked-upload () null)
+(defun test-channel-view-chunked-upload ()
+  "Test that a local upload sends ordered chunks and returns the final resource."
+  (uiop:with-temporary-file (:stream output :pathname path :element-type '(unsigned-byte 8))
+    (write-sequence #(1 2 3 4 5 6 7) output)
+    (close output)
+    (let* ((screen                            (world-terminal-screen-create :terminal (make-instance 'recording-terminal :rows 12 :columns 80)))
+           (view                              (channel-view-create nil "channel" screen))
+           (*channel-view-upload-chunk-bytes* 3)
+           (chunks                            nil))
+      (test-call-with-function-replacements
+       (list (list 'channel-view--physical-call
+                   (lambda (view method &key connection-id fields)
+                     (declare (ignore view))
+                     (test-assert (and (eq method ':upload) (equal connection-id "physical"))
+                                  "The upload uses the physical connection.")
+                     (push fields chunks)
+                     (list :resource-id "image" :size (min 7 (* 3 (length chunks)))
+                           :more-p (< (length chunks) 3)))))
+       (lambda ()
+         (test-assert (equal (channel-view--upload view path "physical") "image")
+                      "The final chunk yields the resource ID.")))
+      (destructuring-bind (first second third) (nreverse chunks)
+        (test-assert (and (equal (getf first :name) (file-namestring path)) (getf first :more-p)
+                          (equal (getf first :content) "AQID"))
+                     "The first chunk declares the name and includes the initial bytes.")
+        (test-assert (and (= (getf second :offset) 3) (equal (getf second :resource-id) "image")
+                          (getf second :more-p) (equal (getf second :content) "BAUG"))
+                     "The middle chunk continues the resource at the previous size.")
+        (test-assert (and (= (getf third :offset) 6) (equal (getf third :resource-id) "image")
+                          (null (getf third :more-p)) (equal (getf third :content) "Bw=="))
+                     "The final chunk contains only the remaining bytes."))))
   nil)

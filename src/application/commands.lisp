@@ -90,7 +90,7 @@ renderer, including in fullscreen."
 (defun application--papercut-ambiguous-entry (identifier matches)
   "Return the failure saying IDENTIFIER names each of the MATCHES."
   (append
-   (application-failure-line
+   (terminal-failure-line
     (format nil "papercut ID ~A is ambiguous; enter more characters"
             (sanitize-text identifier :single-line-p t)))
    (list (terminal-span ':dim (format nil "~%  matching reports:~%")))
@@ -138,7 +138,7 @@ renderer, including in fullscreen."
         (:ambiguous
          (application--papercut-ambiguous-entry identifier matches))
         (otherwise
-         (application-failure-line
+         (terminal-failure-line
           (format nil "no papercut matches ~S; (papercuts) lists current reports" identifier)))))))
 
 (-> application-papercut-close-entry (application string) list)
@@ -161,7 +161,7 @@ renderer, including in fullscreen."
         (:ambiguous
          (application--papercut-ambiguous-entry identifier matches))
         (otherwise
-         (application-failure-line
+         (terminal-failure-line
           (format nil "no active papercut matches ~S; (papercuts) lists reports" identifier)))))))
 
 
@@ -565,9 +565,6 @@ if notices are disabled."
 (defvar *application-picker-configuration* nil
   "Prospective configuration used only to build picker choices.")
 
-(defvar *application-picker-external-event-function* nil
-  "Poll for interruption before reading a picker event.")
-
 (-> application--effort-items (application) list)
 (defun application--effort-items (application)
   "Return picker items for the active model's supported reasoning efforts."
@@ -629,11 +626,15 @@ combination."
     (application--install-configuration application configuration))
   nil)
 
+(define-condition application-command-invalid-choice (configuration-error)
+  ()
+  (:documentation "A command argument did not name one of the allowed choices."))
+
 (-> application--control-choice (t list) keyword)
 (defun application--control-choice (value choices)
   "Require VALUE to name one of the keyword CHOICES before changing state."
   (unless (member value choices)
-    (error 'configuration-error
+    (error 'application-command-invalid-choice
            :message (format nil "Expected one of ~{~S~^, ~}, not ~S." choices value)))
   value)
 
@@ -1043,7 +1044,7 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
                   :message "The repair turn was not accepted: the session is stopping."))
          (application-present
           application
-          (application-notice-line
+          (terminal-notice-line
            (format nil "queued ~D skipped definition~:P for repair or removal" (length skips))))))))
   nil)
 
@@ -1068,7 +1069,7 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
                  agent (application-agent-observer application))
               (provider-context-budget-error (condition)
                 (application-present-context-refusal application condition)))
-         (terminal-ui-set-compacting (application-ui application) nil)
+         (application-set-compacting application nil)
          (application-set-activity application nil)))))
   nil)
 
@@ -1175,47 +1176,117 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
                                (generation-created-at generation))
                               (generation-compatible-p generation)))))
 
+(-> application--picker-choice (string list) list)
+(defun application--picker-choice (id item)
+  "Return the public choice for ITEM, identified by ID."
+  (list* :id id :label (bounded-string (getf item :name) :limit 256)
+         :description (bounded-string (or (getf item :description) "") :limit 384)
+         (if (stringp (getf item :group))
+             (list :group (bounded-string (getf item :group) :limit 128)))))
+
 (-> application--pick-identifier
     (application &key (:title string) (:items list) (:usage string)
-                 (:empty-notice (option string)) (:hint (or string list))
-                 (:visible-count (integer 1))
-                 (:initial-name (option string))
-                 (:initial-value (or null string keyword))
-                 (:search-p boolean) (:search-key function)
-                 (:on-event (option function)))
-    (or null string keyword))
+     (:empty-notice (option string)) (:hint (or string list)) (:visible-count (integer 1))
+     (:initial-name (option string)) (:initial-value (or null string keyword))
+     (:search-p boolean) (:remove-function (option function)) (:cancel-label string))
+    (values (or null string keyword) keyword))
 (defun application--pick-identifier
-    (application &key (title "select") items (usage "") empty-notice hint
-                      (visible-count *terminal-ui-visible-completions*)
-                      initial-name initial-value search-p
-                      (search-key #'terminal-ui--picker-default-search-text)
-                      on-event)
-  "Pick an identifier from ITEMS, returning NIL on cancellation.
-
-Signal a usage error on non-interactive terminals. If ITEMS is empty, present
-EMPTY-NOTICE and return NIL. Forward HINT, VISIBLE-COUNT, INITIAL-NAME,
-INITIAL-VALUE, SEARCH-P, SEARCH-KEY, and ON-EVENT to TERMINAL-UI-SELECT."
-  (block nil
-    (let ((ui (application-ui application)))
-      (unless (terminal-interactive-p (terminal-ui-terminal ui))
-        (error 'configuration-error :message usage))
-      (unless items
-        (when empty-notice
-          (application-present application (application-hint-line empty-notice)))
-        (return nil))
-      (terminal-ui-select
-       ui
-       :title                   title
-       :items                   items
-       :hint                    hint
-       :visible-count           visible-count
-       :initial-name            initial-name
-       :initial-value           initial-value
-       :search-p                search-p
-       :search-key              search-key
-       :on-event                on-event
-       :external-event-function *application-picker-external-event-function*
-       :resize-callback         #'application-pending-terminal-size))))
+    (application &key (title "select") items (usage "") empty-notice hint visible-count
+      initial-name initial-value search-p remove-function (cancel-label "Cancel"))
+  "Offer the choices in ITEMS in a picker for APPLICATION.
+Return the selected value and :ACCEPTED. If a choice is removed, call
+REMOVE-FUNCTION and return NIL and :ACCEPTED. Otherwise return NIL and the
+closing status if there is no selection."
+  (declare (ignore hint visible-count))
+  (declare (special *application-input-picker-interrupted-p*))
+  (unless items
+    (if empty-notice (application-present application (application-hint-line empty-notice)))
+    (return-from application--pick-identifier (values nil ':unavailable)))
+  (let* ((identifiers (loop for item in items collect (make-identifier)))
+         (entries     (mapcar #'cons identifiers items))
+         (default     (find-if (lambda (item)
+                                 (or (and initial-value (equal initial-value (getf item :value)))
+                                     (and initial-name (equal initial-name (getf item :name)))))
+                               items))
+         (default-id  (and default (nth (position default items) identifiers)))
+         (matches     entries)
+         (page-size   32)
+         (offset      (* page-size (floor (or (position default-id identifiers :test #'equal) 0)
+                                          page-size)))
+         (interaction nil))
+    (labels ((page ()
+               "Return the content, actions and answer schemas for the current page."
+               (let* ((items   (subseq matches offset (min (length matches) (+ offset page-size))))
+                      (ids     (mapcar #'first items))
+                      (actions (list (list :id ':cancel :label cancel-label)))
+                      (schemas (list '(:action :cancel :schema (:type :null)))))
+                 (if ids
+                     (progn
+                       (push '(:id :choose :label "Choose") actions)
+                       (push (list :action ':choose :schema (list :type ':string :enum ids)) schemas)
+                       (if remove-function
+                           (progn
+                             (push '(:id :remove :label "Remove") actions)
+                             (push (list :action ':remove :schema (list :type ':string :enum ids)) schemas)))))
+                 (if (or search-p (> (length entries) page-size))
+                     (progn
+                       (push '(:id :search :label "Search") actions)
+                       (push '(:action :search :schema (:type :string :max-length 256)) schemas)))
+                 (if (> (length matches) (+ offset page-size))
+                     (progn
+                       (push '(:id :next :label "Next page") actions)
+                       (push '(:action :next :schema (:type :null)) schemas)))
+                 (if (plusp offset)
+                     (progn
+                       (push '(:id :previous :label "Previous page") actions)
+                       (push '(:action :previous :schema (:type :null)) schemas)))
+                 (values (list :choices    (mapcar (lambda (entry)
+                                                    (application--picker-choice (first entry) (rest entry)))
+                                                 items)
+                               :default-id (and (member default-id ids :test #'equal) default-id))
+                         (nreverse actions) (nreverse schemas)))))
+      (unwind-protect
+           (loop
+             (multiple-value-bind (content actions schemas) (page)
+               (if interaction
+                   (unless (application-interaction-revise
+                            interaction :content content :actions actions :answer-schema schemas)
+                     (setf *application-input-picker-interrupted-p* t)
+                     (return (values nil (application-interaction-close interaction ':unavailable))))
+                   (setf interaction (application-interaction-open
+                                      application :kind ':picker :title title :content content
+                                      :actions actions :answer-schema schemas))))
+             (unless interaction
+               (if (or *application-interaction-owner* *application-interaction-picker-token*)
+                   (setf *application-input-picker-interrupted-p* t)
+                   (error 'configuration-error :message usage))
+               (return (values nil ':unavailable)))
+             (multiple-value-bind (action value reason) (application-interaction-await interaction)
+               (unless (eq reason ':accepted)
+                 (setf *application-input-picker-interrupted-p* t)
+                 (return (values nil reason)))
+               (case action
+                 (:cancel
+                  (return (values nil ':cancelled)))
+                 (:choose
+                  (let ((item (rest (assoc value entries :test #'equal))))
+                    (return (values (or (getf item :value) (getf item :name)) ':accepted))))
+                 (:remove
+                  (funcall remove-function (rest (assoc value entries :test #'equal)))
+                  (return (values nil ':accepted)))
+                 (:search
+                  (setf offset 0
+                        matches (remove-if-not (lambda (entry)
+                                                 (let ((item (rest entry)))
+                                                   (or (search value (getf item :name) :test #'char-equal)
+                                                       (search value (or (getf item :description) "")
+                                                               :test #'char-equal))))
+                                               entries)))
+                 (:next
+                  (incf offset page-size))
+                 (:previous
+                  (decf offset page-size)))))
+        (if interaction (application-interaction-close interaction))))))
 
 (-> application--channel-remove-confirm-items (list) list)
 (defun application--channel-remove-confirm-items (item)
@@ -1241,7 +1312,8 @@ presentation groups once before building items, using the sidebar's policy."
   (let* ((world   (handler-case (application-world application) (autolith-error nil nil)))
          (paths   (and world (world-channel-paths world)))
          (current (conversation-identifier (application-conversation application)))
-         (served  (world-channel-served-identifiers (application-configuration application))))
+         (served  (world-channel-served-identifiers (application-configuration application)
+                                                   :server (application-world-server application))))
     (when world
       (let* ((inbox  (world-inbox-channel world))
              (channels
@@ -1313,130 +1385,19 @@ searches every task directory."
 
 (-> application--pick-channel (application) (option string))
 (defun application--pick-channel (application)
-  "Pick a channel to switch to, with removal of a channel by the Delete key and a confirmation step."
-  (let* ((browse-title "switch channel")
-         (browse-hint  (list (terminal-span ':legend-accent "Enter")
-                             (terminal-span ':legend-dim " select ")
-                             (terminal-span ':legend-accent "Delete")
-                             (terminal-span ':legend-dim " remove ")
-                             (terminal-span ':legend-accent "Escape")
-                             (terminal-span ':legend-dim " cancel")))
-         (confirm-hint (list (terminal-span ':legend-accent "Enter")
-                             (terminal-span ':legend-dim " confirm ")
-                             (terminal-span ':legend-accent "Escape")
-                             (terminal-span ':legend-dim " return")))
-         (mode         ':browse)
-         (pending      nil)
-         (browse-items (application--channel-items application))
-         (current-identifier
-           (conversation-identifier
-            (application-conversation application))))
-    (labels ((refresh-items ()
-               "Reload browse items from disk."
-               (setf browse-items
-                     (application--channel-items application)))
-
-             (selected-item (selector)
-               "Return SELECTOR's currently highlighted item, or NIL."
-               (let ((selection (selector-selection selector))
-                     (items     (selector-items selector)))
-                 (and selection
-                      items
-                      (<= 0 selection (1- (length items)))
-                      (nth selection items))))
-
-             (browse-action (&optional selected-value)
-               "Return the picker action that restores the browse list."
-               (if browse-items
-                   (list ':replace browse-title browse-items browse-hint
-                         selected-value)
-                   (list ':cancel)))
-
-             (on-event (event selector)
-               "Handle delete confirmation inside the channel picker."
-               (ecase mode
-                 (:browse
-                  (cond
-                    ((eq event ':delete)
-                     (let ((item (selected-item selector)))
-                       (cond
-                         ((null item)
-                          ':continue)
-                         ((string= (getf item :value) current-identifier)
-                          (application-present
-                           application
-                           (application-failure-line "this terminal shows that channel; switch away to remove it"))
-                          ':continue)
-                         (t
-                          (setf mode ':confirm
-                                pending item)
-                          (list
-                           ':replace
-                           (format nil "remove ~A?" (string-trim " " (getf item :name)))
-                           (application--channel-remove-confirm-items item)
-                           confirm-hint)))))
-                    (t
-                     nil)))
-                 (:confirm
-                  (cond
-                    ((eq event ':escape)
-                     (let ((selected-value (and pending (getf pending :value))))
-                       (setf mode ':browse
-                             pending nil)
-                       (browse-action selected-value)))
-                    ((member event '(:interrupt :end-of-input :stream-end)
-                             :test #'eq)
-                     (list ':cancel))
-                    ((eq event ':submit)
-                     (let ((choice         (selected-item selector))
-                           (selected-value (and pending (getf pending :value))))
-                       (cond
-                         ((and choice
-                               (eq (getf choice :value) ':remove)
-                               pending)
-                           ;; End the modal before filesystem cleanup. Clinedi calls
-                           ;; this callback under the presentation lock.
-                          (setf mode ':remove)
-                          (list ':accept selected-value))
-                         (t
-                          (setf mode ':browse
-                                pending nil)
-                          (browse-action selected-value)))))
-                    ((and (listp event) (eq (first event) ':insert))
-                     (let ((selected-value (and pending (getf pending :value))))
-                       (setf mode ':browse
-                             pending nil)
-                       (browse-action selected-value)))
-                    (t
-                     nil))))))
-      (loop
-        (let ((selected
-                (application--pick-identifier
-                 application
-                 :title         browse-title
-                 :items         browse-items
-                 :hint          browse-hint
-                 :initial-value current-identifier
-                 :on-event      #'on-event
-                 :usage         "Usage: (open \"ID\")"
-                 :search-p      t
-                 :empty-notice  "no other channels exist")))
-          (unless (eq mode ':remove)
-            (return selected))
-          (let* ((ui                (application-ui application))
-                 (previous-activity (terminal-ui-local-activity ui)))
-            (unwind-protect
-                 (progn
-                   (application-set-local-activity application "removing channel")
-                   (handler-case
-                       (application--delete-channel application (getf pending :value)
-                                                    :tool-name "(open)" :allow-unrecorded-p nil)
-                     (autolith-error (condition)
-                       (application-present application
-                                            (application-failure-line (autolith-error-message condition))))))
-              (application-set-local-activity application previous-activity)))
-          (setf mode ':browse pending nil)
-          (refresh-items))))))
+  "Show the channel picker for APPLICATION. Return the selected channel identifier
+or NIL if no channel is selected. Request approval if another channel is marked for removal."
+  (let ((current (conversation-identifier (application-conversation application))))
+    (application--pick-identifier
+     application :title "Switch channel" :items (application--channel-items application)
+     :initial-value current :search-p t :usage "Usage: (open \"ID\")"
+     :empty-notice "No other channels exist."
+     :remove-function
+     (lambda (item)
+       (let ((identifier (getf item :value)))
+         (if (equal identifier current)
+             (application-present application (terminal-failure-line "Switch away before removing this channel."))
+             (application--delete-channel application identifier :tool-name "(open)" :allow-unrecorded-p nil)))))))
 
 (-> application--agent-items (application) list)
 (defun application--agent-items (application)
@@ -1475,13 +1436,19 @@ searches every task directory."
                                 :usage        usage
                                 :empty-notice "no agents exist"))
 
+(-> application--notify-command-client (application keyword list) boolean)
+(defun application--notify-command-client (application topic data)
+  "Send TOPIC and DATA through the current client route in APPLICATION.
+Return true if the event was published."
+  (and *application-client-route*
+       (application-client-route-event application *application-client-route* topic :data data)))
+
 (-> application--prefill-call (application string string) null)
 (defun application--prefill-call (application operator argument)
-  "Put (OPERATOR \"ARGUMENT\" \"\") in the input with the cursor in its empty string, for the person to finish."
-  (let ((ui (application-ui application)))
-    (terminal-ui-set-input ui (format nil "(~A ~S \"\")" operator argument))
-    (dotimes (index 2)
-      (terminal-ui-edit-input ui ':left)))
+  "Give the calling client a draft of OPERATOR with ARGUMENT and an empty string."
+  (unless (application--notify-command-client application ':prefill
+                                              (list :text (format nil "(~A ~S \"\")" operator argument)))
+    (error 'configuration-error :message (format nil "Supply the last argument to ~A." operator)))
   nil)
 
 (-> application--pick-model
@@ -1550,7 +1517,6 @@ selected."
        (not (application-input-controller-stopping-p controller))
        (not (application-input-controller-failure controller))
        (not (application-input-controller-queued-work-paused-p controller))
-       (not (application-world-terminal-paused-p application))
        (not (application-world-held-p application))
        (not (application-job-completions-awaited-p application))
        (application-clients-attached-p application)))
@@ -1567,7 +1533,6 @@ selected."
 (defun application-maybe-offer-project-adaptation (application)
   "Offer voluntary AUTOLITH.org creation after qualifying attached work."
   (let* ((configuration (application-configuration application))
-         (ui            (application-ui application))
          (controller    (application-input-controller application))
          (project-root
            (workspace-project-root
@@ -1579,7 +1544,7 @@ selected."
         (with-lock-held ((application-input-controller-lock controller))
           (setf (application-input-controller-project-adaptation-offer-p controller) t))
         (return-from application-maybe-offer-project-adaptation nil)))
-    (when (terminal-interactive-p (terminal-ui-terminal ui))
+    (when (application-interaction-available-p application ':picker)
       (handler-case
           (when (and (project-adaptation-offer-due-p
                       configuration project-root)
@@ -1645,292 +1610,7 @@ selected."
   nil)
 
 
-;;;; -- Authentication and Checkpoint Commands --
-
-(-> application--authentication-provider-items (application) list)
-(defun application--authentication-provider-items (application)
-  "Return all registered providers, marking the selected provider."
-  (let ((current-provider (configuration-model-provider-name
-                           (application-configuration application))))
-    (loop for registration in (provider-registrations)
-          for name = (provider-registration-name registration)
-          collect (list :name     name
-                        :argument nil
-                        :description
-                        (let ((description
-                                (or (provider-registration-description registration)
-                                    "registered provider")))
-                          (if (and current-provider
-                                   (string= name current-provider))
-                              (format nil "~A (current provider)" description)
-                              description))))))
-
-(-> application--authentication-provider-visible-count (application) (integer 1))
-(defun application--authentication-provider-visible-count (application)
-  "Show up to twenty providers in fullscreen, otherwise use the inline limit."
-  (if (terminal-ui-fullscreen-p (application-ui application))
-      20
-      *terminal-ui-visible-completions*))
-
-(-> application--pick-authentication-provider (application) (option string))
-(defun application--pick-authentication-provider (application)
-  "Prompt for one registered provider to authenticate."
-  (application--pick-identifier
-   application :title "pick the provider to authenticate"
-   :items             (application--authentication-provider-items application)
-   :visible-count     (application--authentication-provider-visible-count application)
-   :initial-name      (configuration-model-provider-name (application-configuration application))
-   :search-p t :usage "Usage: (auth \"PROVIDER\")"
-   :empty-notice      "No registered providers exist."))
-
-(-> application--authentication-provider (application string) model-provider)
-(defun application--authentication-provider (application provider-name)
-  "Return APPLICATION's named provider for authentication."
-  (provider-authentication-provider
-   (application-configuration application)
-   provider-name
-   :reasoning-summaries-p (application-reasoning-traces-p application)))
-
-(defclass application-authentication-input-stream
-    (trivial-gray-streams:fundamental-character-input-stream)
-  ((terminal
-    :initarg       :terminal
-    :reader        application-authentication-input-stream-terminal
-    :type          terminal
-    :documentation "The terminal whose client supplies hidden authentication input.")
-   (pending
-    :initform      ""
-    :accessor      application-authentication-input-stream-pending
-    :type          string
-    :documentation "The completed input line still being consumed.")
-   (position
-    :initform      0
-    :accessor      application-authentication-input-stream-position
-    :type          (integer 0)
-    :documentation "The next character index in PENDING."))
-  (:documentation "A hidden line stream consuming the events of one terminal's client."))
-
-(-> application-authentication-input-stream--fill
-    (application-authentication-input-stream)
-    boolean)
-(defun application-authentication-input-stream--fill (stream)
-  "Read one hidden world-terminal line into STREAM and report success."
-  (let ((terminal   (application-authentication-input-stream-terminal stream))
-        (characters (make-array 64
-                                :element-type 'character
-                                :adjustable   t
-                                :fill-pointer 0)))
-    (loop
-      (let ((event (terminal-read-event terminal)))
-        (cond
-          ((and (consp event)
-                (eq (first event) ':line)
-                (stringp (second event)))
-           (loop for character across (second event)
-                 do (vector-push-extend character characters))
-           (vector-push-extend #\Newline characters)
-           (setf (application-authentication-input-stream-pending stream)
-                 (coerce characters 'string)
-                 (application-authentication-input-stream-position stream) 0)
-           (return t))
-          ((characterp event)
-           (vector-push-extend event characters))
-          ((and (consp event)
-                (member (first event) '(:insert :paste) :test #'eq)
-                (stringp (second event)))
-           (loop for character across (second event)
-                 do (vector-push-extend character characters)))
-          ((eq event ':backspace)
-           (when (plusp (fill-pointer characters))
-             (decf (fill-pointer characters))))
-          ((eq event ':submit)
-           (vector-push-extend #\Newline characters)
-           (setf (application-authentication-input-stream-pending stream)
-                 (coerce characters 'string)
-                 (application-authentication-input-stream-position stream) 0)
-           (return t))
-          ((member event '(:interrupt :escape :stream-end) :test #'eq)
-           (return nil))
-          ((eq event ':end-of-input)
-           ;; Nobody is left at the channel's clients to type the rest.
-           (unless (terminal-interactive-p terminal)
-             (return nil))
-           (sleep 0.01)))))))
-
-(defmethod trivial-gray-streams:stream-read-char
-    ((stream application-authentication-input-stream))
-  "Read the next hidden authentication character from STREAM."
-  (loop
-    for pending = (application-authentication-input-stream-pending stream)
-    for position = (application-authentication-input-stream-position stream)
-    when (< position (length pending))
-      do (setf (application-authentication-input-stream-position stream)
-               (1+ position))
-         (return (char pending position))
-    unless (application-authentication-input-stream--fill stream)
-      do (return ':eof)))
-
-(defmethod trivial-gray-streams:stream-listen
-    ((stream application-authentication-input-stream))
-  "Return true when STREAM has buffered or queued world-terminal input."
-  (or (< (application-authentication-input-stream-position stream)
-         (length (application-authentication-input-stream-pending stream)))
-      (terminal-input-ready-p
-       (application-authentication-input-stream-terminal stream))))
-
-(-> application--authentication-ui-suspend (terminal-ui) null)
-(defun application--authentication-ui-suspend (ui)
-  "Dismiss UI's live rows and suppress repaint without stopping transport."
-  (with-terminal-ui-locked (ui)
-    (setf (terminal-ui-live-output-suspended-p ui) t)
-    (when (terminal-ui-started-p ui)
-      (live-region-dismiss (terminal-ui-live-region ui))))
-  nil)
-
-(-> application--authentication-ui-resume (terminal-ui) null)
-(defun application--authentication-ui-resume (ui)
-  "Resume and repaint UI's live rows after authentication output."
-  (with-terminal-ui-locked (ui)
-    (setf (terminal-ui-live-output-suspended-p ui) nil)
-    (when (terminal-ui-started-p ui)
-      (terminal-ui--paint-live ui)))
-  nil)
-
-(-> application-call-with-authentication-ui (terminal-ui boolean function) t)
-(defun application-call-with-authentication-ui (ui stop-ui-p function)
-  "Call FUNCTION with provider-owned I/O, restoring the console on every exit."
-  (terminal-ui-call-with-blocked-status
-   ui ':auth
-   (lambda ()
-     (cond
-       ;; A hosted channel has no screen to give the provider: its output
-       ;; shows in the transcript, which a page such as the tour gives way
-       ;; to meanwhile, and its input comes from the client.
-       ((typep ui 'channel-presentation)
-        (let ((suspended-p (terminal-ui-live-output-suspended-p ui)))
-          (unwind-protect
-               (progn
-                 (with-terminal-ui-locked (ui)
-                   (setf (terminal-ui-live-output-suspended-p ui) nil)
-                   (terminal-ui--paint-live ui))
-                 (funcall function))
-            (with-terminal-ui-locked (ui)
-              (setf (terminal-ui-live-output-suspended-p ui) suspended-p)))))
-       ((and (terminal-ui-fullscreen-p ui)
-             (fullscreen-terminal-ui-active-p ui))
-        (let ((terminal            (terminal-ui-terminal ui))
-              (output-mode         nil)
-              (transport-stopped-p nil))
-          (unwind-protect
-               (progn
-                 (with-terminal-ui-locked (ui)
-                   (setf (terminal-ui-live-output-suspended-p ui) t)
-                   (terminal--write terminal (mouse-reporting-disable-sequence))
-                   (when stop-ui-p
-                     (setf transport-stopped-p t)
-                     (terminal-stop terminal))
-                   (setf output-mode (platform-terminal-enable-fullscreen *platform*))
-                   (terminal-ui-fullscreen-invalidate ui)
-                   (terminal-ui-boot-screen ui ':authenticating "Provider authentication in progress"))
-                 (funcall function))
-            (with-terminal-ui-locked (ui)
-              (unwind-protect
-                   (platform-terminal-restore-fullscreen *platform* output-mode)
-                (unwind-protect
-                     (when transport-stopped-p
-                       (terminal-start terminal))
-                  (terminal-ui-fullscreen-invalidate ui)
-                  (unwind-protect
-                       (terminal--write terminal (mouse-reporting-enable-sequence))
-                    (application--authentication-ui-resume ui))))))))
-       (t
-        (unwind-protect
-             (progn
-               (if stop-ui-p
-                   (terminal-ui-stop ui)
-                   (application--authentication-ui-suspend ui))
-               (funcall function))
-          (if stop-ui-p
-              (terminal-ui-start ui)
-              (application--authentication-ui-resume ui))))))))
-
-(defgeneric terminal-authentication-streams (terminal)
-  (:documentation
-   "Return authentication input, output, UI-stop, echo, and descriptor state for TERMINAL."))
-
-(defmethod terminal-authentication-streams ((terminal terminal))
-  "Use the process standard streams for an application-provided TERMINAL."
-  (declare (ignore terminal))
-  (values *standard-input* *standard-output* t nil
-          (api-key--input-file-descriptor *standard-input* nil)))
-
-(defmethod terminal-authentication-streams ((terminal stream-terminal))
-  "Use STREAM-TERMINAL's direct streams and input descriptor."
-  (values (stream-terminal-input-stream terminal)
-          (stream-terminal-output-stream terminal)
-          t nil
-          (stream-terminal-input-file-descriptor terminal)))
-
-(defmethod terminal-authentication-streams ((terminal presentation-terminal))
-  "Read a hosted channel's client events as hidden input and show output in its transcript."
-  (values
-   (make-instance 'application-authentication-input-stream
-                  :terminal terminal)
-   (make-instance 'presentation-output-stream
-                  :terminal terminal)
-   nil t nil))
-
-(-> application--authentication-streams
-    (application)
-    (values stream stream boolean boolean (option integer)))
-(defun application--authentication-streams (application)
-  "Return authentication streams and state selected by APPLICATION's terminal."
-  (terminal-authentication-streams
-   (terminal-ui-terminal (application-ui application))))
-
-(-> application-authenticate
-    (application string &optional t)
-    null)
-(defun application-authenticate (application provider-name &optional method)
-  "Authenticate APPLICATION's explicitly named provider using optional METHOD."
-  (let* ((ui       (application-ui application))
-         (provider (application--authentication-provider application provider-name))
-         (message  nil))
-    (provider--authentication-method provider method)
-    (application-present
-     application
-     (format nil "Authenticating provider ~A." provider-name))
-    (multiple-value-bind
-          (input output stop-ui-p input-echo-disabled-p input-file-descriptor)
-        (application--authentication-streams application)
-      (terminal-ui-call-with-exclusive-input
-       ui
-       (lambda ()
-         (application-call-with-authentication-ui
-          ui stop-ui-p
-          (lambda ()
-            (let ((*standard-input*                input)
-                  (*standard-output*               output)
-                  (*api-key-input-echo-disabled-p* input-echo-disabled-p)
-                  (*api-key-input-file-descriptor* input-file-descriptor)
-                  (*api-key-output-styled-p*
-                    (terminal-styled-p (terminal-ui-terminal ui))))
-              (setf message
-                    (provider-authenticate-with-method
-                     provider method :stream output :open-browser-p t))))))))
-    (application-present application (application-success-line message))
-    (when-let ((model (provider-authenticated-model
-                       (application-configuration application) provider)))
-      (application-set-model application model
-                             :provider (provider-registration-name
-                                        (model-provider-registration provider)))
-      (application-present
-       application
-       (format nil "Active provider: ~A; model: ~A."
-               (configuration-model-provider-name
-                (application-configuration application)) model))))
-  nil)
-
+;;;; -- Checkpoint Command --
 (-> application-checkpoint (application &key (:allow-dirty-p boolean)) null)
 (defun application-checkpoint (application &key allow-dirty-p)
   "Begin a retained generation for APPLICATION.
@@ -1950,20 +1630,20 @@ ALLOW-DIRTY-P permits uncommitted source changes and marks the generation dirty.
          (cond
            ((application-hosted-p application)
             (application-present application
-                                 (application-notice-line
+                                 (terminal-notice-line
                                   (world-server-checkpoint application backend))))
            ((platform-supports-p *platform* ':restartable-image-saver)
             (setf (application-checkpoint-restart-request application)
                   (cons backend generation))
             (application-present
              application
-             (application-notice-line
+             (terminal-notice-line
               (format nil "checkpoint ~A scheduled: Autolith will restart after this command, then resume this session"
                       (generation-identifier generation)))))
            (t
             (application-present
              application
-             (application-notice-line
+             (terminal-notice-line
               (format nil "checkpoint ~A is being published by process ~D"
                       (generation-identifier generation)
                       (generation-coordinator-pid generation)))))))
@@ -2087,15 +1767,15 @@ ALLOW-DIRTY-P permits uncommitted source changes and marks the generation dirty.
                     (application-agent application))))
     (when (typep agent 'agent)
       (setf (agent-hurry-up-p agent) enabled-p)))
-  (let ((ui (and (slot-boundp application 'ui)
-                 (application-ui application))))
-    (when (typep ui 'terminal-ui)
-      (terminal-ui-set-notice
-       ui
-       (if enabled-p
-           "time is of the essence; acting directly with at most two child agents"
-           "hurry-up mode is off")
-       :duration-seconds (if enabled-p 8 3))))
+  (let ((notice (if enabled-p
+                    "time is of the essence; acting directly with at most two child agents"
+                    "hurry-up mode is off"))
+        (ui     (and (slot-boundp application 'ui) (application-ui application))))
+    (cond
+      ((application-hosted-p application)
+       (application-present application notice))
+      ((typep ui 'terminal-ui)
+       (terminal-ui-set-notice ui notice :duration-seconds (if enabled-p 8 3)))))
   nil)
 
 (-> application-hurry-up-command (application &optional t) null)
@@ -2196,12 +1876,17 @@ ALLOW-DIRTY-P permits uncommitted source changes and marks the generation dirty.
 
 (-> application-set-terminal-theme (application keyword) null)
 (defun application-set-terminal-theme (application name)
-  "Persist NAME before installing its styles and repainting the running terminal."
+  "Save the terminal theme NAME in the configuration of APPLICATION.
+Publish the updated state for hosted clients or install the theme locally."
   (terminal-theme-find name)
   (setf (config :terminal-theme (application-configuration application)) name)
-  (if (and (slot-boundp application 'ui) (application-ui application))
-      (terminal-ui-set-theme (application-ui application) name)
-      (terminal-theme-install name))
+  (cond
+    ((application-hosted-p application)
+     (application-clients-publish-state application))
+    ((and (slot-boundp application 'ui) (application-ui application))
+     (terminal-ui-set-theme (application-ui application) name))
+    (t
+     (terminal-theme-install name)))
   nil)
 
 (-> application-apply-setting (application keyword t) null)
@@ -2513,7 +2198,7 @@ The current value and its source sit in aligned columns of their own."
                             *autolith-version*)))))
            (application-present
             application
-            (application-failure-line
+            (terminal-failure-line
              "could not check the release service; the installed release is unchanged"))))))
   nil)
 
@@ -2533,6 +2218,12 @@ The current value and its source sit in aligned columns of their own."
    (application--markdown-body application (application-operation-help application topic)))
   ':continue)
 
+(-> application--navigate-client (application string) boolean)
+(defun application--navigate-client (application identifier)
+  "Send the calling client a request to switch to IDENTIFIER.
+Return true if the request was published."
+  (application--notify-command-client application ':navigate (list :channel-id identifier)))
+
 (define-application-command application--builtin-new-command
     (:name              "new"
      :help-topic        :channels
@@ -2544,67 +2235,22 @@ The current value and its source sit in aligned columns of their own."
      :terminal-behavior :shared)
     (application)
   (let* ((configuration (application-configuration application))
-         (ui            (application-ui application))
-         (terminal      (terminal-ui-terminal ui)))
-    (if (application-presentation application)
-        ;; A hosted channel keeps its conversation and its agent; the new
-        ;; conversation is a channel of its own, and the terminal goes there.
-        (let* ((presentation
-                 (with-terminal-ui-locked (ui)
-                   (list :rows     (terminal-rows terminal)
-                         :columns  (terminal-columns terminal)
-                         :styled-p (not (null (terminal-styled-p terminal))))))
-               (identifier
-                 (getf (rest (world-server-open
-                              (application-world-server application)
-                              (append
-                               (list :directory (namestring (config :working-directory configuration))
-                                     :new-p     t
-                                     :switch-p  t)
-                               presentation)))
-                       :session-id))
-               (display (conversation-identifier-display identifier)))
-          (unless (application-client-tell application ':switch :session-id identifier)
-            (application-present
-             application
-             (application-notice-line (format nil "new channel ~A opened; (open ~S) goes there"
-                                              display display)))))
-        (progn
-          ;; A standalone session replaces its own conversation instead of
-          ;; changing the client's attachment. Never replace it during a turn.
-          (when (and (application-input-controller application)
-                     (application-input-controller-turn-active-p
-                      (application-input-controller application)))
-            (error 'configuration-error
-                   :message "A standalone session can start a new conversation only when its turn has finished."))
-          (application-install-conversation application (conversation-create configuration))
-          (terminal-ui-reset-transcript (application-ui application))
-          (application-present
-           application
-           (application-notice-line
-            (format nil "started conversation ~A"
-                    (conversation-identifier-display
-                     (conversation-identifier (application-conversation application)))))))))
+         (server        (application-world-server application))
+         (result        (world-server-open server (list :directory (namestring (config :working-directory configuration))
+                                                       :new-p t :switch-p t)))
+         (identifier    (getf result :channel-id)))
+    (unless (application--navigate-client application identifier)
+      (application-present application (terminal-notice-line
+                                        (format nil "Opened channel ~A." (conversation-identifier-display identifier))))))
   ':continue)
 
 (-> application--switch-target (application string) string)
 (defun application--switch-target (application designator)
-  "Return the identifier of the channel DESIGNATOR names, among registered and running channels.
-
-A channel opened moments ago has no durable record and so no world channel
-yet, but its session is published, so the running sessions are searched when
-the world knows no such channel."
-  (let* ((configuration (application-configuration application))
-         (channel       (world-channel-designated (world-load configuration) designator
-                                                  :error-p nil)))
-    (or (and channel (channel-identifier channel))
-        (handler-case
-            (world-terminal--record-session-id (rest (world-terminal--find-record configuration designator)))
-          (world-terminal-error () nil))
-        (handler-case (main-resolve-conversation configuration designator)
-          (configuration-error (condition)
-            (error 'world-error :message (autolith-error-message condition)
-                   :pathname nil :operation ':resolve :identifier designator))))))
+  "Return the identifier of the channel resolved from DESIGNATOR."
+  (getf (world-catalogue-resolve
+         (world-server-catalogue (application-world-server application)) designator
+         :channel-id (conversation-identifier (application-conversation application)))
+        :channel-id))
 
 (-> application--channel-or-ask (application string &key (:title string) (:usage string)) (option string))
 (defun application--channel-or-ask (application designator &key title usage)
@@ -2622,14 +2268,14 @@ show."
                                :usage usage))
     (world-error (condition)
       (application-present application
-                           (application-failure-line (autolith-error-message condition)))
+                           (terminal-failure-line (autolith-error-message condition)))
       nil)))
 
 (-> application--pick-among (application string list &key (:title string) (:usage string)) (option string))
 (defun application--pick-among (application designator channels &key title usage)
   "Let the person pick one of CHANNELS, which DESIGNATOR matches alike, or list them when no picker can show."
   (let ((identifiers (mapcar #'channel-identifier channels)))
-    (if (terminal-interactive-p (terminal-ui-terminal (application-ui application)))
+    (if (application-interaction-available-p application ':picker)
         (application--pick-identifier
          application
          :title        (format nil "~A ~S matches ~D channels" title designator (length channels))
@@ -2643,7 +2289,7 @@ show."
         (progn
           (application-present
            application
-           (append (application-failure-line
+           (append (terminal-failure-line
                     (format nil "~S matches ~D channels; use an exact channel path:"
                             designator (length channels)))
                    (loop for channel in channels
@@ -2672,29 +2318,15 @@ show."
                                                        :title "open which channel?"
                                                        :usage "Usage: (open \"NAME-OR-PATH\")")))
          (display    (and identifier (conversation-identifier-display identifier)))
-         (current    (and identifier
-                          (conversation-identifier (application-conversation application))))
-         (controller (and identifier (application-input-controller application))))
+         (current    (conversation-identifier (application-conversation application))))
     (cond
       ((null identifier)
        nil)
       ((string= identifier current)
        (application-present application
-                            (application-notice-line (format nil "already in channel ~A" display))))
-      ((application-presentation application)
-       (unless (application-client-tell application ':switch :session-id identifier)
-         (application-present
-          application
-          (application-failure-line
-           (format nil "no terminal controls this channel to move to ~A" display)))))
-      ((and controller (application-input-controller-turn-active-p controller))
-       (application-present
-        application
-        (application-notice-line
-         (format nil "wait for the turn to finish, then (open ~S)" display))))
-      (t
-       (application-resume-conversation application identifier)
-       (application-render-records application))))
+                            (terminal-notice-line (format nil "already in channel ~A" display))))
+      ((not (application--navigate-client application identifier))
+       (application-present application (terminal-notice-line (format nil "Channel ~A." display))))))
   ':continue)
 
 (define-application-command application--builtin-rename-command
@@ -2733,7 +2365,7 @@ show."
                                        :operation ':rename-participant))))
          (before        (participant-name participant)))
     (world-participant-rename configuration (participant-identifier participant) name)
-    (application-present application (application-notice-line (format nil "@~A is now @~A" before name))))
+    (application-present application (terminal-notice-line (format nil "@~A is now @~A" before name))))
   ':continue)
 
 (define-application-command application--builtin-channel-id-command
@@ -2749,7 +2381,7 @@ show."
   (let ((identifier (conversation-identifier (application-conversation application))))
     (application-present
      application
-     (application-notice-line
+     (terminal-notice-line
       (format nil "channel ~A" (conversation-identifier-display identifier))))
     (values ':continue identifier)))
 
@@ -2783,7 +2415,7 @@ show."
                                           :text    (format nil "~{~A~^ ~}" words))))
       (application-present
        application
-       (application-notice-line
+       (terminal-notice-line
         (format nil "sent to ~{~A~^, ~}~@[; waiting for a full inbox: ~{~A~^, ~}~]"
                 (mapcar #'conversation-identifier-display (getf result :channels))
                 (mapcar #'conversation-identifier-display (getf result :pending)))))))
@@ -2824,13 +2456,8 @@ show."
      :tip               "Use `(auth \"chatgpt\" :device-code)` for device authentication, or `:browser`."
      :busy-behavior     :apply
      :terminal-behavior :exclusive)
-    (application &optional (provider-name nil provider-name-supplied-p) method)
-  (when-let ((provider-name
-               (if provider-name-supplied-p
-                   provider-name
-                   (and *application-command-interactive-p*
-                        (application--pick-authentication-provider application)))))
-    (application-authenticate application provider-name method))
+    (application &optional provider-name method)
+  (application-authenticate application provider-name method)
   ':continue)
 
 (define-application-command application--builtin-model-command
@@ -3013,7 +2640,7 @@ show."
        (application-papercut-entry application identifier))
       (application-present
        application
-       (application-failure-line "usage: (papercut \"ID\"). Run (papercuts) to list reports.")))
+       (terminal-failure-line "usage: (papercut \"ID\"). Run (papercuts) to list reports.")))
   ':continue)
 
 (define-application-command application--builtin-papercut-close-command
@@ -3032,7 +2659,7 @@ show."
        (application-papercut-close-entry application identifier))
       (application-present
        application
-       (application-failure-line "usage: (papercut-close \"ID\"). Run (papercuts) to list reports.")))
+       (terminal-failure-line "usage: (papercut-close \"ID\"). Run (papercuts) to list reports.")))
   ':continue)
 
 (define-application-command application--builtin-skills-command
@@ -3190,7 +2817,7 @@ show."
   (let ((server (application-world-server application)))
     (application-present
      application
-     (application-notice-line
+     (terminal-notice-line
       (if (and server (world-server-cancel-checkpoint server))
           "checkpoint cancelled; every channel goes on"
           "no checkpoint is waiting"))))
@@ -3324,12 +2951,8 @@ show."
      :busy-behavior     :execute
      :terminal-behavior :shared)
     (application)
-  (let ((session (application-channel-endpoint application)))
-    (unless session
-      (error 'world-terminal-error
-             :message   "The channel's terminal endpoint is not ready."
-             :operation ':detach))
-    (world-terminal--detach-terminal session))
+  (unless (application--notify-command-client application ':detach nil)
+    (error 'configuration-error :message "This command requires an attached client."))
   ':continue)
 
 (define-application-command application--builtin-stop-server-command
@@ -3343,5 +2966,5 @@ show."
   (let ((server (application-world-server application)))
     (unless server
       (error 'world-error :operation ':stop :message "This client has no world server."))
-    (world-server--dispatch server ':stop nil))
+    (world-server-stop server :reason "World server stopped."))
   ':continue)

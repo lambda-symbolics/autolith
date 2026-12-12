@@ -162,8 +162,7 @@ again."
     (if server
         (world-server-person-unread-changed server)
         (handler-case
-            (when-let ((entry (world-client-entry configuration)))
-              (world-terminal-query-record entry ':person-unread))
+            (world-startup-call configuration ':person-unread)
           (autolith-error ()
             ;; A checkpointing or stopping server counts again on the next attach.
             nil))))
@@ -240,16 +239,16 @@ letters in order. Without a TOKEN, offer active participants by name."
         (world-mention-completion-entries (world-load configuration) token)
       (autolith-error () nil))))
 
-(-> world-presented (configuration) world)
-(defun world-presented (configuration)
+(-> world-presented (configuration &key (:server (option world-server))) world)
+(defun world-presented (configuration &key server)
   "Return CONFIGURATION's channel catalogue, or an empty world when unreadable."
-  (handler-case (world-channel-catalogue configuration)
-                (autolith-error nil (make-instance 'world))))
+  (handler-case (world-channel-catalogue configuration :server server)
+    (autolith-error () (make-instance 'world))))
 
 (-> application-world (application) world)
 (defun application-world (application)
   "Return APPLICATION's world for presentation, empty when it cannot be read."
-  (world-presented (application-configuration application)))
+  (world-presented (application-configuration application) :server (application-world-server application)))
 
 (-> application--durable-presentation-world (application) world)
 (defun application--durable-presentation-world (application)
@@ -402,7 +401,7 @@ does not stop the turn."
                                                  :sender agent :channel channel :text text)))
       (autolith-error (condition)
         (application-present application
-                             (application-failure-line
+                             (terminal-failure-line
                               (format nil "the reply was not shared: ~A"
                                       (bounded-string (princ-to-string condition) :limit 300))))
         nil))))
@@ -556,10 +555,12 @@ cannot be read counts as present: the world never blocks a session."
 
 (-> application-world-send
     (application &key (:channel (option string)) (:text (option string)) (:mentions list)
-                 (:input (or null string user-message-input)) (:prefer-steering-p boolean))
+                 (:input (or null string user-message-input)) (:prefer-steering-p boolean) (:deliver-p boolean))
     list)
-(defun application-world-send (application &key channel text input mentions (prefer-steering-p t))
-  "Send the person's INPUT, or TEXT from Lisp tell, to CHANNEL or the local channel."
+(defun application-world-send (application &key channel text input mentions (prefer-steering-p t) (deliver-p t))
+  "Send INPUT or TEXT to CHANNEL, defaulting to the local channel.
+
+With DELIVER-P NIL, commit the send and leave delivery and admission to the caller."
   (let ((configuration (application-configuration application)))
     (unless (or channel (application-world--served-channel application))
       (let ((conversation (application-conversation application)))
@@ -580,8 +581,9 @@ cannot be read counts as present: the world never blocks a session."
                                                     :mentions          mentions
                                                     :source            served
                                                     :prefer-steering-p prefer-steering-p
-                                                    :local-channel     served)
-        (when served
+                                                    :local-channel     served
+                                                    :deliver-p         deliver-p)
+        (when (and served deliver-p)
           (application-world-deliver application))))))
 
 (-> application--channel-message-entry (application list (option timestamp)) (values list &optional list))

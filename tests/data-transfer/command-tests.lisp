@@ -93,13 +93,13 @@
                (setf observed nil)
                (application-operation-call application (format nil "data.~A" operation)
                                            archive :workspace workspace)
-               (let ((command (application-command-find (format nil "data.~A" operation))))
-                 (application-command-execute
-                  command application
-                  (application-client-command-invocation
-                   command (list archive :workspace workspace))))
-               (test-assert (equal (first observed) (second observed))
-                            "native command and client arguments select the same typed transfer")))
+              (application-client-invoke
+               application :input          (format nil "(data.~A ~S :workspace ~S)" operation archive workspace)
+                           :admit-function (lambda (backend invocation &key queue-p)
+                                             (declare (ignore queue-p))
+                                             (application-operation-invoke backend application invocation)))
+              (test-assert (and (= 2 (length observed)) (equal (first observed) (second observed)))
+                           "native commands and admitted client calls select the same typed transfer")))
            (setf observed nil)
            (application-operation-call application "data.export" #P"archive.sexp" :all t)
            (test-assert (null (third (first observed))) "native Boolean :all selects every workspace")

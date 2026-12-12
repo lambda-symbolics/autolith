@@ -37,7 +37,7 @@
 (defun application-fact--ambiguous (identifier matches)
   "Report ambiguous IDENTIFIER with exact references for MATCHES."
   (append
-   (application-failure-line (format nil "fact ID ~S is ambiguous" (sanitize-text identifier :single-line-p t)))
+   (terminal-failure-line (format nil "fact ID ~S is ambiguous" (sanitize-text identifier :single-line-p t)))
    (loop for fact in matches
          collect (terminal-span ':dim
                                 (format nil "~%  ~A · ~A"
@@ -47,12 +47,12 @@
 (-> application-fact--missing (string) list)
 (defun application-fact--missing (identifier)
   "Report an IDENTIFIER matching no accessible fact."
-  (application-failure-line
+  (terminal-failure-line
    (format nil "no fact matches ~S; (facts) lists them" (sanitize-text identifier :single-line-p t))))
 
 (-> application-facts-entry (application &key (:query (option string))) list)
 (defun application-facts-entry (application &key query)
-  "List facts using the same inventory and attention order as the fullscreen browser."
+  "List facts in the same attention order as the fact manager."
   (let* ((terms (and query (fact--search-terms query)))
          (items (remove-if-not (lambda (item)
                                 (let ((text (string-downcase (fact-manager-item-search-text item))))
@@ -290,7 +290,7 @@
            (when guard
              (error 'fact-manager-conflict :key reference))
            (return-from application-fact-forget-entry
-             (application-failure-line "cannot retract a derived fact; inspect its supporting facts with (why)")))
+             (terminal-failure-line "You cannot retract a derived fact. Use (why \"ID\") to inspect the supporting facts.")))
          (let* ((id         (node-identifier fact))
                 (assessor   (fact-assessor-create configuration))
                 (before     (knowledge-view-snapshot (fact-assessor-view assessor)))
@@ -329,10 +329,9 @@
      :busy-behavior     :apply
      :terminal-behavior :exclusive)
     (application &optional query)
-  (let ((ui (application-ui application)))
-    (if (and ui (terminal-ui-pages-p ui) (terminal-interactive-p (terminal-ui-terminal ui)))
-        (application-fact-manager application :query query)
-        (application-present application (application-facts-entry application :query query))))
+  (if (application-interaction-available-p application ':fact-manager)
+      (application-fact-manager application :query query)
+      (application-present application (application-facts-entry application :query query)))
   ':continue)
 
 (define-application-command application--builtin-fact-command
@@ -344,14 +343,13 @@
      :busy-behavior     :apply
      :terminal-behavior :exclusive)
     (application &optional identifier)
-  (let ((ui (application-ui application)))
-    (cond
-      ((and ui (terminal-ui-pages-p ui) (terminal-interactive-p (terminal-ui-terminal ui)))
-       (application-fact-manager application :identifier identifier))
-      (identifier
-       (application-present application (application-fact-entry application identifier)))
-      (t
-       (application-present application (application-failure-line "usage: (fact \"ID\"); (facts) lists facts")))))
+  (cond
+    ((application-interaction-available-p application ':fact-manager)
+     (application-fact-manager application :identifier identifier))
+    (identifier
+     (application-present application (application-fact-entry application identifier)))
+    (t
+     (application-present application (terminal-failure-line "Use (fact \"ID\") to open a fact. Use (facts) to list facts."))))
   ':continue)
 
 (define-application-command application--builtin-forget-command
@@ -366,5 +364,5 @@
    application
    (if identifier
        (application-fact-forget-entry application identifier)
-       (application-failure-line "usage: (forget \"ID\"); (facts) lists facts")))
+       (terminal-failure-line "Use (forget \"ID\") to retract a fact. Use (facts) to list facts.")))
   ':continue)

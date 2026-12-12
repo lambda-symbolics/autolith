@@ -11,6 +11,32 @@
   (make-instance 'channel :identifier identifier :owner "user" :workspace workspace
                           :parent parent :title title :created-at 1 :updated-at 1))
 
+(-> world-sidebar-tests--take (world-sidebar list) boolean)
+(defun world-sidebar-tests--take (sidebar observation)
+  "Project a presentation fixture into the catalogue records the panel consumes."
+  (let* ((channels (getf observation :channels))
+         (names    (make-hash-table :test #'equal))
+         (groups   (or (getf observation :groups) (world-repository-workspace-groups channels nil)))
+         (statuses (mapcar (lambda (status)
+                             (list* :channel-id (getf status :session-id) (copy-list status)))
+                           (getf observation :statuses))))
+    (loop for (identifier . name) in (getf observation :names)
+          do (setf (gethash identifier names) name))
+    (loop for (identifier . count) in (getf observation :pending)
+          for record = (find identifier statuses :key (lambda (status) (getf status :channel-id)) :test #'equal)
+          do (if record
+                 (setf (getf (rest (rest record)) :pending) count)
+                 (push (list :channel-id identifier :pending count) statuses)))
+    (world-sidebar--take
+     sidebar
+     (list :topology (test-call-with-function-replacements
+                      (list (list 'world-catalogue--group-key #'identity))
+                      (lambda ()
+                        (world-catalogue--display-records channels :inbox (getf observation :inbox)
+                                                                  :groups groups :names names
+                                                                  :paths  (make-hash-table :test #'equal))))
+           :statuses statuses))))
+
 (-> world-sidebar-tests--lines (world-sidebar &key (:height integer) (:focused-p boolean)) list)
 (defun world-sidebar-tests--lines (sidebar &key (height 16) focused-p)
   "Return SIDEBAR rendered at the test width as plain text lines."
@@ -35,7 +61,8 @@
 (defun test-world-sidebar-rows ()
   "Test the rows name agents on one line and titles on the next, and never spell out an identifier."
   (with-test-configuration (configuration)
-    (let ((sidebar  (world-sidebar-create configuration))
+    (declare (ignore configuration))
+    (let ((sidebar  (world-sidebar-create (constantly nil)))
           (channels (list (world-sidebar-tests--channel "b6uouHJ" "/w/frob/" :title "Sidebar checks")
                           (world-sidebar-tests--channel "c6uouHJ" "/w/frob/" :parent "b6uouHJ" :title "task")
                           (world-sidebar-tests--channel "d6uouHJ" "/w/frob/" :title "Tools")
@@ -44,7 +71,7 @@
           (names    '(("b6uouHJ" . "keeper") ("d6uouHJ" . "fixer"))))
       (flet ((refresh (messages mentions)
                "Refresh the sidebar with the fixer's MESSAGES and MENTIONS counts."
-               (world-sidebar--take
+               (world-sidebar-tests--take
                 sidebar
                 (list :inbox    (make-instance 'channel :identifier "h6uouHJ" :owner "user" :inbox-p t
                                                         :workspace "/w/" :created-at 1 :updated-at 1)
@@ -122,7 +149,8 @@
 (defun test-world-sidebar-home ()
   "Test home folds like any other node of the tree, and the edge bar marks every row of the current channel."
   (with-test-configuration (configuration)
-    (let ((sidebar (world-sidebar-create configuration)))
+    (declare (ignore configuration))
+    (let ((sidebar (world-sidebar-create (constantly nil))))
       (flet ((click (column row)
                "Render the sidebar, then click it at COLUMN and ROW."
                (world-sidebar-tests--lines sidebar)
@@ -130,7 +158,7 @@
 
              (refresh (messages mentions)
                "Refresh the sidebar with the far channel's MESSAGES and MENTIONS counts."
-               (world-sidebar--take
+               (world-sidebar-tests--take
                 sidebar
                 (list :inbox    (make-instance 'channel :identifier "h6uouHJ" :owner "user" :inbox-p t
                                                         :workspace "/w/" :created-at 1 :updated-at 1)
@@ -179,13 +207,14 @@
 (defun test-world-sidebar-tree ()
   "Test the sidebar opens only the way to the current channel, and clicks open, close and switch."
   (with-test-configuration (configuration)
-    (let ((sidebar (world-sidebar-create configuration)))
+    (declare (ignore configuration))
+    (let ((sidebar (world-sidebar-create (constantly nil))))
       (flet ((click (column row)
                "Render the sidebar, then click it at COLUMN and ROW."
                (world-sidebar-tests--lines sidebar :height 20)
                (screen-panel-click sidebar column row)))
         (setf (world-sidebar-current sidebar) "bkid1")
-        (world-sidebar--take
+        (world-sidebar-tests--take
          sidebar
          (list :channels (list (world-sidebar-tests--channel "broot1" "/w/a/")
                                (world-sidebar-tests--channel "bkid1" "/w/a/" :parent "broot1")
@@ -226,7 +255,8 @@
         (test-assert (eq (click 10 1) ':redraw)
                      "a click on the heading only takes the focus"))))
   (with-test-configuration (configuration)
-    (let ((sidebar (world-sidebar-create configuration))
+    (declare (ignore configuration))
+    (let ((sidebar (world-sidebar-create (constantly nil)))
           (root    (make-instance 'channel :identifier "repo-root" :owner "user"
                                            :workspace "/repo/" :created-at 1 :updated-at 1
                                            :repository-key "git:/repo/.git/" :repository-directory "/repo/"))
@@ -247,7 +277,7 @@
                        (declare (ignore arguments))
                        (error "Pure sidebar rebuild attempted repository discovery"))))
          (lambda ()
-           (world-sidebar--take sidebar (list :channels (list root child) :groups (list group)))
+           (world-sidebar-tests--take sidebar (list :channels (list root child) :groups (list group)))
            (test-assert (equal (world-sidebar-tests--keys sidebar)
                                '("git:/repo/.git/" "repo-root" "repo-child"))
                         "precomputed repository groups nest a child from a distinct worktree")
@@ -260,10 +290,10 @@
                   (old-item (aref (world-sidebar-result sidebar) 0))
                   (inputs   (copy-list (world-sidebar-inputs sidebar))))
              (setf (world-sidebar-current sidebar) "repo-root"
-                   (getf inputs :statuses) '((:session-id "repo-child" :state :idle :message-count 4 :mention-count 1)))
+                   (getf inputs :statuses) '((:channel-id "repo-child" :state :idle :message-count 4 :mention-count 1)))
              (world-sidebar--take sidebar inputs)
              (setf inputs (copy-list inputs)
-                   (getf inputs :statuses) '((:session-id "repo-child" :state :idle :message-count 7 :mention-count 2)))
+                   (getf inputs :statuses) '((:channel-id "repo-child" :state :idle :message-count 7 :mention-count 2)))
              (test-assert (world-sidebar--take sidebar inputs)
                           "A status update changes the counts shown on the folded workspace.")
              (let ((workspace (first (world-sidebar-entries sidebar))))
@@ -281,9 +311,10 @@
 (defun test-world-sidebar-keys ()
   "Test a focused sidebar moves, folds, scrolls and acts on its entries with the keyboard and the wheel."
   (with-test-configuration (configuration)
-    (let ((sidebar (world-sidebar-create configuration)))
+    (declare (ignore configuration))
+    (let ((sidebar (world-sidebar-create (constantly nil))))
       (setf (world-sidebar-current sidebar) "bchan03")
-      (world-sidebar--take
+      (world-sidebar-tests--take
        sidebar
        (list :channels (loop for index below 12
                              collect (world-sidebar-tests--channel
@@ -333,7 +364,7 @@
                           (equal (screen-panel-click sidebar 12 8) '(:channel-command :delete))
                           (null (screen-panel-click sidebar 8 8)))
                      "the footer buttons ask for a new channel or to delete the current one")
-        (world-sidebar--take sidebar (list :channels (list (world-sidebar-tests--channel "bchan00" "/w/"))))
+        (world-sidebar-tests--take sidebar (list :channels (list (world-sidebar-tests--channel "bchan00" "/w/"))))
         (rendered)
         (test-assert (and (< (world-sidebar-selected sidebar) 2)
                           (zerop (world-sidebar-scroll-offset sidebar)))
@@ -356,9 +387,10 @@
 (defun test-world-sidebar-filter ()
   "Test typing narrows a focused sidebar to the channels a name, identifier, title or path matches."
   (with-test-configuration (configuration)
-    (let ((sidebar (world-sidebar-create configuration)))
+    (declare (ignore configuration))
+    (let ((sidebar (world-sidebar-create (constantly nil))))
       (setf (world-sidebar-current sidebar) "b6uouHJ")
-      (world-sidebar--take
+      (world-sidebar-tests--take
        sidebar
        (list :channels (list (world-sidebar-tests--channel "b6uouHJ" "/w/frob/" :title "Sidebar checks")
                              (world-sidebar-tests--channel "c6uouHJ" "/srv/www/" :title "Landing page")
@@ -400,7 +432,7 @@
                      "the filter is bounded")
         (screen-panel-event sidebar ':kill-line)
         (enter "not-matched")
-        (world-sidebar--take
+        (world-sidebar-tests--take
          sidebar (list :channels (list (world-sidebar-tests--channel "bfirst1" "/w/a/" :title "queue")
                                        (world-sidebar-tests--channel "bsecnd2" "/w/b/" :title "queue"))
                        :statuses '((:session-id "bfirst1" :state :idle :message-count 7 :mention-count 2)
@@ -413,8 +445,8 @@
         (enter "not-matched")
         (let ((inputs (copy-list (world-sidebar-inputs sidebar))))
           (setf (getf inputs :statuses)
-                '((:session-id "bfirst1" :state :idle :message-count 9 :mention-count 3)
-                  (:session-id "bsecnd2" :state :idle :message-count 5 :mention-count 2)))
+                '((:channel-id "bfirst1" :state :idle :message-count 9 :mention-count 3)
+                  (:channel-id "bsecnd2" :state :idle :message-count 5 :mention-count 2)))
           (world-sidebar--take sidebar inputs))
         (screen-panel-event sidebar ':kill-line)
         (enter "queue")
@@ -429,7 +461,8 @@
 (defun test-world-sidebar-visibility ()
   "Test sidebar visibility follows a terminal's successive fullscreen attachments."
   (with-test-configuration (configuration)
-    (let* ((sidebar  (world-sidebar-create configuration))
+    (declare (ignore configuration))
+    (let* ((sidebar  (world-sidebar-create (constantly nil)))
            (terminal (make-instance 'recording-terminal :columns 120 :rows 30))
            (first    (world-terminal-screen-create :terminal terminal :panel sidebar)))
       (unwind-protect
@@ -462,7 +495,8 @@
 (defun test-world-sidebar-layout ()
   "Test docking at 90 transcript columns and an explicit keyboard-accessible drawer below it."
   (with-test-configuration (configuration)
-    (let ((sidebar (world-sidebar-create configuration)))
+    (declare (ignore configuration))
+    (let ((sidebar (world-sidebar-create (constantly nil))))
       (loop for (columns width) in '((170 37) (100 24))
             do (test-assert (= (screen-panel-width sidebar columns) width)
                             (format nil "beside a channel on ~D columns the sidebar takes ~D" columns width)))
@@ -495,8 +529,8 @@
              (screen   (world-terminal-screen-create :terminal terminal :panel sidebar)))
         (progn
           (setf (world-sidebar-current sidebar) "bhere1")
-          (world-sidebar--take sidebar (list :channels (list (world-sidebar-tests--channel "bhere1" "/w/")
-                                                             (world-sidebar-tests--channel "bthere1" "/w/"))))
+          (world-sidebar-tests--take sidebar (list :channels (list (world-sidebar-tests--channel "bhere1" "/w/")
+                                                              (world-sidebar-tests--channel "bthere1" "/w/"))))
           (test-world-terminal--show-rows screen
                                       (append (make-list 19 :initial-element "") '("composer draft"))
                                       :height 20 :width 80 :cursor-row 19 :cursor-column 14)
@@ -530,15 +564,14 @@
   "Send the side panel's channel commands from a terminal client into its channel's submission path."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((identifier (getf (rest (world-server-tests--open
-                                     (world-client-entry configuration)
-                                     (world-tests--workspace root "sidebar-commands")))
-                              :session-id))
-            (controller (application-input-controller
-                         (world-host-application (world-server--find-host server identifier))))
-            (handle     (symbol-function 'application-input-controller--handle-submission))
-            (lock       (make-lock "sidebar command test"))
-            (submitted  nil))
+      (let* ((identifier (getf (world-server-open
+                                server (list :directory (world-tests--workspace root "sidebar-commands")))
+                              :channel-id))
+             (controller (application-input-controller
+                          (world-host-application (world-server--find-host server identifier))))
+             (handle     (symbol-function 'application-input-controller--handle-submission))
+             (lock       (make-lock "sidebar command test"))
+             (submitted  nil))
        (flet ((submissions ()
                 "Return what the channel's controller was asked to submit, oldest first."
                 (with-lock-held (lock)
@@ -568,177 +601,49 @@
 
 (-> test-world-sidebar-unread () null)
 (defun test-world-sidebar-unread ()
-  "Test the sidebar counts messages since this client last looked, per channel."
-  (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (world-server--reconcile configuration)
-    (let* ((clock    0)
-           (statuses nil)
-           (sidebar  (world-sidebar-create configuration :clock-function (lambda () clock))))
-      (labels ((status (identifier count mentions &key attached-p)
-                 "Return a hosted status of channel IDENTIFIER with COUNT messages and MENTIONS."
-                 (list :session-id identifier :state ':idle :terminal-attached-p attached-p
-                       :message-count count :mention-count mentions))
+  "Test that unread and mention totals survive unloading and reset when viewed."
+  (let* ((sidebar (world-sidebar-create (constantly nil)))
+         (inputs  (list :topology '((:kind :home :channel-id "inbox")
+                                    (:kind :workspace :key "/w/" :name "w" :path "/w")
+                                    (:kind :channel :channel-id "bfirst1" :display-id "bfirst1" :depth 0 :rank 0)
+                                    (:kind :channel :channel-id "bsecnd2" :display-id "bsecnd2" :depth 0 :rank 1)))))
+    (flet ((entry (identifier)
+             "Return the sidebar's row for IDENTIFIER."
+             (world-sidebar-tests--entry sidebar identifier))
 
-               (entry (identifier)
-                 "Return the sidebar's entry of channel IDENTIFIER."
-                 (world-sidebar-tests--entry sidebar identifier))
-
-               (advance ()
-                 "Move the clock past the refresh interval."
-                 (incf clock (* 2 *world-sidebar-refresh-seconds* internal-time-units-per-second))))
-        (test-call-with-function-replacements
-         (list (list 'world-sidebar--statuses
-                     (lambda (candidate) (declare (ignore candidate)) (values statuses t))))
-         (lambda ()
-           (setf (world-sidebar-current sidebar) "bfirst1"
-                 statuses (list (status "bfirst1" 4 1 :attached-p t) (status "bsecnd2" 7 0)))
-           (test-assert (screen-panel-refresh sidebar)
-                        "the first refresh gathers entries")
-           (test-assert (and (eq (sidebar-channel-state (entry "bfirst1")) ':idle)
-                             (sidebar-channel-attached-p (entry "bfirst1"))
-                             (sidebar-entry-current-p (entry "bfirst1"))
-                             (zerop (sidebar-entry-unread (entry "bsecnd2")))
-                             (not (sidebar-entry-current-p (entry "bsecnd2"))))
-                        "a channel seen for the first time starts caught up")
-           (test-assert (not (screen-panel-refresh sidebar))
-                        "a refresh before the interval passes does nothing")
-           (setf statuses (list (status "bfirst1" 6 2 :attached-p t) (status "bsecnd2" 9 1)))
-           (advance)
-           (test-assert (screen-panel-refresh sidebar)
-                        "a refresh after the interval notices new messages")
-           (test-assert (and (zerop (sidebar-entry-unread (entry "bfirst1")))
-                             (zerop (sidebar-channel-mentions (entry "bfirst1")))
-                             (= (sidebar-entry-unread (entry "bsecnd2")) 2)
-                             (= (sidebar-channel-mentions (entry "bsecnd2")) 1))
-                        "the current channel stays caught up while another counts what arrived")
-           (setf (world-sidebar-current sidebar) "bsecnd2")
-           (advance)
-           (screen-panel-refresh sidebar)
-           (test-assert (and (zerop (sidebar-entry-unread (entry "bsecnd2")))
-                             (sidebar-entry-current-p (entry "bsecnd2")))
-                        "looking at a channel catches it up")
-           (setf statuses (list (status "bsecnd2" 9 1)))
-           (world-inbox-append configuration "bfirst1"
-                               (list (make-instance 'world-delivery
-                                                    :identifier  "d1"
-                                                    :time        3000
-                                                    :sender      "bsecnd2"
-                                                    :sender-name "autolith"
-                                                    :sender-kind ':agent
-                                                    :source      "bsecnd2"
-                                                    :target      "bfirst1"
-                                                    :text        "waiting"
-                                                    :mentions    nil
-                                                    :kind        ':post)))
-           (advance)
-           (screen-panel-refresh sidebar)
-           (test-assert (and (eq (sidebar-channel-state (entry "bfirst1")) ':absent)
-                             (= (sidebar-channel-pending (entry "bfirst1")) 1)
-                             (zerop (sidebar-entry-unread (entry "bfirst1"))))
-                        "a channel nobody serves shows its waiting deliveries instead of counts")
-           (let ((inbox (world-tests--inbox configuration)))
-             (world-inbox-append configuration inbox
-                                 (list (make-instance 'world-delivery
-                                                      :identifier  "d2"
-                                                      :time        3000
-                                                      :sender      "bsecnd2"
-                                                      :sender-name "autolith"
-                                                      :sender-kind ':agent
-                                                      :source      "bsecnd2"
-                                                      :target      "bsecnd2"
-                                                      :text        "@user look"
-                                                      :mentions    nil
-                                                      :kind        ':notice)))
-             (advance)
-             (screen-panel-refresh sidebar)
-             (let ((first (first (world-sidebar-entries sidebar))))
-               (test-assert (and (typep first 'sidebar-home)
-                                 (equal (sidebar-entry-identifier first) inbox)
-                                 (= (sidebar-entry-unread first) 1)
-                                 (= 1 (count inbox (world-sidebar-tests--keys sidebar) :test #'equal)))
-                            "the inbox comes first, once, counting the messages waiting there"))))))))
-  nil)
-
-(-> test-world-sidebar-finds-conversations-once () null)
-(defun test-world-sidebar-finds-conversations-once ()
-  "Test repeated sidebar gathers share active storage discovery across task channels."
-  (with-test-configuration (configuration)
-   (world-tests--persisted-conversation configuration "bfirst1" 1000)
-   (world-tests--child-conversation configuration "bcachedkid" :root "bfirst1" :parent "bfirst1"
-    :name "cached" :created-at 1500)
-   (world-tests--child-conversation configuration "bcachedtwo" :root "bfirst1" :parent "bfirst1"
-    :name "cachedtwo" :created-at 1600)
-   (world-server--reconcile configuration)
-   (let ((sidebar        (world-sidebar-create configuration))
-         (subdirectories (symbol-function 'uiop/filesystem:subdirectories))
-         (root           (merge-pathnames "tasks/" (config :data-root configuration)))
-         (scans          0))
-     (test-call-with-function-replacements
-      (list (list 'world-sidebar--statuses (lambda (candidate) (declare (ignore candidate)) (values nil t)))
-            (list 'uiop/filesystem:subdirectories
-                  (lambda (directory)
-                    (when (equal directory root) (incf scans))
-                    (funcall subdirectories directory))))
-      (lambda () (dotimes (index 3) (world-sidebar--gather sidebar))))
-     (test-assert (<= scans 1)
-      "repeated sidebar refreshes scan task roots at most once")))
-  nil)
-
-(-> test-world-sidebar-gathers-apart () null)
-(defun test-world-sidebar-gathers-apart ()
-  "Exercise nonblocking refresh and a second observation over the actual world change feed."
-  (world-server-tests--call
-   (lambda (server configuration root)
-     (declare (ignore server root))
-     (let ((sidebar (world-sidebar-create configuration))
-           (gate    (sb-thread:make-semaphore))
-           (gathers 0)
-           (inputs  (list :channels (list (make-instance 'channel :identifier "bwork1" :owner "user"
-                                                                 :workspace "/w/" :created-at 1 :updated-at 1)))))
-       (test-call-with-function-replacements
-        (list (list 'world-sidebar--gather
-                     (lambda (panel &key domains previous)
-                       (declare (ignore panel domains previous))
-                      (sb-thread:wait-on-semaphore gate)
-                      (incf gathers)
-                      inputs)))
-        (lambda ()
-          (world-sidebar-start sidebar)
-          (unwind-protect
-               (progn
-                 (test-assert (task-tests--wait-until (lambda () (world-sidebar-connection sidebar)) 5)
-                              "the gatherer subscribes before observing the world")
-                 (let ((start (get-internal-real-time)))
-                   (test-assert (and (null (screen-panel-refresh sidebar))
-                                     (< (- (get-internal-real-time) start)
-                                        (* 1/20 internal-time-units-per-second)))
-                                "a refresh while the world is slow to read returns at once"))
-                 (sb-thread:signal-semaphore gate)
-                 (test-assert (and (task-tests--wait-until (lambda () (screen-panel-refresh sidebar)) 5)
-                                   (world-sidebar-tests--entry sidebar "bwork1") (= gathers 1))
-                              "the first subscribed observation appears on refresh")
-                 (setf inputs (list :channels (list (make-instance 'channel :identifier "bwork2" :owner "user"
-                                                                          :workspace "/w/" :created-at 2 :updated-at 2))))
-                 (world-change-notify configuration)
-                 (sb-thread:signal-semaphore gate)
-                 (test-assert (and (task-tests--wait-until (lambda () (screen-panel-refresh sidebar)) 5)
-                                   (world-sidebar-tests--entry sidebar "bwork2") (= gathers 2))
-                              "one invalidation causes the next observation without periodic gathering")
-                 (let ((previous (world-sidebar-gatherer sidebar)))
-                   (world-sidebar-stop sidebar)
-                   (setf inputs (list :channels (list (make-instance 'channel :identifier "bwork3" :owner "user"
-                                                                            :workspace "/w/" :created-at 3 :updated-at 3))))
-                   (world-sidebar-start sidebar)
-                   (sb-thread:signal-semaphore gate)
-                   (test-assert
-                    (and (task-tests--wait-until (lambda () (screen-panel-refresh sidebar)) 5)
-                         (= gathers 3)
-                         (world-sidebar-tests--entry sidebar "bwork3")
-                         (not (sb-thread:thread-alive-p previous))
-                         (not (eq previous (world-sidebar-gatherer sidebar))))
-                    "stopping reaps the old gatherer and restarting establishes a fresh subscription")))
-            (sb-thread:signal-semaphore gate 1000)
-            (world-sidebar-stop sidebar)))))))
+           (observe (statuses)
+             "Present STATUS records against the common topology."
+             (world-sidebar--take sidebar (list* :statuses statuses inputs))))
+      (setf (world-sidebar-current sidebar) "bfirst1")
+      (observe '((:channel-id "bfirst1" :state :idle :terminal-attached-p t :message-count 4 :mention-count 1)
+                 (:channel-id "bsecnd2" :state :idle :message-count 7 :mention-count 0)))
+      (test-assert (and (sidebar-channel-attached-p (entry "bfirst1"))
+                        (zerop (sidebar-entry-unread (entry "bsecnd2"))))
+                   "A newly observed channel starts caught up.")
+      (observe '((:channel-id "bfirst1" :state :idle :message-count 6 :mention-count 2)
+                 (:channel-id "bsecnd2" :state :idle :message-count 9 :mention-count 1)))
+      (test-assert (and (zerop (sidebar-entry-unread (entry "bfirst1")))
+                        (zerop (sidebar-channel-mentions (entry "bfirst1")))
+                        (= (sidebar-entry-unread (entry "bsecnd2")) 2)
+                        (= (sidebar-channel-mentions (entry "bsecnd2")) 1))
+                   "Unread counts accumulate only for the other channel.")
+      (observe '((:channel-id "bfirst1" :state :idle :message-count 6 :mention-count 2)
+                 (:channel-id "bsecnd2" :message-count 9 :mention-count 1)))
+      (test-assert (and (eq (sidebar-channel-state (entry "bsecnd2")) ':absent)
+                        (= (sidebar-entry-unread (entry "bsecnd2")) 2)
+                        (= (sidebar-channel-mentions (entry "bsecnd2")) 1))
+                   "An unloaded channel preserves its unread and mention totals.")
+      (setf (world-sidebar-current sidebar) "bsecnd2")
+      (screen-panel-refresh sidebar)
+      (test-assert (and (zerop (sidebar-entry-unread (entry "bsecnd2")))
+                        (sidebar-entry-current-p (entry "bsecnd2")))
+                   "Looking at a channel catches it up.")
+      (observe '((:channel-id "bfirst1" :pending 1)
+                 (:channel-id "inbox" :pending 2)
+                 (:channel-id "bsecnd2" :state :idle :message-count 9 :mention-count 1)))
+      (test-assert (and (eq (sidebar-channel-state (entry "bfirst1")) ':absent)
+                        (= (sidebar-channel-pending (entry "bfirst1")) 1)
+                        (zerop (sidebar-entry-unread (entry "bfirst1")))
+                        (= (sidebar-entry-unread (entry "inbox")) 2))
+                   "Pending counts appear for an absent channel and the home row.")))
   nil)

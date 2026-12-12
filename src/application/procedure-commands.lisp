@@ -55,9 +55,9 @@ Include the parameters and documentation of the procedures."
                                     (procedure-run (application-tool-context application)
                                                    identifier arguments)))))
     (shell-command-error (condition)
-      (application-failure-line (autolith-error-message condition)))
+      (terminal-failure-line (autolith-error-message condition)))
     (knowledge-error (condition)
-      (application-failure-line (autolith-error-message condition)))))
+      (terminal-failure-line (autolith-error-message condition)))))
 
 (-> application-procedure-retire-entry (application string) list)
 (defun application-procedure-retire-entry (application identifier)
@@ -68,7 +68,7 @@ Include the parameters and documentation of the procedures."
         (list (terminal-span ':success "✓ retired  ")
               (terminal-span ':strong (format nil "~A~%" identifier))))
     (knowledge-error (condition)
-      (application-failure-line
+      (terminal-failure-line
        (format nil "~A (procedures) lists them." (autolith-error-message condition))))))
 
 
@@ -97,7 +97,7 @@ Include the parameters and documentation of the procedures."
    application
    (if identifier
        (application-procedure-run-entry application identifier arguments)
-       (application-failure-line "usage: (run-procedure \"ID\" :NAME VALUE ...). Run (procedures) to list them.")))
+       (terminal-failure-line "usage: (run-procedure \"ID\" :NAME VALUE ...). Run (procedures) to list them.")))
   ':continue)
 
 (define-application-command application--builtin-retire-procedure-command
@@ -112,7 +112,7 @@ Include the parameters and documentation of the procedures."
    application
    (if identifier
        (application-procedure-retire-entry application identifier)
-       (application-failure-line "usage: (retire-procedure \"ID\"). Run (procedures) to list them.")))
+       (terminal-failure-line "usage: (retire-procedure \"ID\"). Run (procedures) to list them.")))
   ':continue)
 
 (define-application-command application--builtin-anneal-command

@@ -1,6 +1,6 @@
 (in-package #:autolith)
 
-;;;; -- World-Terminal Discovery Client --
+;;;; -- World Terminal Client Support --
 
 (defparameter *world-terminal-client-cancelled-p* nil
   "The scoped interactive switch cancellation predicate, or NIL without a cancellation hook.")
@@ -15,200 +15,6 @@
   (when (and *world-terminal-client-cancelled-p* (funcall *world-terminal-client-cancelled-p*))
     (error 'world-terminal-client-cancelled :operation ':switch :message "Channel switch cancelled."))
   nil)
-
-(-> world-terminal--record-session-id (list) string)
-(defun world-terminal--record-session-id (record)
-  "Return RECORD's session identifier."
-  (getf (rest record) :session-id))
-
-(-> world-terminal--record-port (list) integer)
-(defun world-terminal--record-port (record)
-  "Return RECORD's loopback port."
-  (getf (rest record) :port))
-
-(-> world-terminal--record-token (list) string)
-(defun world-terminal--record-token (record)
-  "Return RECORD's private capability token."
-  (getf (rest record) :token))
-
-(-> world-terminal--remove-stale-record (pathname list) null)
-(defun world-terminal--remove-stale-record (pathname expected-record)
-  "Delete PATHNAME only when it still contains EXPECTED-RECORD."
-  (image-daemon:daemon-registry-delete-matching pathname expected-record)
-  nil)
-
-(-> world-terminal--record-stale-p (list condition) boolean)
-(defun world-terminal--record-stale-p (record condition)
-  "Return true if RECORD refers to a dead process or CONDITION reports a refused connection."
-  (let ((pid (getf (rest record) :pid)))
-    (or (and (typep pid '(integer 1 *))
-             (eq (image-daemon:daemon-process-state pid) ':dead))
-        (and (typep condition 'image-daemon:daemon-error)
-             (eq (image-daemon:daemon-error-operation condition) ':connect)
-             (typep (image-daemon:daemon-error-cause condition)
-                    'sb-bsd-sockets:connection-refused-error)))))
-
-(-> world-terminal--query-with-progress (list keyword list) list)
-(defun world-terminal--query-with-progress (record operation arguments)
-  "Wait for OPERATION and its loading notifications without a response deadline."
-  (multiple-value-bind (socket stream)
-      (world-terminal-connect (world-terminal--record-port record))
-    (declare (ignore socket))
-    (unwind-protect
-         (progn
-           (world-terminal--write-request stream operation :token    (world-terminal--record-token record)
-                                                          :arguments arguments)
-           (loop for packet = (world-terminal--read-response stream operation)
-                 until (not (eq (first packet) ':progress))
-                 do (let ((step        (getf (rest packet) :step))
-                          (description (getf (rest packet) :description)))
-                      (unless (and (typep step '(integer 1 6)) (stringp description))
-                        (error 'world-terminal-error :message "Invalid loading notification."
-                                                :operation    operation))
-                      (channel-loading-report step description))
-                 finally (return packet)))
-      ; mallet:suppress no-ignore-errors -- closing the finished connection must not mask its response
-      (ignore-errors (close stream)))))
-
-(-> world-terminal-query-record
-    (cons keyword &optional list)
-    list)
-(defun world-terminal-query-record (entry operation &optional arguments)
-  "Perform OPERATION against endpoint ENTRY, removing its record when the failure shows it is stale."
-  (let* ((pathname   (first entry))
-         (record     (rest entry))
-         (session-id (world-terminal--record-session-id record))
-         (response
-           (handler-case
-                (if (getf arguments :progress-p)
-                    (world-terminal--query-with-progress record operation arguments)
-                    (world-terminal-call
-                     (world-terminal--record-port record)
-                     (world-terminal--record-token record)
-                     operation
-                     :arguments arguments))
-             (error (condition)
-               (when (world-terminal--record-stale-p record condition)
-                 (world-terminal--remove-stale-record pathname record))
-               (error 'world-terminal-error
-                       :message   (format nil "World-Terminal session ~A is unavailable."
-                                          (session-identifier-display
-                                           session-id))
-                      :operation  operation
-                      :session-id session-id
-                      :cause      condition)))))
-    (unless (and (proper-list-p response)
-                 (eq (first response) ':ok))
-      (error 'world-terminal-error
-             :message    (or (getf (rest response) :message)
-                             "The world-terminal endpoint rejected the request.")
-             :operation  operation
-             :session-id session-id
-             :retry-p    (and (proper-list-p response)
-                              (not (null (getf (rest response) :retry-p))))))
-    response))
-
-(-> world-terminal-owner-reachability (pathname string (integer 1)) keyword)
-(defun world-terminal-owner-reachability (pathname identifier owner-pid)
-  "Query one matching owner record without pruning.
-
-Only definite record absence yields :NO-REACHABLE-ENDPOINT. Errors and identity
-mismatches yield :UNKNOWN; neither read nor transport creates or modifies records."
-  (handler-case
-      (let ((before (platform-path-status *platform* pathname)))
-        (unless before
-          (return-from world-terminal-owner-reachability ':no-reachable-endpoint))
-        (with-open-stream (stream (platform-open-regular-file *platform* pathname))
-          (unless (platform-file-status-same-object-p
-                   before (platform-stream-status *platform* stream))
-            (return-from world-terminal-owner-reachability ':unknown))
-          (let ((record (image-daemon:daemon-registry-read-stream
-                         stream :extension-keywords '(:checkpoint-reconnect-id))))
-            (unless (and record
-                         (string= (world-terminal--record-session-id record) identifier)
-                         (eql (getf (rest record) :pid) owner-pid))
-              (return-from world-terminal-owner-reachability ':unknown))
-            (let* ((response (world-terminal-call (world-terminal--record-port record)
-                                                  (world-terminal--record-token record) ':status))
-                   (status   (and (proper-list-p response)
-                                  (eq (first response) ':ok)
-                                  (getf (rest response) :status))))
-              (if (and (proper-list-p status)
-                       (eq (first status) ':world-terminal-status)
-                       (equal (getf (rest status) :session-id) identifier)
-                       (eql (getf (rest status) :pid) owner-pid))
-                  ':reachable
-                  ':unknown)))))
-    (error ()
-      ':unknown)))
-
-(-> world-terminal--handoff-entry (configuration string t) (option cons))
-(defun world-terminal--handoff-entry (configuration identifier record)
-  "Return a discovery entry for RECORD if it describes the opened channel."
-  (when (and (image-daemon:daemon-registry-record-p record)
-             (record-check (rest record) :properties-p t :keyword-keys-p t)
-             (string= (world-terminal--record-session-id record) identifier))
-    (handler-case
-        (cons (world-channel-endpoint-pathname configuration identifier) record)
-      (image-daemon:daemon-error ()
-        nil))))
-
-(-> world-terminal--find-record (configuration string) cons)
-(defun world-terminal--find-record (configuration session-id)
-  "Return CONFIGURATION's endpoint for a channel ID, fragment or resident's name.
-
-Resolve world designators first, including @NAME, bare names and legacy
-aliases. Retain endpoint-only identifier discovery for rescue sessions.
-Ambiguous or parked targets select nothing."
-  (let* ((records (world-terminal-endpoint-records configuration))
-         (channel (handler-case
-                      (world-channel-designated (world-load configuration)
-                                               session-id :error-p nil)
-                    (world-error (condition)
-                      (error 'world-terminal-error
-                             :message    (autolith-error-message condition)
-                             :operation  ':discover
-                             :session-id session-id
-                             :cause      condition))))
-         (matches (if channel
-                      (remove-if-not
-                       (lambda (entry)
-                         (string= (channel-identifier channel)
-                                  (world-terminal--record-session-id (rest entry))))
-                       records)
-                      (identifier-match session-id records
-                                        :key (lambda (entry)
-                                               (world-terminal--record-session-id (rest entry)))))))
-    (cond ((null matches)
-           (error 'world-terminal-error
-                  :message    (format nil "No hosted channel matches ~S." session-id)
-                  :operation  ':discover
-                  :session-id session-id))
-          ((rest matches)
-           (error 'world-terminal-error
-                  :message
-                  (format nil "World-Terminal session ID ~S is ambiguous. Matching sessions: ~{~A~^, ~}."
-                          session-id
-                          (sort (mapcar (lambda (entry)
-                                          (session-identifier-display
-                                           (world-terminal--record-session-id (rest entry))))
-                                        matches)
-                                #'string<))
-                  :operation  ':discover
-                  :session-id session-id))
-          (t
-           (first matches)))))
-
-(-> world-terminal-statuses (configuration) list)
-(defun world-terminal-statuses (configuration)
-  "Return live world-terminal status snapshots, pruning unreachable records."
-  (loop for entry in (world-terminal-endpoint-records configuration)
-        for status =
-          (handler-case
-              (getf (rest (world-terminal-query-record entry ':status)) :status)
-            (world-terminal-error () nil))
-        when status
-          collect status))
 
 (-> world-terminal--status-state-text (list) string)
 (defun world-terminal--status-state-text (status)
@@ -515,30 +321,6 @@ HEADER-P renders field labels rather than status values."
                         styled-p))))))
   nil)
 
-(-> world-terminal--print-response (list stream &key (:styled-p boolean)) null)
-(defun world-terminal--print-response
-    (response stream &key (styled-p (world-terminal--status-output-styled-p stream)))
-  "Print one concise successful world-terminal RESPONSE as a notice line."
-  (let ((operation (getf (rest response) :operation))
-        (channel   (session-identifier-display (getf (rest response) :session-id))))
-    (world-terminal--write-styled-line
-     stream
-     (if (eq operation ':stop)
-         (list (terminal-span ':dim "· ")
-               (terminal-span ':notice "stopping all channels and terminating the world server"))
-         (list (terminal-span ':dim "· ")
-               (terminal-span ':plain "channel ")
-               (terminal-span ':code channel)
-               (terminal-span ':plain (case operation
-                                        (:detach
-                                         " detaches from its terminal")
-                                        (:pause
-                                         " pauses")
-                                        (otherwise
-                                         (format nil ": ~(~A~) requested" operation))))))
-     styled-p))
-  nil)
-
 (-> world-terminal--client-cleanup-failure (string condition) list)
 (defun world-terminal--client-cleanup-failure (stage condition)
   "Describe one cleanup failure with bounded class-only metadata."
@@ -549,47 +331,14 @@ HEADER-P renders field labels rather than status values."
               (if (symbolp name) (bounded-string (symbol-name name) :limit 128) "CONDITION"))
           (error () "CONDITION"))))
 
-(-> world-terminal--wait-for-checkpoint-entry
-    (cons string &key (:cancelled-p (option function))
-          (:allow-later-p boolean))
-    cons)
-(defun world-terminal--wait-for-checkpoint-entry (entry reconnect-id &key cancelled-p allow-later-p)
-  "Wait for ENTRY's authenticated endpoint for RECONNECT-ID until cancellation.
-
-ALLOW-LATER-P accepts a later transition with the same channel, authentication
-token and creation time after a verified endpoint loses a subscription race
-to another checkpoint."
-  (let* ((pathname   (first entry))
-         (old-record (rest entry))
-         (session-id (world-terminal--record-session-id old-record))
-         (token      (world-terminal--record-token old-record)))
-    (loop
-      (when (and cancelled-p (funcall cancelled-p))
-        (error 'world-terminal-error :message "Checkpoint reconnection was cancelled."
-                                :operation ':attach :session-id session-id))
-      (let ((record (image-daemon:daemon-registry-read pathname)))
-        (when (and record
-                   (or (equal (getf (rest record) :checkpoint-reconnect-id) reconnect-id)
-                       (and allow-later-p
-                            (let ((identifier (getf (rest record) :checkpoint-reconnect-id)))
-                              (and (stringp identifier) (plusp (length identifier))))))
-                   (string= (world-terminal--record-session-id record) session-id)
-                   (string= (world-terminal--record-token record) token)
-                   (= (getf (rest record) :created-at) (getf (rest old-record) :created-at))
-                   (handler-case
-                        (eq (first (world-terminal-call (world-terminal--record-port record) token ':status)) ':ok)
-                     (error () nil)))
-          (return (cons pathname record))))
-      (sleep 0.05))))
-
-(-> world-terminal-client-screen-create (&key (:panel t) (:configuration (option configuration))) world-terminal-screen)
-(defun world-terminal-client-screen-create (&key panel configuration)
-  "Return a screen for this process's standard input and output, with PANEL beside the session.
-Use the keybindings in CONFIGURATION."
+(-> world-terminal-client-screen-create (&key (:panel t) (:keybinds hash-table)) world-terminal-screen)
+(defun world-terminal-client-screen-create (&key panel (keybinds *terminal-keybinds-default*))
+  "Return a screen for standard input and output.
+Place PANEL beside the session and use KEYBINDS as the local keybindings."
   (multiple-value-bind (rows columns)
       (terminal-current-size)
     (let ((terminal (stream-terminal-create
-                     :configuration         configuration
+                     :keybinds              keybinds
                      :rows                  rows
                      :columns               columns
                      :input-file-descriptor (terminal-standard-input-file-descriptor))))
@@ -625,99 +374,3 @@ only report it. A detach or connection loss has no EXIT."
   (when (and exit (not (eq mode ':read-only)))
     (uiop:quit (getf exit :status)))
   nil)
-
-
-;;;; -- World-Terminal Command Entry --
-
-(-> world-terminal--client-configuration () configuration)
-(defun world-terminal--client-configuration ()
-  "Create a world-terminal client configuration and ensure its directories exist.
-
-It does not load the site layer: these commands build no theme table or screen."
-  (let ((configuration (configuration-create :defer-provider-validation-p t)))
-    (configuration-ensure-directories configuration)
-    (world-terminal-reconcile-endpoint-records configuration)
-    configuration))
-
-(-> world-terminal--run-status (&key (:sexp-p boolean)) null)
-(defun world-terminal--run-status (&key sexp-p)
-  "Print world-terminal session statuses, as readable forms when SEXP-P."
-  (let* ((configuration (world-terminal--client-configuration))
-         (statuses      (world-terminal-statuses configuration)))
-    (if sexp-p
-        (dolist (status statuses)
-          (write status :stream *standard-output* :readably t)
-          (terpri))
-        (progn
-          (world-client-print-server configuration *standard-output*)
-          (world-terminal-print-statuses statuses))))
-  nil)
-
-(-> world-terminal--reachable-records (configuration) list)
-(defun world-terminal--reachable-records (configuration)
-  "Return endpoint records whose status endpoint is reachable."
-  (loop for entry in (world-terminal-endpoint-records configuration)
-        when (handler-case
-                (world-terminal-query-record entry ':status)
-              (world-terminal-error () nil))
-        collect entry))
-
-(-> world-terminal--session-record (configuration &optional (option string)) cons)
-(defun world-terminal--session-record (configuration &optional session-id)
-  "Return the explicitly selected or sole reachable session record."
-  (if session-id
-      (world-terminal--find-record configuration session-id)
-      (let ((records (world-terminal--reachable-records configuration)))
-        (cond ((null records)
-               (error 'world-terminal-error
-                      :message   "No channel is hosted."
-                      :operation ':discover))
-              ((rest records)
-               (error 'world-terminal-error
-                      :message   (format nil "Several channels are hosted; name one: ~{~A~^, ~}."
-                                         (sort (mapcar (lambda (entry)
-                                                         (session-identifier-display
-                                                          (world-terminal--record-session-id (rest entry))))
-                                                       records)
-                                               #'string<))
-                      :operation ':discover))
-              (t
-               (first records))))))
-
-(-> world-terminal--status-command () clingon:command)
-(defun world-terminal--status-command ()
-  "Return the status command definition."
-  (make-command
-   :name        "status"
-   :description "show the world server and the channels it hosts"
-   :options     (list (make-option ':flag
-                                   :long-name   "sexp"
-                                   :key         ':sexp
-                                   :description "print statuses as readable forms"))
-   :handler
-   (lambda (command)
-     (when (command-arguments command)
-       (error 'world-terminal-error
-               :message  "status accepts no arguments."
-              :operation ':arguments))
-     (world-terminal--run-status
-      :sexp-p (not (null (getopt command ':sexp)))))))
-
-(-> world-terminal--operation-command (string string keyword) clingon:command)
-(defun world-terminal--operation-command (name description operation)
-  "Return a channel OPERATION command definition."
-  (make-command
-   :name        name
-   :description description
-   :usage       "[TARGET]"
-   :handler
-   (lambda (command)
-     (let ((arguments (command-arguments command)))
-       (unless (member (length arguments) '(0 1))
-         (error 'world-terminal-error
-                :message   (format nil "~A accepts at most one channel or agent designator." name)
-                :operation ':arguments))
-       (let* ((configuration (world-terminal--client-configuration))
-              (entry         (world-terminal--session-record configuration (first arguments))))
-         (world-terminal--print-response (world-terminal-query-record entry operation)
-                                    *standard-output*))))))

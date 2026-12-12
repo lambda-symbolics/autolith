@@ -213,7 +213,7 @@ snapshot cannot change the meaning of an already finalized transcript entry."
            (append
             (if (application-ui application)
                 (application--job-completion-entry application (rest record))
-                (application-notice-line
+                (terminal-notice-line
                  (format nil "job ~A: ~(~A~)" (getf notice :job-id) (getf notice :outcome))))
             (list (terminal-span ':plain (string #\Newline))
                   (terminal-span ':notice (format nil "  ~A" reason))))
@@ -222,7 +222,7 @@ snapshot cannot change the meaning of an already finalized transcript entry."
 
 (-> application-job-completions--deliver-terminal (application-input-controller list) null)
 (defun application-job-completions--deliver-terminal (controller ticket)
-  "Recheck terminal consumption and presentation under controller/session authority."
+  "Recheck TICKET under the controller lock and the channel endpoint lock before delivery."
   (let* ((application (application-input-controller-application controller))
          (agent       (application-agent application))
          (session     (application-channel-endpoint application)))
@@ -245,7 +245,7 @@ snapshot cannot change the meaning of an already finalized transcript entry."
                         (application-job-completions--present-terminal application (funcall deliver)))))
                (with-lock-held ((application-input-controller-lock controller))
                  (if session
-                     (with-lock-held ((image-daemon:daemon-runtime-lock session))
+                     (with-lock-held ((channel-endpoint-lock session))
                        (consume))
                      (consume))))))
       (task-completion-deliver agent :identifiers (getf ticket :events) :call-with-delivery #'guard)))
@@ -292,10 +292,8 @@ snapshot cannot change the meaning of an already finalized transcript entry."
 (-> application-job-completions--present-cancellations
     (application-input-controller list) null)
 (defun application-job-completions--present-cancellations (controller ticket)
-  "Drain terminal warnings under controller, session, delivery, then UI locks.
-Scanning and wake callbacks run outside these locks. Pause/resume writers release
-session before acquiring controller; keep the same controller-to-session order
-as ordinary controller admission, without recursively locking the session."
+  "Present pending cancellation warnings for TICKET under the admission locks."
+  ;; Take the controller lock before the endpoint lock, as in ordinary admission.
   (let* ((application (application-input-controller-application controller))
          (session     (application-channel-endpoint application)))
     (flet ((present ()
@@ -317,7 +315,7 @@ as ordinary controller admission, without recursively locking the session."
                   t)))))
       (with-lock-held ((application-input-controller-lock controller))
         (if session
-            (with-lock-held ((image-daemon:daemon-runtime-lock session))
+            (with-lock-held ((channel-endpoint-lock session))
               (present))
             (present)))))
   nil)

@@ -39,7 +39,9 @@
            (test-assert (equal "array" (agentcomms:json-get
                                            (agentcomms:json-get settings "argumentSchema") "type"))
                         "command arguments are arrays"))
-         (acp-session-cancel session)
+         (agentcomms:client-set-mode client identifier "full-access")
+         (setf (acp-session-test-wire-events client) nil)
+         (agentcomms:client-cancel client identifier)
          (let* ((response (agentcomms:client-agent-request
                            client "_autolith/invoke"
                            (agentcomms:json-object "sessionId" identifier
@@ -47,32 +49,37 @@
                 (outcome  (agentcomms:json-get response "outcome"))
                 (decoded  (application-operation-test-tool-arguments tool)))
            (test-assert (equal "ok" outcome)
-                        (format nil "invocation after cancellation succeeds (outcome ~S, condition type ~S)"
+                        (format nil "The invocation after cancellation succeeds (outcome ~S, condition type ~S)."
                                 outcome (agentcomms:json-get response "conditionType")))
-           (test-assert (equal "full-access allow: approved"
-                               (agentcomms:json-get (agentcomms:json-get response "value") "result"))
-                        "tool invocation uses the ACP client's authority")
-           (test-assert (eq (application-agent application)
-                            (tool-context-agent (application-operation-test-tool-context tool)))
-                        "invocation retains the session agent")
-           (test-assert (nth-value 1 (gethash "CamelCase" (gethash "nested" decoded)))
-                        "object member names retain their case")
-           (test-assert (null (gethash "CamelCase" (gethash "nested" decoded))) "tool null is not false")
-           (test-assert (json-false-p (gethash "false" (gethash "nested" decoded))) "tool false is distinct"))
+           (when (equal "ok" outcome)
+             (test-assert (equal "full-access allow: approved"
+                                 (agentcomms:json-get (agentcomms:json-get response "value") "result"))
+                          "The tool uses the mode selected by the editor.")
+             (test-assert (eq (application-agent application)
+                              (tool-context-agent (application-operation-test-tool-context tool)))
+                          "The tool retains the session agent.")
+             (test-assert (nth-value 1 (gethash "CamelCase" (gethash "nested" decoded)))
+                          "Object member names retain their case.")
+             (test-assert (null (gethash "CamelCase" (gethash "nested" decoded))) "Tool null is not false.")
+             (test-assert (json-false-p (gethash "false" (gethash "nested" decoded))) "Tool false is distinct.")))
          (dolist (request (list
                            (agentcomms:json-object "operation" "settings"
-                                                  "arguments" (vector (agentcomms:json-object "keyword" "turn-timestamps-p") t))
+                                                   "arguments" (vector (agentcomms:json-object "keyword" "cache-miss-notices-p") t))
                            (agentcomms:json-object "operation" "permissions"
                                                   "arguments" (vector (agentcomms:json-object "keyword" "auto")))))
            (setf (gethash "sessionId" request) identifier)
            (let* ((response (agentcomms:client-agent-request client "_autolith/invoke" request))
+                  (outcome  (agentcomms:json-get response "outcome"))
                   (value    (agentcomms:json-get response "value")))
-             (test-assert (equal "ok" (agentcomms:json-get response "outcome"))
-                          "native command arguments invoke through ACP")
-             (test-assert (and (nth-value 1 (gethash "result" value)) (null (gethash "result" value)))
-                          "an actual NIL command result is present")))
-         (test-assert (config :turn-timestamps-p (application-configuration application))
-                      "keyword setting names and boolean values cross the ACP boundary")
+             (test-assert (equal "ok" outcome)
+                          (format nil "The native command succeeds (~S): ~A"
+                                  outcome (agentcomms:json-get response "report")))
+             (test-assert (and (hash-table-p value)
+                               (nth-value 1 (gethash "result" value))
+                               (null (gethash "result" value)))
+                          "The command result is present and null.")))
+         (test-assert (config :cache-miss-notices-p (application-configuration application))
+                      "The command applies the keyword setting and boolean value.")
          (acp-session-test-check-turns client '("invoke" "invoke" "invoke")
                                       '("end-turn" "end-turn" "end-turn"))
          (let ((execute (symbol-function 'application-command-execute))
@@ -105,7 +112,6 @@
          (dolist (request (list
                            (agentcomms:json-object "operation" "settings" "arguments" (agentcomms:json-object))
                            (agentcomms:json-object "operation" (tool-canonical-name tool) "arguments" #())
-                           (agentcomms:json-object "operation" "permissions" "arguments" #("auto"))
                            (agentcomms:json-object "operation" "permissions" "arguments"
                                                   (vector (agentcomms:json-object "keyword" 7)))
                            (agentcomms:json-object "operation" "permissions" "arguments"
@@ -114,12 +120,20 @@
            (test-assert (equal "condition" (agentcomms:json-get
                                               (agentcomms:client-agent-request client "_autolith/invoke" request) "outcome"))
                         "invalid containers and keyword tags fail before execution"))
+         (let ((response (agentcomms:client-agent-request
+                          client "_autolith/invoke"
+                          (agentcomms:json-object "sessionId" identifier "operation" "permissions"
+                                                 "arguments" #("auto")))))
+           (test-assert (and (equal "condition" (agentcomms:json-get response "outcome"))
+                             (equal "invalid-arguments" (agentcomms:json-get response "conditionType")))
+                        (format nil "The native command rejects a string where it expects a keyword: ~A"
+                                (agentcomms:json-encode response))))
          (dolist (operation '("settings" "missing-operation"))
-           (test-assert (equal "unsupported" (agentcomms:json-get
-                                                (agentcomms:client-agent-request
-                                                 client "_autolith/invoke"
-                                                 (agentcomms:json-object "sessionId" identifier "operation" operation))
-                                                "outcome"))
-                        "unavailable operations have an explicit outcome"))
+            (let ((response (agentcomms:client-agent-request
+                             client "_autolith/invoke"
+                             (agentcomms:json-object "sessionId" identifier "operation" operation))))
+              (test-assert (equal "unsupported" (agentcomms:json-get response "outcome"))
+                           (format nil "The same session reports ~S as unsupported: ~A"
+                                   operation (agentcomms:json-encode response)))))
          (test-assert (= 1 (application-operation-test-tool-calls tool)) "the tool executes exactly once")))))
   nil)

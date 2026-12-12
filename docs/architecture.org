@@ -141,7 +141,7 @@ a partially live identity set, or resumes cleanup for a published deletion.
 | sexp-store | Validated transactions, segmented logs and sidecars | Record schemas, scope, lifecycle and corruption policy |
 | datalisp | Typed terms, predicate schemas, bounded rules, joins, explicit negation, proof alternatives, conflicts and queries | Stored identities, evidence, visibility, prose, trust, contracts and annealing |
 | clinker-transcript | Ordered projection and reconciliation | Conversation meaning and durable repair decisions |
-| image-daemon/runtime | Service registry, attachment queues and shutdown | Conversation leases, steering, handoff and input-reader coordination |
+| image-daemon/runtime | Process supervision and the management REPL | World startup, channel subscriptions and shutdown |
 | clinedi | Modal sessions, editor/history state and terminal transports | Completion, submission, paste and interruption policy |
 | sito | Fuzzy scores, match positions and ranking of short strings | The sidebar's channel filter and @mention completion |
 | prezdivka | Readable two-word names, random or fixed by a key, and a free one among taken names | The handle a new agent starts with |
@@ -160,113 +160,64 @@ references in conversation records; raw output is independent of context storage
 
 * Channel clients
 
-Only the world server runs the agents of world channels, and it has no
-terminal. Every client follows a channel through the structured client
-protocol: =src/world/transport/clients.lisp= serves the =:client= endpoint
-operation and holds the client side of a connection,
-=src/application/clients.lisp= the per-channel membership, event sequencing,
-replay and portable values, and =src/application/approvals.lisp= the approval
-offered to every approving client at once.
+The world server runs agents. Clients connect to the world once and use
+channel identifiers for navigation and requests. See the [[file:client-protocol.org][native protocol]] for
+the message formats and recovery rules.
 
-Every world channel uses a =channel-presentation=
-(=src/world/presentation.lisp=) as its UI: the
-application sets it as it sets any terminal UI, and each change reaches the
-clients that said =:presents-p= as one =(:ui :operation OPERATION ...)= event. Transcript
-entries and records travel as styled spans, streamed Markdown as source,
-and the live state (activity, context, running commands and agents, pending
-inputs, notices) as values with ages in seconds. The presentation keeps a
-bounded log of transcript operations, which a client that attaches later
-replays, laid out again when that client's pane has another width. Clients
-that do not present, such as ACP and GUI clients, receive records, streamed
-text and status instead.
+** Transport
 
-On attachment without a cursor, the server sets =:presentation-replay-p= in
-its greeting if a presentation replay follows. The terminal client reads the
-prefix from =:reset= through =:replayed= on its UI thread before it starts
-the live reader. A long replay therefore need not fit in the live event
-queue. After attachment, the reader queues UI events and settles command
-replies; only the UI thread applies the events, including during modal input.
+In =src/world/transport/=, =framing.lisp= encodes and decodes bounded UTF-8
+S-expressions. The vocabulary and request schemas are in =protocol.lisp=.
+The connection has one reader and one writer. Replies are matched by request
+identifier. Events for each subscription are delivered in order outside the
+reader. A client can request older history during delivery of a snapshot.
 
-The terminal client is such a presenting client. A =channel-view=
-(=src/world/transport/view.lisp=) applies the events to a terminal UI of its own
-with =presentation-apply=; that UI chooses the colors, wraps, renders
-Markdown again as its source grows, and paints into the pane the client's
-screen leaves beside the side panel. Keys are read where the terminal is:
-=terminal-ui-dispatch-event= (=src/terminal/input-dispatch.lisp=) edits the
-composer locally and sends channel input, such as submitting a draft or
-cancelling a turn, as =(:input :action ACTION ...)= messages. Input runs in
-the channel in the order it
-arrived, on a thread beside the connection's reader, because a command may
-answer it with a question. A picker a command opens runs in the channel:
-the client shows its candidates and, while it is open, sends its keys with
-=(:event ...)=. The line such a reader edits, as for a restart's argument,
-shows in the client's composer while the user's own draft is set aside.
+Request identifiers are local to a connection. The server assigns a scope
+for mutations during the handshake. The ledger in =operations.lisp= contains
+a bounded set of recent outcomes. After a lost reply, clients can request
+the outcome by operation identifier.
 
-A view opened read-only also says =:watches-p=. The channel is not laid out
-for its pane, asks it nothing and refuses its input, so it never disturbs the
-terminal that controls the channel. A view that leaves on purpose, by a
-detach or a switch to another channel, says =(:detach)= first. World-owned
-channels outlive their terminal clients.
+** Channel subscriptions
 
-Two pages still take the whole pane and are laid out where their data is,
-in the channel: the =(facts)= manager and the onboarding tour. They paint
-through =terminal-screen-paint=, which for a hosted channel sends the rows as
-a =:page= operation that the client shows in place of the transcript until
-the page closes. A provider's login prints into the transcript and reads
-the client's keys. Each client uses an =image-daemon= attachment
-for its character-bounded output queue and writer, borrowing the transport from
-the serving daemon, which owns final stream closure. The channel's turn observer, presentations,
-record appends and work items publish to the hub. Operations a client asks
-for run on their own thread, since they may wait for the channel while it
-waits for the client.
+The server records a cursor at the boundary between the initial snapshot and
+live events. Clients can resume after the last event they applied if the
+server has the corresponding history of events. Otherwise they receive a new
+snapshot. Durable conversation records are available in pages independently
+of the event history.
 
-Client and server may be of different versions, and neither may fail because
-of the other. Each side reads the fields it knows in a packet and ignores the
-rest, drops a packet of a kind it does not know, and skips a packet it cannot
-decode at all; =image-daemon= keeps the stream in step by framing every packet.
-A server answers an unknown structured command with an error reply. New
-behavior is offered only to a client that asked for it when it attached, as
-=:evaluates-p= does.
+The terminal, script and ACP clients share the subscription code in
+=src/world/transport/subscription.lisp=. To wait for a submission, clients
+match the completion event by submission identifier. They finish processing
+earlier events before they return the result.
 
-=src/application/client-evaluation.lisp= sends forms to a client that said on
-attachment that it evaluates Common Lisp, and waits for its answer. It serves
-=self.eval= with the =client= target: the terminal client its user is at is
-asked first, then the client attached last, and each answers with the
-=:evaluated= command. The wait ends on the answer, a cancelled turn, a client
-that left, or a deadline.
+** Input and rendering
 
-Operations that require channel serialization use inline-only =cl-jobpond= jobs
-in the channel's work queue. Each waiting caller owns and closes its job pool;
-the channel thread runs the job between turns. A local condition adapter preserves
-original errors, and a list result preserves all return values.
+Commands and tool calls use the admission rules in
+=src/application/client-operations.lisp=. The server publishes the new state
+when a change takes effect. Clients submit answers to interactions by
+identifier and revision. This applies to approval requests, choices in the
+fact manager and forms for provider sign-in. Clients that evaluate Common
+Lisp can also accept evaluation requests and return values or errors.
 
-=src/world/transport/subscription.lisp= owns client-side attachment buffering, event
-cursors, checkpoint reconnection, closure and exact submission waiting. ACP and
-script clients specialize synchronous presentation. A matching submission finishes
-after its terminal event is presented and its cursor advances; unrelated work and
-channel idleness do not release its waiter. Reconnection drains buffered events
-before admitting new requests and never resends a transmitted command.
-
-=src/application/client-operations.lisp= admits headless command and tool calls
-through the application-operation protocol. Commands use their registered parser,
-terminal-ownership requirements and active-turn policy. Permission-mode requests
-use the permissions command, including safe-boundary application and persistence;
-state publication follows execution rather than scheduling acceptance.
+Terminal clients edit drafts and process keys locally. Each client lays out
+records and streamed text at the width of the local pane. After a resize the
+client can reuse the same records at the new width.
 
 * ACP service
 
-An ACP session is a client of one world-server channel.
-=src/acp/session.lisp= holds editor registration and translation state above the
-shared channel subscription. =observer.lisp= projects admitted events into ACP
-updates, turn and state notifications, and permission requests. =runtime.lisp=
-supplies agent methods, opens channels in the world server and replays durable
-history before following live events. It awaits each prompt's exact submission.
-ACP extension adapters retain session-scoped routing and typed wire outcomes;
-steer and queue submit in the ACP process. Shared application handlers project
-native settings, model and operation catalogues, conversations, owned jobs and
-resource windows. Registered command and tool invocations use shared operation
-admission. =mcp.lisp= builds the registry for a channel started for an editor,
-including client MCP declarations and credential scopes.
+Each ACP session has a subscription to one channel. Editor registration and
+translation state are in =src/acp/session.lisp=. The conversion from channel
+events to ACP updates and permission requests is in =observer.lisp=.
+
+To load a session, the ACP adapter obtains a cursor and reads history in
+pages up to the corresponding record. It then subscribes from that cursor.
+If the server can no longer supply the intervening events, the adapter
+reports the gap to the editor.
+
+ACP extensions use the native channel methods for settings, commands, jobs
+and resources. The server applies the same admission rules to commands from
+the terminal and from editors. The MCP registry for channels opened by
+editors includes the declarations and credential scopes from the editor.
 
 The source entry and stable launcher route ACP diagnostics to stderr and avoid
 interactive recovery. The serving lifetime holds the secret-use guard while
@@ -557,18 +508,11 @@ merges outcome fields into invocation metadata before rendering.
 - =PageUp= and =PageDown= page through fullscreen history; =Ctrl-Home= and
   =Ctrl-End= jump to its ends, and mouse-wheel events scroll incrementally.
   The modeline's right side shows the transcript position
-- A client's screen gives the keyboard to its side panel or to the session.
-  =src/world/sidebar.lisp= builds the sidebar's entries, one class per kind,
-  after subscribing to the world's change feed. Committed catalogue and inbox
-  writes notify through =src/world/changes.lisp=; =transport/changes.lisp=
-  serves authenticated subscriptions and shares hosted snapshots by revision.
-  The sidebar thread coalesces invalidations and waits between changes,
-  reconnecting after a failed subscription. =sidebar-panel.lisp= draws the
-  gathered entries and handles the focused panel's keys, clicks and filter.
-  Channel commands from the panel reach the session as
-  =(:channel-command NAME [ID])= events
-- Full-screen workspaces such as the fact manager paint through the UI's own
-  frame painter; a hosted channel sends their rows to its clients as a page
+- In =src/world/sidebar.lisp=, the client requests catalogue pages after a
+  world change. It can refresh status alone if the topology has not changed.
+  The panel layout, filter and input handlers are in =sidebar-panel.lisp=.
+- Full-screen pages use the same local layout and input handling as the rest
+  of the terminal.
 - cl-colorist is used for ANSI capability detection
 - Text is sanitized before styles are added
 - =:surface=, =:surface-code=, =:surface-diff-add=, and =:surface-diff-remove= carry

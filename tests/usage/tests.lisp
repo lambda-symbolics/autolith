@@ -90,56 +90,94 @@
 
 (-> test-usage-process-snapshot () null)
 (defun test-usage-process-snapshot ()
-  "Count channels independently of shared world owners, including an empty world."
+  "Test that usage counts hosted catalogue rows and measures the process tree of the server."
   (with-test-configuration (configuration)
-    (dolist (channel-count '(2 0))
-      (let ((measured nil)
-            (report   (make-usage-report)))
-        (test-call-with-function-replacements
-         (list
-          (list 'current-process-id (lambda () 99))
-          (list 'world-terminal-endpoint-records
-                (lambda (configuration)
-                  (declare (ignore configuration))
-                  (append (when (plusp channel-count)
-                            (list (cons #P"/one" '(:registry :session-id "one" :pid 10))
-                                  (cons #P"/one-again" '(:registry :session-id "one" :pid 10))
-                                  (cons #P"/two" '(:registry :session-id "two" :pid 10))))
-                          (list (cons #P"/stale" '(:registry :session-id "stale" :pid 20))))))
-          (list 'image-daemon:daemon-registry-discover
-                (lambda (directory)
-                  (test-assert (equal directory (world-endpoint-directory configuration))
-                               "the world endpoint directory is observed separately")
-                  (list (cons #P"/world" '(:registry :session-id "world" :pid 10)))))
-          (list 'world-terminal-owner-reachability
-                (lambda (path identifier pid)
-                  (declare (ignore path pid))
-                  (if (string= identifier "stale") ':unreachable ':reachable)))
-          (list 'platform-process-parent-snapshot
-                (lambda (platform)
-                  (declare (ignore platform))
-                  (values '((10 . 12) (11 . 10) (11 . 10) (12 . 11)
-                            (99 . 10) (100 . 99))
-                          t)))
-          (list 'platform-process-resident-bytes
-                (lambda (platform pid)
-                  (declare (ignore platform))
-                  (push pid measured)
-                  (case pid
-                    (10
-                     1024)
-                    (11
-                     0)
-                    (99
-                     4096)))))
-         (lambda () (usage--collect-processes configuration report)))
-        (test-assert (= (usage-report-channels report) channel-count)
-                     "each channel counts independently of its shared owner")
-        (test-assert (= (usage-report-processes report) 3)
-                     "world owner and cyclic descendants count once without the reporter")
-        (test-assert (= (usage-report-resident-bytes report) 1024)
-                     "world RSS includes measured zero even without open channels")
-        (test-assert (= (usage-report-resident-missing report) 1) "missing process is explicit")
+    (dolist (scenario '(:paged :empty :stale :absent))
+      (let ((running-p (not (eq scenario ':absent)))
+            (measured  nil)
+            (offsets   nil)
+            (closed-p  nil)
+            (report    (make-usage-report)))
+        (flet ((catalogue-page (fields)
+                 "Return the catalogue page for the requested offset."
+                 (let ((offset (getf fields :offset)))
+                   (push offset offsets)
+                   (ecase offset
+                     (0
+                      (if (eq scenario ':empty)
+                          '(:revision 7 :topology-revision 3
+                            :records ((:kind :channel :channel-id "saved")))
+                          '(:revision 7 :topology-revision 3 :next-offset 2
+                            :records ((:kind :channel :channel-id "one")
+                                      (:kind :status :channel-id "one" :state :ready)))))
+                     (2
+                      (test-assert (and (eql (getf fields :revision) 7)
+                                        (eql (getf fields :topology-revision) 3))
+                                   "continue the same catalogue snapshot")
+                      (if (eq scenario ':stale)
+                          '(:stale-p t)
+                          '(:revision 7 :topology-revision 3
+                            :records ((:kind :status :channel-id "two" :state :starting)))))))))
+          (test-call-with-function-replacements
+           (list (list 'current-process-id (lambda () 99))
+                 (list 'world-startup-connect
+                       (lambda (requested-configuration &key start-p)
+                         (test-assert (eq requested-configuration configuration)
+                                      "connect to the configured world")
+                         (test-assert (not start-p) "usage does not start the world")
+                         (when running-p ':connection)))
+                 (list 'world-mux-close
+                       (lambda (connection &key reason)
+                         (declare (ignore reason))
+                         (setf closed-p (eq connection ':connection))
+                         nil))
+                 (list 'world-mux-call
+                       (lambda (connection method &key fields)
+                         (test-assert (eq connection ':connection) "use the same connection for status and catalogue")
+                         (ecase method
+                           (:status
+                            '(:pid 10))
+                           (:catalogue
+                            (catalogue-page fields)))))
+                 (list 'platform-process-parent-snapshot
+                       (lambda (platform)
+                         (declare (ignore platform))
+                         (values '((10 . 12) (11 . 10) (11 . 10) (12 . 11) (99 . 10) (100 . 99)) t)))
+                 (list 'platform-process-resident-bytes
+                       (lambda (platform pid)
+                         (declare (ignore platform))
+                         (push pid measured)
+                         (case pid
+                           (10
+                            1024)
+                           (11
+                            0)
+                           (99
+                            4096)))))
+           (lambda () (usage--collect-processes configuration report))))
+        (test-assert (eql (usage-report-channels report)
+                          (case scenario
+                            (:paged
+                             2)
+                            (:empty
+                             0)))
+                     "count hosted rows across all pages, or report the count as unavailable")
+        (test-assert (equal (nreverse offsets)
+                            (case scenario
+                              ((:paged :stale)
+                               '(0 2))
+                              (:empty
+                               '(0))))
+                     "read the available pages")
+        (test-assert (eq closed-p running-p) "close the connection even if the catalogue expires")
+        (test-assert (eq (not (null (usage-report-warnings report))) (eq scenario ':stale))
+                     "warn if the catalogue expires")
+        (test-assert (eql (usage-report-processes report) (and running-p 3))
+                     "the world owner and cyclic descendants count once without the reporter")
+        (test-assert (eql (usage-report-resident-bytes report) (and running-p 1024))
+                     "measure world RSS independently of the catalogue")
+        (test-assert (= (usage-report-resident-missing report) (if running-p 1 0))
+                     "a missing measurement is explicit")
         (test-assert (= (usage-report-reporter-bytes report) 4096) "reporter RSS is separate")
         (test-assert (not (member 100 measured)) "reporter descendants are excluded")
         (test-assert (= (length measured) (length (remove-duplicates measured)))

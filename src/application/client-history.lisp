@@ -2,339 +2,670 @@
 
 ;;;; -- Client Transcript History --
 
-(-> application-client-history-builtin-p (application) boolean)
-(defun application-client-history-builtin-p (application)
-  "Return whether the effective HISTORY operation is the built-in transcript pager."
-  (let ((operation (application-operation-find application 'history)))
-    (and (typep operation 'application-command-operation)
-         (let ((command (application-operation-backend operation)))
-           (and (eq (application-command-definition-name command)
-                    'application--builtin-history-command)
-                (eq (application-command-handler command)
-                    (symbol-function 'application--builtin-history-command)))))))
+(defparameter *client-history-wire-keywords*
+  '(:active-p :actions :append :arguments :array :assistant :author :call-id
+    :compaction :cursor :data :durable :end :error :format :history :id :info
+    :input :insert :job-id :kind :label :lisp :markdown :mentions :message
+    :more-p :name :next-cursor :none :notice :null :object :offset :ok :op
+    :order :output :participant-id :plain :records :remove-ids :replace
+    :retain-from :role :severity :start :status :streams :text :thought :through-record-sequence
+    :time :tool-call :tool-result :truncated-p :user :volatile :volatile-loss-p :warning)
+  "The keywords emitted by the transcript service, including nested values.")
 
-(defparameter *application-client-history-character-limit* (* 1024 1024)
-  "Maximum serialized transcript content in one durable client history page.")
+(defparameter *application-client-history-frame-limit* (* 1024 1024)
+  "The maximum encoded size of a history reply, including its envelope.")
+
+(defparameter *application-transcript-text-limit* 16384
+  "The maximum number of characters carried in individual transcript text.")
+
+(defstruct (application-transcript-stream
+            (:constructor application-transcript--make-stream (record buffer)))
+  "An active transcript seed with immutable record metadata and a private circular buffer."
+  (record nil :type list :read-only t)
+  (buffer "" :type simple-string :read-only t)
+  (end 0 :type (integer 0)))
+
+(-> application-client-history--scope (conversation) string)
+(defun application-client-history--scope (conversation)
+  "Identify the canonical storage root without revealing its pathname."
+  (ironclad:byte-array-to-hex-string
+   (ironclad:digest-sequence
+    ':sha256
+    (utf8-string-to-octets
+     (namestring (conversation-storage-identity-pathname (conversation-pathname conversation)))))))
+
+(-> application-transcript--call-id (string string) list)
+(defun application-transcript--call-id (scope identifier)
+  "Return a bounded identity shared by a tool call and its result."
+  (list scope
+        (if (<= (length identifier) 256)
+            identifier
+            (list (ironclad:byte-array-to-hex-string
+                   (ironclad:digest-sequence ':sha256 (utf8-string-to-octets identifier)))))))
+
+(-> application-client-history--cursor (string list &optional (option string)) list)
+(defun application-client-history--cursor (scope order &optional generation)
+  "Name a transcript position in SCOPE and, for volatile positions, GENERATION."
+  (if generation
+      (list ':volatile scope generation (first order) (second order))
+      (list ':durable scope (first order))))
+
+(-> application-client-history--position (t string) (values list (option string)))
+(defun application-client-history--position (cursor scope)
+  "Return the order and volatile generation of a cursor scoped to SCOPE."
+  (cond
+    ((and (typep cursor '(cons (eql :durable) (cons string (cons (integer 1) null))))
+          (string= (second cursor) scope))
+     (values (list (third cursor) 0) nil))
+    ((and (typep cursor '(cons (eql :volatile)
+                              (cons string (cons string (cons (integer 0) (cons (integer 1) null))))))
+          (string= (second cursor) scope))
+     (values (list (fourth cursor) (fifth cursor)) (third cursor)))
+    (t
+     (error 'application-client-invalid-argument :message "Invalid transcript cursor."))))
+
+(-> application-client-history--order< (list list) boolean)
+(defun application-client-history--order< (left right)
+  "Return true when LEFT precedes RIGHT in transcript order."
+  (or (< (first left) (first right))
+      (and (= (first left) (first right)) (< (second left) (second right)))))
+
+(-> application-transcript--text (keyword string &rest t) list)
+(defun application-transcript--text (format text &rest fields)
+  "Build text data with character offsets and an explicit omitted-suffix flag."
+  (let ((end (min (length text) *application-transcript-text-limit*)))
+    (append (list :format format :text (subseq text 0 end) :start 0 :end end)
+            (when (< end (length text)) (list :truncated-p t))
+            fields)))
+
+(-> application-transcript--record (string &key (:order list) (:kind keyword)
+                                           (:time (option integer)) (:data list)
+                                           (:generation (option string))) list)
+(defun application-transcript--record (scope &key order kind time data generation)
+  "Build a semantic record whose identifier and exclusive cursor are stable."
+  (let ((cursor (application-client-history--cursor scope order generation)))
+    (list :id cursor :cursor cursor :order order :kind kind :time time :data data)))
+
+(-> application-transcript--arguments (t) t)
+(defun application-transcript--arguments (arguments)
+  "Project provider JSON arguments without exposing provider objects."
+  (handler-case
+      (application-client--json-data (if (stringp arguments) (json-decode arguments) arguments))
+    (error () ':null)))
+
+(-> application-transcript--provider (string list) (values (option keyword) list))
+(defun application-transcript--provider (scope properties)
+  "Project the visible content of a provider item without copying its envelope."
+  (let* ((wire (getf properties :wire-json))
+         (item (and (stringp wire) (json-decode wire))))
+    (when (json-object-p item)
+      (let ((type (json-get item "type")))
+        (cond
+          ((and (equal type "message") (eq (item-role item) ':assistant))
+           (let ((text (application--visible-assistant-text item)))
+             (when text
+               (values ':message (application-transcript--text ':markdown text :role ':assistant)))))
+          ((equal type "reasoning")
+           (let ((text (response-item-reasoning-summary item)))
+             (when text
+               (values ':thought (application-transcript--text ':markdown text)))))
+          ((member type '("function_call" "web_search_call") :test #'equal)
+           (let ((id (or (provider-item-call-identifier item) (json-get item "id"))))
+             (when (stringp id)
+               (values ':tool-call
+                        (list :call-id  (application-transcript--call-id scope id)
+                             :name      (if (equal type "function_call")
+                                            (or (function-call-canonical-name item) "tool")
+                                            "web_search")
+                             :arguments (application-transcript--arguments
+                                         (json-get item "arguments"))))))))))))
+
+(-> application-transcript--operation-request (list) (values keyword list))
+(defun application-transcript--operation-request (request)
+  "Project the visible summary of REQUEST instead of its model-facing wrapper."
+  (let* ((message (getf request :message))
+         (summary (getf request :summary))
+         (text    (if (stringp summary) summary "")))
+    (if message
+        (let ((author (getf message :sender-name))
+              (sender (getf message :sender)))
+          (values ':message
+                  (append (application-transcript--text ':markdown text :role ':user)
+                          (when (stringp author)
+                            (list :author (subseq author 0 (min 256 (length author)))))
+                          (when (stringp sender)
+                            (list :participant-id (subseq sender 0 (min 256 (length sender)))))
+                          (when-let ((mentions
+                                      (loop for mention in (getf message :mentions)
+                                            repeat 32
+                                            when (and (stringp mention) (<= (length mention) 256))
+                                              collect mention)))
+                            (list :mentions mentions)))))
+        (let ((label (getf request :operation)))
+          (values ':notice
+                  (application-transcript--text ':plain text :label
+                                               (if (stringp label)
+                                                   (subseq label 0 (min 256 (length label)))
+                                                   "Operation")))))))
+
+(-> application-transcript--durable (string list) (option list))
+(defun application-transcript--durable (scope record)
+  "Project RECORD without reference to a terminal, its geometry or display policy."
+  (let ((fields   (rest record))
+        (sequence (application--record-sequence record)))
+    (unless (and sequence (plusp sequence))
+      (return-from application-transcript--durable nil))
+    (multiple-value-bind (kind data)
+        (case (first record)
+          (:message
+           (let ((role (getf fields :role))
+                 (text (getf fields :content)))
+             (cond
+               ((getf fields :operation-request)
+                (application-transcript--operation-request (getf fields :operation-request)))
+               ((or (getf fields :automatic-p) (getf fields :job-completion))
+                (values ':notice
+                        (application-transcript--text
+                         ':plain (if (getf fields :job-completion) "A job finished." "Continued."))))
+               ((and (member role '(:user :assistant)) (stringp text))
+                (unless (application--goal-continuation-message-p text)
+                  (values ':message (application-transcript--text ':markdown text :role role)))))))
+          (:provider-item
+           (application-transcript--provider scope fields))
+          (:tool-result
+           (let ((id   (getf fields :call-id))
+                 (name (getf fields :tool))
+                 (job  (getf (rest (application--tool-execution-handoff record)) :job)))
+             (when (and (stringp id) (stringp name))
+               (values ':tool-result
+                       (append (application-transcript--text
+                                ':plain (or (getf fields :output) "")
+                                 :call-id (application-transcript--call-id scope id) :name name
+                                :status (case (getf fields :status)
+                                          ((:ok :success)
+                                           ':ok)
+                                          ((:error :failure)
+                                           ':error)
+                                          (otherwise
+                                           ':none)))
+                               (when (stringp (getf job :id)) (list :job-id (getf job :id))))))))
+          (:side-status
+           (values ':notice
+                   (application-transcript--text ':plain (terminal--spans-text (getf fields :spans)))))
+          (:assistant-yield
+           (values ':notice (application-transcript--text ':plain "Yielded.")))
+          ((:summary :native-compaction)
+           (values ':compaction
+                   (application-transcript--text
+                    ':plain (or (compaction-recovery-notice (getf fields :recovery))
+                                "Compacted conversation context."))))
+          (:turn-aborted
+           (values ':notice (application-transcript--text ':plain "Turn aborted." :severity ':warning))))
+      (when kind
+        (application-transcript--record scope :order (list sequence 0) :kind kind
+                                              :time (getf fields :time) :data data)))))
+
+(-> application-client-history--page (list boolean boolean) list)
+(defun application-client-history--page (records more-p forward-p)
+  "Build the page of chronological RECORDS and its exclusive continuation."
+  (list :records records :more-p more-p
+        :next-cursor (when more-p
+                       (getf (if forward-p (first (last records)) (first records)) :cursor))))
 
 (-> application-client-history--frame-size (list) (option integer))
-(defun application-client-history--frame-size (event)
-  "Count the binary frame, or return NIL if it exceeds the transport bounds."
-  (handler-case (length (world-frame-encode event))
+(defun application-client-history--frame-size (packet)
+  "Return the encoded frame size, or NIL when PACKET exceeds the framing bounds."
+  (handler-case (length (world-frame-encode packet))
     (world-frame-error (condition)
-      (unless (member (world-frame-error-reason condition) '(:size :structure))
+      (unless (member (world-frame-error-reason condition) '(:size :structure :number))
         (error condition))
       nil)))
 
-(-> application-client-history--initial-records (application integer integer)
-    (values list integer hash-table hash-table integer))
-(defun application-client-history--initial-records (application before-sequence limit)
-  "Select visible records and outcomes from the bounded in-memory durable suffix."
+(-> application-client-history--record-charge (list) (option integer))
+(defun application-client-history--record-charge (record)
+  "Return a conservative charge for adding RECORD to a history or transcript frame."
+  ;; Count a complete singleton reply. This includes the record, a duplicate of its
+  ;; cursor for continuation or stream mapping, list separators and envelope overhead.
+  (application-client-history--frame-size
+   (list ':reply :id     (1- (ash 1 256))
+                 :result (application-client-history--page (list record) t nil))))
+
+(-> application-transcript--bounded-record (list) (values list (integer 1)))
+(defun application-transcript--bounded-record (record)
+  "Return RECORD and its charge, omitting oversized arguments without losing the call."
+  (let* ((limit (min (- *application-client-history-frame-limit* 512)
+                     (- *application-client-replay-bytes* 512)))
+         (size  (application-client-history--record-charge record)))
+    (if (and size (<= size limit))
+        (values record size)
+        (let* ((copy (copy-list record))
+               (data (copy-list (getf record :data))))
+          (when (eq (getf record :kind) ':tool-call)
+            (setf (getf data :arguments) ':null))
+          (setf (getf data :truncated-p) t
+                (getf copy :data) data)
+          (let ((size (application-client-history--record-charge copy)))
+            (if (and size (<= size limit))
+                (values copy size)
+                (let* ((minimal (list :truncated-p t))
+                       (call-id (getf data :call-id)))
+                  (when call-id
+                    (setf (getf minimal :call-id) call-id
+                          (getf minimal :name) "tool"))
+                  (case (getf copy :kind)
+                    (:tool-call
+                     (setf (getf minimal :arguments) ':null))
+                    (:tool-result
+                     (setf minimal (append (application-transcript--text ':plain "" :status (getf data :status))
+                                           minimal)))
+                    (otherwise
+                     (setf minimal (append (application-transcript--text (getf data :format ':plain) "")
+                                           (when (getf data :role) (list :role (getf data :role)))
+                                           minimal))))
+                  (setf (getf copy :data) minimal)
+                  (values copy (application-client-history--record-charge copy)))))))))
+
+(-> application-client-history--collect (function &key (:limit (integer 1))
+                                                       (:forward-p boolean)
+                                                       (:older-cursor list)) list)
+(defun application-client-history--collect (visit &key limit forward-p older-cursor)
+  "Select one bounded page from VISIT in the requested traversal order."
+  (let ((selected  nil)
+        (count     0)
+        ;; A form with N encoded values uses at least 2N-1 octets. This
+        ;; also leaves space in the framing value budget for the reply envelope.
+        (remaining (- (min *application-client-history-frame-limit*
+                           (* 2 *world-frame-value-limit*))
+                      512))
+        (more-p    (not (null older-cursor))))
+    (block collect-page
+      (funcall visit
+               (lambda (record)
+                 (when (>= count limit)
+                   (setf more-p t)
+                   (return-from collect-page nil))
+                 (multiple-value-bind (record charge) (application-transcript--bounded-record record)
+                   (when (> charge remaining)
+                     (setf more-p t)
+                     (return-from collect-page nil))
+                   (decf remaining charge)
+                   (push record selected)
+                   (incf count)))))
+    (let ((page (application-client-history--page (if forward-p (nreverse selected) selected)
+                                                 more-p forward-p)))
+      (when (and more-p (null (getf page :next-cursor)))
+        (setf (getf page :next-cursor) older-cursor))
+      page)))
+
+(-> application-client-history-load (conversation &key (:application (option application))
+                                                      (:before t) (:after t)
+                                                      (:through-record-sequence (option (integer 0)))
+                                                      (:limit (integer 1))) list)
+(defun application-client-history-load
+    (conversation &key application (before nil before-p) (after nil forward-p)
+                       through-record-sequence (limit 64))
+  "Return chronological semantic records from authorized CONVERSATION.
+BEFORE selects earlier records. Supplying AFTER selects forward durable paging,
+including when its value is NIL. THROUGH-RECORD-SEQUENCE is inclusive. A terminal
+forward page reports the highest sequence that was verified within the cut."
+  (when (and before-p forward-p)
+    (error 'application-client-invalid-argument :message "History accepts either before or after."))
+  (let ((scope  (application-client-history--scope conversation))
+        (cursor (if forward-p after before)))
+    (multiple-value-bind (position generation)
+        (if cursor (application-client-history--position cursor scope) (values nil nil))
+      (when (and forward-p generation)
+        (error 'application-client-invalid-argument :message "Forward history requires a durable cursor."))
+      (multiple-value-bind (locals loss-p cut)
+          (with-recursive-lock-held ((conversation-append-lock conversation))
+            (application-transcript--page-locals application scope :position position
+                                                                 :generation generation
+                                                                 :forward-p  forward-p))
+        (let* ((durable-through  (if (and cut through-record-sequence)
+                                     (min cut through-record-sequence)
+                                     (or cut through-record-sequence)))
+               (verified-through 0)
+               (page
+                (application-client-history--collect
+                 (lambda (emit)
+                   (block walk
+                     (flet ((eligible-p (order)
+                              "Return true when ORDER is in the requested range."
+                              (and (or (null through-record-sequence)
+                                       (<= (first order) through-record-sequence))
+                                   (or (null position)
+                                       (if forward-p
+                                           (application-client-history--order< position order)
+                                           (application-client-history--order< order position))))))
+                        (conversation--map-record-window
+                         conversation
+                         (lambda (raw)
+                           (let* ((sequence (application--record-sequence raw))
+                                  (order    (list sequence 0)))
+                             (when forward-p
+                               (setf verified-through (if durable-through (min sequence durable-through) sequence)))
+                             (when (and forward-p durable-through (> sequence durable-through))
+                               (return-from walk nil))
+                             (loop while (and locals
+                                              (application-client-history--order< order (getf (first locals) :order)))
+                                   for local = (pop locals)
+                                   when (eligible-p (getf local :order)) do (funcall emit local))
+                             (when (and (or (null durable-through) (<= sequence durable-through))
+                                        (eligible-p order))
+                               (when-let ((record (application-transcript--durable scope raw)))
+                                 (funcall emit record)))))
+                         :forward-p forward-p
+                         :boundary  (if forward-p
+                                        (when position (1+ (first position)))
+                                        (let ((before (when position
+                                                        (if (plusp (second position)) (first position)
+                                                            (1- (first position))))))
+                                          (cond
+                                            ((and before durable-through)
+                                             (min before durable-through))
+                                            (t
+                                             (or before durable-through))))))
+                       (dolist (local locals)
+                         (when (eligible-p (getf local :order)) (funcall emit local))))))
+                 :limit (min 128 limit) :forward-p forward-p)))
+          (when loss-p
+            (setf (getf page :volatile-loss-p) t))
+          (when (and forward-p (not (getf page :more-p)))
+            (setf (getf page :through-record-sequence) verified-through))
+          page)))))
+
+
+;;;; -- Live Transcript --
+
+(-> application-transcript--publish (application list &key (:sequence (option integer))) null)
+(defun application-transcript--publish (application data &key sequence)
+  "Publish one transcript change after updating the resident transcript."
+  (application-clients-publish application (list ':transcript :data data) :record-sequence sequence))
+
+(-> application-transcript--volatile (application keyword list) list)
+(defun application-transcript--volatile (application kind data)
+  "Allocate one volatile record under the conversation append and transcript locks."
   (let* ((conversation (application-conversation application))
+         (sequence     (1- (conversation-next-sequence conversation))))
+    (application-transcript--record
+     (application-client-history--scope conversation)
+     :order      (list sequence (incf (application-transcript-ordinal application)))
+     :kind kind :time (get-universal-time) :data data
+     :generation (application-transcript-generation application))))
+
+(-> application-transcript--retain (application list) null)
+(defun application-transcript--retain (application record)
+  "Retain the newest 32 settled volatile records and track the order of the newest eviction."
+  (let ((records (application-transcript-local-records application)))
+    (push record (application-transcript-local-records application))
+    (when (>= (length records) 32)
+      (let* ((sorted (sort (application-transcript-local-records application)
+                           #'application-client-history--order< :key (lambda (item) (getf item :order))))
+             (old    (first sorted))
+             (order  (getf old :order))
+             (prior  (application-transcript-loss-order application)))
+        (setf (application-transcript-local-records application) (rest sorted))
+        (when (or (null prior) (application-client-history--order< prior order))
+          (setf (application-transcript-loss-order application) order)))))
+  nil)
+
+(-> application-transcript--through (application) (integer 0))
+(defun application-transcript--through (application)
+  "Return the last durable sequence before the stage, or the end of the log."
+  (let ((oldest (first (last (application-transcript-staged-records application)))))
+    (1- (if oldest
+            (first (getf oldest :order))
+            (conversation-next-sequence (application-conversation application))))))
+
+(-> application-transcript--page-locals
+    ((option application) string &key (:position list) (:generation (option string))
+                                   (:forward-p boolean)) (values list boolean (option (integer 0))))
+(defun application-transcript--page-locals (application scope &key position generation forward-p)
+  "Return settled volatile records, a loss flag, and the last visible durable sequence.
+
+Return the records newest first. If SCOPE does not identify the resident channel,
+return no records or sequence. If GENERATION no longer matches, set the loss flag
+and omit the records. Forward pages omit all volatile records."
+  (when (null application)
+    (return-from application-transcript--page-locals (values nil (not (null generation)) nil)))
+  (with-recursive-lock-held ((application-transcript-lock application))
+    (if (or (not (slot-boundp application 'conversation))
+            (not (string= scope (application-client-history--scope (application-conversation application)))))
+        (values nil (not (null generation)) nil)
+        (let ((evicted (application-transcript-loss-order application))
+              (cut     (application-transcript--through application)))
+          (if (or forward-p
+                  (and generation (not (string= generation (application-transcript-generation application)))))
+              (values nil (not (null generation)) cut)
+              (values (sort (copy-list (application-transcript-local-records application))
+                            (lambda (left right) (application-client-history--order< right left))
+                            :key (lambda (record) (getf record :order)))
+                      (and evicted (not (and position (application-client-history--order< position evicted))))
+                      cut))))))
+
+(-> application-transcript-reset (application) null)
+(defun application-transcript-reset (application)
+  "Start an empty volatile transcript when the application changes conversation."
+  (with-recursive-lock-held ((application-transcript-lock application))
+    (setf (application-transcript-generation application) (make-identifier)
+          (application-transcript-ordinal application) 0
+          (application-transcript-local-records application) nil
+          (application-transcript-loss-order application) nil
+          (application-transcript-streams application) nil
+          (application-transcript-staged-records application) nil
+          (application-transcript-staged-bytes application) 0))
+  nil)
+
+(-> application-transcript-local (application &key (:kind keyword) (:data list)) null)
+(defun application-transcript-local (application &key kind data)
+  "Store and publish a local semantic record independently of subscriptions."
+  (when (and (slot-boundp application 'conversation) (application-conversation application))
+    (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
+      (with-recursive-lock-held ((application-transcript-lock application))
+        (let ((record (application-transcript--bounded-record
+                       (application-transcript--volatile application kind data))))
+          (application-transcript--retain application record)
+          (application-transcript--publish application (list :op ':insert :records (list record)))))))
+  nil)
+
+(-> application-transcript--stream-start (application-transcript-stream) (integer 0))
+(defun application-transcript--stream-start (stream)
+  "Return the absolute offset of the oldest retained character."
+  (max 0 (- (application-transcript-stream-end stream)
+            (length (application-transcript-stream-buffer stream)))))
+
+(-> application-transcript--stream-write (application-transcript-stream string) null)
+(defun application-transcript--stream-write (stream chunk)
+  "Append CHUNK, which fits in the buffer, and overwrite the oldest text as needed."
+  (let* ((buffer   (application-transcript-stream-buffer stream))
+         (capacity (length buffer))
+         (offset   (mod (application-transcript-stream-end stream) capacity))
+         (split    (min (length chunk) (- capacity offset))))
+    (replace buffer chunk :start1 offset :end2 split)
+    (when (< split (length chunk))
+      (replace buffer chunk :start2 split))
+    (incf (application-transcript-stream-end stream) (length chunk)))
+  nil)
+
+(-> application-transcript--stream-record (application-transcript-stream &key (:active-p boolean)) list)
+(defun application-transcript--stream-record (stream &key active-p)
+  "Return a record holding a fresh copy of the retained text in STREAM."
+  (let* ((record (copy-list (application-transcript-stream-record stream)))
+         (buffer (application-transcript-stream-buffer stream))
+         (start  (application-transcript--stream-start stream))
+         (end    (application-transcript-stream-end stream))
+         (text   (make-string (- end start)))
+         (offset (mod start (length buffer)))
+         (split  (min (length text) (- (length buffer) offset)))
+         (data   (list :format :markdown :text text :start start :end end)))
+    (replace text buffer :start2 offset :end2 (+ offset split))
+    (when (< split (length text))
+      (replace text buffer :start1 split))
+    (when active-p
+      (setf data (nconc data (list :active-p t))))
+    (when (eq (getf record :kind) ':message)
+      (setf data (nconc data (list :role :assistant))))
+    (when (and (not active-p) (plusp start))
+      (setf data (nconc data (list :truncated-p t))))
+    (setf (getf record :data) data)
+    record))
+
+(-> application-transcript-delta (application keyword string) null)
+(defun application-transcript-delta (application kind delta)
+  "Publish incremental assistant or reasoning text and retain its bounded active seed."
+  (when (and (plusp (length delta)) (slot-boundp application 'conversation)
+             (application-conversation application))
+    (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
+      (with-recursive-lock-held ((application-transcript-lock application))
+        (let* ((stream (getf (application-transcript-streams application) kind))
+               (limit  (if stream
+                           (length (application-transcript-stream-buffer stream))
+                           *application-transcript-text-limit*))
+               (start  0))
+          (unless stream
+            (setf start (min (length delta) limit)
+                  stream (application-transcript--make-stream
+                          (application-transcript--volatile application kind nil) (make-string limit))
+                  (getf (application-transcript-streams application) kind) stream)
+            (application-transcript--stream-write stream (subseq delta 0 start))
+            (application-transcript--publish
+             application (list :op ':insert :records (list (application-transcript--stream-record stream :active-p t)))))
+          (loop for index from start below (length delta) by limit
+                for chunk = (subseq delta index (min (length delta) (+ index limit)))
+                for offset = (application-transcript-stream-end stream)
+                do (application-transcript--stream-write stream chunk)
+                   (application-transcript--publish
+                     application
+                     (list :op ':append :id (getf (application-transcript-stream-record stream) :id)
+                           :offset offset :text chunk
+                           :retain-from (application-transcript--stream-start stream))))))))
+  nil)
+
+(-> application-transcript--stream-kind (list) (option keyword))
+(defun application-transcript--stream-kind (record)
+  "Return the kind of RECORD that can settle provider text."
+  (case (getf record :kind)
+    (:thought
+     ':thought)
+    (:message
+     (when (eq (getf (getf record :data) :role) ':assistant)
+       ':message))))
+
+(-> application-transcript--settle (application &key (:finish-p boolean)) null)
+(defun application-transcript--settle (application &key (finish-p t))
+  "Publish the staged records atomically. If FINISH-P is true, settle unmatched seeds as volatile records."
+  (let ((records    (reverse (application-transcript-staged-records application)))
+        (streams    nil)
+        (active     nil)
+        (remove-ids nil)
+        (settled    nil))
+    (loop for (kind stream) on (application-transcript-streams application) by #'cddr
+          for id = (getf (application-transcript-stream-record stream) :id)
+          for canonical = (loop for record in records
+                                when (eq kind (application-transcript--stream-kind record))
+                                  collect (getf record :id))
+          do (cond
+               (canonical
+                (push id remove-ids)
+                (push (list :id id :records canonical) streams))
+               (finish-p
+                 (let ((record (application-transcript--stream-record stream)))
+                  (application-transcript--retain application record)
+                  (push record settled)
+                  (push id remove-ids)
+                  (push (list :id id :records (list id)) streams)))
+               (t
+                 (setf (getf active kind) stream))))
+    (setf (application-transcript-streams application) active
+          (application-transcript-staged-records application) nil
+          (application-transcript-staged-bytes application) 0)
+    (when (or streams records)
+      (application-transcript--publish
+       application (list :op ':replace :remove-ids remove-ids
+                         :records (sort (append settled records) #'application-client-history--order<
+                                        :key (lambda (record) (getf record :order)))
+                         :streams streams)
+       :sequence (when records (first (getf (first (last records)) :order)))))
+    nil))
+
+(-> application-transcript-finish (application) null)
+(defun application-transcript-finish (application)
+  "Finish the current provider streams, including one with no canonical record."
+  (with-recursive-lock-held ((application-transcript-lock application))
+    (application-transcript--settle application)))
+
+(-> application-transcript--stage-limit () integer)
+(defun application-transcript--stage-limit ()
+  "Reserve replay space for two UTF-8 seeds and for the replacement envelope."
+  (- *application-client-replay-bytes* (* 2 4 *application-transcript-text-limit*) 4096))
+
+(-> application-transcript-record (application list) null)
+(defun application-transcript-record (application raw)
+  "Project a durable append. Stage streamed output until settlement or a bounded flush."
+  (with-recursive-lock-held ((application-transcript-lock application))
+    (when-let ((record (application-transcript--durable
+                        (application-client-history--scope (application-conversation application)) raw)))
+      (multiple-value-bind (record charge) (application-transcript--bounded-record record)
+        (let* ((kind        (application-transcript--stream-kind record))
+               (sequence    (first (getf record :order)))
+               (receipt     (when (and (eq (first raw) ':message) (eq (getf (rest raw) :role) ':user))
+                              (getf (rest raw) :pending-input-identifier)))
+               (attribution (when receipt
+                              (application-client-transcript-attribution application receipt))))
+          (when (and (application-transcript-staged-records application)
+                     (or attribution
+                         (> (+ (application-transcript-staged-bytes application) charge)
+                            (application-transcript--stage-limit))
+                         (>= (length (application-transcript-staged-records application)) 128)))
+            (application-transcript--settle application :finish-p nil))
+          (cond
+            (attribution
+             (application-client-publish-attributed-transcript
+              application (list :op ':insert :records (list record))
+              :record-sequence sequence :attribution attribution))
+            ((or (application-transcript-staged-records application)
+                 (and kind (getf (application-transcript-streams application) kind)))
+             (push record (application-transcript-staged-records application))
+             (incf (application-transcript-staged-bytes application) charge)
+             (when (> charge (application-transcript--stage-limit))
+               ;; This singleton fits with its matching stream mapping.
+               (application-transcript--settle application :finish-p nil)))
+            (t
+             (application-transcript--publish application (list :op ':insert :records (list record))
+                                              :sequence sequence)))))))
+  nil)
+
+(-> application-client-history-snapshot (application) (values list (integer 0)))
+(defun application-client-history-snapshot (application)
+  "Return a bounded in-memory snapshot while holding the append and transcript locks."
+  (let* ((conversation (application-conversation application))
+         (scope        (application-client-history--scope conversation))
          (tail         (conversation-transcript-tail conversation))
-         (start        (if (zerop (deque-count tail))
-                           (conversation-next-sequence conversation)
-                           (application--record-sequence (first (deque-ref tail 0))))))
-    (multiple-value-bind (records count latest position outcomes sources)
-        (application--select-history-records
-         application
-         (lambda (visit)
-           (dotimes (index (deque-count tail))
-             (funcall visit (first (deque-ref tail index))))
-           0)
-         :before-sequence before-sequence :limit limit)
-      (declare (ignore latest position))
-      (values records (if (> (min start before-sequence) 1) (max count (1+ limit)) count)
-              outcomes sources (min start before-sequence)))))
-
-(-> application-client-history--origins (application list hash-table &key (:outcomes hash-table)) hash-table)
-(defun application-client-history--origins (application records sources &key outcomes)
-  "Index earlier call records by outcome record without formatting their entries."
-  (let ((origins (make-hash-table :test #'eq)))
-    (when (terminal-ui-fullscreen-p (application-ui application))
-      (let ((entries
-              (loop for record in records
-                    for metadata = (let ((*application-transcript-source-cache* (gethash record sources)))
-                                     (application-client-history--outcome-keys application record outcomes))
-                    when metadata collect (list record nil metadata))))
-        (dolist (entry (application--associate-tool-outcomes entries))
-          (when-let ((origin (getf (third entry) :origin)))
-            (setf (gethash (first entry) origins) (first origin))))))
-    origins))
-
-(-> application-client-history--outcome-keys (application list hash-table) list)
-(defun application-client-history--outcome-keys (application record outcomes)
-  "Return the metadata that links RECORD to a call or job.
-
-For results, use the resolved job key when present, as in the full presentation.
-Read the handoff directly in other cases so we do not format an annotation."
-  (case (first record)
-    (:tool-result
-     (when-let ((call-key (application--tool-outcome-key
-                            application ':call (getf (rest record) :call-id))))
-       (let* ((resolved (gethash call-key outcomes))
-              (job-key  (if resolved
-                            (getf resolved :job-key)
-                            (let* ((handoff (application--tool-execution-handoff record))
-                                   (job     (getf (rest handoff) :job)))
-                              (application--tool-outcome-key application ':job (getf job :id))))))
-         (list :kind ':result :call-key call-key :job-key job-key))))
-    (otherwise
-     (application--record-tool-outcome-basic application record nil :metadata-only-p t))))
-
-(-> application-client-history--local-buckets (list list integer &key (:include-prefix-p boolean)) hash-table)
-(defun application-client-history--local-buckets (local records before &key include-prefix-p)
-  "Group LOCAL by the latest candidate RECORD at or before each publication boundary.
-
-Return the groups in reverse publication order. The oldest candidate can also
-own publications before the first durable record."
-  (let* ((candidates (coerce records 'vector))
-         (count      (length candidates))
-         (buckets    (make-hash-table :test #'eq)))
-    (when (plusp count)
-      (dolist (item local)
-        (let ((boundary (first item)))
-          (when (< boundary before)
-            (let ((low  0)
-                  (high count))
-              (loop for middle = (floor (+ low high) 2)
-                    while (< low high)
-                    if (<= (application--record-sequence (aref candidates middle)) boundary)
-                      do (setf low (1+ middle))
-                    else
-                      do (setf high middle))
-              (when (or (plusp low) include-prefix-p
-                        (and (zerop boundary) (= 1 (application--record-sequence (first records)))))
-                (push item (gethash (aref candidates (max 0 (1- low))) buckets))))))))
-    buckets))
-
-(-> application-client-history--boundary (list list integer &key (:sequence integer) (:fallback-p boolean))
-    (values list (option integer)))
-(defun application-client-history--boundary (wire local character-limit &key sequence fallback-p)
-  "Return the frames and character count of one admitted boundary.
-
-Return NIL and NIL if the frames do not fit. LOCAL is in reverse publication
-order. If FALLBACK-P is true, replace the durable frame with an overflow notice
-and keep the newest local suffix that fits."
-  (flet ((record-event (wire)
-           (list :ui :operation ':records :presentations (list wire))))
-    (let* ((durable (when wire (record-event wire)))
-           (size    (if durable (application-client-history--frame-size durable) 0))
-           (local   (loop for (boundary event) in local
-                          collect (list boundary event (application-client-history--frame-size event))))
-           (total   (and size (every #'third local) (+ size (reduce #'+ local :key #'third :initial-value 0)))))
-      (cond
-        ((and total (<= total character-limit))
-         (let* ((chronological (reverse local))
-                (events        nil))
-           (when durable
-             (loop while (and chronological (< (first (first chronological)) sequence))
-                   do (push (second (pop chronological)) events))
-             (push durable events))
-           (dolist (item chronological)
-             (push (second item) events))
-           (values (nreverse events) total)))
-        (fallback-p
-         (when wire
-           (presentation--validate-transport-shape wire)
-           (setf durable (record-event (presentation--overflow-record wire))
-                 size    (application-client-history--frame-size durable)))
-         (if (and size (<= size character-limit))
-             (let ((kept nil))
-               (dolist (item local)
-                 (destructuring-bind (boundary event weight) item
-                   (when (>= boundary sequence)
-                     (unless (and weight (<= (+ size weight) character-limit))
-                       (return))
-                     (incf size weight)
-                     (push event kept))))
-               (values (if durable (cons durable kept) kept) size))
-             (values nil nil)))
-        (t
-         (values nil nil))))))
-
-(-> application-client-history-page
-    (application integer &key (:character-limit (integer 0)) (:initial-p boolean)
-                              (:record-limit (option (integer 1)))) (values list list))
-(defun application-client-history-page
-    (application before-sequence &key (character-limit *application-client-history-character-limit*)
-                                      initial-p record-limit)
-  "Return a bounded chronological page of durable and retained local output.
-
-  Call under the presentation and conversation append locks. A local publication
-  belongs to the page containing its preceding durable boundary. Equal boundaries
-  retain publication order; timestamps never determine transcript placement."
-  (let* ((conversation (application-conversation application))
-         (ui           (application-presentation application))
-         (identifier   (conversation-identifier conversation))
-         (page-size    (application--history-page-size))
-         (limit        (min page-size
-                            (if initial-p
-                                (max 1 (terminal-rows (terminal-ui-terminal ui)))
-                                (or record-limit page-size)))))
-    (multiple-value-bind (records candidate-count outcomes sources initial-floor)
-        (if initial-p
-            (application-client-history--initial-records application before-sequence limit)
-            (application--history-page-records application before-sequence limit))
-      (let* ((local
-               (application-client-history--transient-events
-                ui identifier :floor (if (and initial-p (> candidate-count limit))
-                                         (if records
-                                             (application--record-sequence (first records))
-                                             initial-floor)
-                                         0)))
-             (buckets       (application-client-history--local-buckets
-                             local records before-sequence :include-prefix-p (<= candidate-count limit)))
-             (origins       (application-client-history--origins application records sources :outcomes outcomes))
-             (presentations (make-hash-table :test #'eq))
-             (world-reader  (application--transcript-world-reader application))
-             (selected      nil)
-             (floor         before-sequence)
-             (more-p        (> candidate-count limit)))
-        (labels ((present (record)
-                   (or (gethash record presentations)
-                       (let* ((*application-transcript-world-reader* world-reader)
-                              (presentation                          (application--record-presentation
-                                                                      application record :outcomes outcomes :source-cache (gethash record sources))))
-                         (when-let ((origin (gethash record origins)))
-                           (setf (getf (third presentation) :origin) (present origin)))
-                         (setf (gethash record presentations) presentation)))))
-          (dolist (record (reverse records))
-            (let* ((sequence     (application--record-sequence record))
-                   (presentation (present record))
-                   (wire         (when (eql sequence (third (first presentation)))
-                                   (first (getf (channel-presentation--records-fields ui (list presentation))
-                                                :presentations)))))
-              (multiple-value-bind (events size)
-                  (application-client-history--boundary
-                   wire (gethash record buckets) character-limit :sequence   sequence
-                                                                 :fallback-p (and (not initial-p) (null selected)))
-                (unless size
-                  (setf more-p t)
-                  (return))
-                (decf character-limit size)
-                (setf selected (append events selected)
-                      floor sequence)))))
-        (when (and (= floor before-sequence) (or initial-p (null records)))
-          (let ((lower (or initial-floor 0)))
-            (when (and initial-p records)
-              (setf lower (1+ (application--record-sequence (lastcar records)))))
-            (dolist (item (reverse local))
-              (destructuring-bind (boundary event) item
-                (when (and (or (<= lower boundary) (and (= lower 1) (zerop boundary)))
-                           (< boundary before-sequence))
-                  (let ((size (application-client-history--frame-size event)))
-                    (unless (and size (<= size character-limit))
-                      (setf lower (1+ boundary))
-                      (when initial-p (setf more-p t))
-                      (return))
-                    (decf character-limit size)
-                    (push event selected)))))
-            (when initial-floor
-              (setf floor (min before-sequence (max 1 lower))))))
-        (values selected
-                (list :conversation (conversation-identifier conversation)
-                      :before-sequence floor :more-p more-p))))))
-
-(-> application-client-history--durable-identifier-p (t string) boolean)
-(defun application-client-history--durable-identifier-p (identifier conversation)
-  "Return whether IDENTIFIER names one durable record of CONVERSATION."
-  (and (consp identifier) (eq (first identifier) ':conversation)
-       (equal (second identifier) conversation)
-       (typep (third identifier) '(integer 1))
-       (null (rest (rest (rest identifier))))))
-
-(-> application-client-history--transient-events
-    (channel-presentation string &key (:floor integer)) list)
-(defun application-client-history--transient-events (presentation conversation &key (floor 0))
-  "Return (BOUNDARY EVENT) pairs for retained local output from FLOOR on."
-  (let ((log    (channel-presentation-transcript-log presentation))
-        (events nil))
-    (loop for index downfrom (1- (deque-count log)) to 0
-          for cell = (deque-ref log index)
-          for boundary = (sixth cell)
-          for sequence = (or (second boundary) 0)
-          when (or (null boundary) (equal (first boundary) conversation))
-            do (when (and boundary (< sequence floor))
-                 (return))
-               (unless (or (fifth cell) (< sequence floor))
-                 (let* ((event     (first cell))
-                        (fields    (rest event))
-                        (operation (getf fields :operation)))
-                   (case operation
-                     (:records
-                      (when-let ((records
-                                   (remove-if
-                                    (lambda (record)
-                                      (application-client-history--durable-identifier-p (first record) conversation))
-                                    (getf fields :presentations))))
-                        (push (list sequence (list :ui :operation ':records :presentations records)) events)))
-                     ((:append :mark)
-                      (unless (application-client-history--durable-identifier-p (getf fields :identifier) conversation)
-                        (push (list sequence event) events)))
-                     (otherwise
-                      (push (list sequence event) events))))))
-    events))
-
-(-> application-client-history--cut (application) (integer 1))
-(defun application-client-history--cut (application)
-  "Return the exclusive replay boundary, leaving unread records to an active stream."
-  (1+ (if (application-stream-finish-function application)
-          (application-rendered-sequence application)
-          (application-clients--record-sequence application))))
-
-(-> application-client-history-replay (application channel-presentation &key (:character-limit (integer 0))) list)
-(defun application-client-history-replay (application presentation &key (character-limit *application-client-history-character-limit*))
-  "Seed a fresh presenting client from durable history, retained local output and current state."
-  (if (and (slot-boundp application 'conversation) (application-conversation application))
-      (let* ((state         (rest (channel-presentation-replay presentation :transcript nil)))
-             (active-stream (fullscreen-terminal-ui-markdown-stream presentation))
-             (stream-cell   (and active-stream
-                                 (third (gethash active-stream (channel-presentation-streams presentation)))))
-             (seed          (and stream-cell (not (fifth stream-cell)) (first stream-cell)))
-             (available     (- character-limit 1024)))
-        ;; State and the active Markdown base must fit before selecting history.
-        (dolist (event (if seed (cons seed state) state))
-          (let ((size (application-client-history--frame-size event)))
-            (unless (and size (<= size available))
-              (error 'world-terminal-error :operation ':client
-                                      :message        "The channel's current presentation exceeds the attachment budget."))
-            (decf available size)))
-        (multiple-value-bind (events fields)
-            (application-client-history-page
-             application (application-client-history--cut application)
-             :character-limit (min available *application-client-history-character-limit*) :initial-p t)
-          (append (list (list :ui :operation ':reset)) events
-                  (when (and seed (not (member seed events :test #'eq)))
-                    (list seed))
-                  (list (list* :ui :operation ':transcript-history fields)) state)))
-      (channel-presentation-replay presentation)))
-
-(-> application-client-history-load
-    (application &key (:conversation string) (:before-sequence integer) (:record-limit (option (integer 1)))) list)
-(defun application-client-history-load (application &key conversation before-sequence record-limit)
-  "Return one bounded durable page in a correlated reply, outside the view's event queue.
-
-An operation overridden since attachment is declined without executing the pager."
-  (if (not (application-client-history-builtin-p application))
-      (list :history-page-p t :builtin-p nil)
-      (let ((presentation (application-presentation application)))
-        (with-recursive-lock-held ((application-render-lock application))
-          (let ((current (application-conversation application)))
-            (unless (and presentation current
-                         (equal conversation (conversation-identifier current))
-                         (typep before-sequence '(integer 1)))
-              (error 'world-terminal-error :operation ':transcript-history
-                                       :message       "The transcript history cursor does not name this channel's conversation."))
-            (with-terminal-ui-locked (presentation)
-              (with-recursive-lock-held ((conversation-append-lock current))
-                (let ((before (min before-sequence (application-client-history--cut application))))
-                  (multiple-value-bind (events fields)
-                      (application-client-history-page
-                        application before :record-limit record-limit :character-limit
-                       (max 0 (min *application-client-history-character-limit*
-                                    (- *world-frame-octet-limit* 1024)
-                                   (- (floor image-daemon:*attachment-queue-character-limit* 2) 1024))))
-                    (when (and (getf fields :more-p) (= (getf fields :before-sequence) before))
-                      (error 'world-terminal-error :operation ':transcript-history
-                                               :message       "The attachment budget is too small for the next transcript record."))
-                    (list* :history-page-p t :builtin-p t :events events fields))))))))))
+         (through      (application-transcript--through application))
+         (streams      (sort (loop for (nil stream) on (application-transcript-streams application) by #'cddr
+                                   collect (application-transcript--stream-record stream :active-p t))
+                             #'application-client-history--order< :key (lambda (record) (getf record :order)))))
+    (multiple-value-bind (locals loss-p) (application-transcript--page-locals application scope)
+      (let* ((tail-floor (if (zerop (deque-count tail))
+                             (1+ through)
+                             (min (1+ through)
+                                  (application--record-sequence (first (deque-ref tail 0))))))
+             (page       (application-client-history--collect
+                          (lambda (emit)
+                            (loop for index downfrom (1- (deque-count tail)) to 0
+                                  for raw = (first (deque-ref tail index))
+                                  for sequence = (application--record-sequence raw)
+                                  do (loop while (and locals (>= (first (getf (first locals) :order)) sequence))
+                                           do (funcall emit (pop locals)))
+                                     (when (<= sequence through)
+                                       (when-let ((record (application-transcript--durable scope raw)))
+                                         (funcall emit record))))
+                            (dolist (local locals)
+                              (when (>= (first (getf local :order)) (1- tail-floor))
+                                (funcall emit local))))
+                          :limit        64
+                          :older-cursor (when (and (plusp through) (> tail-floor 1))
+                                          (application-client-history--cursor scope (list tail-floor 0))))))
+        (when loss-p
+          (setf (getf page :volatile-loss-p) t))
+        (values (list :history page :streams streams) through)))))

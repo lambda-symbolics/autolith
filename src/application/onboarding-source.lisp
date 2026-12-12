@@ -148,19 +148,14 @@ newlines; decode links within strong text without treating code as markup."
           :title    (org-templater:render :template title :config variables)
           :exercise exercise
           :body
-          (mapcar (lambda (fragment)
-                    (if (stringp fragment)
-                        (terminal-span ':plain
-                                       (org-templater:render :template fragment :config variables))
-                        (destructuring-bind (style text &optional url) fragment
-                          (let ((rendered (org-templater:render :template text :config variables)))
-                            (if url
-                                (termdown:make-widget
-                                 style rendered
-                                 (list ':open-url
-                                       (org-templater:render :template url :config variables)))
-                                (terminal-span style rendered))))))
-                  (onboarding-source--inline body)))))
+            (mapcar (lambda (fragment)
+                      (destructuring-bind (style text &optional url)
+                          (if (stringp fragment) (list ':plain fragment) fragment)
+                        (append (list :style style
+                                      :text  (org-templater:render :template text :config variables))
+                                (when url
+                                  (list :url (org-templater:render :template url :config variables))))))
+                    (onboarding-source--inline body)))))
 
 (-> onboarding-source-pages (string hash-table) list)
 (defun onboarding-source-pages (source variables)

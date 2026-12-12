@@ -2,10 +2,6 @@
 
 ;;;; -- Debugger Recovery --
 
-(defparameter *application-debugger-recovery-names*
-  '("AUTOLITH-RECOVERY-1" "AUTOLITH-RECOVERY-2" "AUTOLITH-RECOVERY-3")
-  "The fixed restart names available to an application debugger session.")
-
 (defparameter *application-debugger-snapshot* nil
   "The detached diagnostic snapshot bound during owner-thread restart selection.")
 
@@ -114,10 +110,11 @@
                  :session     session))
 
 (-> application-debugger-start-diagnosis
-    (application-debugger-session configuration)
+    (application-debugger-session configuration &key (:finished-function (option function)))
     application-debugger-session)
-(defun application-debugger-start-diagnosis (session configuration)
-  "Start independent model diagnosis for SESSION using CONFIGURATION."
+(defun application-debugger-start-diagnosis (session configuration &key finished-function)
+  "Start model diagnosis for SESSION using CONFIGURATION and return SESSION.
+If supplied, call FINISHED-FUNCTION on the diagnosis thread after recording the outcome."
   (with-lock-held ((application-debugger-lock session))
     (when (and (application-debugger-diagnosis-thread session)
                (thread-alive-p (application-debugger-diagnosis-thread session)))
@@ -207,8 +204,8 @@
                                    :failed))
                      (setf (application-debugger-diagnosis-state session)
                            :complete))
-                   (condition-notify
-                    (application-debugger-condition-variable session))))))
+                   (condition-notify (application-debugger-condition-variable session)))
+                 (if finished-function (funcall finished-function)))))
            :name "Autolith debugger diagnosis")))
   session)
 

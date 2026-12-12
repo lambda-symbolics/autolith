@@ -1,6 +1,6 @@
 (in-package #:autolith)
 
-;;;; -- Boot and Authentication Presentation --
+;;;; -- Boot Presentation --
 
 (-> test-fullscreen-boot-geometry () null)
 (defun test-fullscreen-boot-geometry ()
@@ -39,30 +39,6 @@
               (test-assert (< cursor height) "prompt position is bounded")
               (test-assert (every (lambda (row) (<= (clinedi:ansi-display-width row) columns)) frame)
                            "panel and boot actions fit the viewport width")))))))
-  nil)
-
-(-> test-fullscreen-authentication-lifecycle () null)
-(defun test-fullscreen-authentication-lifecycle ()
-  "Keep the alternate buffer while restoring native and relayed authentication I/O on failure."
-  (dolist (native-p '(t nil))
-    (let ((terminal (make-instance 'recording-terminal :columns 80 :rows 24)))
-      (with-terminal-ui (ui (fullscreen-test--ui terminal))
-        (terminal-ui-append-finalized ui ':before "transcript")
-        (test-assert
-         (handler-case
-             (application-call-with-authentication-ui
-              ui native-p
-              (lambda ()
-                (test-assert (terminal-ui-live-output-suspended-p ui) "provider owns output")
-                (test-assert (fullscreen-terminal-ui-active-p ui) "authentication retains alternate ownership")
-                (when native-p
-                  (test-assert (not (terminal-started-p terminal)) "native provider input uses restored terminal mode"))
-                (error "Expected authentication cancellation.")))
-           (simple-error () t)) "provider cancellation is propagated")
-        (test-assert (terminal-started-p terminal) "terminal input mode is restored")
-        (test-assert (not (terminal-ui-live-output-suspended-p ui)) "live output resumes")
-        (test-assert (fullscreen-terminal-ui-active-p ui) "session remains usable")
-        (test-assert (= 1 (fullscreen-test--chunk-count ui)) "authentication presentation is not transcript content"))))
   nil)
 
 (-> test-fullscreen-boot-cursor-lifecycle () null)
@@ -175,7 +151,7 @@
     (unwind-protect
          (main--call-with-channel-loading
           screen "Opening channel"
-          (lambda ()
+          (lambda (progress)
             (let ((frame (clinedi:frame-painter-frame (world-terminal-screen-painter screen))))
               (test-assert (and frame (eq (world-terminal-screen-painted-layout screen) ':session))
                            "the first painted frame is full-screen boot, before channel opening")
@@ -184,7 +160,7 @@
                            "the first frame includes the shared boot panel")
               (test-assert (some (lambda (row) (find #\Escape row)) frame)
                            "initial boot uses the terminal theme"))
-            (channel-loading-report 4 "Restoring transcript")
+            (funcall progress 4 "Restoring transcript")
             (test-assert (some (lambda (row) (search "Restoring transcript" (clinedi:ansi-strip row)))
                                (clinedi:frame-painter-frame (world-terminal-screen-painter screen)))
                          "real loading milestones update the boot panel")

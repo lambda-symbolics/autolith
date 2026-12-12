@@ -11,6 +11,9 @@
 (defparameter *world-change-relay-function* nil
   "The cross-process notification adapter, installed by the world transport.")
 
+(defparameter *world-change-channel-id* nil
+  "The identifier of the affected channel, if known, during callbacks for the notification.")
+
 (defparameter *world-change-domains* '(:catalogue :history :inbox :status)
   "The domains invalidated by an unspecified world change.")
 
@@ -38,18 +41,20 @@
     (setf *world-change-listeners* (cl:delete registration *world-change-listeners* :test #'eq)))
   nil)
 
-(-> world-change-notify (configuration &key (:relay-p boolean) (:domains t)) null)
-(defun world-change-notify (configuration &key (relay-p t) domains)
+(-> world-change-notify (configuration &key (:relay-p boolean) (:domains t) (:channel-id (option string))) null)
+(defun world-change-notify (configuration &key (relay-p t) domains channel-id)
   "Announce a committed world or runtime change outside storage and presentation locks.
 
-Local observers receive invalidations, not snapshots. Without local observers,
-RELAY-P permits the transport to notify the process serving this world."
-  (let* ((domains   (world-change-domains domains))
-         (key       (namestring (config :data-root configuration)))
-         (listeners (with-lock-held (*world-change-lock*)
-                      (loop for registration in *world-change-listeners*
-                            when (string= (first registration) key)
-                              collect (rest registration)))))
+Local observers receive invalidations, not snapshots. CHANNEL-ID scopes this
+notification when known. Without local observers, RELAY-P permits the transport
+to notify the process serving this world."
+  (let* ((*world-change-channel-id* channel-id)
+         (domains                   (world-change-domains domains))
+         (key                       (namestring (config :data-root configuration)))
+         (listeners                 (with-lock-held (*world-change-lock*)
+                                      (loop for registration in *world-change-listeners*
+                                            when (string= (first registration) key)
+                                              collect (rest registration)))))
     (dolist (listener listeners)
       (funcall listener domains))
     (when (and (null listeners) relay-p *world-change-relay-function*)

@@ -1,14 +1,44 @@
 (in-package #:autolith)
 
-(define-condition acp-extension-unavailable
-    (application-client-unavailable)
-    nil
+(define-condition acp-extension-unavailable (error)
+  ((reason :initarg :reason :reader acp-extension-unavailable-reason :type string
+           :documentation "The reason the editor operation is unavailable."))
   (:documentation "An ACP frontend operation is unavailable."))
 
-(-> acp-extension-unavailable-reason (acp-extension-unavailable) string)
-(defun acp-extension-unavailable-reason (condition)
-  "Return the shared reason for an unavailable frontend operation."
-  (application-client-unavailable-reason condition))
+(-> acp-json->native (t) t)
+(defun acp-json->native (value)
+  "Convert a bounded JSON value to the native structured value grammar."
+  (handler-case
+      (portable-value-map
+       value
+       (lambda (item child)
+         (cond
+           ((argo:json-false-p item)
+            nil)
+           ((or (null item) (eq item ':null))
+            ':null)
+           ((eq item t)
+            t)
+           ((stringp item)
+            (when (> (length item) 262144)
+              (agentcomms:acp-invalid-params "The JSON string exceeds its character limit."))
+            item)
+           ((hash-table-p item)
+            (cons ':object
+                  (loop for key being the hash-keys of item using (hash-value member)
+                        collect (progn
+                                  (unless (stringp key)
+                                    (agentcomms:acp-invalid-params "A JSON object key is not a string."))
+                                  (list (funcall child key) (funcall child member))))))
+           ((vectorp item)
+            (cons ':array (map 'list child item)))
+           ((or (floatp item) (and (integerp item) (<= (integer-length item) 256)))
+            item)
+           (t
+            (agentcomms:acp-invalid-params "The JSON value has no native representation."))))
+       :containers-p t :maximum-depth 32 :maximum-nodes 16384)
+    (portable-value-error ()
+      (agentcomms:acp-invalid-params "The JSON value exceeds its structural limit."))))
 
 (-> acp-extension--copy (t) t)
 (defun acp-extension--copy (value)
@@ -74,17 +104,21 @@
                 (if (and item (not (argo:json-false-p item))) t (argo:json-false)))
                ((and (eq field ':argument-schema) (member (getf parent :kind) '(:tool :command)))
                 (if (eq (getf parent :kind) ':tool)
-                    (cl-llm-provider-api:output-sexp->json item)
+                    (encode item)
                     (agentcomms:json-object "type" "array" "items" (agentcomms:json-object))))
                ((and (eq field ':updates) (equal (getf parent :format) "acp-session-update"))
-                (map 'vector #'cl-llm-provider-api:output-sexp->json item))
-               ((and (eq field ':value) (eq (getf parent :name) ':keybinds))
-                (map 'vector (lambda (row)
-                               (destructuring-bind (action keys description) row
-                                 (vector action (encode keys) description)))
-                     item))
-               ((or (member field '(:items :options :choices :aliases :descendant-ids :shell-logs))
-                    (and (eq field ':value) (eq (getf parent :name) ':extra-skill-roots)))
+                (map 'vector #'encode item))
+               ((and (eq field ':source) (getf parent :name) (getf parent :type))
+                (cond
+                  ((equal item "override")
+                   "explicit")
+                  ((equal item "durable")
+                   "saved")
+                  (t
+                   (encode item))))
+               ((or (member field '(:items :options :choices :aliases :descendant-ids :shell-logs
+                                    :records :permission-modes :interactions :steps :activities))
+                    (and (eq field ':value) (equal (getf parent :name) "extra-skill-roots")))
                 (map 'vector (lambda (member)
                                (if (and (eq field ':options) (equal (getf parent :type) "boolean"))
                                    (if member t (argo:json-false))
@@ -116,14 +150,6 @@
                    (string-downcase (symbol-name item)))))
                ((and (eq field ':next-cursor) (integerp item))
                 (princ-to-string item))
-               ((and (eq field ':source) (getf parent :name) (getf parent :type))
-                (case item
-                  (:override
-                   "explicit")
-                  (:durable
-                   "saved")
-                  (otherwise
-                   (string-downcase (symbol-name item)))))
                ((symbolp item)
                 (string-downcase (symbol-name item)))
                ((and (realp item) (not (or (integerp item) (floatp item))))
@@ -139,8 +165,12 @@
                                    (encode member)))
                            item)
                   object))
-               ((application-client--structured-data-p item)
-                (cl-llm-provider-api:output-sexp->json item))
+               ((and (consp item) (eq (first item) ':object))
+                (let ((object (agentcomms:json-object)))
+                  (dolist (entry (rest item) object)
+                    (setf (gethash (first entry) object) (encode-structured (second entry))))))
+               ((and (consp item) (eq (first item) ':array))
+                (map 'vector #'encode-structured (rest item)))
                ((plist-p item)
                 (let ((object (agentcomms:json-object)))
                  (loop for (key member) on item by (partial #'nthcdr 2)
@@ -150,7 +180,10 @@
                ((or (consp item) (vectorp item))
                 (map 'vector #'encode item))
                (t
-                item))))
+                 item)))
+
+           (encode-structured (item)
+             (if (null item) (argo:json-false) (encode item))))
     (encode (acp-extension--copy value))))
 
 (-> acp-extension-result (keyword &key (:value t) (:report (option string))
@@ -163,21 +196,109 @@
    "report" (when report (subseq report 0 (min 2000 (length report))))
    "conditionType" condition-type))
 
-(-> acp-extension--server-result (keyword list) hash-table)
-(defun acp-extension--server-result (command outcome)
-  "Encode a native outcome as an ACP reply."
-  (destructuring-bind (&key outcome value report condition-type) outcome
-    (handler-case
-        (acp-extension-result outcome :value value :report report :condition-type condition-type)
-      (error (condition)
-        (unless (and (eq outcome ':ok)
-                     (eq (third (assoc command *application-client-methods*)) ':mutation))
-          (error condition))
-        (let ((fallback (application-client--result-unavailable
-                         (when (eq command ':invoke) (getf value :delivery)))))
-          (acp-extension-result (getf fallback :outcome)
-                                :value  (getf fallback :value)
-                                :report (getf fallback :report)))))))
+(-> acp-extension-rpc-error (world-mux-request-error) hash-table)
+(defun acp-extension-rpc-error (condition)
+  "Return the ACP outcome for a public native error."
+  (let ((code (world-mux-request-error-code condition)))
+    (acp-extension-result (case code
+                            ((:unsupported :unavailable)
+                             ':unsupported)
+                            (:result-unavailable
+                             ':result-unavailable)
+                            (otherwise
+                             ':condition))
+                          :value          (when (eq code ':result-unavailable)
+                                            (world-mux-request-error-details condition))
+                          :report         (autolith-error-message condition)
+                          :condition-type (string-downcase (symbol-name code)))))
+
+(-> acp-extension--offset (t) (integer 0))
+(defun acp-extension--offset (cursor)
+  "Decode a nonnegative offset from a JSON integer or decimal string."
+  (let ((offset (typecase cursor
+                  (null
+                   0)
+                  (integer
+                   cursor)
+                  (string
+                   (parse-integer cursor :junk-allowed t)))))
+    (unless (and (typep offset '(integer 0))
+                 (or (not (stringp cursor)) (string= cursor (princ-to-string offset))))
+      (agentcomms:acp-invalid-params "The offset must be a nonnegative integer."))
+    offset))
+
+(-> acp-extension--catalogue-position (t) (values (option integer) integer))
+(defun acp-extension--catalogue-position (cursor)
+  "Return the revision and offset of a catalogue continuation, or NIL and zero."
+  (unless cursor
+    (return-from acp-extension--catalogue-position (values nil 0)))
+  (let* ((separator (and (stringp cursor) (position #\: cursor)))
+         (revision  (when separator (parse-integer cursor :end separator :junk-allowed t)))
+         (offset    (when separator (parse-integer cursor :start (1+ separator) :junk-allowed t))))
+    (unless (and (typep revision '(integer 1 #.most-positive-fixnum))
+                 (typep offset '(integer 1 #.most-positive-fixnum))
+                 (string= cursor (format nil "~D:~D" revision offset)))
+      (agentcomms:acp-invalid-params "Invalid conversation cursor."))
+    (values revision offset)))
+
+(-> acp-extension-conversations (acp-session hash-table) list)
+(defun acp-extension-conversations (session params)
+  "Return a page of matching ACP conversations from one catalogue revision."
+  (multiple-value-bind (revision offset)
+      (acp-extension--catalogue-position (agentcomms:acp-field params "cursor"))
+    (let* ((cwd        (agentcomms:acp-field params "cwd" :type ':string))
+           (directory  (when cwd (namestring (uiop:ensure-directory-pathname cwd))))
+           (limit      (or (agentcomms:acp-field params "limit" :type ':integer) 50))
+           (remaining  limit)
+           (items      nil)
+           (connection (channel-subscription-connection session)))
+      (unless (<= 1 limit 100)
+        (agentcomms:acp-invalid-params "The conversation page limit must be between 1 and 100."))
+      (let ((next
+              (loop named scan
+                    for page = (handler-case
+                                   (world-mux-call connection ':catalogue
+                                                   :fields (list* :offset offset :limit 100 :details-p t
+                                                                  (when revision (list :revision revision))))
+                                 (world-mux-interrupted (condition)
+                                   (acp-mux-interrupted condition)))
+                    do (when (getf page :stale-p)
+                         (agentcomms:acp-invalid-params
+                          "The conversation cursor expired. Request the first page without a cursor."))
+                       (setf revision (getf page :revision))
+                       (loop for row in (getf page :records)
+                             for position from offset
+                             for workspace = (getf row :workspace)
+                             when (and (eq (getf row :kind) ':channel)
+                                       (or (null directory)
+                                           (and workspace
+                                                (string= directory (namestring (uiop:ensure-directory-pathname workspace))))))
+                               ;; Resume at the next match so the last page needs no empty follow-up.
+                               do (when (zerop remaining)
+                                    (return-from scan position))
+                                  (decf remaining)
+                                  (push (list :id (getf row :channel-id) :title (getf row :title)
+                                              :display-id (getf row :display-id) :directory workspace
+                                              :preview (getf row :preview) :user-turn-count (getf row :user-turn-count)
+                                              :live-p (getf row :live-p) :model (getf row :model)
+                                              :created-at (getf row :created-at) :last-activity-at (getf row :last-activity-at))
+                                        items))
+                       (setf offset (getf page :next-offset))
+                    while offset)))
+        (list :items       (nreverse items)
+              :next-cursor (when next (format nil "~D:~D" revision next)))))))
+
+(-> acp-extension--command-argument (t) t)
+(defun acp-extension--command-argument (argument)
+  "Decode the ACP keyword wrapper or an ordinary JSON argument."
+  (if (and (hash-table-p argument) (= 1 (hash-table-count argument))
+           (nth-value 1 (gethash "keyword" argument)))
+      (let ((name (gethash "keyword" argument)))
+        (unless (and (stringp name) (<= 1 (length name) 128))
+          (agentcomms:acp-invalid-params "Invalid command keyword."))
+        (or (find-symbol (string-upcase name) '#:keyword)
+            (agentcomms:acp-invalid-params "Unknown command keyword.")))
+      (acp-json->native argument)))
 
 (-> acp-extension--arguments (keyword hash-table &optional (option keyword)) list)
 (defun acp-extension--arguments (command params &optional operation-kind)
@@ -190,11 +311,13 @@
          (identifier ()
            (agentcomms:acp-field params "jobId" :type ':string :required-p t)))
     (case command
-      ((:client-state :settings :models :operations)
+      ((:state :settings :models :operations)
        nil)
       (:set-setting
-       (list :name  (field "name" ':string t)
-             :value (application-client--json-data (field "value" nil t))))
+       (let ((revision (field "revision" ':string)))
+         (append (list :name  (field "name" ':string t)
+                       :value (acp-json->native (field "value" nil t)))
+                 (when revision (list :revision revision)))))
       (:invoke
        (let ((name      (field "operation" ':string t))
              (arguments (field "arguments")))
@@ -203,51 +326,102 @@
                  (:command
                   (unless (or (null arguments) (and (vectorp arguments) (not (stringp arguments))))
                     (agentcomms:acp-invalid-params "Command arguments must be an array."))
-                  (map 'list #'application-client--json-data arguments))
+                  (map 'list #'acp-extension--command-argument arguments))
                  (:tool
                   (unless (or (null arguments) (hash-table-p arguments))
                     (agentcomms:acp-invalid-params "Tool arguments must be an object."))
-                  (loop for key being the hash-keys of (or arguments (agentcomms:json-object))
-                        using (hash-value value)
-                         append (list key (application-client--json-data value))))))))
-      (:conversations
-       (list :cwd (field "cwd" ':string) :cursor (field "cursor") :limit (field "limit" ':integer)))
+                  (loop for (key value) in (rest (acp-json->native arguments))
+                        append (list key value)))))))
       (:jobs
-       (list :cursor (field "cursor") :limit (field "limit" ':integer)))
+       (list :cursor (acp-extension--offset (field "cursor")) :limit (field "limit" ':integer)))
       ((:job :job-cancel)
        (list :job-id (identifier)))
       (:job-transcript
-       (let ((output (or (field "output" ':string) "text")))
-         (unless (member output '("text" "structured") :test #'string=)
-           (agentcomms:acp-invalid-params "Transcript output must be text or structured."))
-         (list :job-id (identifier) :output (if (string= output "text") ':text ':structured)
-               :offset (or (field "offset" ':integer) 0) :limit (field "limit" ':integer))))
+       (let* ((output (or (field "output" ':string) "text"))
+              (kind   (cond
+                        ((string= output "text")
+                         ':text)
+                        ((string= output "structured")
+                         ':structured)
+                        (t
+                         (agentcomms:acp-invalid-params "Transcript output must be text or structured."))))
+              (offset (or (field "offset" ':integer) 0)))
+         (list :job-id (identifier) :output kind :offset offset :limit (field "limit" ':integer))))
       (:resource
        (list :uri (field "uri" ':string t)
              :start-line (field "startLine" ':integer) :line-count (field "lineCount" ':integer)
              :byte-offset (field "byteOffset" ':integer) :byte-count (field "byteCount" ':integer))))))
 
-(-> acp-extension-call (acp-session keyword hash-table) list)
+(-> acp-extension--invocation-outcome (list) hash-table)
+(defun acp-extension--invocation-outcome (completion)
+  "Return the editor outcome of a completed native invocation."
+  (let* ((missing (gensym))
+         (result  (getf completion :result missing)))
+    (case (getf completion :outcome)
+      (:done
+       (if (eq result missing)
+           (acp-extension-result ':result-unavailable :report "The invocation finished without a result.")
+         (acp-extension-result ':ok :value (list :result (if (eq result ':false) (argo:json-false) result)))))
+      (:cancelled
+       (acp-extension-result ':cancelled))
+      (otherwise
+       (let* ((failure (when (listp result) (getf result :error)))
+              (code    (getf failure :code)))
+         (acp-extension-result ':condition
+                               :report         (or (getf failure :message) "The invocation failed.")
+                               :condition-type (when (keywordp code)
+                                                 (string-downcase (symbol-name code)))))))))
+
+(-> acp-extension--operation-catalogue (list) list)
+(defun acp-extension--operation-catalogue (catalogue)
+  "Restore the terminal metadata expected by editors for headless operations."
+  (list :items (loop for row in (getf catalogue :items)
+                     collect (list* :terminal-owning-p            nil
+                                    :terminal-without-arguments-p (and (eq (getf row :kind) ':command)
+                                                                      (not (getf row :accepts-empty-p)))
+                                    row))))
+
+(-> acp-extension-call (acp-session keyword hash-table) hash-table)
 (defun acp-extension-call (session command params)
-  "Translate ACP parameters and call a native channel command."
+  "Translate ACP parameters and encode a plain native result as an ACP outcome."
+  (when (eq command ':conversations)
+    (return-from acp-extension-call
+      (acp-extension-result ':ok :value (acp-extension-conversations session params))))
   (let ((operation-kind nil))
     (when (eq command ':invoke)
       (let* ((name    (agentcomms:acp-field params "operation" :type ':string :required-p t))
-             (catalog (getf (channel-subscription-call session ':operations) :result)))
-        (unless (eq (getf catalog :outcome) ':ok)
-          (return-from acp-extension-call catalog))
-        (let ((row (find name (getf (getf catalog :value) :items)
-                         :test #'string-equal :key (lambda (item) (getf item :name)))))
-          (unless row
-            (return-from acp-extension-call
-              (list :outcome :unsupported :report "The requested operation does not exist.")))
-          (setf operation-kind (getf row :kind)))))
-    (getf (apply #'channel-subscription-call session command
-                 (acp-extension--arguments command params operation-kind))
-          :result)))
+             (catalog (channel-subscription-call session ':operations))
+             (row     (find-if (lambda (item)
+                                 (or (string-equal name (getf item :name))
+                                     (member name (getf item :aliases) :test #'string-equal)))
+                               (getf catalog :items))))
+        (unless row
+          (error 'acp-extension-unavailable :reason "The requested operation does not exist."))
+        (setf operation-kind (getf row :kind))))
+    (let ((arguments (acp-extension--arguments command params operation-kind)))
+      (if (eq command ':invoke)
+          (acp-extension--invocation-outcome (acp-session-await-invocation session arguments))
+          (let ((result (handler-case (apply #'channel-subscription-call session command arguments)
+                          (world-mux-request-error (condition)
+                            (if (and (eq command ':set-setting)
+                                     (member (world-mux-request-error-code condition) '(:permission-denied :not-found)))
+                                (error 'acp-extension-unavailable :reason (autolith-error-message condition))
+                                (error condition))))))
+            (acp-extension-result
+             ':ok :value (case command
+                           (:state
+                            (list* :plan-present-p (not (null (getf result :plan))) result))
+                           (:operations
+                            (acp-extension--operation-catalogue result))
+                           (:job-transcript
+                            (if (eq (getf arguments :output) ':structured)
+                                (acp-extension-job-structured-page result)
+                                result))
+                           (otherwise
+                            result))))))))
 
 (defparameter *acp-extension-methods*
-  '(("_autolith/state" :client-state :server)
+  '(("_autolith/state" :state :server)
     ("_autolith/settings" :settings :server)
     ("_autolith/models" :models :server)
     ("_autolith/set-setting" :set-setting :server)

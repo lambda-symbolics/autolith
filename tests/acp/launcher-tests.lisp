@@ -247,9 +247,7 @@
                      (let ((*read-eval* nil))
                        (assert (equal (list registry "" nil nil) (read stream)))))
                    result)
-              (let ((entry (world-client-entry configuration)))
-                (when entry
-                  (world-client--stop-server entry (make-broadcast-stream))))))))))))
+              (world-startup-call configuration ':stop)))))))))
 
 (-> test-acp-launcher-caller-environment () null)
 (defun test-acp-launcher-caller-environment ()
@@ -317,10 +315,10 @@
          (test-assert (plusp (length diagnostics)) "startup diagnostics are on stderr")))))
   nil)
 
-(-> test-acp-launcher-failure-skips-recovery () null)
-(defun test-acp-launcher-failure-skips-recovery ()
-  "The stable shell launcher keeps a failed ACP status and starts no recovery."
-  (with-test-fixture (':posix-shell "the stable launcher's ACP status")
+(-> test-protocol-launcher-exit-status () null)
+(defun test-protocol-launcher-exit-status ()
+  "Test that the shell launcher forwards protocol arguments, streams and exit status."
+  (with-test-fixture (':posix-shell "the stable shell launcher")
     (with-test-configuration (configuration root)
       (declare (ignore configuration))
       (let ((fake-sbcl (merge-pathnames "bin/fake-sbcl" root))
@@ -328,28 +326,41 @@
         (recovery-tests--write-executable
          fake-sbcl
          "#!/bin/sh
-printf 'call\\n' >> \"$AUTOLITH_TEST_LOG\"
-exit 1
+printf '%s\\n' \"$@\" >> \"$AUTOLITH_TEST_LOG\"
+if [ \"$AUTOLITH_TEST_STATUS\" != 1 ]; then
+  printf 'child stdout\\n'
+  printf 'child stderr\\n' >&2
+fi
+exit \"$AUTOLITH_TEST_STATUS\"
 ")
-        (multiple-value-bind (output diagnostics status)
-            (uiop:run-program
-             (list "env"
-                   (format nil "AUTOLITH_SBCL=~A" (namestring fake-sbcl))
-                   (format nil "AUTOLITH_TEST_LOG=~A" (namestring log))
-                   (format nil "XDG_DATA_HOME=~A" (namestring (merge-pathnames "data/" root)))
-                   (format nil "XDG_STATE_HOME=~A" (namestring (merge-pathnames "state/" root)))
-                   (namestring (asdf:system-relative-pathname :autolith "bin/autolith"))
-                   "--from-source" "acp")
-             :directory           root
-             :input               nil
-             :output              ':string
-             :error-output        ':string
-             :ignore-error-status t)
-          (test-assert (= status 1) "the launcher keeps the ACP status")
-          (test-assert (zerop (length output)) "the launcher writes nothing to ACP's stdout")
-          (test-assert (not (search "RECOVERY" diagnostics)) "no recovery banner follows"))
-        (test-assert (equal (uiop:read-file-lines log) '("call"))
-                     "the launcher runs SBCL once, for ACP only"))))
+        (dolist (case '((1 "acp")
+                        (75 "client" "--" "program" "--recovery" "" "two words")
+                        (76 "client" "--" "program" "--from-source")))
+          (destructuring-bind (expected-status &rest arguments) case
+            (multiple-value-bind (output diagnostics status)
+                (uiop:run-program
+                 (append (list "env"
+                               (format nil "AUTOLITH_SBCL=~A" (namestring fake-sbcl))
+                               (format nil "AUTOLITH_TEST_LOG=~A" (namestring log))
+                               (format nil "AUTOLITH_TEST_STATUS=~D" expected-status)
+                               (format nil "XDG_DATA_HOME=~A" (namestring (merge-pathnames "data/" root)))
+                               (format nil "XDG_STATE_HOME=~A" (namestring (merge-pathnames "state/" root)))
+                               (namestring (asdf:system-relative-pathname :autolith "bin/autolith"))
+                               "--from-source")
+                         arguments)
+                 :directory           root
+                 :input               nil
+                 :output              ':string
+                 :error-output        ':string
+                 :ignore-error-status t)
+              (test-assert (= status expected-status) "The status is passed through unchanged.")
+              (test-assert (equal output (if (= status 1) "" (format nil "child stdout~%")))
+                           "Only child stdout is written to stdout.")
+              (test-assert (equal diagnostics (if (= status 1) "" (format nil "child stderr~%")))
+                           "Only child stderr is written to stderr."))
+            (test-assert (equal (nthcdr 4 (uiop:read-file-lines log)) arguments)
+                         "SBCL is called once with the exact arguments.")
+            (delete-file log))))))
   nil)
 
 (-> test-acp-launcher-interrupt-exits-quietly () null)

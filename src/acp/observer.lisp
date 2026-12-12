@@ -2,25 +2,16 @@
 
 ;;;; -- ACP Presentation of Channel Events --
 
-;;; The channel's events reach the session on its connection's reader thread.
-;;; Each becomes the ACP update the editor expects, in the order it arrived;
-;;; an approval becomes the editor's permission request on a thread of its
-;;; own, so events keep flowing while the editor decides.
+(defstruct acp-approval-offer
+  "One approval revision offered on a physical world connection."
+  revision connection-id editor-connection editor-request-id)
 
-(defparameter *acp-permission-timeout-seconds* 120
-  "Maximum wait for an editor permission response.")
-
-(defparameter *acp-turn-work-kinds*
-  '(:message :command :lisp :native-lisp :operation-request :job-completion :client-work)
-  "The kinds of channel work an editor sees as turns.")
-
-
-;;;; -- Tool Identity --
-
-(-> acp-tool-identifier (integer string) string)
-(defun acp-tool-identifier (turn-sequence identifier)
-  "Qualify IDENTIFIER by its durable turn, including during session replay."
-  (format nil "~D:~A" turn-sequence identifier))
+(-> acp-tool-identifier (t) string)
+(defun acp-tool-identifier (identifier)
+  "Return a printable ACP identity for an opaque tool call identifier."
+  (if (stringp identifier)
+      identifier
+      (with-standard-io-syntax (prin1-to-string identifier))))
 
 (-> acp-tool-kind (string) keyword)
 (defun acp-tool-kind (name)
@@ -100,20 +91,18 @@
 (defun acp-session--send (session update)
   "Send one session UPDATE to the editor, coalescing thoughts."
   (unless (acp-service-closed-p (acp-session-service session))
-    (handler-case
-        (progn
+    (with-lock-held ((acp-session-update-lock session))
+      (handler-case
           (agentcomms:update-buffer-send (acp-session-update-buffer session) update)
-          (setf (acp-session-thought-state session)
-                (when (eq ':agent-thought-chunk (agentcomms:acp-update-kind update)) ':streaming)))
-      (agentcomms:acp-connection-closed ()
-        nil)))
+        (agentcomms:acp-connection-closed ()
+          nil))))
   nil)
 
 (-> acp-session-flush (acp-session) null)
 (defun acp-session-flush (session)
   "Deliver pending thoughts before a permission request or a prompt's answer."
   (unless (acp-service-closed-p (acp-session-service session))
-    (with-lock-held ((channel-subscription-lock session))
+    (with-lock-held ((acp-session-update-lock session))
       (handler-case
           (agentcomms:update-buffer-flush (acp-session-update-buffer session))
         (agentcomms:acp-connection-closed ()
@@ -136,333 +125,461 @@
           nil))))
   nil)
 
-(-> acp-session--plan (acp-session) null)
-(defun acp-session--plan (session)
-  "Send the workspace plan as it stands."
-  (let ((plan (plan-load (channel-subscription-configuration session))))
-    (acp-session--send
-     session
-     (agentcomms:acp-update-plan
-      (when plan
-        (mapcar (lambda (step)
-                  (agentcomms:acp-plan-entry
-                   (plan-step-text step)
-                   :status (ecase (plan-step-status step)
-                             (:pending
-                              ':pending)
-                             (:doing
-                              ':in-progress)
-                             (:done
-                              ':completed))))
-                (workspace-plan-steps plan))))))
+(-> acp-record-update (list &key (:skip (integer 0)) (:job-p boolean)) (option hash-table))
+(defun acp-record-update (record &key (skip 0) job-p)
+  "Convert RECORD to an ACP update. Skip SKIP characters already sent. Use job transcript presentation if JOB-P."
+  (let* ((data (getf record :data))
+         (kind (getf record :kind))
+         (text (getf data :text)))
+    (case kind
+      (:tool-call
+       (let* ((name      (getf data :name))
+              (arguments (acp-extension-value (getf data :arguments))))
+         (agentcomms:acp-update-tool-call
+          (agentcomms:acp-tool-call
+           (acp-tool-identifier (getf data :call-id)) (acp-tool-title name arguments)
+            :name name :kind (acp-tool-kind name)
+            :status (if job-p ':pending ':in-progress) :raw-input arguments))))
+      (:tool-result
+       (let ((output (or text "")))
+         (agentcomms:acp-update-tool-call-progress
+          (agentcomms:acp-tool-call-update
+           (acp-tool-identifier (getf data :call-id))
+           :status     (if (member (getf data :status) '(:ok :success :completed)) ':completed ':failed)
+           :raw-output output
+           :content    (list (agentcomms:acp-tool-call-content (agentcomms:acp-text-content output)))))))
+      ((:message :thought :input :output :notice :compaction)
+       (when (and (stringp text) (or job-p (< skip (length text))) (not (getf data :automatic-p)))
+         (let* ((suffix  (subseq text skip))
+                (content (agentcomms:acp-text-content
+                          (if (member kind '(:input :output :notice :compaction))
+                              (acp-plain-text->markdown suffix)
+                              suffix))))
+           (case kind
+             (:thought
+              (agentcomms:acp-update-agent-thought content))
+             (:message
+              (if (eq (getf data :role) ':user)
+                  (agentcomms:acp-update-user-message content)
+                  (agentcomms:acp-update-agent-message content)))
+             (otherwise
+              (agentcomms:acp-update-agent-message content)))))))))
+
+(-> acp-session--record (acp-session list &key (:skip (integer 0)) (:own-p boolean)) null)
+(defun acp-session--record (session record &key (skip 0) own-p)
+  "Present RECORD once and track the durable cursor and active stream offsets."
+  (destructuring-bind (sequence ordinal) (getf record :order)
+    (let* ((data       (getf record :data))
+           (kind       (getf record :kind))
+           (identifier (getf record :id))
+           (active-p   (getf data :active-p))
+           (durable-p  (zerop ordinal))
+           (stream     (when active-p (gethash identifier (acp-session-streams session)))))
+      (when (and durable-p (<= sequence (acp-session-record-sequence session)))
+        (return-from acp-session--record nil))
+      (when stream
+        (let ((end   (getf stream :end))
+              (start (getf data :start)))
+          (when (< end start)
+            (acp-session--recovery-gap session))
+          (setf skip (max skip (- end start)))))
+      (case kind
+        (:tool-call
+         (setf (acp-session-tool-call session) (acp-tool-identifier (getf data :call-id))))
+        (:tool-result
+         (when (equal (acp-session-tool-call session) (acp-tool-identifier (getf data :call-id)))
+           (setf (acp-session-tool-call session) nil))))
+      (unless (and own-p (eq kind ':message) (eq (getf data :role) ':user))
+        (when-let ((update (acp-record-update record :skip skip)))
+          (acp-session--send session update)))
+      (when active-p
+        (setf (gethash identifier (acp-session-streams session))
+              (list :kind kind :role (getf data :role)
+                    :end (max (getf stream :end 0) (getf data :end)))))
+      (when durable-p
+        (setf (acp-session-record-cursor session) (getf record :cursor)
+              (acp-session-record-sequence session) sequence))))
   nil)
 
-(-> acp-session--wire->record (list) list)
-(defun acp-session--wire->record (record)
-  "Restore terminal spans for the shared ACP record projection."
-  (if (eq (first record) ':side-status)
-      (let ((fields (copy-list (rest record))))
-        (setf (getf fields :spans)
-              (loop for (style text) in (getf fields :spans)
-                    collect (terminal-span style text)))
-        (cons (first record) fields))
-      record))
+(-> acp-session--recovery-gap (acp-session) nil)
+(defun acp-session--recovery-gap (session)
+  "Tell the editor when live transcript recovery cannot continue, then signal failure."
+  (let ((message "Could not recover the live transcript. Reload the session to read saved history."))
+    (acp-session--send session (agentcomms:acp-update-agent-message (agentcomms:acp-text-content message)))
+    (error 'channel-subscription-unavailable :message message)))
 
-(defmethod channel-subscription-present-event ((session acp-session) event)
-  "Project admitted events through ACP's durable replay and live streaming policy."
-  (let ((fields (rest event)))
-    (cond
-      ((eq (first event) ':record)
-       (let* ((record   (getf fields :record))
-              (sequence (getf (rest record) :seq)))
-         (when (or (null sequence) (> sequence (acp-session-replay-boundary session)))
-           (let ((record (acp-session--wire->record record)))
-             (if (acp-session-catch-up-p session)
-                 (acp-session--catch-up-record session record)
-                 (acp-session--record session record))))))
-      ((and (acp-session-catch-up-p session)
-            (or (member (first event) '(:text :reasoning))
-                (and (eq (first event) ':status)
-                     (member (getf fields :status)
-                             '(:assistant-response-persisted :tool-call-started :tool-call-completed)))))
-       (when (eq (getf fields :status) ':tool-call-started)
-         (with-lock-held ((channel-subscription-lock session))
-           (setf (acp-session-tool-call session) (getf (getf fields :details) :call-id)))))
-      (t
-       (when (or (eq (first event) ':work-started)
-                 (and (eq (first event) ':status)
-                      (eq (getf fields :status) ':provider-request-started)))
-         (setf (acp-session-catch-up-p session) nil))
-       (acp-session--dispatch-event session event))))
+(-> acp-session--append (acp-session list) null)
+(defun acp-session--append (session data)
+  "Present the portion of a transcript append not already delivered."
+  (let* ((stream (gethash (getf data :id) (acp-session-streams session)))
+         (offset (getf data :offset))
+         (text   (getf data :text)))
+    (unless stream
+      (acp-session--recovery-gap session))
+    (let* ((end  (getf stream :end))
+           (skip (max 0 (- end offset))))
+      (when (< end offset)
+        (acp-session--recovery-gap session))
+      (when-let ((update (acp-record-update
+                          (list :kind (getf stream :kind)
+                                :data (list :role (getf stream :role) :text text))
+                          :skip skip)))
+        (acp-session--send session update))
+      (setf (getf stream :end) (max end (+ offset (length text))))))
   nil)
 
-(-> acp-session--catch-up-record (acp-session list) null)
-(defun acp-session--catch-up-record (session record)
-  "Project durable transcript records for a provider request already running at attachment."
-  (if (and (eq (first record) ':message) (eq (getf (rest record) :role) ':user))
-      (progn
-        (when (integerp (getf (rest record) :seq))
-          (setf (acp-session-turn-sequence session) (getf (rest record) :seq)))
-        (acp-session--record session record))
-      (when-let ((update (acp-replay--record-update record (acp-session-turn-sequence session))))
-        (with-lock-held ((channel-subscription-lock session))
-          (acp-session--send session update))))
+(-> acp-session--replace-records (acp-session list boolean) null)
+(defun acp-session--replace-records (session data own-p)
+  "Apply canonical records and skip the streamed prefix of each replacement."
+  (let ((seen    (make-hash-table :test #'equal))
+        (records (getf data :records)))
+    (dolist (association (getf data :streams))
+      (let ((end (getf (gethash (getf association :id) (acp-session-streams session)) :end 0)))
+        (dolist (identifier (getf association :records))
+          (let* ((record (find identifier records :test #'equal :key (lambda (item) (getf item :id))))
+                 (data   (getf record :data))
+                 (text   (getf data :text)))
+            (when (stringp text)
+              (setf (gethash identifier seen) (max 0 (- end (getf data :start 0))))
+              (decf end (getf data :end (length text))))))))
+    (dolist (identifier (getf data :remove-ids))
+      (remhash identifier (acp-session-streams session)))
+    (dolist (record records)
+      (acp-session--record session record :own-p own-p :skip (gethash (getf record :id) seen 0))))
   nil)
 
-(-> acp-session--dispatch-event (acp-session list) null)
-(defun acp-session--dispatch-event (session event)
-  "Present one admitted channel EVENT to the editor."
-  (let ((fields (rest event)))
-    (case (first event)
-      (:text
-       (acp-session--text session (getf fields :delta)))
-      (:reasoning
-       (acp-session--reasoning session (getf fields :delta)))
-      (:status
-       (acp-session--status session (getf fields :status) (getf fields :details)))
-      (:present
-       (let ((text (getf fields :text)))
-         (when (non-empty-string-p text)
-           (with-lock-held ((channel-subscription-lock session))
-             (acp-session--send
-              session
-              (agentcomms:acp-update-agent-message
-               (agentcomms:acp-text-content (acp-plain-text->markdown text))))))))
-      (:approval
-       (make-thread (lambda () (acp-session--approve session fields)) :name "Autolith ACP approval"))
-      (:work-started
-       (acp-session--work-started session fields))
-      (:work-finished
-       (acp-session--work-finished session fields))
-      (:state
-       (acp-session--state session (getf fields :state)))))
+(-> acp-session--replay-through (acp-session (integer 0) &key (:single-page-p boolean)) null)
+(defun acp-session--replay-through (session sequence &key single-page-p)
+  "Present the durable history through SEQUENCE. If SINGLE-PAGE-P is true, require it to fit one page."
+  (when (< (acp-session-record-sequence session) sequence)
+    (loop with cursor = (acp-session-record-cursor session)
+          for page = (channel-subscription-call session ':history :after cursor :limit 64
+                                                :through-record-sequence sequence)
+          for records = (getf page :records)
+          for more-p = (getf page :more-p)
+          for next = (getf page :next-cursor)
+          do (loop with previous = (acp-session-record-sequence session)
+                   for record in records
+                   for (number ordinal) = (getf record :order)
+                   unless (and (integerp number) (eql ordinal 0) (< previous number)
+                               (<= number sequence) (getf record :cursor))
+                     do (acp-session--recovery-gap session)
+                   do (setf previous number))
+             (unless (if more-p
+                         (and (not single-page-p) next (not (equal cursor next))
+                              (equal next (getf (first (last records)) :cursor)))
+                         (eql sequence (getf page :through-record-sequence)))
+               (acp-session--recovery-gap session))
+             (dolist (record records) (acp-session--record session record))
+          while more-p
+          do (setf cursor next))
+    (setf (acp-session-record-sequence session) sequence))
   nil)
 
-(-> acp-session--text (acp-session t) null)
-(defun acp-session--text (session text)
-  "Stream assistant TEXT, keeping what was sent to complete a nonstreamed response.
-
-Empty text sends nothing: an empty message chunk would split the thought
-fragments that providers interleave with empty content deltas."
-  (when (and (stringp text) (plusp (length text)))
-    (with-lock-held ((channel-subscription-lock session))
-      (text-buffer-append (acp-session-streamed-text session) text)
-      (acp-session--send session (agentcomms:acp-update-agent-message (agentcomms:acp-text-content text)))))
+(defmethod channel-subscription-prepare-attachment ((session acp-session) cut &key replay-p)
+  "Present history and stream records from CUT before retained events."
+  (declare (ignore replay-p))
+  (acp-session--withdraw-approvals session)
+  (let* ((status    (getf cut :status))
+         (captured  (shiftf (acp-session-load-cut session) nil))
+         (initial-p (or captured (eq status ':fresh)))
+         (snapshot  (getf (if (eq status ':resumed) captured cut) :snapshot))
+         (streams   (getf snapshot :streams)))
+    (when (eq status ':reset-required)
+      ;; The cut does not identify a running turn or prove how it ended.
+      (unless (zerop (hash-table-count (acp-session-turn-epochs session)))
+        (acp-session--recovery-gap session))
+      (maphash (lambda (id stream)
+                 (when (and (plusp (getf stream :end))
+                            (not (find id streams :test #'equal :key (lambda (record) (getf record :id)))))
+                   (acp-session--recovery-gap session)))
+               (acp-session-streams session))
+      (dolist (record streams)
+        (when (and (not captured) (plusp (getf (getf record :data) :start 0))
+                   (not (gethash (getf record :id) (acp-session-streams session))))
+          (acp-session--recovery-gap session)))
+      (acp-session--replay-through session (getf cut :record-sequence)
+                                   :single-page-p (not (acp-session-loaded-p session))))
+    (when snapshot
+      (when (and (eq status ':fresh) (not (acp-session-loaded-p session)))
+        (dolist (record (getf (getf snapshot :history) :records)) (acp-session--record session record))
+        (setf (acp-session-record-sequence session) (getf cut :record-sequence)))
+      (dolist (record streams) (acp-session--record session record))
+      (acp-session--state session (getf snapshot :state) :initial-p (not (null initial-p)))))
   nil)
 
-(-> acp-session--reasoning (acp-session t) null)
-(defun acp-session--reasoning (session text)
-  "Stream visible reasoning, separating summaries of distinct provider responses."
-  (when (and (stringp text) (plusp (length text)))
-    (with-lock-held ((channel-subscription-lock session))
+(defmethod channel-subscription-attachment-ready ((session acp-session) cut connection-id)
+  "Offer approvals from CUT after retained transcript events supply the tool context."
+  (dolist (approval (if (eq (getf cut :status) ':resumed)
+                        (getf cut :interactions)
+                        (getf (getf (getf cut :snapshot) :state) :interactions)))
+    (acp-session--offer-approval session approval connection-id))
+  nil)
+
+(-> acp-session--state (acp-session list &key (:initial-p boolean)) null)
+(defun acp-session--state (session state &key initial-p)
+  "Present the permission mode and any plan change in STATE."
+  (let ((mode (getf state :permission-mode))
+        (plan (getf state :plan)))
+    (when (getf state :permission-modes)
+      (setf (acp-session-modes session) (getf state :permission-modes)))
+    (when (and mode (not (eq mode (acp-session-mode session))))
+      (setf (acp-session-mode session) mode)
+      (unless initial-p
+        (acp-session--send session (agentcomms:acp-update-current-mode (string-downcase (symbol-name mode))))))
+    (when (or initial-p (not (equal plan (acp-session-plan session))))
+      (setf (acp-session-plan session) plan)
       (acp-session--send
        session
-       (agentcomms:acp-update-agent-thought
-        (agentcomms:acp-text-content
-         (if (eq ':boundary (acp-session-thought-state session))
-             (format nil "~2%~A" text)
-             text))))))
+       (agentcomms:acp-update-plan
+        (mapcar (lambda (step)
+                  (agentcomms:acp-plan-entry (getf step :text)
+                                             :status (ecase (getf step :status)
+                                                        (:pending
+                                                         ':pending)
+                                                        (:doing
+                                                         ':in-progress)
+                                                        (:done
+                                                         ':completed))))
+                (getf plan :steps))))))
   nil)
 
-(-> acp-session--status (acp-session t list) null)
-(defun acp-session--status (session status details)
-  "Translate the channel's provider and tool lifecycle STATUS into ACP updates."
-  (with-lock-held ((channel-subscription-lock session))
-    (case status
-      (:user-message-persisted
-       (let ((sequence (getf details :sequence)))
-         (when (integerp sequence)
-           (setf (acp-session-turn-sequence session) sequence))))
-      (:provider-request-started
-       (text-buffer-clear (acp-session-streamed-text session))
-       (when (acp-session-thought-state session)
-         (setf (acp-session-thought-state session) ':boundary)))
-      (:assistant-response-persisted
-       (let ((text     (getf details :text))
-             (streamed (acp-session-streamed-text session)))
-         (when (and (stringp text) (uiop:string-prefix-p streamed text)
-                    (< (length streamed) (length text)))
-           (acp-session--send session (agentcomms:acp-update-agent-message
-                                       (agentcomms:acp-text-content (subseq text (length streamed))))))))
-      (:tool-call-started
-       (let ((identifier (getf details :call-id))
-             (name       (getf details :tool))
-             (arguments  (handler-case (json-decode (or (getf details :arguments) "{}"))
-                           (error ()
-                             (json-object)))))
-         (setf (acp-session-tool-call session) identifier)
-         (acp-session--send
-          session
-          (agentcomms:acp-update-tool-call
-           (agentcomms:acp-tool-call
-            (acp-tool-identifier (acp-session-turn-sequence session) identifier)
-            (acp-tool-title name arguments)
-            :name name :kind (acp-tool-kind name) :status ':in-progress :raw-input arguments)))))
-      (:tool-call-completed
-       (let ((output (getf details :output)))
-         (acp-session--send
-          session
-          (agentcomms:acp-update-tool-call-progress
-           (agentcomms:acp-tool-call-update
-            (acp-tool-identifier (acp-session-turn-sequence session) (getf details :call-id))
-            :status     (if (getf details :success-p) ':completed ':failed)
-            :raw-output output
-            :content    (list (agentcomms:acp-tool-call-content
-                               (agentcomms:acp-text-content (or output "")))))))
-         (when (equal (getf details :tool) "plan.update")
-           (acp-session--plan session))))))
-  (case status
-    (:provider-request-completed
-     (acp-extension-notify session "state"))
-    (:compaction-completed
-     (acp-extension-notify session "compaction"))
-    (:tool-call-completed
-     (acp-extension-notify session "jobs")))
-  nil)
-
-(-> acp-session--record (acp-session t) null)
-(defun acp-session--record (session record)
-  "Present durable user input and informational output without echoing the live prompt."
-  (cond
-    ((eq (first record) ':side-status)
-     (let ((update (acp-replay--record-update record (acp-session-turn-sequence session))))
-       (with-lock-held ((channel-subscription-lock session))
-         (acp-session--send session update))))
-    ((and (eq (first record) ':message)
-          (eq (getf (rest record) :role) ':user)
-          (not (getf (rest record) :automatic-p)))
-     (let* ((fields     (rest record))
-            (submission (getf fields :submission))
-            (content    (getf fields :content)))
-       (unless (and (equal (getf submission :client) (channel-subscription-client-identifier session))
-                    (eq (user-message-submission-source submission) ':prompt))
-         (when (stringp content)
-           (with-lock-held ((channel-subscription-lock session))
-             (acp-session--send session (agentcomms:acp-update-user-message
-                                         (agentcomms:acp-text-content content)))))))))
-  nil)
-
-(-> acp-session--work-started (acp-session list) null)
-(defun acp-session--work-started (session fields)
-  "Open the editor's turn using the channel's admitted work metadata."
-  (let ((kind (getf fields :kind)))
-    (when (member kind *acp-turn-work-kinds*)
-      (let ((turn nil))
-        (with-lock-held ((channel-subscription-lock session))
-          (setf turn (cons (incf (acp-session-epoch session))
-                           (case kind
-                             (:message
-                              (or (user-message-submission-source (getf fields :submission))
-                                  ':prompt))
-                             (:job-completion
-                              ':completion)
-                             (:client-work
-                              ':invoke)
-                             (t
-                              ':prompt)))
-                (acp-session-turn session) turn))
-        (acp-extension-notify session "turn"
-                              (agentcomms:json-object "state" "running" "epoch" (first turn)
-                                                      "source" (string-downcase (rest turn))
-                                                      "outcome" ':null))
-        (acp-extension-notify session "state"))))
-  nil)
-
-(-> acp-session--work-finished (acp-session list) null)
-(defun acp-session--work-finished (session fields)
-  "Finish ACP turn presentation before the shared subscription releases its waiter."
-  (let ((outcome (case (getf fields :outcome)
-                   (:cancelled
-                    ':cancelled)
-                   (:failed
-                    ':condition)
-                   (t
-                    ':end-turn)))
-        (turn    nil))
-    (with-lock-held ((channel-subscription-lock session))
-      (when (member (getf fields :kind) *acp-turn-work-kinds*)
-        (setf turn (acp-session-turn session)
-              (acp-session-turn session) nil
-              (acp-session-last-outcome session) outcome))
-      (when (getf fields :idle-p)
-        (incf (acp-session-idle-count session))))
-    (when turn
-      (acp-session-flush session)
+(-> acp-session--present-work (acp-session keyword list) null)
+(defun acp-session--present-work (session topic fields)
+  "Present matching turn boundaries without assigning a concurrent epoch to an inline completion."
+  (let* ((data       (getf fields :data))
+         (key        (or (getf data :submission-id) (getf fields :operation-id)))
+         (epochs     (acp-session-turn-epochs session))
+         (epoch      (gethash key epochs))
+         (finished-p (eq topic ':work-finished))
+         (source     (case (getf data :kind)
+                       ((:client-operation :client-work)
+                        ':invoke)
+                       (:job-completion
+                        ':completion)
+                       (otherwise
+                        (or (getf data :source) ':prompt)))))
+    (when (and (not epoch) (zerop (hash-table-count epochs)))
+      (setf epoch (incf (acp-session-turn-sequence session)))
+      (unless finished-p (setf (gethash key epochs) epoch))
       (acp-extension-notify session "turn"
-                            (agentcomms:json-object "state" "idle" "epoch" (first turn)
-                                                    "source" (string-downcase (rest turn))
-                                                    "outcome" (string-downcase (symbol-name outcome))))
-      (acp-extension-notify session "state")))
+                            (list :state ':running :operation-id (getf fields :operation-id)
+                                  :epoch epoch :source source :outcome ':null)))
+    (when finished-p
+      (acp-session-flush session)
+      (when epoch
+        (remhash key epochs)
+        (acp-extension-notify session "turn"
+                              (list :state ':idle :operation-id (getf fields :operation-id)
+                                    :epoch epoch :source source
+                                    :outcome (case (getf data :outcome)
+                                               (:done
+                                                ':end-turn)
+                                               (:failed
+                                                ':condition)
+                                               (otherwise
+                                                (getf data :outcome)))))))
+    (acp-extension-notify session "state"))
   nil)
 
-(-> acp-session--state (acp-session t) null)
-(defun acp-session--state (session state)
-  "Follow the channel's permission mode, telling the editor when it changed."
-  (let ((mode (and (consp state) (getf (rest state) :permission-mode))))
-    (when (and (keywordp mode)
-               (with-lock-held ((channel-subscription-lock session))
-                 (unless (eq mode (acp-session-mode session))
-                   (setf (acp-session-mode session) mode)
-                   t)))
-      (handler-case
-          (agentcomms:agent-send-update (acp-session-service session) (channel-subscription-identifier session)
-                                        (agentcomms:acp-update-current-mode
-                                         (string-downcase (symbol-name mode))))
-        (agentcomms:acp-error ()
-          nil))))
-  (acp-extension-notify session "state")
+(defmethod channel-subscription-present-event ((session acp-session) event)
+  "Convert semantic channel events to ACP updates in delivery order."
+  (let* ((fields (rest event))
+         (topic  (getf fields :topic))
+         (data   (getf fields :data)))
+    (case topic
+      (:transcript
+       (let ((own-p (with-lock-held ((channel-subscription-lock session))
+                      (and (channel-subscription-operation-id session)
+                           (equal (getf fields :operation-id) (channel-subscription-operation-id session))))))
+         (ecase (getf data :op)
+           (:insert
+            (dolist (record (getf data :records)) (acp-session--record session record :own-p own-p)))
+           (:append
+            (acp-session--append session data))
+           (:replace
+            (acp-session--replace-records session data own-p)))))
+      (:state
+       (acp-session--state session data)
+       (acp-extension-notify session "state"))
+      ((:work-started :work-finished)
+       (acp-session--present-work session topic fields))
+      ((:interaction-opened :interaction-updated)
+       (let ((connection-id (with-lock-held ((channel-subscription-lock session))
+                              (channel-subscription-connection-id session))))
+         (when connection-id
+           (acp-session--offer-approval session data connection-id))))
+      (:interaction-settled
+       (acp-session--withdraw-approvals session (getf data :id)))))
   nil)
 
+(-> acp-session--offer-approval (acp-session list string) null)
+(defun acp-session--offer-approval (session approval connection-id)
+  "Schedule one editor request per approval revision on CONNECTION-ID."
+  (when (eq (getf approval :kind) ':approval)
+    (let* ((id        (getf approval :id))
+           (revision  (getf approval :revision))
+           (tool-call (acp-session-tool-call session))
+           (offer     (with-lock-held ((channel-subscription-lock session))
+                        (let* ((approvals (acp-session-approvals session))
+                               (previous  (gethash id approvals)))
+                          (when (and (equal connection-id (channel-subscription-connection-id session))
+                                     (not (or (channel-subscription-closed-p session)
+                                              (channel-subscription-closing-p session)))
+                                     (or (not previous) (< (acp-approval-offer-revision previous) revision)))
+                            ;; Cancel and replace the old offer under the same lock.
+                            (when previous (acp-approval--cancel-request previous))
+                            (setf (gethash id approvals)
+                                  (make-acp-approval-offer :revision revision :connection-id connection-id)))))))
+      (when offer
+        (make-thread (lambda () (acp-session--approve session approval :tool-call tool-call :offer offer))
+                     :name "Autolith ACP approval"))))
+  nil)
 
-;;;; -- Approvals --
+(-> acp-session--withdraw-approvals (acp-session &optional (option string)) null)
+(defun acp-session--withdraw-approvals (session &optional id)
+  "Withdraw approval ID, or all approvals if ID is NIL, and wake any editor request waiters."
+  ;; Serialize withdrawal with request registration so neither misses the other.
+  (with-lock-held ((channel-subscription-lock session))
+    (let ((approvals (acp-session-approvals session)))
+      (if id
+          (when-let ((offer (gethash id approvals)))
+            (remhash id approvals)
+            (acp-approval--cancel-request offer))
+          (progn
+            (maphash (lambda (id offer)
+                       (declare (ignore id))
+                       (acp-approval--cancel-request offer))
+                     approvals)
+            (clrhash approvals)))))
+  nil)
+
+(-> acp-approval--cancel-request (acp-approval-offer) null)
+(defun acp-approval--cancel-request (offer)
+  "Wake the outgoing editor request waiter for OFFER."
+  ;; The public cancellation call only notifies the peer. Wake the local waiter
+  ;; independently because the peer can ignore that notification.
+  (when-let ((connection (acp-approval-offer-editor-connection offer)))
+    (with-lock-held ((agentcomms::acp-connection-lock connection))
+      (when-let ((request (gethash (acp-approval-offer-editor-request-id offer)
+                                  (agentcomms::acp-connection-pending connection))))
+        (unless (agentcomms::acp-pending-request-done-p request)
+          (remhash (acp-approval-offer-editor-request-id offer) (agentcomms::acp-connection-pending connection))
+          (setf (agentcomms::acp-pending-request-failure request) (make-condition 'agentcomms:acp-request-cancelled)
+                (agentcomms::acp-pending-request-done-p request) t)
+          (condition-notify (agentcomms::acp-pending-request-condition request))))))
+  nil)
+
+(-> acp-session--approval-route (acp-session string acp-approval-offer) (option world-mux-route))
+(defun acp-session--approval-route (session id offer)
+  "Return the route if OFFER is current for ID."
+  (when (and (eq offer (gethash id (acp-session-approvals session)))
+             (equal (acp-approval-offer-connection-id offer) (channel-subscription-connection-id session))
+             (not (or (channel-subscription-closed-p session)
+                      (channel-subscription-closing-p session)
+                      (acp-service-closed-p (acp-session-service session)))))
+    (channel-subscription-route session)))
 
 (-> acp-session--permission-option (list) hash-table)
-(defun acp-session--permission-option (option)
-  "Return the editor's permission option for the channel's approval OPTION."
-  (let ((value       (getf option :value))
-        (description (or (getf option :description) (getf option :value))))
-    (cond
-      ((equal value "once")
-       (agentcomms:acp-permission-option value "Allow once" ':allow-once))
-      ((equal value "deny")
-       (agentcomms:acp-permission-option value "Reject" ':reject-once))
-      (t
-       (agentcomms:acp-permission-option value description ':allow-always)))))
+(defun acp-session--permission-option (choice)
+  "Return the ACP permission option for CHOICE."
+  (let ((id (getf choice :id)))
+    (agentcomms:acp-permission-option
+     id (getf choice :label)
+     (cond
+       ((member id '("once" "allow-once") :test #'equal)
+        ':allow-once)
+       ((member id '("deny" "reject-once") :test #'equal)
+        ':reject-once)
+       (t
+        ':allow-always)))))
 
-(-> acp-session--approve (acp-session list) null)
-(defun acp-session--approve (session approval)
-  "Ask the editor to decide the channel's APPROVAL and answer it, denying when the editor does not choose."
-  (let* ((options (getf approval :options))
-         (values  (mapcar (lambda (option) (getf option :value)) options))
-         (kind    (getf approval :kind))
-         (title   (or (getf approval :title) "approval"))
-         (report  (with-lock-held ((channel-subscription-lock session))
-                    (agentcomms:acp-tool-call
-                     (acp-tool-identifier (acp-session-turn-sequence session)
-                                          (or (acp-session-tool-call session) (make-identifier)))
-                     title
-                     :name      title
-                     :kind      (if (eq kind ':command) ':execute ':other)
-                     :status    ':pending
-                     :raw-input (agentcomms:json-object "request" (or (getf approval :entry) title)))))
-         (choice  nil))
+(-> acp-session--approve (acp-session list &key (:tool-call (option string)) (:offer acp-approval-offer)) null)
+(defun acp-session--approve (session approval &key tool-call offer)
+  "Ask the editor to decide APPROVAL and answer only while OFFER is current."
+  (let* ((id            (getf approval :id))
+         (connection    (channel-subscription-connection session))
+         (connection-id (acp-approval-offer-connection-id offer))
+         (content       (getf approval :content))
+         (choices       (getf content :choices))
+         (title         (getf approval :title))
+         (report        (agentcomms:acp-tool-call
+                         (or tool-call (format nil "approval:~A" id)) title
+                         :name title :kind (if (eq (getf content :kind) ':command) ':execute ':other)
+                         :status ':pending :raw-input (agentcomms:json-object "request" (getf content :entry)))))
+    ;; Wait until the route is installed and recovery has finished.
+    (with-lock-held ((channel-subscription-attachment-lock session)) nil)
+    (handler-case
+        (with-lock-held ((world-mux-connection-lock connection))
+          (world-mux--client-ready connection ':answer-interaction))
+      ((or world-mux-request-error world-mux-interrupted) ()
+        (return-from acp-session--approve nil)))
     (acp-session-flush session)
-    (setf choice
-          (handler-case
-              (multiple-value-bind (outcome identifier)
-                  (agentcomms:agent-request-permission
-                   (acp-session-service session) (channel-subscription-identifier session) report
-                   :options (mapcar #'acp-session--permission-option options)
-                   :timeout *acp-permission-timeout-seconds*)
-                (and (eq outcome ':selected)
-                     (find identifier values :test #'equal)))
-            (agentcomms:acp-error ()
-              nil)))
-    (handler-case (channel-subscription-call session ':answer
-                                    :approval (getf approval :id)
-                                    :value    (or choice (if (member "deny" values :test #'equal)
-                                                             "deny"
-                                                             (first (last values)))))
-      (agentcomms:acp-state-error ()
-        nil)))
+    ;; Hold the subscription lock while checking that the offer is current.
+    (unless (with-lock-held ((channel-subscription-lock session))
+              (when-let ((route (acp-session--approval-route session id offer)))
+                (with-lock-held ((world-mux-connection-lock connection))
+                  (and (not (world-mux-connection-reason connection))
+                       (world-mux-route-ready-p route)
+                       (not (world-mux-route-close-reason route))
+                       (equal connection-id (getf (world-mux-connection-hello connection) :connection-id))))))
+      (return-from acp-session--approve nil))
+    (multiple-value-bind (action choice)
+        (acp-session--request-approval session :id id :offer offer :report report :choices choices)
+      (when action
+        (handler-case
+            ;; Check the offer and enqueue the answer under the same lock.
+            (let ((ticket (with-lock-held ((channel-subscription-lock session))
+                            (when-let ((route (acp-session--approval-route session id offer)))
+                              (world-mux-begin-call
+                               connection ':answer-interaction
+                               :channel-id (channel-subscription-identifier session) :route route
+                               :connection-id connection-id :wait-for-recovery-p nil
+                               :fields (list :interaction-id id :revision (acp-approval-offer-revision offer)
+                                             :action action :value (or choice ':null)))))))
+              (when ticket (world-mux-await-call connection ticket)))
+          (world-mux-request-error () nil)
+          (world-mux-interrupted () nil)))))
   nil)
+
+(-> acp-session--request-approval
+    (acp-session &key (:id string) (:offer acp-approval-offer) (:report hash-table) (:choices list))
+    (values (member nil :choose :cancel) (option string)))
+(defun acp-session--request-approval (session &key id offer report choices)
+  "Return the explicit editor action and selected choice, or two NILs if no answer is available."
+  (let ((connection (agentcomms:acp-agent-connection (acp-session-service session)))
+        (request-id nil))
+    (unless connection
+      (return-from acp-session--request-approval (values nil nil)))
+    (handler-case
+        (handler-case
+            (let* ((result   (agentcomms:connection-request
+                              connection "session/request_permission"
+                              (agentcomms:json-object
+                               "sessionId" (channel-subscription-identifier session)
+                               "toolCall" report
+                               "options" (map 'vector #'acp-session--permission-option choices))
+                              :timeout nil
+                              :on-sent (lambda (identifier)
+                                         (setf request-id identifier)
+                                          ;; Check and register the offer under one lock.
+                                         (with-lock-held ((channel-subscription-lock session))
+                                           (unless (acp-session--approval-route session id offer)
+                                              (return-from acp-session--request-approval (values nil nil)))
+                                           (setf (acp-approval-offer-editor-connection offer) connection
+                                                 (acp-approval-offer-editor-request-id offer) identifier)))))
+                   (outcome  (agentcomms:json-get result "outcome"))
+                   (kind     (agentcomms:json-get outcome "outcome"))
+                   (selected (agentcomms:json-get outcome "optionId")))
+              (cond
+                ((and (equal kind "selected") (stringp selected)
+                      (find selected choices :key (lambda (row) (getf row :id)) :test #'equal))
+                 (values ':choose selected))
+                ((and (equal kind "cancelled") (null selected))
+                 (values ':cancel nil))
+                (t
+                 (values nil nil))))
+          (agentcomms:acp-request-cancelled ()
+            (agentcomms:connection-cancel-request connection request-id)
+            (values nil nil)))
+      (agentcomms:acp-error () (values nil nil)))))

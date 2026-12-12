@@ -65,7 +65,7 @@ style_good=
 style_notice=
 style_failure=
 style_reset=
-if [[ -t 2 && -z ${NO_COLOR:-} ]]; then
+if [[ $client_requested == false && -t 2 && -z ${NO_COLOR:-} ]]; then
   style_brand=$'\033[35;1m'
   style_dim=$'\033[2m'
   style_good=$'\033[32m'
@@ -458,7 +458,7 @@ if "$source_root/bin/autolith" "$@"; then
 else
   status=$?
 fi
-if [[ $status -eq 76 && $selected_release_p == true ]]; then
+if [[ $client_requested == false && $status -eq 76 && $selected_release_p == true ]]; then
   release_update || true
   release_restart
 fi

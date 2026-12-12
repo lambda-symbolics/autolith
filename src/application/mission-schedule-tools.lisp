@@ -98,15 +98,9 @@
                            "action" (json-object "type" "string" "enum" #("retry" "completed" "failed"))) '("occurrence" "token" "action")))
   registry)
 
-(-> application-mission-schedules-host (application t) null)
-(defun application-mission-schedules-host (application runtime)
-  "Attach wakeups to the existing daemon listener's event-driven timer."
+(-> application-mission-schedules-host (application world-server) null)
+(defun application-mission-schedules-host (application server)
+  "Set the callback for mission schedule changes in APPLICATION to wake the event loop of SERVER."
   (let ((service (application-mission-schedules application)))
-    (setf (mission-schedule-notify service) (lambda () (world-terminal-runtime-notify runtime)))
-    (image-daemon:daemon-runtime-set-timer
-     runtime
-     :next-deadline-function (lambda (host) (declare (ignore host))
-                              (application-mission-schedules-next-time application))
-     :wake-function          (lambda (host) (declare (ignore host))
-                               (application-mission-schedules-wake application))))
+    (setf (mission-schedule-notify service) (lambda () (world-server-schedule-changed server))))
   nil)

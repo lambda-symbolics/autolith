@@ -229,7 +229,7 @@ hide its side panel while such frames show, as during the boot screen."))
    (placeholder
     :initarg       :placeholder
     :initform      ""
-    :reader        terminal-ui-placeholder
+     :accessor     terminal-ui-placeholder
     :type          string
     :documentation "The dim hint shown on the prompt row while input is empty.")
    (completions

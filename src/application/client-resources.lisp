@@ -8,9 +8,9 @@
   "Read a bounded native resource window parameter."
   (let ((value (or (getf params name) default)))
     (unless (and (integerp value) (<= minimum value maximum))
-      (error 'application-client-unavailable
-             :reason (format nil "Resource parameter ~S must be an integer between ~D and ~D."
-                             name minimum maximum)))
+      (world-mux-reject ':invalid-arguments
+                        (format nil "Resource parameter ~S must be an integer between ~D and ~D."
+                                name minimum maximum)))
     value))
 
 (defgeneric application-client-resource--read (resource context params)
@@ -26,7 +26,7 @@
     ((resource workspace-file-resource) (context tool-context) params)
   "Read the requested lines from a single resource snapshot."
   (when (or (getf params :byte-offset) (getf params :byte-count))
-    (error 'application-client-unavailable :reason "Workspace resources require line windows."))
+    (world-mux-reject ':invalid-arguments "Workspace resources require line windows."))
   (let* ((start       (application-client-resource--integer
                        params ':start-line :default 1 :minimum 1 :maximum most-positive-fixnum))
          (count       (application-client-resource--integer
@@ -37,6 +37,10 @@
          (first       (min total (1- start)))
          (last        first)
          (characters  0))
+    (when-let ((revision (getf params :revision)))
+      (unless (equal revision (resource-observation-revision observation))
+        (world-mux-reject ':conflict "The resource revision changed."
+                          (list :revision (resource-observation-revision observation)))))
     (unless (eq (workspace-file-observation-kind observation) ':file)
       (error 'application-client-unavailable :reason "Workspace reads require a regular text file."))
     (loop while (< last (min total (+ first count)))
@@ -55,9 +59,11 @@
 
 (defmethod application-client-resource--read
     ((resource shell-log-resource) (context tool-context) params)
-  "Read a bounded raw byte window from an exact shell-log reference."
+  "Read a bounded byte range from a shell log and return decoded text with byte offsets."
   (when (or (getf params :start-line) (getf params :line-count))
-    (error 'application-client-unavailable :reason "Shell logs require byte windows."))
+    (world-mux-reject ':invalid-arguments "Shell logs require byte windows."))
+  (when (getf params :revision)
+    (world-mux-reject ':invalid-arguments "Shell logs do not have line revisions."))
   (let* ((offset   (application-client-resource--integer
                     params ':byte-offset :default 0 :minimum 0 :maximum most-positive-fixnum))
          (count    (application-client-resource--integer
@@ -66,7 +72,7 @@
          (capture  (shell-log-resource--capture resource))
          (file     (getf capture :file)))
     (when (or (member (getf metadata :state) '(:missing :pruned)) (null file))
-      (error 'application-client-unavailable :reason "Shell log capture is unavailable."))
+      (world-mux-reject ':not-found "Shell log capture is unavailable."))
     (unless (shell-log--capture-file-p file)
       (shell-log--fail "Invalid shell capture filename in manifest."))
     (multiple-value-bind (bytes total next)
@@ -84,12 +90,13 @@
 
 (-> application-client-resource
     (application &key (:uri (option string)) (:start-line (option integer)) (:line-count (option integer))
-                      (:byte-offset (option integer)) (:byte-count (option integer))) list)
-(defun application-client-resource (application &key uri start-line line-count byte-offset byte-count)
+                      (:byte-offset (option integer)) (:byte-count (option integer))
+                      (:revision (option string))) list)
+(defun application-client-resource (application &key uri start-line line-count byte-offset byte-count revision)
   "Return bounded structured content for the requested URI."
   (let ((context (application-tool-context application)))
     (unless (and (stringp uri) (plusp (length uri)))
-      (error 'application-client-unavailable :reason "Resource URI must be a nonempty string."))
+      (world-mux-reject ':invalid-arguments "Resource URI must be a nonempty string."))
     (multiple-value-bind (scheme identifier) (resource-uri-parse uri)
       (declare (ignore identifier))
       (unless (member scheme '("workspace" "shell-log") :test #'string=)
@@ -100,5 +107,5 @@
              (cl-resources:resource-registry-resolve registry uri context)
              (resource-registry-resolve registry uri context))
          context
-         (list :start-line start-line :line-count line-count
+         (list :start-line start-line :line-count line-count :revision revision
                :byte-offset byte-offset :byte-count byte-count))))))

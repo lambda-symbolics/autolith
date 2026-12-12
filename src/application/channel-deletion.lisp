@@ -20,7 +20,7 @@ be released. Otherwise, a missing channel is reported as an error."
                             1)))
     (application-present
      application
-     (application-notice-line
+     (terminal-notice-line
       (format nil "deleted channel ~A and ~D nested channel~:P"
               (conversation-identifier-display identifier) (1- removed)))))
   nil)
@@ -35,7 +35,7 @@ be released. Otherwise, a missing channel is reported as an error."
              (with-lock-held ((application-input-controller-lock controller))
                (not (eq (application-input-controller-active-work controller)
                         (getf request :work)))))
-         (not (application-client-attached-p source (getf request :attachment))))))
+         (not (application-client-route-attached-p source (getf request :route))))))
 
 (-> application--finish-channel-deletion (application list) null)
 (defun application--finish-channel-deletion (application request)
@@ -52,38 +52,27 @@ in use, and competing leases."
               do (sleep 0.01))
       (autolith-error (condition)
         (application-present application
-                             (application-failure-line (autolith-error-message condition))))))
+                             (terminal-failure-line (autolith-error-message condition))))))
   nil)
 
 (-> application--handoff-channel-deletion (application string string) null)
 (defun application--handoff-channel-deletion (application identifier destination)
-  "Move only APPLICATION's controlling terminal to DESTINATION and queue deletion.
-
-The destination controller removes IDENTIFIER after this command and the invoking
-attachment have left. It never waits for or interrupts unrelated work."
-  (let* ((server     (application-world-server application))
-         (terminal   (terminal-ui-terminal (application-ui application)))
-         (controller (application-input-controller application))
-         (attachment (application-controlling-client application)))
-    (unless (and server controller attachment)
-      (error 'configuration-error :message "This channel has no controlling terminal to move."))
-    ;; A destination that starts for this move takes the terminal's presentation,
-    ;; as it would for a client's own switch.
-    (world-server-open server (list :channel      destination
-                                    :switch-p     t
-                                    :fullscreen-p (terminal-ui-fullscreen-p (application-ui application))
-                                    :rows         (terminal-rows terminal)
-                                    :columns      (terminal-columns terminal)
-                                    :styled-p     (terminal-styled-p terminal)))
+  "Move only the invoking route to DESTINATION and queue deletion after it leaves."
+  (let ((server     (application-world-server application))
+        (controller (application-input-controller application))
+        (route      *application-client-route*))
+    (unless (and server controller (application-client-route-attached-p application route))
+      (error 'configuration-error :message "The client is no longer subscribed to this channel."))
+    (world-server-open server (list :channel destination))
     (let* ((host    (world-server--find-host server destination))
            (target  (and host (application-input-controller (world-host-application host))))
            (work    (with-lock-held ((application-input-controller-lock controller))
                       (application-input-controller-active-work controller)))
-           (request (list :source application :target identifier :work work :attachment attachment)))
+           (request (list :source application :target identifier :work work :route route)))
       (unless target
         (error 'configuration-error :message "The destination channel is not ready; nothing was deleted."))
-      (unless (channel-client-tell attachment ':switch :session-id destination)
-        (error 'configuration-error :message "The controlling terminal disconnected; nothing was deleted."))
+      (unless (application-client-route-navigate application route destination)
+        (error 'configuration-error :message "Could not switch to the destination channel. No channel was deleted."))
       (unless (application-input-controller-enqueue-work target (list :channel-deletion request))
         (error 'configuration-error :message "The destination channel stopped; nothing was deleted."))
       ;; Do not interrupt the source turn unless the handoff was accepted.
@@ -135,7 +124,7 @@ turn, external work on another thread, pending input, and live asynchronous jobs
     (unless destination
       (error 'configuration-error :message "There is no inbox to move to; nothing was deleted."))
     (cond
-      ((and (application-presentation application) (application-controlling-client application))
+      (*application-client-route*
        (application--handoff-channel-deletion application identifier destination))
       ((application-clients-attached-p application)
        (channel--busy identifier "(delete)" :state ':attached))

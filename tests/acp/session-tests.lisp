@@ -9,9 +9,9 @@
    (wire-events       :initform      nil
                       :accessor      acp-session-test-wire-events
                       :documentation "Chronological boundary, stream and permission evidence, newest first.")
-   (permission-choice :initform      "once"
-                      :accessor      acp-session-test-permission-choice
-                      :documentation "Permission option identifier; the request method always selects \"once\"."))
+   (permission-gate   :initform      nil
+                      :accessor      acp-session-test-permission-gate
+                      :documentation "An optional callback before the client selects its permission option."))
   (:documentation "A deterministic ACP client for session lifecycle tests."))
 
 (defmethod agentcomms:client-session-update
@@ -57,8 +57,11 @@
                    (push (agentcomms:json-get data "source") seen-sources)
                    (push (agentcomms:json-get data "outcome") seen-outcomes)
                    (setf active nil)))))
-          ((member kind '(:update :permission))
-           (test-assert active "stream and permission callbacks occur inside an owned turn")))))
+          ((or (eq kind ':permission)
+               (and (eq kind ':update)
+                    (member (agentcomms:acp-update-kind params)
+                            '(:user-message-chunk :agent-thought-chunk :tool-call :tool-call-update))))
+           (test-assert active "User input, thoughts, tools, and permissions belong to an open turn.")))))
     (test-assert (null active) "all observed turns finish")
     (test-assert (equal sources (nreverse seen-sources)) "turn sources retain their admission order")
     (test-assert (equal outcomes (nreverse seen-outcomes)) "turn outcomes preserve cancellation and failure"))
@@ -69,6 +72,8 @@
   "Record the permission request for TOOL-CALL and allow it once."
   (declare (ignore session-id options params))
   (push (cons ':permission tool-call) (acp-session-test-wire-events client))
+  (when-let ((gate (acp-session-test-permission-gate client)))
+    (funcall gate))
   (values ':selected "once"))
 
 (-> acp-session-test-connect (agentcomms:acp-agent acp-session-test-client) acp-session-test-client)
@@ -101,7 +106,7 @@
   "Run FUNCTION with a served ACP endpoint whose channels a world server in this process hosts with a scripted provider."
   (let* ((provider (or provider (make-instance 'scripted-provider
                                                :configuration configuration :results results)))
-         (service  (make-instance 'acp-service :configuration configuration))
+         (service  nil)
          (client   (make-instance 'acp-session-test-client))
          (failure  nil))
     (test-call-with-function-replacements
@@ -112,6 +117,9 @@
         configuration
         (lambda (server)
           (let ((*acp-session-test-server* server))
+            (setf service (make-instance 'acp-service
+                                         :connection (world-mux-connect (world-server-locator server)
+                                                                        :capabilities '(:approvals))))
             (multiple-value-bind (endpoint client-channel) (agentcomms:make-acp-channel-pair)
               (let ((owner (make-thread
                             (lambda ()
@@ -148,7 +156,6 @@
 (defmethod provider-stream-turn :around
     ((provider acp-session-test-gated-provider) conversation &rest options)
   "Hold the first provider request until the test releases its gate."
-  (declare (ignore conversation))
   (with-lock-held ((acp-session-test-gated-lock provider))
     (unless (acp-session-test-gated-entered-p provider)
       (setf (acp-session-test-gated-entered-p provider) t)
@@ -174,6 +181,20 @@
     (condition-notify (acp-session-test-gated-condition provider)))
   nil)
 
+(defclass acp-session-test-nonstreaming-provider (scripted-provider) ()
+  (:documentation "A scripted provider that returns its result without streaming events."))
+
+(defmethod provider-stream-turn :around
+    ((provider acp-session-test-nonstreaming-provider) conversation
+     &key tool-namespaces event-callback goal-context compaction-p)
+  "Return the scripted result without delivering incremental provider events."
+  (declare (ignore event-callback))
+  (call-next-method provider conversation
+                    :tool-namespaces tool-namespaces
+                    :event-callback  (constantly nil)
+                    :goal-context    goal-context
+                    :compaction-p    compaction-p))
+
 (-> test-acp-session-wire-new-prompt-replay-close () null)
 (defun test-acp-session-wire-new-prompt-replay-close ()
   "Exercise durable prompt history, ordered replay, close, and conversation lease reuse."
@@ -182,17 +203,28 @@
       (acp-session-test--call-with-client
        configuration
        (lambda (service client)
-         (declare (ignore service))
          (setf identifier (agentcomms:client-new-session client (namestring root)))
+         (let* ((other  (agentcomms:client-new-session client (namestring root)))
+                (first  (acp-service--session service identifier))
+                (second (acp-service--session service other)))
+           (test-assert (eq (channel-subscription-connection first) (channel-subscription-connection second))
+                        "two editor sessions share one world connection")
+           (agentcomms:client-close-session client other)
+           (test-assert (channel-subscription-call first ':state) "detaching one route leaves the other usable"))
+         (setf (acp-session-test-updates client) nil)
          (agentcomms:client-prompt client identifier (list (agentcomms:acp-text-content "hello")))
          (test-assert (zerop (count ':user-message-chunk (acp-session-test-updates client)
                                    :key #'agentcomms:acp-update-kind))
                       "the editor's prompt is not echoed during its live turn")
-         (test-assert (= 1 (count ':agent-message-chunk (acp-session-test-updates client)
-                                  :key #'agentcomms:acp-update-kind))
-                      "a nonstreamed provider response is emitted once")
+         (test-assert (equal '("replayed")
+                             (loop for update in (acp-session-test-updates client)
+                                   when (eq (agentcomms:acp-update-kind update) ':agent-message-chunk)
+                                     collect (agentcomms:acp-content-text (agentcomms:json-get update "content"))))
+                      "The nonstreamed reply is presented exactly once.")
          (agentcomms:client-close-session client identifier))
-       :results (list (acp-session-test-text-result "replayed")))
+       :provider (make-instance 'acp-session-test-nonstreaming-provider
+                                :configuration configuration
+                                :results       (list (acp-session-test-text-result "replayed"))))
       (acp-session-test--call-with-client
        configuration
        (lambda (service client)
@@ -206,16 +238,9 @@
                         "load returns the durable assistant response"))
          (let ((session (acp-service--session service identifier)))
            (agentcomms:client-close-session client identifier)
-           (test-assert (channel-subscription-closed-p session) "close leaves the channel"))
-         (test-assert (task-tests--wait-until
-                       (lambda ()
-                         (notany (lambda (host) (equal (world-host-channel host) identifier))
-                                 (with-lock-held ((world-server-lock *acp-session-test-server*))
-                                   (copy-list (world-server-hosts *acp-session-test-server*)))))
-                       10)
-                      "closing a session closes the channel the server started for it")
-         (let ((lease (conversation-lease-acquire configuration identifier)))
-           (conversation-lease-release lease))))))
+           (test-assert (channel-subscription-closed-p session) "close detaches the route")
+           (test-assert (world-server--find-host *acp-session-test-server* identifier)
+                        "detaching an editor does not close its channel"))))))
   nil)
 
 (-> test-acp-session-cancel-blocked-provider-and-reuse () null)
@@ -241,31 +266,127 @@
                                           (list (agentcomms:acp-text-content "blocked")))
                                        (agentcomms:acp-error (condition)
                                          condition)))))))
-           (acp-session-test-gated-wait provider)
+            (acp-session-test-gated-wait provider)
            (unwind-protect
-                (progn
-                  (agentcomms:client-cancel client identifier)
-                  ;; The wire notification has no reply; observe server admission before releasing work.
-                  (let ((session  (acp-service--session service identifier))
-                        (deadline (+ (get-internal-real-time)
-                                     (* 5 internal-time-units-per-second))))
-                    (loop until (with-lock-held ((channel-subscription-lock session))
-                                  (acp-session-cancelled-p session))
-                          do (when (> (get-internal-real-time) deadline)
-                               (error "The ACP service did not admit the cancellation notification."))
-                             (sleep 0.001))))
+                 (let ((begin  (symbol-function 'world-mux-begin-call))
+                       (queued (sb-thread:make-semaphore))
+                       (ticket nil))
+                   (test-call-with-function-replacements
+                    (list (list 'world-mux-begin-call
+                                (lambda (connection method &rest arguments)
+                                  (let ((result (apply begin connection method arguments)))
+                                    (when (eq method ':cancel)
+                                      (setf ticket result)
+                                      (sb-thread:signal-semaphore queued))
+                                    result))))
+                    (lambda ()
+                      (agentcomms:client-cancel client identifier)
+                      (test-assert (sb-thread:wait-on-semaphore queued :timeout 5)
+                                   "ACP enqueues exact native cancellation")
+                      (world-mux-await-call (acp-service-connection service) ticket))))
              (acp-session-test-gated-release provider))
            (join-thread thread)
-           (test-assert (or (eq result ':cancelled)
-                            (and (typep result 'agentcomms:acp-error)
-                                 (search "cancel" (string-downcase (format nil "~A" result)))))
-                        "a blocked real-channel prompt reports cancellation")
+           (test-assert (eq result ':cancelled) "The blocked prompt returns cancellation.")
+           (test-assert (equal "cancelled" (agentcomms:json-get
+                                            (first (last (acp-session-test-turn-events client))) "outcome"))
+                        "The channel presents the terminal cancellation before the prompt reply.")
            (test-assert (eq ':end-turn
                             (agentcomms:client-prompt
                              client identifier
                              (list (agentcomms:acp-text-content "after cancel"))))
                         "a cancelled session admits the next prompt")))
        :provider provider))))
+
+(-> test-acp-session-cancel-before-native-admission () null)
+(defun test-acp-session-cancel-before-native-admission ()
+  "Test that an editor cancellation before native admission never sends the prompt."
+  (with-test-configuration (configuration root)
+    (acp-session-test--call-with-client
+     configuration
+     (lambda (service client)
+       (declare (ignore service))
+       (let ((identifier  (agentcomms:client-new-session client (namestring root)))
+             (entered     (sb-thread:make-semaphore))
+             (release     (sb-thread:make-semaphore))
+             (prompt      (symbol-function 'acp-session-prompt))
+             (begin       (symbol-function 'world-mux-begin-call))
+             (submitted-p nil))
+         (test-call-with-function-replacements
+          (list (list 'acp-session-prompt
+                      (lambda (session text)
+                        (sb-thread:signal-semaphore entered)
+                        (sb-thread:wait-on-semaphore release)
+                        (funcall prompt session text)))
+                (list 'world-mux-begin-call
+                      (lambda (connection method &rest arguments)
+                        (when (eq method ':submit) (setf submitted-p t))
+                        (apply begin connection method arguments))))
+          (lambda ()
+            (let* ((result nil)
+                   (thread (make-thread
+                            (lambda ()
+                              (setf result (agentcomms:client-prompt
+                                            client identifier (list (agentcomms:acp-text-content "discard"))))))))
+              (unwind-protect
+                   (progn
+                     (test-assert (sb-thread:wait-on-semaphore entered :timeout 5)
+                                  "The ACP prompt reaches its admission boundary.")
+                     (agentcomms:client-cancel client identifier)
+                     (agentcomms:client-agent-request client "_autolith/capabilities" (agentcomms:json-object)))
+                (sb-thread:signal-semaphore release)
+                (join-thread thread))
+              (test-assert (and (eq result ':cancelled) (not submitted-p))
+                           "The marked editor prompt stops before native submission."))))))))
+  nil)
+
+(-> test-acp-session-approval-withdrawal () null)
+(defun test-acp-session-approval-withdrawal ()
+  "Test that settlement and editor close release an unanswered approval without sending a native answer."
+  (with-test-configuration (configuration root)
+    (acp-session-test--call-with-client
+     configuration
+     (lambda (service client)
+       (let* ((identifier (agentcomms:client-new-session client (namestring root)))
+              (session    (acp-service--session service identifier))
+              (entered    (sb-thread:make-semaphore))
+              (release    (sb-thread:make-semaphore))
+              (finished   (sb-thread:make-semaphore))
+              (approve    (symbol-function 'acp-session--approve))
+              (begin      (symbol-function 'world-mux-begin-call))
+              (answers    nil))
+         (setf (acp-session-test-permission-gate client)
+               (lambda ()
+                 (sb-thread:signal-semaphore entered)
+                 (sb-thread:wait-on-semaphore release)))
+         (test-call-with-function-replacements
+          (list (list 'acp-session--approve
+                      (lambda (recipient approval &rest arguments)
+                        (unwind-protect (apply approve recipient approval arguments)
+                          (sb-thread:signal-semaphore finished))))
+                (list 'world-mux-begin-call
+                      (lambda (connection method &rest arguments)
+                        (when (eq method ':answer-interaction) (push arguments answers))
+                        (apply begin connection method arguments))))
+          (lambda ()
+            (unwind-protect
+                 (loop for revision in '(1 2)
+                       for approval = (list :id "approval" :kind ':approval :revision revision :title "Allow?"
+                                            :content '(:entry "request" :choices ((:id "once" :label "Allow once"))))
+                       do (channel-subscription-event session (list :event :topic ':interaction-opened :data approval))
+                          (test-assert (sb-thread:wait-on-semaphore entered :timeout 5)
+                                       "The editor receives the approval request.")
+                          (case revision
+                            (1
+                             (channel-subscription-event session '(:event :topic :interaction-settled :data (:id "approval"))))
+                            (2
+                             (agentcomms:channel-close
+                              (agentcomms::acp-connection-channel (agentcomms:acp-client-connection client)))))
+                          (test-assert (sb-thread:wait-on-semaphore finished :timeout 5)
+                                       "The approval worker exits while the editor has not answered.")
+                          (sb-thread:signal-semaphore release))
+              (sb-thread:signal-semaphore release))
+            (test-assert (null answers) "Withdrawal and editor close send no native answer.")))))))
+  nil)
 
 (-> test-acp-session-cwd-mode-and-unsupported-content () null)
 (defun test-acp-session-cwd-mode-and-unsupported-content ()
@@ -283,8 +404,8 @@
                              (platform-truename *platform* working-directory))
                       "new sessions retain their own working directory")
          (agentcomms:client-set-mode client identifier "full-access")
-         (test-assert (eq ':full-access (acp-session-mode session))
-                      "mode changes are applied to the live session")
+         (test-assert (task-tests--wait-until (lambda () (eq (acp-session-mode session) ':full-access)) 5)
+                      "the editor observes the applied mode")
          (test-assert
           (handler-case
               (progn (agentcomms:client-prompt
@@ -296,7 +417,7 @@
 
 (-> test-acp-session-disconnect-releases-lease () null)
 (defun test-acp-session-disconnect-releases-lease ()
-  "Verify the real service lifetime closes a disconnected session and releases its lease."
+  "Test that editor disconnect detaches the route and world shutdown releases the channel lease."
   (with-test-configuration (configuration root)
     (let ((identifier nil)
           (session    nil))
@@ -309,7 +430,7 @@
       (test-assert (channel-subscription-closed-p session) "disconnect completes session cleanup")
       (let ((lease (conversation-lease-acquire configuration identifier)))
         (unwind-protect
-             (test-assert lease "disconnect releases the durable conversation lease")
+             (test-assert lease "the world shutdown releases the durable conversation lease")
           (conversation-lease-release lease)))))
   nil)
 
@@ -479,16 +600,13 @@
        (lambda (service client)
          (declare (ignore service))
          (agentcomms:client-load-session client identifier (namestring root))
-         (let* ((updates (reverse (acp-session-test-updates client)))
+         (let* ((updates  (reverse (acp-session-test-updates client)))
                 (user-messages
                   (loop for update in updates
                         when (eq ':user-message-chunk (agentcomms:acp-update-kind update))
                           collect (agentcomms:acp-content-text
                                    (agentcomms:json-get update "content"))))
-                (tool-calls
-                  (remove-if-not
-                   (lambda (update) (eq ':tool-call (agentcomms:acp-update-kind update)))
-                   updates))
+                (call-ids (acp-session-test--tool-identifiers (reverse updates) ':tool-call))
                 (tool-updates
                   (remove-if-not
                    (lambda (update)
@@ -496,21 +614,21 @@
                    updates)))
            (test-assert (equal '("literal (:message :automatic-p t)") user-messages)
                         "metadata, not internal-looking text, suppresses automatic messages")
-           (test-assert
-              (equal '("2:ok-call" "2:legacy-call" "2:bad-call")
-                     (mapcar (lambda (update) (agentcomms:json-get update "toolCallId"))
-                             tool-calls))
-            "automatic turns advance the replay tool identity sequence")
-           (test-assert
-              (equal '("2:ok-call" "2:legacy-call" "2:bad-call")
-                     (mapcar (lambda (update) (agentcomms:json-get update "toolCallId"))
-                             tool-updates))
-            "replayed tool results refer to their declared calls")
-           (test-assert
-              (equal '("completed" "completed" "failed")
-                     (mapcar (lambda (update) (agentcomms:json-get update "status"))
-                             tool-updates))
-            "ok and legacy success statuses complete tools while failures fail")))
+           (test-assert (and (= 3 (length call-ids))
+                             (every #'non-empty-string-p call-ids)
+                             (= 3 (length (remove-duplicates call-ids :test #'equal))))
+                        "The three declarations have distinct opaque identities.")
+           (test-assert (equal call-ids (mapcar (lambda (update) (agentcomms:json-get update "toolCallId"))
+                                               tool-updates))
+                        "Each result references its declared call.")
+           (test-assert (equal '(("completed" "completed output")
+                                 ("completed" "legacy output")
+                                 ("failed" "failed output"))
+                               (mapcar (lambda (update)
+                                         (list (agentcomms:json-get update "status")
+                                               (agentcomms:json-get update "rawOutput")))
+                                       tool-updates))
+                        "Current and historical tool statuses and outputs survive replay.")))
        :results nil))))
 
 (-> test-acp-session-submission-sources () null)
@@ -519,7 +637,11 @@
   (with-test-configuration (configuration root)
     (let ((provider (make-instance 'acp-session-test-gated-provider
                                    :configuration configuration
-                                   :results       (loop repeat 4 collect (acp-session-test-text-result "answer")))))
+                                   :results       (list (agent-test-result "acp-test-follow-up"
+                                                                          (list (agent-test-message "working"))
+                                                                          :turn-completion ':continue)
+                                                        (acp-session-test-text-result "prompt answer")
+                                                        (acp-session-test-text-result "queue answer")))))
       (acp-session-test--call-with-client
        configuration
        (lambda (service client)
@@ -537,26 +659,27 @@
            (unwind-protect
                 (progn
                   (acp-session-test-gated-wait provider)
-                  (dolist (method '("_autolith/queue" "_autolith/steer"))
-                    (test-assert
-                     (equal "ok"
-                            (agentcomms:json-get
-                             (agentcomms:client-agent-request
-                              client method (agentcomms:json-object "sessionId" identifier "text" method))
-                             "outcome"))
-                     "the channel admits queued and steering input while a prompt runs")))
+                  (loop for (method text delivery) in '(("_autolith/queue" "queued input" "queued")
+                                                        ("_autolith/steer" "steering input" "steering"))
+                        for reply = (agentcomms:client-agent-request
+                                     client method (agentcomms:json-object "sessionId" identifier "text" text))
+                        for value = (agentcomms:json-get reply "value")
+                        do (test-assert (and (equal "ok" (agentcomms:json-get reply "outcome"))
+                                             (hash-table-p value)
+                                             (equal delivery (agentcomms:json-get value "delivery")))
+                                        (format nil "The native delivery mode for ~A is ~A." method delivery))))
              (acp-session-test-gated-release provider)
              (join-thread thread))
            (test-assert (eq result ':end-turn) "the prompt completes with its own submission")
-           (with-lock-held ((channel-subscription-lock session))
-             (test-assert
-              (loop until (plusp (acp-session-idle-count session))
-                    do (unless (condition-wait (channel-subscription-condition-variable session)
-                                               (channel-subscription-lock session) :timeout 5)
-                         (return nil))
-                    finally (return t))
-              "queued follow-up work reaches its terminal outcome"))
-           (with-lock-held ((channel-subscription-event-lock session)))
+           (test-assert
+            (task-tests--wait-until
+             (lambda ()
+               (some (lambda (event)
+                       (and (equal "queue" (agentcomms:json-get event "source"))
+                            (equal "idle" (agentcomms:json-get event "state"))))
+                     (acp-session-test-turn-events client)))
+             5)
+            "The editor receives a turn event with source queue and state idle.")
            (let* ((conversation (application-conversation (acp-session-test--application session)))
                   (records      nil))
              (conversation-map-records
@@ -570,17 +693,15 @@
                                  (mapcar (lambda (record)
                                            (getf (getf (rest record) :submission) :source))
                                          records))
-                          "durable records retain source across steering and follow-up queues")
-             (test-assert (every (lambda (record)
-                                   (equal (channel-subscription-client-identifier session)
-                                          (getf (getf (rest record) :submission) :client)))
-                                 records)
-                          "all three records retain their submitting editor identity"))
-           (test-assert (= 2 (count ':user-message-chunk (acp-session-test-updates client)
-                                     :key #'agentcomms:acp-update-kind))
-                        "only the live prompt is suppressed, not queued or steering input")
+                          "Durable records retain source across steering and follow-up queues."))
+           (test-assert
+            (equal '("steering input" "queued input")
+                   (loop for update in (reverse (acp-session-test-updates client))
+                         when (eq ':user-message-chunk (agentcomms:acp-update-kind update))
+                           collect (agentcomms:acp-content-text (agentcomms:json-get update "content"))))
+            "The editor receives the steering and queued text in delivery order, without its prompt echo.")
            (acp-session-test-check-turns
-            client '("prompt" "steering" "queue") '("end-turn" "end-turn" "end-turn"))))
+            client '("prompt" "queue") '("end-turn" "end-turn"))))
        :provider provider)))
   nil)
 
@@ -693,7 +814,7 @@
                     (apply-input (symbol-function 'application-input-controller--schedule-apply))
                     (result      nil)
                     (thread      nil))
-               (world-terminal-client-call (channel-subscription-connection session) ':submit :text "background")
+                (channel-subscription-submit session "background")
                (acp-session-test-gated-wait provider)
                (unwind-protect
                     (test-call-with-function-replacements
@@ -759,109 +880,116 @@
                         (declare (ignore buffer))
                         (error 'agentcomms:acp-connection-closed))))
           (lambda ()
-            (test-assert (null (acp-session--text session "late delta"))
-                         "late stream delivery tolerates editor disconnection")
+             (test-assert (null (acp-session--send session (agentcomms:acp-update-agent-message
+                                                            (agentcomms:acp-text-content "late delta"))))
+                          "late stream delivery tolerates editor disconnection")
             (test-assert (null (acp-session-flush session))
                          "pending thought flush tolerates editor disconnection")))))))
   nil)
 
 (-> test-acp-session-disconnect-cancels-active-submission () null)
 (defun test-acp-session-disconnect-cancels-active-submission ()
-  "Cancel an active submission over its installed transport after editor admission closes."
+  "Test that editor EOF cancels only the opted-in prompt through native route loss."
   (with-test-configuration (configuration root)
-    (let ((provider     (make-instance 'acp-session-test-gated-provider
-                                       :configuration configuration
-                                       :results       (list (acp-session-test-text-result "interrupted"))))
-          (cancel-count 0)
-          (cancelled    (sb-thread:make-semaphore :count 0)))
+    (let ((provider (make-instance 'acp-session-test-gated-provider
+                                   :configuration configuration
+                                   :results       (list (acp-session-test-text-result "interrupted")))))
       (acp-session-test--call-with-client
        configuration
        (lambda (service client)
          (let* ((identifier (agentcomms:client-new-session client (namestring root)))
                 (idle-id    (agentcomms:client-new-session client (namestring root)))
                 (session    (acp-service--session service identifier))
-                (transport  (channel-subscription-connection session))
-                (call       (symbol-function 'world-terminal-client-call))
-                (thread     nil))
-           (declare (ignore idle-id))
-           (test-call-with-function-replacements
-            (list (list 'world-terminal-client-call
-                        (lambda (connection command &rest arguments)
-                          (when (eq command ':cancel)
-                            (incf cancel-count)
-                            (test-assert (eq connection transport)
-                                         "shutdown cancels only the active editor's installed transport")
-                            (test-assert (acp-service-closed-p service)
-                                         "editor admission closes before cancellation is transmitted")
-                            (test-assert
-                             (handler-case
-                                 (progn (channel-subscription-call session ':state) nil)
-                               (agentcomms:acp-state-error () t))
-                             "ordinary requests cannot use the shutdown cancellation path"))
-                          (multiple-value-prog1 (apply call connection command arguments)
-                            (when (eq command ':cancel)
-                              (sb-thread:signal-semaphore cancelled))))))
-            (lambda ()
-              (unwind-protect
-                   (progn
-                     (setf thread
-                           (make-thread
-                            (lambda ()
-                              (handler-case
-                                  (agentcomms:client-prompt
-                                   client identifier (list (agentcomms:acp-text-content "blocked")))
-                                (agentcomms:acp-error () nil)))
-                            :name "ACP disconnected prompt"))
-                     (acp-session-test-gated-wait provider)
-                     (agentcomms:connection-close (agentcomms:acp-client-connection client))
-                     (test-assert (sb-thread:wait-on-semaphore cancelled :timeout 5)
-                                  "disconnect transmits cancellation despite closed service admission"))
-                (acp-session-test-gated-release provider)
-                (when thread
-                  (sb-thread:join-thread thread :timeout 5 :default nil)))))))
-       :provider provider)
-      (test-assert (= 1 cancel-count)
-                   (format nil "Shutdown sent ~D cancellations; expected one for the active session."
-                           cancel-count))))
+                (hub        (application-client-hub (acp-session-test--application session)))
+                (submission nil)
+                (prompt     nil))
+           (unwind-protect
+                (progn
+                  (setf prompt (make-thread
+                                (lambda ()
+                                  (handler-case (agentcomms:client-prompt
+                                                 client identifier (list (agentcomms:acp-text-content "blocked")))
+                                    (agentcomms:acp-error () nil)))
+                                :name "ACP disconnected prompt"))
+                  (acp-session-test-gated-wait provider)
+                  (with-lock-held ((client-hub-lock hub))
+                    (setf submission
+                          (loop for (row) in (deque->list (client-hub-journal hub))
+                                when (and (eq (getf row :topic) ':work-started)
+                                          (eq (getf (getf row :data) :source) ':prompt))
+                                  return (getf (getf row :data) :submission-id))))
+                  (test-assert (non-empty-string-p submission) "The gated prompt has a native submission ID.")
+                  (agentcomms:connection-close (agentcomms:acp-client-connection client))
+                  (test-assert (task-tests--wait-until
+                                (lambda () (and (acp-service-closed-p service)
+                                                (channel-subscription-closed-p session)))
+                                5)
+                               "Editor admission and delivery stop without waiting for the provider.")
+                  (test-assert
+                   (task-tests--wait-until
+                    (lambda ()
+                      (with-lock-held ((client-hub-lock hub))
+                        (loop for (row) in (deque->list (client-hub-journal hub))
+                              for data = (getf row :data)
+                              thereis (and submission (eq (getf row :topic) ':work-finished)
+                                           (equal submission (getf data :submission-id))
+                                           (eq (getf data :outcome) ':cancelled)))))
+                    5)
+                   "The world settles the exact opted-in submission as cancelled before release.")
+                  (dolist (id (list identifier idle-id))
+                    (test-assert (world-server--find-host *acp-session-test-server* id)
+                                 "The world still hosts both channels after editor disconnect.")))
+             (acp-session-test-gated-release provider)
+             (when prompt (sb-thread:join-thread prompt :timeout 5 :default nil)))))
+       :provider provider)))
   nil)
 
 (-> test-acp-session-scheduled-mode-follows-state () null)
 (defun test-acp-session-scheduled-mode-follows-state ()
-  "Treat a busy turn's scheduled mode reply as acceptance, not an applied state."
-  (with-test-configuration (configuration)
-    (let* ((service  (make-instance 'acp-service :configuration configuration))
-           (session  (make-instance 'acp-session :service service :identifier "channel"
-                                                :configuration configuration :mode ':ask))
-           (updates  nil)
-           (requests nil))
-      (setf (gethash "channel" (acp-service-sessions service)) session)
-      (test-call-with-function-replacements
-       (list (list 'channel-subscription-call
-                   (lambda (recipient command &rest arguments)
-                     (test-assert (eq recipient session) "mode admission uses the selected session")
-                     (push (cons command arguments) requests)
-                     '(:result "scheduled" :delivery "scheduled")))
-             (list 'agentcomms:agent-send-update
-                   (lambda (recipient identifier update)
-                     (declare (ignore recipient identifier))
-                     (push update updates)))
-             (list 'acp-extension-notify
-                   (lambda (&rest arguments) (declare (ignore arguments)) nil)))
-       (lambda ()
-         (agentcomms:agent-set-mode service "channel" "full-access")
-         (test-assert (equal '((:mode :value :full-access)) requests)
-                      "set-mode requests native mode admission once")
-         (test-assert (eq ':ask (acp-session-mode session))
-                      "scheduling does not change the editor's observed mode")
-         (test-assert (null updates) "scheduling emits no optimistic current-mode update")
-         (channel-subscription-event
-          session '(:state :sequence 1 :state (:state :permission-mode :full-access)))
-         (test-assert (eq ':full-access (acp-session-mode session))
-                      "the actual state event changes the observed mode")
-         (test-assert (and (= 1 (length updates))
-                           (equal "full-access" (agentcomms:json-get (first updates) "currentModeId")))
-                      "the applied state emits exactly one current-mode update")
-         (channel-subscription-event
-          session '(:state :sequence 2 :state (:state :permission-mode :full-access)))
-         (test-assert (= 1 (length updates)) "repeated applied state does not duplicate the mode update")))))
+  "Test that ACP waits for the mode change and reports the observed mode."
+  (let* ((service     (make-instance 'acp-service))
+         (session     (make-instance 'acp-session :service service :identifier "channel" :mode ':ask))
+         (updates     nil)
+         (requests    nil)
+         (committed-p nil))
+    (setf (gethash "channel" (acp-service-sessions service)) session
+          (acp-session-modes session) '(:ask :full-access)
+          (acp-session-update-buffer session) (agentcomms:make-agent-update-buffer service "channel"))
+    (test-call-with-function-replacements
+     (list (list 'channel-subscription-await-operation
+                 (lambda (recipient command &key fields)
+                   (test-assert (eq recipient session) "mode admission uses the selected session")
+                   (push (cons command fields) requests)
+                   (if committed-p
+                       (progn
+                         (channel-subscription-event
+                          session '(:event :topic :state :data (:permission-mode :full-access)))
+                         '(:outcome :done :result nil))
+                       '(:outcome :failed))))
+           (list 'channel-subscription-call
+                 (lambda (recipient command &rest fields)
+                   (test-assert (and committed-p (eq recipient session) (eq command ':state) (null fields))
+                                "the exact channel's state is read after a committed invocation")
+                   '(:permission-mode :full-access)))
+           (list 'acp-session--send
+                 (lambda (recipient update)
+                   (declare (ignore recipient))
+                   (push update updates)))
+           (list 'acp-extension-notify
+                 (lambda (&rest arguments) (declare (ignore arguments)) nil)))
+     (lambda ()
+       (test-assert (handler-case (progn (agentcomms:agent-set-mode service "channel" "full-access") nil)
+                      (agentcomms:acp-state-error () t))
+                    "ACP reports the failed mode invocation as an error.")
+       (test-assert (and (eq ':ask (acp-session-mode session)) (null updates))
+                    "A failed invocation does not report the requested mode.")
+       (setf committed-p t)
+       (agentcomms:agent-set-mode service "channel" "full-access")
+       (test-assert (equal '((:invoke :operation "permissions" :arguments (:full))
+                             (:invoke :operation "permissions" :arguments (:full))) requests)
+                    "each request awaits its native invocation")
+       (test-assert (and (eq ':full-access (acp-session-mode session))
+                         (= 1 (length updates))
+                         (equal "full-access" (agentcomms:json-get (first updates) "currentModeId")))
+                    "the committed state yields the editor update"))))
   nil)
