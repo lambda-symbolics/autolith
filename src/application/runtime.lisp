@@ -3224,144 +3224,201 @@ A channel message shows its sender and channel instead of an operation."
           (application--render-position-invalidate application)
           nil))))
 
+(defparameter *application-history-block-size* 16
+  "The maximum number of raw records to retain per read of a transcript segment.")
+
+(-> application--history-block
+    (pathname pathname &key (:low integer) (:high (option integer)) (:next (option integer)))
+    (values list integer integer))
+(defun application--history-block (identity segment &key low high next)
+  "Read a block of records from SEGMENT, newest first.
+Return the records and the highest raw sequence through HIGH.
+If HIGH is absent, also return the byte position after the complete log."
+  (let ((records  nil)
+        (position 0)
+        (upper    0)
+        (count    0))
+    ;; Release the source lock before decoding provider items or consulting tools.
+    (call-with-file-lock
+     (conversation-picker-source-lock-pathname identity)
+     (lambda ()
+       (block read-block
+         (conversation--call-with-record-mapper
+          (lambda (record)
+            (unless records
+              (setf upper (application--record-sequence record)))
+            (push record records)
+            (when (or (= (incf count) *application-history-block-size*)
+                      (= (application--record-sequence record) low))
+              (return-from read-block)))
+          (lambda (visit)
+            (unless high
+              ;; A complete file can end in whitespace. A torn file ends at the
+              ;; last complete form. Ask the store for the position in either case.
+              (let* ((cursor  (conversation--window-cursor segment))
+                     (offsets (sexp-store:log-reverse-cursor-offsets cursor)))
+                (setf position (sexp-store:log-map-reverse
+                                visit segment :cursor         cursor
+                                              :start-position (aref offsets (1- (length offsets)))))))
+            (setf upper (conversation--map-window-segment
+                         identity segment visit :low low :high high :next next)))))))
+    (values (nreverse records) upper position)))
+
+(-> application--map-history-outcomes
+    (pathname list function &key (:low integer) (:high (option integer))) integer)
+(defun application--map-history-outcomes (identity segments function &key low high)
+  "Visit raw records newest first through LOW. Return the upper bound for a second pass."
+  (call-with-file-lock
+   (conversation-picker-source-lock-pathname identity)
+   (lambda ()
+     (conversation--call-with-record-mapper
+      function
+      (lambda (visit)
+        (loop with next = nil
+              for segment in (reverse segments)
+              for start = (or (conversation-chunk-start-sequence segment) 1)
+              for upper = (conversation--map-window-segment identity segment visit :low low :high high :next next)
+              unless high do (setf high upper)
+              until (<= start low)
+              do (setf next start))
+        high)))))
+
+(-> application--history-outcomes
+    (application list list &key (:high (option integer))) hash-table)
+(defun application--history-outcomes (application segments calls &key high)
+  "Resolve the selected CALLS from their last result and any subsequent job completion."
+  (let ((identity (conversation-pathname (application-conversation application)))
+        (outcomes (make-hash-table :test #'equal))
+        (starts   (make-hash-table :test #'equal))
+        (results  (make-hash-table :test #'equal))
+        (jobs     (make-hash-table :test #'equal))
+        (job-low  nil))
+    (labels ((selected-call (record)
+               (when (eq (first record) ':tool-result)
+                 (let ((id (getf (rest record) :call-id)))
+                   (when (and (gethash id starts) (> (application--record-sequence record) (gethash id starts)))
+                     id))))
+
+             (job-id (record)
+               (getf (getf (rest (application--tool-execution-handoff record)) :job) :id))
+
+             (result (record)
+               (when-let ((id (selected-call record)))
+                 (unless (gethash id results)
+                   (setf (gethash id results) record)
+                   (when-let ((job (job-id record)))
+                     (setf (gethash job jobs) ':pending
+                           job-low (application--record-sequence record))))))
+
+             (completion (record)
+               (let ((properties (rest record)))
+                 (cond
+                   ((and (eq (first record) ':message) (application--job-completion-message-p properties))
+                    (let ((job (getf (getf properties :job-completion) :job-id)))
+                      (when (eq (gethash job jobs) ':pending)
+                        (setf (gethash job jobs) record))))
+                   ((selected-call record)
+                    ;; The most recent handoff owns the alias, even if a later result revoked it.
+                    (let* ((id    (getf properties :call-id))
+                           (job   (job-id record))
+                           (event (gethash job jobs)))
+                      (when event
+                        (when (and (consp event)
+                                   (= (application--record-sequence record)
+                                      (application--record-sequence (gethash id results))))
+                          (setf (gethash id results) event))
+                        (remhash job jobs))))))))
+      (dolist (call calls)
+        (let ((key (getf (rest call) :call-key)))
+          (setf (gethash key outcomes) (rest call)
+                (gethash (third key) starts) (first call))))
+      (when calls
+        (setf high (application--map-history-outcomes
+                    identity segments #'result :low (1+ (first (first calls))) :high high))
+        (when job-low
+          (application--map-history-outcomes identity segments #'completion :low job-low :high high))
+        (dolist (call calls)
+          (let ((key (getf (rest call) :call-key)))
+            (when-let ((record (gethash (third key) results)))
+              (let* ((*application-transcript-source-cache* (make-hash-table :test #'equal))
+                     (metadata                              (application--record-tool-outcome-basic
+                                                             application record nil :metadata-only-p t)))
+                (setf (getf metadata :kind) ':call
+                      (getf metadata :call-key) key
+                      (getf metadata :outcome-record) record
+                      (getf metadata :outcome-presentation) nil
+                      (getf metadata :outcome-source-cache) *application-transcript-source-cache*
+                      (gethash key outcomes) metadata)))))))
+    outcomes))
+
 (-> application--select-history-records
-    (application function &key (:after-sequence integer)
-                              (:before-sequence (option integer))
-                              (:limit (integer 1))
-                              (:outcomes (option hash-table))
-                              (:collect-p boolean))
-    (values list integer integer integer hash-table hash-table))
-(defun application--select-history-records
-    (application map-records &key (after-sequence 0) before-sequence
-                                 limit outcomes (collect-p t))
-  "Select raw history records and lifecycle outcomes before formatting a page.
-
-MAP-RECORDS calls its argument chronologically and returns its storage position.
-Retain decoded sources only for selected records and their latest outcomes."
-  (let ((records         (make-deque :maximum-count limit))
-        (candidate-count 0)
-        (latest-sequence 0)
-        (fullscreen-p    (terminal-ui-fullscreen-p (application-ui application)))
-        (outcomes        (or outcomes (make-hash-table :test #'equal)))
-        (owned-calls     (make-hash-table :test #'equal))
-        (jobs            (make-hash-table :test #'equal))
-        (sources         (make-hash-table :test #'eq)))
-    (labels ((call-metadata (record)
-               (when (and fullscreen-p (eq (first record) ':provider-item))
-                 (application--record-tool-outcome-basic
-                  application record nil :metadata-only-p t)))
-
-             (remember-job (call-key metadata)
-               (let ((job-key (getf metadata :job-key)))
-                 (when job-key
-                   (setf (gethash job-key jobs) call-key))))
-
-             (forget-call (record)
-               (let* ((*application-transcript-source-cache* (gethash record sources))
-                      (call-key                              (getf (call-metadata record) :call-key))
-                      (job-key                               (getf (gethash call-key outcomes) :job-key)))
-                 (remhash record sources)
-                 (when (and call-key (gethash call-key owned-calls))
-                   (remhash call-key owned-calls)
-                   (when (equal (gethash job-key jobs) call-key)
-                     (remhash job-key jobs))
-                   (remhash call-key outcomes))))
-
-             (remember-outcome (call-key record)
-               (when (and call-key (gethash call-key outcomes))
-                 (let ((metadata (application--record-tool-outcome-basic
-                                  application record nil :metadata-only-p t)))
-                   (when metadata
-                     (let ((old-job (getf (gethash call-key outcomes) :job-key)))
-                       (when (and old-job
-                                  (not (equal old-job (getf metadata :job-key)))
-                                  (equal (gethash old-job jobs) call-key))
-                         (remhash old-job jobs)))
-                     (setf (getf metadata :kind) ':call
-                           (getf metadata :call-key) call-key
-                           (getf metadata :outcome-record) record
-                           (getf metadata :outcome-presentation) nil
-                           (getf metadata :outcome-source-cache)
-                           *application-transcript-source-cache*
-                           (gethash call-key outcomes) metadata)
-                     (remember-job call-key metadata))))))
-      (maphash #'remember-job outcomes)
-      (let ((position
-              (funcall
-               map-records
-               (lambda (record)
-                 (let ((sequence (application--record-sequence record))
-                       (*application-transcript-source-cache*
-                         (make-hash-table :test #'equal)))
-                   (when sequence
-                     (setf latest-sequence (max latest-sequence sequence))
-                     (when (and collect-p (> sequence after-sequence)
-                                (or (null before-sequence) (< sequence before-sequence))
-                                (application--record-visible-p application record))
-                       (multiple-value-bind (ignored evicted)
-                           (deque-push-back records record)
-                         (declare (ignore ignored))
-                         (loop for old across (or evicted #()) do (forget-call old)))
-                       (setf (gethash record sources) *application-transcript-source-cache*)
-                       (incf candidate-count)
-                       (let ((metadata (call-metadata record)))
-                         (when metadata
-                           (let ((call-key (getf metadata :call-key)))
-                             (setf (gethash call-key outcomes) metadata
-                                   (gethash call-key owned-calls) t)
-                             (remember-job call-key metadata)))))
-                     (when fullscreen-p
-                       (case (first record)
-                         (:tool-result
-                          (remember-outcome
-                           (application--tool-outcome-key
-                            application ':call (getf (rest record) :call-id))
-                           record))
-                         (:message
-                          (let* ((completion (getf (rest record) :job-completion))
-                                 (job-key    (application--tool-outcome-key
-                                              application ':job (getf completion :job-id))))
-                            (remember-outcome (gethash job-key jobs) record)))))))))))
-        (values (coerce (deque->vector records) 'list)
-                candidate-count latest-sequence position outcomes sources)))))
-
-(-> application--history-segment-records
-    (application pathname &key (:after-sequence (integer 0))
-                               (:limit (integer 1))
-                               (:outcomes (option hash-table))
-                               (:collect-p boolean))
-    (values list integer integer integer hash-table hash-table))
-(defun application--history-segment-records
-    (application pathname &key after-sequence limit outcomes (collect-p t))
-  "Return one segment's raw visible page, bounded outcomes and decoded sources.
-
-With COLLECT-P false, update only seeded outcomes without selecting records."
-  (application--select-history-records
-   application
-   (lambda (callback)
-     (conversation--map-segment-records
-      (conversation-pathname (application-conversation application)) pathname callback))
-   :after-sequence after-sequence :limit limit :outcomes outcomes :collect-p collect-p))
+    (application list (integer 1) &key (:after-sequence integer) (:before-sequence (option integer)))
+    (values list integer hash-table hash-table integer integer))
+(defun application--select-history-records (application pathnames limit &key (after-sequence 0) before-sequence)
+  "Select the newest LIMIT visible records and count one extra candidate if present.
+Return the page in chronological order, the count, the outcomes and the decoded sources.
+For startup, also return the raw sequence and byte position at the end of the active log."
+  (let* ((identity     (conversation-pathname (application-conversation application)))
+         (fullscreen-p (terminal-ui-fullscreen-p (application-ui application)))
+         (later        (and before-sequence
+                            (member-if (lambda (path)
+                                         (>= (or (conversation-chunk-start-sequence path) 1) before-sequence))
+                                       pathnames)))
+         (segments     (and later (list (first later))))
+         (sources      (make-hash-table :test #'eq))
+         (calls        nil)
+         (records      nil)
+         (count        0)
+         (latest       0)
+         (position     0))
+    (block page
+      (flet ((consider (record)
+               (let ((*application-transcript-source-cache* (make-hash-table :test #'equal)))
+                 (when (application--record-visible-p application record)
+                   (when (> (incf count) limit)
+                     (return-from page))
+                   (push record records)
+                   (setf (gethash record sources) *application-transcript-source-cache*)
+                   (when (and fullscreen-p (eq (first record) ':provider-item))
+                     (let ((metadata (application--record-tool-outcome-basic
+                                      application record nil :metadata-only-p t)))
+                       (when metadata
+                         (push (cons (application--record-sequence record) metadata) calls))))))))
+        (loop for segment in (nreverse (ldiff pathnames later))
+              for next = (and segments (conversation-chunk-start-sequence (first segments)))
+              for low = (max (1+ after-sequence) (or (conversation-chunk-start-sequence segment) 1))
+              do (push segment segments)
+                 (loop with bound = (or before-sequence next)
+                       with high = (and bound (1- bound))
+                       do (multiple-value-bind (batch upper end)
+                              (application--history-block identity segment :low low :high high :next next)
+                            (unless high
+                              (setf latest   upper
+                                    position end))
+                            (mapc #'consider batch)
+                            (setf high (- upper (length batch)))
+                            (when (< high low)
+                              (return))))
+              ;; Only open another segment at startup if the page is short.
+              until (and (null before-sequence) (= count limit)))))
+    (values records count
+            (application--history-outcomes application segments calls :high (unless before-sequence latest))
+            sources latest position)))
 
 (-> application--render-startup-history
     (application (integer 0))
     null)
 (defun application--render-startup-history (application after-sequence)
-  "Replay a bounded newest page after durable sequence AFTER-SEQUENCE.
-
-A normal resume scans the active chunk first. When that chunk contains fewer
-visible entries than the configured page size, exactly one preceding segment
-may fill the remainder."
+  "Replay the newest visible page after AFTER-SEQUENCE.
+On a normal resume, read older segments until the page is full."
   (let* ((conversation (application-conversation application))
          (identity     (conversation-pathname conversation))
          (limit        (application--history-page-size)))
     (loop
       (let* ((generation (conversation-log-generation conversation))
              (pathnames  (conversation-storage-pathnames identity))
-             (active     (first (last pathnames)))
-             (previous   (and (rest pathnames)
-                              (first (last (butlast pathnames))))))
-        (if (null active)
+             (window     (if (zerop after-sequence) pathnames (last pathnames))))
+        (if (null window)
             (if (conversation-persisted-p conversation)
                 (error 'conversation-invariant-error
                        :message  "The active conversation segment is missing."
@@ -3373,49 +3430,11 @@ may fill the remainder."
                   (when (application--finish-render-scan
                          application 0 generation)
                     (return))))
-            (multiple-value-bind
-                (active-records active-count latest-sequence position active-outcomes sources)
-                (application--history-segment-records
-                 application active :after-sequence after-sequence
-                 :limit                             limit)
+            (multiple-value-bind (records count outcomes sources latest-sequence position)
+                (application--select-history-records application window limit :after-sequence after-sequence)
               (if (/= generation (conversation-log-generation conversation))
                   (application--render-position-invalidate application)
-                  (let ((records         active-records)
-                        (outcomes        active-outcomes)
-                        (older-history-p (> active-count limit)))
-                    (when (and (zerop after-sequence)
-                               (< active-count limit)
-                               previous)
-                      (let ((remaining (- limit active-count)))
-                        (multiple-value-bind
-                            (previous-records previous-count
-                             previous-latest-sequence previous-position
-                             previous-outcomes previous-sources)
-                            (application--history-segment-records
-                             application previous :after-sequence 0
-                             :limit                               remaining)
-                          (declare (ignore previous-latest-sequence
-                                           previous-position))
-                          (maphash (lambda (record cache)
-                                     (setf (gethash record sources) cache))
-                                   previous-sources)
-                          (setf records (append previous-records active-records)
-                                older-history-p (> previous-count remaining))
-                          (when (plusp (hash-table-count previous-outcomes))
-                            (maphash (lambda (call-key metadata)
-                                       (setf (gethash call-key previous-outcomes) metadata))
-                                     active-outcomes)
-                            ;; Resolve selected older calls from the bounded active segment.
-                            (multiple-value-bind
-                                (rescanned-records rescanned-count
-                                 rescanned-latest rescanned-position rescanned-outcomes)
-                                (application--history-segment-records
-                                 application active :after-sequence after-sequence
-                                                   :limit limit :outcomes previous-outcomes
-                                                   :collect-p       nil)
-                              (declare (ignore rescanned-records rescanned-count rescanned-latest
-                                               rescanned-position))
-                              (setf outcomes rescanned-outcomes))))))
+                  (let ((older-history-p (> count limit)))
                     (when (and records older-history-p)
                       (application-present
                        application
@@ -3559,36 +3578,13 @@ remain finalized so later conversation replay cannot duplicate streamed rows."
     (application integer integer)
     (values list integer hash-table hash-table))
 (defun application--history-page-records (application floor limit)
-  "Return the newest LIMIT raw candidates before FLOOR with bounded outcomes and sources.
-
-The second value is larger than LIMIT if earlier candidates exist.
-
-Only the segments that the page comes from are read, starting from the newest
-one. The name of a segment is the first sequence of the segment, so the
-segments are chosen without being read. The first segment after FLOOR is read
-too, because it can contain the outcomes of the last calls of the page."
-  (let* ((identity  (conversation-pathname (application-conversation application)))
-         (pathnames (conversation-storage-pathnames identity))
-         (later     (member-if (lambda (pathname)
-                                 (let ((start (conversation-chunk-start-sequence pathname)))
-                                   (and start (>= start floor))))
-                               pathnames))
-         (earlier   (ldiff pathnames later)))
-    (loop for segment-count = 1 then (* 2 segment-count)
-          do (multiple-value-bind (records candidate-count latest position outcomes sources)
-                 (application--select-history-records
-                  application
-                  (lambda (callback)
-                    (when earlier
-                      (dolist (segment (append (last earlier segment-count)
-                                               (and later (list (first later)))))
-                        (conversation--map-segment-records identity segment callback)))
-                    0)
-                  :before-sequence floor :limit limit)
-               (declare (ignore latest position))
-               (when (or (> candidate-count limit)
-                         (>= segment-count (length earlier)))
-                 (return (values records candidate-count outcomes sources)))))))
+  "Return the newest LIMIT candidates before FLOOR, the count, outcomes and sources.
+Count up to one more candidate than LIMIT. Include outcomes from the next segment."
+  (let ((identity (conversation-pathname (application-conversation application))))
+    (multiple-value-bind (records count outcomes sources)
+        (application--select-history-records
+         application (conversation-storage-pathnames identity) limit :before-sequence floor)
+      (values records count outcomes sources))))
 
 (-> application--history-floor-ensure
     (application (integer 1))
@@ -4503,35 +4499,23 @@ The third user turn names it too, whichever comes first.")
 (defparameter *application-conversation-title-message-maximum-count* 6
   "The maximum first-and-recent message count supplied to title generation.")
 
-(-> application--conversation-title-select-messages (list) list)
-(defun application--conversation-title-select-messages (messages)
-  "Return the first and newest bounded subset of chronological MESSAGES."
-  (if (<= (length messages)
-          *application-conversation-title-message-maximum-count*)
-      messages
-      (cons (first messages)
-            (last messages
-                  (1- *application-conversation-title-message-maximum-count*)))))
-
 (-> application--conversation-title-context (conversation) (option list))
 (defun application--conversation-title-context (conversation)
   "Return bounded first-and-recent message excerpts for naming CONVERSATION."
-  (let ((messages nil))
+  (let ((messages nil)
+        (count    0))
     (when (conversation-persisted-p conversation)
       (with-recursive-lock-held ((conversation-append-lock conversation))
-        (call-with-file-lock
-         (conversation-picker-source-lock-pathname (conversation-pathname conversation))
-         (lambda ()
-           (conversation-map-records
-            conversation
-            (lambda (record)
-              (when-let ((message (conversation--record-preview record)))
-                (let ((excerpt (subseq message 0
-                                       (min (length message)
-                                            *conversation-title-context-maximum-characters*))))
-                  (setf messages
-                        (application--conversation-title-select-messages
-                         (append messages (list excerpt))))))))))))
+        (conversation--map-record-window
+         conversation
+         (lambda (record)
+           (when-let ((message (conversation--record-preview record)))
+             (let ((excerpt (subseq message 0 (min (length message) *conversation-title-context-maximum-characters*))))
+               (if (< count *application-conversation-title-message-maximum-count*)
+                   (progn
+                     (push excerpt messages)
+                     (incf count))
+                   (setf (first messages) excerpt))))))))
     (setf messages (remove-if-not #'non-empty-string-p messages))
     (when messages
       (let ((characters-per-message

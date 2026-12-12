@@ -2685,6 +2685,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
   "Bound formatting and decoded source retention by the final selected page."
   (with-test-configuration (configuration)
     (let* ((application   (application-tool-outcome-tests--application configuration))
+           (conversation  (application-conversation application))
            (raw-records
              (loop for index from 1 to 100
                    for call-id = (format nil "bounded-call-~D" index)
@@ -2697,46 +2698,45 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (formatted     nil)
            (decode        (symbol-function 'json-decode))
            (format-record (symbol-function 'conversation-record-entry)))
-      (test-call-with-function-replacements
-       (list
-        (list 'json-decode
-              (lambda (source)
-                (incf (gethash source decode-counts 0))
-                (funcall decode source)))
-        (list 'conversation-record-entry
-              (lambda (application record)
-                (push (application--record-sequence record) formatted)
-                (funcall format-record application record))))
-       (lambda ()
-         (multiple-value-bind (records count latest position outcomes sources)
-             (application--select-history-records
-              application
-              (lambda (callback)
-                (mapc callback raw-records)
-                123)
-              :limit 3)
-           (test-assert (null formatted)
-                        "selection never formats discarded results or invocations")
-           (test-assert (and (= count 200) (= latest 200) (= position 123)
-                             (equal (mapcar #'application--record-sequence records)
-                                    '(198 199 200)))
-                        "raw selection preserves chronological page and scan cursors")
-           (test-assert (and (= (hash-table-count outcomes) 1)
-                             (= (hash-table-count sources) 3))
-                        "selected outcomes and source caches follow the bounded page")
-           (dolist (record records)
-             (application--record-presentation
-              application record :outcomes outcomes :source-cache (gethash record sources)))
-           (test-assert (and (= (length formatted) 4)
-                             (every (lambda (sequence) (member sequence '(198 199 200)))
-                                    formatted))
-                        "only final selected entries and their resolved outcome are formatted")
-           (test-assert
-            (every (lambda (record)
-                     (= (gethash (getf (rest record) :wire-json) decode-counts 0) 1))
-                   (remove-if-not (lambda (record) (eq (first record) ':provider-item))
-                                  raw-records))
-            "every provider record is decoded once through selection eviction and publication"))))))
+      (dolist (record raw-records)
+        (application-tool-outcome-history-tests--append conversation record))
+      (let* ((path     (conversation-log-pathname conversation))
+             (expected (sexp-store:log-map (constantly nil) path)))
+        (with-open-file (stream path :direction ':output :if-exists ':append)
+          (write-string "(" stream))
+        (test-call-with-function-replacements
+         (list
+          (list 'json-decode
+                (lambda (source)
+                  (incf (gethash source decode-counts 0))
+                  (funcall decode source)))
+          (list 'conversation-record-entry
+                (lambda (application record)
+                  (push (application--record-sequence record) formatted)
+                  (funcall format-record application record))))
+         (lambda ()
+           (multiple-value-bind (records count outcomes sources latest position)
+               (application--select-history-records application (list path) 3)
+             (test-assert (null formatted) "selection does not format discarded results or invocations")
+             (test-assert (and (= count 4) (= latest 200) (= position expected)
+                               (equal (mapcar #'application--record-sequence records) '(198 199 200)))
+                          "the page ends at the last complete record before the torn tail")
+             (test-assert (and (= (hash-table-count outcomes) 1)
+                               (= (hash-table-count sources) 3))
+                          "only the selected records have outcomes and source caches")
+             (dolist (record records)
+               (application--record-presentation
+                application record :outcomes outcomes :source-cache (gethash record sources)))
+             (test-assert (and (= (length formatted) 4)
+                               (every (lambda (sequence) (member sequence '(198 199 200))) formatted))
+                          "only the selected entries and the resolved outcome are formatted")
+             (test-assert
+              (loop for record in raw-records
+                    for sequence = (application--record-sequence record)
+                    always (or (not (eq (first record) ':provider-item))
+                               (= (gethash (getf (rest record) :wire-json) decode-counts 0)
+                                  (if (>= sequence 197) 1 0))))
+              "only the selected call and one earlier candidate are decoded, each once")))))))
   nil)
 
 (-> application-tests--history-outcome-chronology () null)
@@ -2763,20 +2763,20 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                (list (application-tool-outcome-tests--result 7 "older")
                                      (application-tool-outcome-tests--completion
                                       8 "new-job" :outcome ':failure)))))
-        (multiple-value-bind (records count latest position outcomes sources)
-            (application--select-history-records
-             application (lambda (callback) (mapc callback (list call handoff)) 10)
-             :before-sequence 2 :limit 1)
-          (declare (ignore count latest position))
-          (test-call-with-function-replacements
-           (list (list 'conversation-record-entry
-                       (lambda (&rest arguments)
-                         (declare (ignore arguments))
-                         (error "Outcome correlation formatted an unselected record."))))
-           (lambda ()
-             (application--select-history-records
-              application (lambda (callback) (mapc callback active) 20)
-              :limit 1 :collect-p nil :outcomes outcomes)))
+        (let ((conversation (application-conversation application)))
+          (application-tool-outcome-history-tests--append conversation call)
+          (application-tool-outcome-history-tests--append conversation handoff)
+          (conversation-append-summary conversation (make-continuation :intent "rotate after handoff"))
+          (dolist (record active)
+            (application-tool-outcome-history-tests--append conversation record)))
+        (destructuring-bind (records count outcomes sources)
+            (test-call-with-function-replacements
+             (list (list 'conversation-record-entry
+                         (lambda (&rest arguments)
+                           (declare (ignore arguments))
+                           (error "Outcome correlation formatted an unselected record."))))
+             (lambda () (multiple-value-list (application--history-page-records application 2 1))))
+          (declare (ignore count))
           (let* ((key          (application--tool-outcome-key application ':call "older"))
                  (raw          (gethash key outcomes))
                  (presentation (application--record-presentation
@@ -2784,7 +2784,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                 :source-cache                         (gethash (first records) sources)))
                  (metadata     (third presentation)))
             (test-assert (= (application--record-sequence (getf raw :outcome-record))
-                            (if terminal-result-p 7 6))
+                            (if terminal-result-p 8 7))
                          "replaced job aliases cannot overwrite a later selected outcome")
             (test-assert (eq (getf metadata :state)
                              (if terminal-result-p ':success ':failure))
@@ -2871,7 +2871,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> test-chunked-transcript-replay () null)
 (defun test-chunked-transcript-replay ()
-  "Test newest-first replay, one-segment fallback, history, and cursor rotation."
+  "Test that replay fills a page from the newest segments and resumes after rotation."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration)))
     (unwind-protect
@@ -2926,17 +2926,13 @@ For each interaction, call SELECT with the offered choices and answer by label."
                        :ui            (terminal-ui-create :terminal terminal)))
                     (mapped-pathnames nil)
                     (map-records-function
-                      (symbol-function 'sexp-store:log-map)))
-                (let ((*application-history-page-size* 2))
+                      (symbol-function 'conversation--map-window-segment)))
+               (let ((*application-history-page-size* 2))
                  (test-call-with-function-replacements
-                  (list
-                   (list
-                    'sexp-store:log-map
-                    (lambda (function pathname &key (start-position 0))
-                      (push pathname mapped-pathnames)
-                      (funcall map-records-function
-                               function pathname
-                               :start-position start-position))))
+                  (list (list 'conversation--map-window-segment
+                              (lambda (identity pathname visit &rest options)
+                                (push pathname mapped-pathnames)
+                                (apply map-records-function identity pathname visit options))))
                   (lambda ()
                     (application-render-records application))))
                (let ((output (recording-terminal-output terminal)))
@@ -2965,6 +2961,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    (conversation-create configuration
                                         :identifier "chunk-page-short")))
              (conversation-append-user-message conversation "oldest-third-chunk")
+             (conversation-append-user-message conversation "third-chunk-message")
              (conversation-append-summary conversation (make-continuation :intent "middle checkpoint"))
              (conversation-append-user-message conversation "middle-chunk-message")
              (conversation-append-summary conversation (make-continuation :intent "active checkpoint"))
@@ -2985,34 +2982,30 @@ For each interaction, call SELECT with the offered choices and answer by label."
                        :ui            (terminal-ui-create :terminal terminal)))
                     (mapped-pathnames nil)
                     (map-records-function
-                      (symbol-function 'sexp-store:log-map)))
+                      (symbol-function 'conversation--map-window-segment)))
                (let ((*application-history-page-size* 3))
                  (test-call-with-function-replacements
-                  (list
-                   (list
-                    'sexp-store:log-map
-                    (lambda (function pathname &key (start-position 0))
-                      (push pathname mapped-pathnames)
-                      (funcall map-records-function
-                               function pathname
-                               :start-position start-position))))
+                  (list (list 'conversation--map-window-segment
+                              (lambda (identity pathname visit &rest options)
+                                (push pathname mapped-pathnames)
+                                (apply map-records-function identity pathname visit options))))
                   (lambda ()
                     (application-render-records application)))
                  (let ((output (recording-terminal-output terminal)))
                    (test-assert
                     (and (equal (nreverse mapped-pathnames)
-                                (list active previous))
+                                (list active previous (first pathnames)))
+                         (search "third-chunk-message" output)
                          (not (search "oldest-third-chunk" output))
                          (search "middle-chunk-message" output)
-                         (search "active-chunk-message" output)
-                         (not (search "use (history) to load an earlier page" output)))
-                    "a short active chunk scans exactly one preceding segment"))
+                         (search "active-chunk-message" output))
+                    "startup fills a short page from the third segment"))
                  (recording-terminal-reset terminal)
                  (application-render-history application)
                  (let ((output (recording-terminal-output terminal)))
                    (test-assert
                     (and (search "oldest-third-chunk" output)
-                         (not (search "middle-chunk-message" output))
+                         (not (search "third-chunk-message" output))
                          (= (test-substring-count
                              "oldest-third-chunk" output)
                             1))
@@ -5105,11 +5098,13 @@ For each interaction, call SELECT with the offered choices and answer by label."
                               "quote the name \"safely\""
                               "validate title output"))
              (conversation-append-user-message conversation message))
-           (let* ((context
-                    (application--conversation-title-context conversation))
+           (let* ((context    (let ((*application-conversation-title-message-maximum-count* 2))
+                                (application--conversation-title-context conversation)))
                   (request    (application--conversation-title-request context))
                   (json-start (position #\{ request))
                   (payload    (and json-start (json-decode (subseq request json-start)))))
+             (test-assert (equal context '("ship </transcript> session titles" "validate title output"))
+                          "A two-message title context contains the first and latest messages.")
              (test-assert
               (and payload
                    (vectorp (json-get payload "transcript"))

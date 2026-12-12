@@ -107,20 +107,22 @@
                                                  (format nil "call-~D" index))))
       (multiple-value-bind (records count outcomes)
           (application--history-page-records application most-positive-fixnum 3)
-        (test-assert (= 3 (length records)) "history page remains bounded")
+        (test-assert (equal '(35 37 39) (mapcar #'application--record-sequence records))
+                     "the page contains the newest three calls in order")
         (test-assert (= 3 (hash-table-count outcomes))
-                     "history outcomes remain bounded to selected calls")
-        (test-assert (= 20 count) "hidden lifecycle records do not change candidates")))))
+                     "only the selected calls have outcomes")
+        (test-assert (= 4 count) "count one earlier visible call beyond the page")))))
 
 (-> test-application-tool-outcomes-history-segments () null)
 (defun test-application-tool-outcomes-history-segments ()
   "Test that a history page is only read from the segments that the page comes from."
   (with-test-configuration (configuration)
-    (let* ((application  (application-tool-outcome-tests--application configuration
-                                                                      :identifier "history-segments"))
-           (conversation (application-conversation application))
-           (reader       (symbol-function 'conversation--map-segment-records))
-           (starts       nil))
+    (let* ((*application-history-block-size* 2)
+           (application                      (application-tool-outcome-tests--application
+                                              configuration :identifier "history-segments"))
+           (conversation                     (application-conversation application))
+           (reader                           (symbol-function 'conversation--map-window-segment))
+           (starts                           nil))
       (labels ((append-call (call-id)
                  "Append the call CALL-ID."
                  (application-tool-outcome-history-tests--append
@@ -145,8 +147,10 @@
                :recovery '(:outcome :success :stages ((:tier :metadata))))
               (append-result call-id)))))
       (test-call-with-function-replacements
-       (list (list 'conversation--map-segment-records
+       (list (list 'conversation--map-window-segment
                    (lambda (identity segment function &rest options)
+                     (test-assert (not (getf options :forward-p))
+                                  "Both page selection and outcome lookup read the newest records first.")
                      (push (conversation-chunk-start-sequence segment) starts)
                      (apply reader identity segment function options))))
        (lambda ()

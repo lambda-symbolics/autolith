@@ -355,9 +355,8 @@
     (with-test-configuration (configuration)
       (let* ((application  (application-tool-outcome-tests--application configuration))
              (conversation (application-conversation application))
-             (map-segment  (symbol-function 'sexp-store:segment-map))
-             (opens        0)
-             (bytes        0))
+             (map-segment  (symbol-function 'conversation--map-window-segment))
+             (opens        0))
         (application-tool-outcome-history-tests--append
          conversation (application-tool-outcome-tests--call 0 "old-call"))
         (let ((handoff (application-tool-outcome-tests--result 0 "old-call")))
@@ -379,17 +378,14 @@
             (write-string "(" stream))
           (test-call-with-function-replacements
            (list (list 'application--history-page-size (lambda () 4))
-                 (list 'sexp-store:segment-map
-                       (lambda (function pathname &rest options)
+                 (list 'conversation--map-window-segment
+                       (lambda (identity pathname visit &rest options)
                          (test-assert (equal pathname active) "startup associations never open sealed origins")
                          (incf opens)
-                         (multiple-value-bind (position incomplete count start next)
-                             (apply map-segment function pathname options)
-                           (incf bytes position)
-                           (values position incomplete count start next)))))
+                         (apply map-segment identity pathname visit options))))
            (lambda ()
              (application--render-startup-history application 0)))
-          (test-assert (and (= opens 1) (plusp bytes)
+          (test-assert (and (= opens 1) (plusp (application-render-position application))
                             (plusp (fullscreen-test--chunk-count (application-ui application))))
                        "one active page renders standalone outcomes despite unavailable historical origins")))))
   nil)
