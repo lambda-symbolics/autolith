@@ -449,7 +449,8 @@
     test-lode-change-commit-and-replay
     test-lode-change-rollback
     test-lode-change-rejects-invalid
-    test-lode-change-tools-register)
+    test-lode-change-tools-register
+    test-lode-change-commands-register)
 
 (define-test-suite fullscreen
   test-fullscreen-transcript-residency
