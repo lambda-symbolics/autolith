@@ -37,7 +37,7 @@ git cl-termdown https://github.com/lambda-symbolics/cl-termdown.git :ref c70ff97
 git cl-worktree https://github.com/lambda-symbolics/cl-worktree.git :ref f0cacf3e525fc6093228d67b773d2f43c9379948
 git cl-exec-sandbox https://github.com/lambda-symbolics/cl-exec-sandbox.git :ref f66a68297a856a8503c003782be2fbf4d4fb1319
 git cl-hashline https://github.com/lambda-symbolics/cl-hashline.git :ref 539f02e2eb333b97af0c8c7b9626683d06203bf4
-git clifff https://github.com/lambda-symbolics/clifff.git :ref b8787f669d91bda8b2d52e3b0224959da6883895
+git clifff https://github.com/lambda-symbolics/clifff.git :ref fea60b5bd5ed1bbfad30f66a18b36f7da992a1d9
 git colorlisp https://github.com/lambda-symbolics/colorlisp.git :ref f4420173bd1ac4c2810a9c0dd4ac8ec3c62f224e
 git colordiff https://github.com/lambda-symbolics/colordiff.git :ref 5c6eeb484488d5ce5fa195839281f5a9c23414c4
 git parenchek https://github.com/lambda-symbolics/parenchek.git :ref 78a0bd83bbbb85e41a9a99875f224b8dd2255dae
