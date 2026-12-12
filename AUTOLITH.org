@@ -23,6 +23,18 @@ normal startup. The active 0.67.66 heap was not restarted. History, saved
 generations, and the original pointer archived as
 =current-image-commit.retired-17c014d8.sexp= are available for recovery.
 
+** Autolith website source checks
+
+- Problem: Cheque needs =lisp-layout=, but =autolith-www= does not declare it
+  in its development tool manifest.
+- Behavior: run =check-autolith-website-source= with =procedure.run= to
+  preload the ASD from the installed pin in Autolith's =checks/qlfile=
+  and run the website source check. This does not change either checkout.
+- Scope and location: workspace-local saved procedure. Only this ledger
+  entry is tracked.
+- Verification: the procedure passed Cheque for =autolith-www= at =55353b8=.
+- Retirement: remove the procedure once the website declares =lisp-layout=.
+
 ** Focused collection inspection
 
 - Problem: full procedure and papercut collections exceeded the tool-result
