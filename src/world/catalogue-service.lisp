@@ -54,11 +54,11 @@
     :initarg       :statuses-function
     :reader        world-catalogue-statuses-function
     :type          function
-    :documentation "A function that returns the current hosted status plists from the server.")
+    :documentation "A function that returns the statuses of open channels. The optional second value is a table of activity by channel since the server started.")
    (lock
     :initform      (make-lock "Autolith catalogue revisions")
     :reader        world-catalogue-lock
-    :documentation "Protects revision counters and pending history and inbox invalidations.")
+    :documentation "The lock for revision counters and pending inbox invalidations.")
    (build-lock
     :initform      (make-lock "Autolith catalogue build")
     :reader        world-catalogue-build-lock
@@ -85,11 +85,6 @@
     :accessor      world-catalogue-resolution-world
     :type          (option world)
     :documentation "Durable and hosted channels for lookups before the first page at this topology revision. Protected by LOCK.")
-   (history-changes
-    :initform      (list nil)
-    :accessor      world-catalogue-history-changes
-    :type          list
-    :documentation "Channel IDs with changed histories. A NIL member marks all histories.")
    (inbox-changes
     :initform      (list nil)
     :accessor      world-catalogue-inbox-changes
@@ -100,11 +95,6 @@
     :reader        world-catalogue-publication
     :type          world-catalogue-publication
     :documentation "Recent immutable snapshots, newest first. Only the builder publishes them.")
-   (history
-    :initform      (make-hash-table :test #'equal)
-    :reader        world-catalogue-history
-    :type          hash-table
-    :documentation "Durable counts and recency cached by channel identity under BUILD-LOCK.")
    (pending
     :initform      (make-hash-table :test #'equal)
     :reader        world-catalogue-pending
@@ -137,7 +127,7 @@
 
 (-> world-catalogue-invalidate (world-catalogue list &key (:channel-id (option string))) null)
 (defun world-catalogue-invalidate (catalogue domains &key channel-id)
-  "Mark DOMAINS dirty. A supplied CHANNEL-ID limits history and inbox invalidation to that channel."
+  "Mark DOMAINS dirty. Supply CHANNEL-ID to invalidate a single inbox."
   (let ((domains (world-change-domains domains)))
     (with-lock-held ((world-catalogue-lock catalogue))
       (let ((revision (incf (world-catalogue-revision catalogue))))
@@ -145,9 +135,6 @@
           (setf (world-catalogue-topology-revision catalogue) revision
                 (world-catalogue-resolution-world catalogue) nil
                 (world-catalogue-participant-world catalogue) nil))
-        (when (member ':history domains)
-          (setf (world-catalogue-history-changes catalogue)
-                (world-catalogue--note-change channel-id (world-catalogue-history-changes catalogue))))
         (when (member ':inbox domains)
           (setf (world-catalogue-inbox-changes catalogue)
                 (world-catalogue--note-change channel-id (world-catalogue-inbox-changes catalogue)))))))
@@ -410,69 +397,60 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
 (-> world-catalogue--snapshot (world-catalogue) world-catalogue-snapshot)
 (defun world-catalogue--snapshot (catalogue)
   "Build the captured revisions without holding the invalidation lock."
-  (multiple-value-bind (revision topology histories inboxes)
+  (multiple-value-bind (revision topology inboxes)
       (with-lock-held ((world-catalogue-lock catalogue))
         (values (world-catalogue-revision catalogue)
                 (world-catalogue-topology-revision catalogue)
-                (shiftf (world-catalogue-history-changes catalogue) nil)
                 (shiftf (world-catalogue-inbox-changes catalogue) nil)))
     (let* ((snapshots (world-catalogue--snapshots catalogue))
            (previous  (first snapshots)))
       (when (and previous (= revision (world-catalogue-snapshot-revision previous)))
         (return-from world-catalogue--snapshot previous))
       (handler-case
-          (let* ((hosted   (world-catalogue--copy-wire-value (funcall (world-catalogue-statuses-function catalogue))))
-                 (changed  (or (not previous) (/= topology (world-catalogue-snapshot-topology-revision previous))))
-                 (world    (if changed
-                               (world-channel--project (world-load (world-catalogue-configuration catalogue)) hosted)
-                               (world-catalogue-snapshot-world previous)))
-                 (records  (if changed (world-catalogue--topology catalogue world)
-                               (world-catalogue-snapshot-topology previous)))
-                 (snapshot (make-world-catalogue-snapshot
-                            :revision revision :topology-revision topology :world world :topology records
-                            :hosted   (world-catalogue--hosted-details hosted)
-                            :statuses (world-catalogue--statuses catalogue world hosted
-                                                                 :histories histories :inboxes inboxes))))
-            (funcall (world-catalogue-publication-publish (world-catalogue-publication catalogue))
-                     (cons snapshot (subseq snapshots 0 (min (length snapshots) (1- *world-catalogue-retained-snapshots*)))))
-            snapshot)
+          (multiple-value-bind (statuses activity) (funcall (world-catalogue-statuses-function catalogue))
+            (let* ((hosted   (world-catalogue--copy-wire-value statuses))
+                   (changed  (or (not previous) (/= topology (world-catalogue-snapshot-topology-revision previous))))
+                   (world    (if changed
+                                 (world-channel--project (world-load (world-catalogue-configuration catalogue)) hosted)
+                                 (world-catalogue-snapshot-world previous)))
+                   (records  (if changed (world-catalogue--topology catalogue world)
+                                 (world-catalogue-snapshot-topology previous)))
+                   (snapshot (make-world-catalogue-snapshot
+                              :revision revision :topology-revision topology :world world :topology records
+                              :hosted   (world-catalogue--hosted-details hosted)
+                              :statuses (world-catalogue--statuses catalogue world hosted
+                                                                   :activity activity :inboxes inboxes))))
+              (funcall (world-catalogue-publication-publish (world-catalogue-publication catalogue))
+                       (cons snapshot (subseq snapshots 0 (min (length snapshots) (1- *world-catalogue-retained-snapshots*)))))
+              snapshot))
         (error (condition)
           (with-lock-held ((world-catalogue-lock catalogue))
-            (dolist (identifier histories)
-              (setf (world-catalogue-history-changes catalogue)
-                    (world-catalogue--note-change identifier (world-catalogue-history-changes catalogue))))
             (dolist (identifier inboxes)
               (setf (world-catalogue-inbox-changes catalogue)
                     (world-catalogue--note-change identifier (world-catalogue-inbox-changes catalogue)))))
           (error condition))))))
 
-(-> world-catalogue--statuses (world-catalogue world list &key (:histories list) (:inboxes list)) vector)
-(defun world-catalogue--statuses (catalogue world hosted &key histories inboxes)
-  "Combine durable totals, pending deliveries and live observations in one status vector."
-  (let* ((history (world-catalogue-history catalogue))
-         (pending (world-catalogue-pending catalogue))
-         (by-id   (make-hash-table :test #'equal))
-         (person  (world-human-participant world))
-         (records nil))
-    (if (member nil histories)
-        (clrhash history)
-        (dolist (identifier histories) (remhash identifier history)))
+(-> world-catalogue--statuses (world-catalogue world list &key (:activity (option hash-table)) (:inboxes list)) vector)
+(defun world-catalogue--statuses (catalogue world hosted &key activity inboxes)
+  "Return the current status, pending deliveries and activity since the server started for each channel."
+  (let ((pending (world-catalogue-pending catalogue))
+        (by-id   (make-hash-table :test #'equal))
+        (records nil))
     (world-catalogue--refresh-pending catalogue inboxes)
     (dolist (status hosted)
       (setf (gethash (getf status :session-id) by-id) status))
     (dolist (channel (world-channels world))
       (let* ((identifier (channel-identifier channel))
              (status     (gethash identifier by-id))
-             (live-count (world-catalogue--count (getf status :message-count)))
-             (durable    (unless live-count
-                           (world-catalogue--history-entry catalogue identifier
-                                                           (and person (participant-identifier person))))))
+             (counts     (if activity
+                             (gethash identifier activity '(0 0))
+                             (list (getf status :message-count 0) (getf status :mention-count 0)))))
         (push (list :kind ':status :channel-id identifier :state (getf status :state)
                     :terminal-attached-p (not (null (getf status :terminal-attached-p)))
                     :waiting-for-input-p (not (null (getf status :waiting-for-input-p)))
                     :waiting-for-jobs-p  (not (null (getf status :waiting-for-jobs-p)))
-                    :message-count       (or live-count (first durable))
-                    :mention-count       (or (world-catalogue--count (getf status :mention-count)) (second durable))
+                    :message-count       (world-catalogue--count (first counts))
+                    :mention-count       (world-catalogue--count (second counts))
                     :pending             (gethash identifier pending 0))
               records)
         (remhash identifier by-id)))
@@ -489,25 +467,6 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
   "Return a nonnegative transport count, or NIL for an unobserved one."
   (when (typep value '(integer 0))
     (min value most-positive-fixnum)))
-
-(-> world-catalogue--history-entry (world-catalogue string (option string)) list)
-(defun world-catalogue--history-entry (catalogue identifier person)
-  "Read durable message and mention totals once per history invalidation."
-  (let ((cache (world-catalogue-history catalogue)))
-    (or (gethash identifier cache)
-        (handler-case
-            (let* ((paths    (conversation-pathnames-for-ids
-                              (world-catalogue-configuration catalogue) (list identifier)
-                              :cache (world-catalogue-pathnames catalogue)))
-                   (pathname (gethash identifier paths)))
-              (setf (gethash identifier cache)
-                    (if (and pathname (conversation-storage-active-pathname pathname))
-                        (let ((conversation (conversation-load-snapshot pathname)))
-                          (list (conversation-message-count conversation)
-                                (if person (gethash person (conversation-channel-mention-counts conversation) 0) 0)))
-                        (list 0 0))))
-          (autolith-error () nil)
-          (file-error () nil)))))
 
 (-> world-catalogue--topology (world-catalogue world) vector)
 (defun world-catalogue--topology (catalogue world)

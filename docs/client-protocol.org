@@ -150,6 +150,11 @@ on the first page:
 - If it is =:status=, repeat both arguments on subsequent pages. Only
   replace the status records.
 
+In catalogue status records, =:message-count= and =:mention-count= are
+counts since the server started. For each channel, save the first counts
+as the baseline for unread activity. Update the baseline when you read
+the channel. Reset it if you reconnect to a different server process.
+
 For channel previews, add =:details-p t= to every request for a full page.
 If you already have a catalogue without details, omit =:revision= on the
 first request. Read the following fields on channel records:

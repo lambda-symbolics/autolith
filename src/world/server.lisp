@@ -38,6 +38,8 @@
            (application :initarg :application :reader world-host-application
             :type application :documentation
             "The hosted application serving one channel.")
+           (activity-origin :initform '(0 0) :accessor world-host-activity-origin :type list
+            :documentation "The counts of messages and mentions in the loaded conversation minus the counts at the last retirement.")
            (state :initform ':starting :accessor world-host-state :type
             (member :starting :ready :closing :paused :retired) :documentation
             "The owned lifecycle through mandatory cleanup and lease release.")
@@ -215,6 +217,11 @@ the process could fork, and a new thread serves the application again."))
                          :accessor      world-server-hosts
                          :type          list
                          :documentation "The hosts of every open channel, newest first.")
+                        (retired-activity
+                         :initform      (make-hash-table :test #'equal)
+                         :reader        world-server-retired-activity
+                         :type          hash-table
+                         :documentation "The counts of messages and mentions for each channel at the last retirement. Access requires the server lock.")
                         (jobs
                          :initform      (make-deque)
                          :accessor      world-server-jobs
@@ -342,7 +349,7 @@ the process could fork, and a new thread serves the application again."))
   (let ((previous (world-server-catalogue server)))
     (setf (world-server-catalogue server)
           (world-catalogue-create (world-server-configuration server)
-                                  :statuses-function (lambda () (world-server--channel-snapshots server))
+                                  :statuses-function (lambda () (world-server--catalogue-statuses server))
                                   :revision          (if previous (1+ (world-catalogue-revision previous)) 1)))))
 
 (-> world-server-create
@@ -1147,16 +1154,38 @@ checkpoint publisher to call once after attempting to queue the reply."
           (list :autolith-version *autolith-version* :created-at (world-server-created-at server)
                 :stopping-p (world-server-stopping-p server))))
 
-(-> world-server--channel-snapshots (world-server) list)
-(defun world-server--channel-snapshots (server)
+(-> world-server--channel-snapshots (world-server &optional list) list)
+(defun world-server--channel-snapshots (server &optional (hosts (world-server--hosts server)))
   "Collect hosted state once after a semantic world or runtime change."
-  (loop for host in (world-server--hosts server)
+  (loop for host in hosts
         for health = (world-host-health host)
         for session = (application-channel-endpoint (world-host-application host))
         collect (if (and session (eq health ':ready))
                     (append (world-terminal-status-snapshot session) (list :host-health health))
                     (list :session-id (world-host-channel host) :cwd (world-host-workspace host)
                           :state health :host-health health :terminal-attached-p nil))))
+
+(-> world-host--activity (world-host) list)
+(defun world-host--activity (host)
+  "Subtract the origin of HOST from the counts of messages and mentions of the human participant."
+  (let* ((application  (world-host-application host))
+         (conversation (application-conversation application))
+         (person       (application-world-human-identifier application)))
+    (with-recursive-lock-held ((conversation-append-lock conversation))
+      (mapcar #'- (list (conversation-message-count conversation)
+                        (if person (gethash person (conversation-channel-mention-counts conversation) 0) 0))
+              (world-host-activity-origin host)))))
+
+(-> world-server--catalogue-statuses (world-server) (values list hash-table))
+(defun world-server--catalogue-statuses (server)
+  "Return the statuses of open channels and the counts for all channels hosted since SERVER started."
+  (multiple-value-bind (hosts activity)
+      (with-lock-held ((world-server-lock server))
+        (values (copy-list (world-server-hosts server))
+                (alexandria:copy-hash-table (world-server-retired-activity server))))
+    (dolist (host hosts)
+      (setf (gethash (world-host-channel host) activity) (world-host--activity host)))
+    (values (world-server--channel-snapshots server hosts) activity)))
 
 (defmethod (setf world-host-state) :after (value (host world-host))
   "Invalidate hosted status and catalogue projection when HOST changes lifecycle state."
@@ -1875,11 +1904,15 @@ forgotten again when no thread could start."
                                   (declare (ignore conversation))
                                   (acp-mcp-create-tool-registry
                                      configuration (mapcar #'acp-extension-value servers))))))
-         (host    (make-instance 'world-host :application application)))
+         (host    (make-instance 'world-host :application application))
+         (counts  (world-host--activity host)))
     (setf (application-world-server application) server)
     (with-lock-held ((world-server-lock server))
       (when startup
         (setf (world-startup-timings startup) (append timings (world-startup-timings startup))))
+      ;; The resumed chunk can contain fewer messages than the previous one.
+      (let ((prior (gethash (world-host-channel host) (world-server-retired-activity server) '(0 0))))
+        (setf (world-host-activity-origin host) (mapcar #'- counts prior)))
       (push host (world-server-hosts server)))
     (handler-case
      (progn
@@ -2084,23 +2117,23 @@ pauses HOST so it can resume on another thread with RESUME-P and NOTICE."
           (unless (world-host-failure host)
             (setf (world-host-failure host) (first (last failures))))
           (error 'world-error :operation ':closing :identifier (world-host-channel host)
-                             :message "Channel cleanup is incomplete; its owner retains the conversation lease."))
-        (application-release-conversation-lease application))
-      (with-lock-held ((world-server-lock server))
-        (setf (world-server-hosts server)
-              (remove host (world-server-hosts server))
-              (world-server-startups server)
-              (remove host (world-server-startups server) :key
-                      #'world-startup-host)
-              (world-host-state host) ':retired)
-        (unless (or (world-host-ready-p host) (world-host-failure host))
-          (setf (world-host-failure host)
-                (make-condition 'world-error :message
-                                "The channel's session ended before its endpoint was published."
-                                :operation ':open :identifier
-                                (world-host-channel host))))
-        (sb-thread:condition-broadcast
-         (world-server-condition-variable server)))
+                             :message "Channel cleanup is incomplete; its owner retains the conversation lease.")))
+      (let ((activity (world-host--activity host)))
+        (application-release-conversation-lease (world-host-application host))
+        (with-lock-held ((world-server-lock server))
+          (setf (gethash (world-host-channel host) (world-server-retired-activity server)) activity
+                (world-server-hosts server) (remove host (world-server-hosts server))
+                (world-server-startups server)
+                (remove host (world-server-startups server) :key #'world-startup-host)
+                (world-host-state host) ':retired)
+          (unless (or (world-host-ready-p host) (world-host-failure host))
+            (setf (world-host-failure host)
+                  (make-condition 'world-error :message
+                                  "The channel's session ended before its endpoint was published."
+                                  :operation ':open :identifier
+                                  (world-host-channel host))))
+          (sb-thread:condition-broadcast
+           (world-server-condition-variable server))))
       nil)))
 
 (-> world-server--wait-ready (world-server world-host) world-host)
