@@ -144,20 +144,69 @@
     (otherwise
      (copy-tree record))))
 
-(-> conversation-replay--map-records (conversation function) null)
-(defun conversation-replay--map-records (conversation function)
-  "Call FUNCTION on every complete form in CONVERSATION's replay segments.
-
-The replay reader deliberately exposes durable gaps instead of rejecting the
-whole history when a crash or retention boundary interrupted sequencing."
-  (dolist (pathname
-           (conversation-storage-pathnames
-            (conversation-pathname conversation)))
-    (conversation--map-records
-     pathname
+(-> conversation-replay--read-block
+    (pathname pathname &key (:source (option platform-file-status)) (:start (option integer)) (:limit (option integer)))
+    (values list integer integer platform-file-status))
+(defun conversation-replay--read-block (path lock &key source start limit)
+  "Return chronological records, physical bounds and file status for a block ending at LIMIT.
+Read up to 128 forms or 256 KiB. Always include one complete form if available."
+  (let ((records nil))
+    (conversation--call-with-record-mapper
      (lambda (record)
        (unless (eq (first record) ':conversation)
-         (funcall function record)))))
+         (push record records)))
+     (lambda (visit)
+       (call-with-file-lock
+        lock
+        (lambda ()
+          (let* ((cursor  (conversation--window-cursor path))
+                 (offsets (sexp-store:log-reverse-cursor-offsets cursor))
+                 (status  (platform-path-status *platform* path :follow-links-p t))
+                 (end     (or limit (1- (length offsets)))))
+            ;; Appends preserve physical boundaries. Tail repair can rewrite batches.
+            (when (and source (not (platform-file-status-same-object-p source status)))
+              (error 'conversation-invariant-error :message  "Conversation segment replaced during replay."
+                                                   :pathname path :sequence nil))
+            (let ((begin (or start
+                             (loop for i downfrom (1- end) above (max 0 (- end 128))
+                                   while (<= (- (aref offsets end) (aref offsets (1- i))) 262144)
+                                   finally (return (max 0 i))))))
+              (sexp-store:log-map-reverse visit path :cursor         cursor
+                                                     :start-position (aref offsets begin)
+                                                     :end-position   (aref offsets end))
+              (values records begin end status)))))))))
+
+(-> conversation-replay--map-blocks (conversation function) null)
+(defun conversation-replay--map-blocks (conversation function)
+  "Visit complete records newest first, including records on either side of a gap.
+Call FUNCTION outside the source lock with a block and a function to reread it
+in chronological order. Keep batches intact even when one exceeds the byte limit."
+  (let* ((identity (conversation-storage-identity-pathname (conversation-pathname conversation)))
+         (lock     (conversation-picker-source-lock-pathname identity)))
+    (dolist (pathname (reverse (conversation-storage-pathnames identity)))
+      (loop with path = pathname
+            with limit = nil
+            with source = nil
+            do (multiple-value-bind (records begin end status)
+                   (conversation-replay--read-block path lock :source source :limit limit)
+                 (when records
+                   (funcall function (nreverse records)
+                            (lambda ()
+                              (conversation-replay--read-block path lock :source status :start begin :limit end))))
+                 (when (zerop begin)
+                   (return))
+                 (setf limit  begin
+                       source status)))))
+  nil)
+
+(-> conversation-replay--map-records (conversation function) null)
+(defun conversation-replay--map-records (conversation function)
+  "Call FUNCTION on each complete non-header record in CONVERSATION, newest first."
+  (conversation-replay--map-blocks
+   conversation
+   (lambda (records reread)
+     (declare (ignore reread))
+     (mapc function records)))
   nil)
 
 (-> conversation-replay-load-identity (pathname) conversation)
@@ -188,27 +237,26 @@ whole history when a crash or retention boundary interrupted sequencing."
 
 (-> conversation-replay-create (conversation) conversation-replay-session)
 (defun conversation-replay-create (conversation)
-  "Create bounded read-only navigation state from CONVERSATION's records."
+  "Project CONVERSATION newest first and number user turns in chronological order."
   (let ((records nil)
         (turn    0))
     (conversation-replay--map-records
      conversation
      (lambda (record)
-       (when (conversation-replay--user-turn-record-p record)
-         (incf turn))
        (when-let ((projected (conversation-replay-project-record record)))
-         (push (make-instance 'conversation-replay-record
-                              :record projected
-                              :turn   turn)
-               records))))
+         (push projected records))))
     (unless records
       (error 'conversation-error
              :message  "The conversation contains no replayable records."
              :pathname (conversation-pathname conversation)
              :sequence nil))
-    (make-instance 'conversation-replay-session
-                   :conversation conversation
-                   :records      (coerce (nreverse records) 'vector))))
+    (flet ((annotate (record)
+             (when (conversation-replay--user-turn-record-p record)
+               (incf turn))
+             (make-instance 'conversation-replay-record :record record :turn turn)))
+      (make-instance 'conversation-replay-session
+                     :conversation conversation
+                     :records      (map 'vector #'annotate records)))))
 
 (-> conversation-replay--current-record
     (conversation-replay-session)

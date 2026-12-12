@@ -90,37 +90,79 @@
     (when (and path (conversation-storage-occupied-p (pathname path)))
       (pathname path))))
 
+(-> application-client--job-turn-sequence (list) (option integer))
+(defun application-client--job-turn-sequence (record)
+  "Return the sequence of a user message, including automatic input."
+  (when (and (eq (first record) ':message) (eq (getf (rest record) :role) ':user))
+    (getf (rest record) :seq)))
+
+(-> application-client--transcript-blocks (conversation function) (values list integer))
+(defun application-client--transcript-blocks (conversation mapper)
+  "Count the transcript from the end. Return chronological block metadata and total extent."
+  (let ((blocks nil)
+        (total  0))
+    (conversation-replay--map-blocks
+     conversation
+     (lambda (records reread)
+       (let ((before total)
+             (turn   nil))
+         (flet ((measure (extent producer)
+                  (declare (ignore producer))
+                  (incf total extent)))
+           (dolist (record records)
+             (unless turn
+               (setf turn (application-client--job-turn-sequence record)))
+             (funcall mapper record 0 #'measure)))
+         (push (list (- total before) turn reread) blocks))))
+    (values blocks total)))
+
 (-> application-client--transcript-page
     ((option pathname) &key (:offset integer) (:limit integer) (:mapper function) (:collector function))
     (values integer integer integer))
 (defun application-client--transcript-page (path &key offset limit mapper collector)
   "Return the total transcript extent, the page start and the next offset.
 
-Call MAPPER with the header-only conversation and an emitter that takes an extent
-and a lazy producer. For each overlap, call COLLECTOR with the producer and the
-bounds relative to the extent. If COLLECTOR returns NIL, count the remaining
-extents without calling COLLECTOR again."
-  (let ((total 0) (next offset) (collect-p t))
-    (when path
-      (funcall mapper (conversation-replay-load-identity (conversation-storage-identity-pathname path))
-               (lambda (extent producer)
-                 (let* ((end   (+ total extent))
-                        (first (max total offset))
-                        (last  (min end (+ offset limit))))
-                   (when (and collect-p (< first last))
-                     (if (funcall collector producer (- first total) (- last total))
-                         (setf next last)
-                         (setf collect-p nil)))
-                   (setf total end)))))
-    (values total (min offset total) (min next total))))
+Reread only overlapping blocks. Stop at the first span rejected by COLLECTOR."
+  (unless path
+    (return-from application-client--transcript-page (values 0 0 0)))
+  (multiple-value-bind (blocks total)
+      (application-client--transcript-blocks
+       (conversation-replay-load-identity (conversation-storage-identity-pathname path)) mapper)
+    (let ((position 0)
+          (turn     0)
+          (next     (min offset total))
+          (stop     (min (+ offset limit) total)))
+      (block page
+        (flet ((emit (extent producer)
+                 (let* ((end   (+ position extent))
+                        (first (max position offset))
+                        (last  (min end stop)))
+                   (when (< first last)
+                     (unless (funcall collector producer (- first position) (- last position))
+                       (return-from page))
+                     (setf next last)
+                     (when (= next stop)
+                       (return-from page)))
+                   (setf position end))))
+          (dolist (block blocks)
+            (destructuring-bind (extent last-turn reread) block
+              (if (or (zerop extent) (<= (+ position extent) offset))
+                  (progn
+                    (incf position extent)
+                    (setf turn (or last-turn turn)))
+                  (dolist (record (funcall reread))
+                    (setf turn (or (application-client--job-turn-sequence record) turn))
+                    (funcall mapper record turn #'emit)))))))
+      (values total (min offset total) next))))
 
 (-> application-client--job-window (t &key (:offset integer) (:limit integer)) list)
 (defun application-client--job-window (job &key offset limit)
   "Return readable transcript text for the requested character range."
   (let ((path   (application-client--job-transcript-path job))
         (stream (make-string-output-stream)))
-    (labels ((map-text (conversation emit)
+    (labels ((map-text (record turn emit)
                "Emit readable spans with character extents."
+               (declare (ignore turn))
                (labels ((text (value)
                           (when (stringp value)
                             (funcall emit (length value) (lambda () value))))
@@ -129,25 +171,22 @@ extents without calling COLLECTOR again."
                            "Emit the label, value and newline as separate spans if VALUE is non-NIL."
                           (when value
                             (text label) (text value) (text (string #\Newline)))))
-                 (conversation-replay--map-records
-                  conversation
-                  (lambda (record)
-                    (let ((fields (rest record)))
-                      (case (first record)
-                        (:message
-                         (line (if (eq (getf fields :role) ':user) "User: " "Assistant: ")
-                               (getf fields :content)))
-                        (:provider-item
-                         (let ((item (json-decode (getf fields :wire-json))))
-                           (cond ((message-item-p item)
-                                  (line "Assistant: " (response-item-assistant-text item)))
-                                 ((reasoning-item-p item)
-                                  (line "Thought: " (response-item-reasoning-summary item)))
-                                 ((function-call-item-p item)
-                                  (line "Tool: " (function-call-canonical-name item))
-                                  (line "Arguments: " (json-get item "arguments"))))))
-                        (:tool-result
-                         (line "Result: " (getf fields :output))))))))))
+                 (let ((fields (rest record)))
+                   (case (first record)
+                     (:message
+                      (line (if (eq (getf fields :role) ':user) "User: " "Assistant: ")
+                            (getf fields :content)))
+                     (:provider-item
+                      (let ((item (json-decode (getf fields :wire-json))))
+                        (cond ((message-item-p item)
+                               (line "Assistant: " (response-item-assistant-text item)))
+                              ((reasoning-item-p item)
+                               (line "Thought: " (response-item-reasoning-summary item)))
+                              ((function-call-item-p item)
+                               (line "Tool: " (function-call-canonical-name item))
+                               (line "Arguments: " (json-get item "arguments"))))))
+                     (:tool-result
+                      (line "Result: " (getf fields :output))))))))
       (multiple-value-bind (total start next)
           (application-client--transcript-page
            path :offset offset :limit limit :mapper #'map-text
@@ -202,23 +241,16 @@ extents without calling COLLECTOR again."
                         :turn-sequence turn-sequence))))))
   nil)
 
-(-> application-client--job-map-structured (conversation function) null)
-(defun application-client--job-map-structured (conversation emit)
-  "Emit one logical row per visible durable record in CONVERSATION."
-  (let ((turn-sequence 0))
-    (conversation-replay--map-records
-     conversation
-     (lambda (record)
-       (let ((sequence (getf (rest record) :seq)))
-         (when (and (eq (first record) ':message)
-                    (eq (getf (rest record) :role) ':user))
-           (setf turn-sequence sequence))
-         (application-client--job-structured-record
-          record turn-sequence
-          (lambda (kind producer)
-            (funcall emit 1
-                     (lambda ()
-                       (list :kind kind :order (list sequence 0) :data (funcall producer)))))))))))
+(-> application-client--job-map-structured (list integer function) null)
+(defun application-client--job-map-structured (record turn-sequence emit)
+  "Emit one logical row if RECORD is visible."
+  (let ((sequence (getf (rest record) :seq)))
+    (application-client--job-structured-record
+     record turn-sequence
+     (lambda (kind producer)
+       (funcall emit 1
+                (lambda ()
+                  (list :kind kind :order (list sequence 0) :data (funcall producer))))))))
 
 (-> application-client--job-record-charge (list integer) (option integer))
 (defun application-client--job-record-charge (record remaining)

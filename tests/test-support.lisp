@@ -51,7 +51,7 @@
      (lambda (record)
        (when (eq (first record) ':side-status)
          (push record records))))
-    (nreverse records)))
+    records))
 
 (-> test-terminal-row-text (list) string)
 (defun test-terminal-row-text (row)
