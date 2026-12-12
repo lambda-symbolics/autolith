@@ -14,6 +14,10 @@
        (protocol-output *standard-output*))
   (let ((*standard-output* *error-output*)
         (*trace-output* *error-output*))
+    ;; roots.lisp requires SB-POSIX, which can trigger the first ASDF scan.
+    (when (and (not (equal (uiop:getenv "AUTOLITH_DEPENDENCY_SOURCE") "asdf"))
+               (probe-file project-setup))
+      (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration)))
     (load (merge-pathnames "script/roots.lisp" source-root))
     (unless (autolith-script-load-dependencies project-setup)
       (unless (probe-file user-setup)
