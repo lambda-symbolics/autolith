@@ -9,6 +9,7 @@
   '(:interaction-opened :interaction-updated :interaction-settled
     :interaction-id :id :revision :kind :title :content :actions :answer-schema :protected-p
     :picker :approval :restart :choices :default-id :label :description :group :entry :message
+    :detail :visible-count :query
     :argument-schema :action :status :type :enum :properties :required :items
     :string :integer :boolean :object :array :null :max-length :max-items :minimum :maximum
     :choose :cancel :submit :remove :search :next :previous :diagnose :cancel-diagnosis
@@ -226,7 +227,10 @@ PRESERVE-ANSWER-P is false, discard the answer. Return NIL."
         (setf (application-interaction-answer-taken-p interaction) t
               (application-interaction-value interaction) nil))
       (remhash (getf descriptor :id) (client-hub-interactions hub))
-      (unless (application-interaction-action interaction)
+      ;; The picker may close before the requested page is available.
+      (when (or (null (application-interaction-action interaction))
+                (and (eq (getf descriptor :kind) ':picker)
+                     (member (application-interaction-action interaction) '(:search :next :previous))))
         (application-interaction--publish-locked interaction ':interaction-settled :status reason))
       (condition-notify (application-interaction-condition-variable interaction))))
   nil)

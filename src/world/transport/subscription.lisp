@@ -175,19 +175,29 @@ Do not call this from a presentation callback for SUBSCRIPTION."
 
 (-> channel-subscription-submit
     (channel-subscription string &key (:steer-p boolean) (:source (option keyword))
-                                      (:uploads list) (:connection-id (option string))) list)
-(defun channel-subscription-submit (subscription text &key steer-p source uploads connection-id)
-  "Submit TEXT and UPLOADS with optional SOURCE. If CONNECTION-ID is set, require that physical connection."
+                                      (:uploads list) (:connection-id (option string))
+                                      (:await-function (option function))) list)
+(defun channel-subscription-submit (subscription text &key steer-p source uploads connection-id await-function)
+  "Submit TEXT and UPLOADS with optional SOURCE. If supplied, require the physical connection named by CONNECTION-ID.
+To handle interactions before admission, pass AWAIT-FUNCTION. It receives SUBSCRIPTION and the ticket
+and must return the reply."
   (let ((fields (append (list :text text :steer-p steer-p)
                         (when source (list :source source))
                         (when uploads (list :uploads uploads)))))
-    (if connection-id
-        (let ((route (with-lock-held ((channel-subscription-lock subscription))
-                       (channel-subscription--check-open subscription)
-                       (channel-subscription-route subscription))))
-          (world-mux-call (channel-subscription-connection subscription) ':submit
-                          :channel-id (channel-subscription-identifier subscription)
-                          :route route :fields fields :connection-id connection-id))
+    (if (or connection-id await-function)
+        (let* ((connection (channel-subscription-connection subscription))
+               (route      (with-lock-held ((channel-subscription-lock subscription))
+                             (channel-subscription--check-open subscription)
+                             (channel-subscription-route subscription)))
+               (ticket     (world-mux-begin-call
+                            connection ':submit
+                            :channel-id    (channel-subscription-identifier subscription)
+                            :route         route
+                            :fields        fields
+                            :connection-id connection-id)))
+          (if await-function
+              (funcall await-function subscription ticket)
+              (world-mux-await-call connection ticket)))
         (apply #'channel-subscription-call subscription ':submit fields))))
 
 (-> channel-subscription-await-submission (channel-subscription string &key (:cancel-on-disconnect-p boolean)) list)

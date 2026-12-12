@@ -783,10 +783,13 @@ The caller must hold the presentation lock of UI."
                              collect (or (gethash path ready)
                                          (setf (gethash path ready) (channel-view--upload view path connection-id))))))
       (handler-case
-          (prog1 (channel-subscription-submit view (user-message-input-text payload) :steer-p steer-p
-                                             :source                                          (unless steer-p ':queue)
-                                             :uploads                                         (append uploads new-uploads)
-                                             :connection-id                                   (when (or uploads new-uploads) connection-id))
+          (prog1 (channel-subscription-submit
+                  view (user-message-input-text payload)
+                  :steer-p        steer-p
+                  :source         (unless steer-p ':queue)
+                  :uploads        (append uploads new-uploads)
+                  :connection-id  (when (or uploads new-uploads) connection-id)
+                  :await-function #'channel-view--await-admission)
             (when new-uploads (clrhash ready)))
         (world-mux-request-error (condition)
           (when (and new-uploads (eq (world-mux-request-error-code condition) ':not-found))
@@ -962,6 +965,62 @@ from a subscription presentation callback."
             (terminal-ui-set-route-judgments ui nil))))))
   nil)
 
+(-> channel-view--read-input (channel-view &key (:dialog-only-p boolean)) boolean)
+(defun channel-view--read-input (view &key dialog-only-p)
+  "Process one pending event and return true if one was read.
+During submission, leave composer input queued and never start a nested submission."
+  (let* ((ui      (channel-view-ui view))
+         (pane    (terminal-ui-terminal ui))
+         (dialogs (channel-view-interactions view)))
+    (unless (and (with-terminal-ui-locked (ui)
+                   (and (or (not dialog-only-p) (channel-view-interactions-open-p dialogs))
+                        (not (channel-view-interactions-waiting-p dialogs))))
+                 (terminal-input-ready-p pane))
+      (return-from channel-view--read-input nil))
+    (let ((event (pane-terminal--read-event pane :preserve-interrupt-p t)))
+      (cond
+        ((null event)
+         nil)
+        ((and (consp event) (eq (first event) ':switch))
+         (channel-view--finish view event))
+        ((member event '(:detach :stream-end))
+         (channel-view--finish view (list ':detached)))
+        ((let ((*channel-view-answer-connection-id*
+                 (with-terminal-ui-locked (ui) (channel-view-interaction-connection-id view))))
+           (channel-view-interactions-dispatch dialogs event))
+         nil)
+        ((eq event ':interrupt)
+         (channel-view--finish view (list ':detached)))
+        ((not dialog-only-p)
+         (when (member event '(:complete :complete-previous))
+           (channel-view--complete view :refresh-p t))
+         (terminal-ui-dispatch-event ui view event)
+         (channel-view--complete view))))
+    t))
+
+(-> channel-view--await-admission (channel-view world-mux-ticket) list)
+(defun channel-view--await-admission (view ticket)
+  "Answer dialogs on the terminal thread while waiting for the submission reply.
+The server can request an answer before it admits the submitted command."
+  (let* ((connection (channel-subscription-connection view))
+         (lock       (world-mux-connection-lock connection))
+         (ui         (channel-view-ui view)))
+    (flet ((ready-p ()
+             "Check for a reply or connection loss while holding LOCK."
+             (not (null (or (world-mux-ticket-outcome ticket) (world-mux-connection-reason connection))))))
+      (loop until (with-lock-held (lock) (ready-p))
+            do (when (with-terminal-ui-locked (ui) (channel-view-exit view))
+                 ;; Release any unanswered dialog that requires this route.
+                 (channel-subscription-close view)
+                 (return))
+               (channel-view--follow-size view)
+               (unless (channel-view--read-input view :dialog-only-p t)
+                 (with-lock-held (lock)
+                   (unless (ready-p)
+                     (condition-wait (world-mux-connection-changed connection) lock
+                                     :timeout *channel-view-poll-seconds*))))))
+    (world-mux-await-call connection ticket)))
+
 (-> channel-view--step (channel-view) null)
 (defun channel-view--step (view)
   "Update the pane and process one waiting local input event."
@@ -977,27 +1036,8 @@ from a subscription presentation callback."
     (channel-view--fill-initial-history view)
     (terminal-ui-refresh-status ui)
     (terminal-ui-fullscreen--autoscroll-tick ui)
-    (if (terminal-input-ready-p pane)
-        (let ((event (pane-terminal--read-event pane :preserve-interrupt-p t)))
-          (cond
-            ((null event)
-             nil)
-            ((and (consp event) (eq (first event) ':switch))
-             (channel-view--finish view event))
-            ((member event '(:detach :stream-end))
-             (channel-view--finish view (list ':detached)))
-            ((let ((*channel-view-answer-connection-id*
-                     (with-terminal-ui-locked (ui) (channel-view-interaction-connection-id view))))
-               (channel-view-interactions-dispatch (channel-view-interactions view) event))
-             nil)
-            ((eq event ':interrupt)
-             (channel-view--finish view (list ':detached)))
-            (t
-             (when (member event '(:complete :complete-previous))
-               (channel-view--complete view :refresh-p t))
-             (terminal-ui-dispatch-event ui view event)
-             (channel-view--complete view))))
-        (sleep *channel-view-poll-seconds*)))
+    (unless (channel-view--read-input view)
+      (sleep *channel-view-poll-seconds*)))
   nil)
 
 (-> channel-view--present-notes (channel-view &key (:notice (option string)) (:client-version (option string))) null)

@@ -1181,6 +1181,7 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
   "Return the public choice for ITEM, identified by ID."
   (list* :id id :label (bounded-string (getf item :name) :limit 256)
          :description (bounded-string (or (getf item :description) "") :limit 384)
+         :detail      (when (stringp (getf item :detail)) (bounded-string (getf item :detail) :limit 256))
          (if (stringp (getf item :group))
              (list :group (bounded-string (getf item :group) :limit 128)))))
 
@@ -1197,7 +1198,6 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
 Return the selected value and :ACCEPTED. If a choice is removed, call
 REMOVE-FUNCTION and return NIL and :ACCEPTED. Otherwise return NIL and the
 closing status if there is no selection."
-  (declare (ignore hint visible-count))
   (declare (special *application-input-picker-interrupted-p*))
   (unless items
     (if empty-notice (application-present application (application-hint-line empty-notice)))
@@ -1209,15 +1209,17 @@ closing status if there is no selection."
                                      (and initial-name (equal initial-name (getf item :name)))))
                                items))
          (default-id  (and default (nth (position default items) identifiers)))
-         (matches     entries)
+         (choices     (mapcar #'application--picker-choice identifiers items))
+         (matches     choices)
          (page-size   32)
+         (query       (when (> (length choices) page-size) ""))
          (offset      (* page-size (floor (or (position default-id identifiers :test #'equal) 0)
                                           page-size)))
          (interaction nil))
     (labels ((page ()
                "Return the content, actions and answer schemas for the current page."
                (let* ((items   (subseq matches offset (min (length matches) (+ offset page-size))))
-                      (ids     (mapcar #'first items))
+                      (ids     (mapcar (lambda (item) (getf item :id)) items))
                       (actions (list (list :id ':cancel :label cancel-label)))
                       (schemas (list '(:action :cancel :schema (:type :null)))))
                  (if ids
@@ -1240,10 +1242,12 @@ closing status if there is no selection."
                      (progn
                        (push '(:id :previous :label "Previous page") actions)
                        (push '(:action :previous :schema (:type :null)) schemas)))
-                 (values (list :choices    (mapcar (lambda (entry)
-                                                    (application--picker-choice (first entry) (rest entry)))
-                                                 items)
-                               :default-id (and (member default-id ids :test #'equal) default-id))
+                 (values (list :choices       items
+                               :hint          (if (consp hint) (terminal--spans-text hint) hint)
+                               :visible-count visible-count
+                               :query         query
+                               :count         (length matches)
+                               :default-id    (and (member default-id ids :test #'equal) default-id))
                          (nreverse actions) (nreverse schemas)))))
       (unwind-protect
            (loop
@@ -1275,13 +1279,15 @@ closing status if there is no selection."
                   (funcall remove-function (rest (assoc value entries :test #'equal)))
                   (return (values nil ':accepted)))
                  (:search
-                  (setf offset 0
-                        matches (remove-if-not (lambda (entry)
-                                                 (let ((item (rest entry)))
-                                                   (or (search value (getf item :name) :test #'char-equal)
-                                                       (search value (or (getf item :description) "")
-                                                               :test #'char-equal))))
-                                               entries)))
+                  (let ((session (clinedi:make-selection-session
+                                  :items choices :search-p t
+                                  :search-key (lambda (choice)
+                                                (terminal-ui--picker-default-search-text
+                                                 (list* :name (getf choice :label) choice))))))
+                    (clinedi:selection-session-handle-event session (list ':insert value))
+                    (setf offset 0
+                          query (clinedi:selection-session-query session)
+                          matches (selector-items (clinedi:selection-session-selector session)))))
                  (:next
                   (incf offset page-size))
                  (:previous

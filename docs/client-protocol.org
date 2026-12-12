@@ -686,6 +686,16 @@ contain =:id=, =:revision=, =:kind=, =:title=, =:content=, =:actions= and
 =:answer-schema=. Use action identifiers from the descriptor. For choices,
 use the choice identifier rather than the index in the local list.
 
+Process interactions while you wait for a =:submit= reply. Commands such as
+=(settings)= can require a choice before you receive the reply.
+
+In searchable pickers, match the label, group, detail and description.
+Use Backspace to edit the query. If =:query= is a string, send the full
+query as the value of =:search=. Otherwise, filter the choices locally.
+Use Page Up and Page Down for =:previous= and =:next= if offered. Use
+Delete for =:remove= if offered. After a search or page change, defer
+further input until you receive a new revision or the interaction ends.
+
 For example, cancel an interaction that offers =:cancel= as follows:
 
 #+begin_src lisp

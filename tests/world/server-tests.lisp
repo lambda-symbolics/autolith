@@ -1173,7 +1173,7 @@ the version the client says it is, when it says one."
 
 (-> test-world-server-switch () null)
 (defun test-world-server-switch ()
-  "Send the destination of an open command to the view that submitted it."
+  "Test that the terminal can search and cancel a picker before switching channels."
   (world-server-tests--call
    (lambda (server configuration root)
      (let* ((id-a (getf (world-server-open server (list :directory (world-tests--workspace root "a"))) :channel-id))
@@ -1181,7 +1181,18 @@ the version the client says it is, when it says one."
        (world-server-tests--call-with-terminal-client
         configuration id-a
         (lambda (type-event await-exit view)
-          (declare (ignore view))
+          (dolist (event '((:insert "(settings)") :submit (:insert "anne") (:insert "aling")))
+            (funcall type-event event))
+          (test-assert
+           (task-tests--wait-until
+            (lambda ()
+              (with-terminal-ui-locked ((channel-view-ui view))
+                (when-let ((entry (first (channel-view-interactions-entries (channel-view-interactions view)))))
+                  (let ((page (getf (channel-view-interaction-descriptor entry) :content)))
+                    (equal "annealing" (getf page :query))))))
+            10)
+           "The server receives both parts of the search while the settings command waits for a choice.")
+          (funcall type-event ':escape)
           (funcall type-event (list ':insert (format nil "(open ~S)" (conversation-identifier-display id-b))))
           (funcall type-event ':submit)
           (test-assert (multiple-value-bind (exit ended-p) (funcall await-exit)

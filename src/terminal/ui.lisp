@@ -2644,6 +2644,56 @@ indicator with a completion marker."
            (funcall function))
       (terminal-ui-report-program-status ui (first previous) :kind (second previous)))))
 
+(-> terminal-ui--picker-session
+    (list &key (:search-p boolean) (:search-key function) (:visible-count (integer 1)) (:initial-value t))
+    clinedi:selection-session)
+(defun terminal-ui--picker-session (items &key search-p (search-key #'terminal-ui--picker-default-search-text)
+                                          (visible-count *terminal-ui-visible-completions*) initial-value)
+  "Create a Clinedi session for a picker with stable choice identifiers."
+  (clinedi:make-selection-session
+   :items         items
+   :identity-key  (lambda (item) (or (getf item :value) (getf item :name)))
+   :identity-test #'string=
+   :search-key    (lambda (entry)
+                    (let ((text (funcall search-key entry)))
+                      (unless (stringp text)
+                        (error 'terminal-error :message   "A picker search key must return a string."
+                                               :operation ':select
+                                               :cause     nil))
+                      text))
+   :search-p      search-p
+   :query-limit   *terminal-ui-picker-search-character-limit*
+   :visible-count visible-count
+   :initial-id    initial-value))
+
+(defparameter *terminal-ui-picker-search-hint* "type searches, backspace edits, enter selects, esc cancels"
+  "Default hint for a searchable picker.")
+
+(-> terminal-ui--show-picker
+    (terminal-ui clinedi:selection-session &key (:title string) (:hint (or string list))
+     (:visible-count (integer 1)) (:match-count (option integer))) null)
+(defun terminal-ui--show-picker (ui session &key title hint (visible-count *terminal-ui-visible-completions*) match-count)
+  "Show SESSION in the composer. Reserve one row for the transcript in fullscreen mode."
+  (let* ((selector (clinedi:selection-session-selector session))
+         (count    (if (terminal-ui-fullscreen-p ui)
+                       (min visible-count (max 1 (- (terminal-rows (terminal-ui-terminal ui)) 4)))
+                       visible-count)))
+    (unless (= count (selector-visible-count selector))
+      (reinitialize-instance selector :visible-count count))
+    (setf (terminal-ui-selector ui) selector
+          (terminal-ui-selector-title ui)
+          (terminal-ui--picker-search-title title (clinedi:selection-session-query session)
+                                            (or match-count (length (selector-items selector))))
+          (terminal-ui-selector-hint ui) hint))
+  nil)
+
+(-> terminal-ui--hide-picker (terminal-ui) null)
+(defun terminal-ui--hide-picker (ui)
+  "Restore the composer after a picker."
+  (setf (terminal-ui-selector ui) nil
+        (terminal-ui-selector-title ui) nil
+        (terminal-ui-selector-hint ui) nil))
+
 (defgeneric terminal-ui-select (ui &key title items hint visible-count initial-name initial-value search-p search-key
                                 resize-callback on-event poll-interval status-kind external-event-function)
   (:documentation
@@ -2672,41 +2722,17 @@ lifecycle cleanup belong to Clinedi. HINT accepts text or styled spans."
     (return-from terminal-ui-select nil))
   (labels ((value (item) (or (getf item :value) (getf item :name))))
     (let* ((session
-             (clinedi:make-selection-session
-              :items items :identity-key #'value :identity-test #'string=
-              :search-key    (lambda (entry)
-                               (let ((text (funcall search-key entry)))
-                                 (unless (stringp text)
-                                   (error 'terminal-error
-                                          :message "A picker search key must return a string."
-                                          :operation ':select :cause nil))
-                                 text))
-              :search-p      search-p
-              :query-limit   *terminal-ui-picker-search-character-limit*
-              :visible-count visible-count
-              :initial-id    (or initial-value
-                                 (value (find initial-name items
-                                              :key  (lambda (item) (getf item :name))
-                                              :test #'equal)))))
+             (terminal-ui--picker-session
+              items :search-p      search-p
+                    :search-key    search-key
+                    :visible-count visible-count
+                    :initial-value (or initial-value
+                                       (value (find initial-name items :key  (lambda (item) (getf item :name))
+                                                                       :test #'equal)))))
            (base-title   title)
-           (current-hint (or hint (and search-p
-                                       "type searches, backspace edits, enter selects, esc cancels"))))
+           (current-hint (or hint (and search-p *terminal-ui-picker-search-hint*))))
       (labels ((publish ()
-                 (let* ((selector (clinedi:selection-session-selector session))
-                        ;; The selector composer reserves three rows; fullscreen
-                        ;; reserves one more for the transcript.
-                        (count    (if (terminal-ui-fullscreen-p ui)
-                                      (min visible-count
-                                           (max 1 (- (terminal-rows (terminal-ui-terminal ui)) 4)))
-                                      visible-count)))
-                   (unless (= count (selector-visible-count selector))
-                     (reinitialize-instance selector :visible-count count))
-                   (setf (terminal-ui-selector ui) selector
-                         (terminal-ui-selector-title ui)
-                         (terminal-ui--picker-search-title
-                          base-title (clinedi:selection-session-query session)
-                          (length (selector-items selector)))
-                         (terminal-ui-selector-hint ui) current-hint)))
+                 (terminal-ui--show-picker ui session :title base-title :hint current-hint :visible-count visible-count))
 
                (handle-custom (event selector)
                  (let ((action (and on-event (funcall on-event event selector))))
@@ -2756,9 +2782,7 @@ lifecycle cleanup belong to Clinedi. HINT accepts text or styled spans."
                     :paint          (lambda () (publish) (terminal-ui--repaint-live ui))
                     :on-open #'publish :on-event #'handle-custom
                     :on-close       (lambda ()
-                                      (setf (terminal-ui-selector ui) nil
-                                            (terminal-ui-selector-title ui) nil
-                                            (terminal-ui-selector-hint ui) nil)
+                                      (terminal-ui--hide-picker ui)
                                       (terminal-ui--repaint-live ui))))
                  :status-kind status-kind)))
           (if (stringp selected) selected (value selected)))))))
