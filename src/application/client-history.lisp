@@ -18,6 +18,9 @@
 (defparameter *application-transcript-text-limit* 16384
   "The maximum number of characters carried in individual transcript text.")
 
+(defparameter *application-transcript-local-byte-limit* (* 1024 1024)
+  "Maximum total frame charge of settled volatile records per application.")
+
 (defstruct (application-transcript-stream
             (:constructor application-transcript--make-stream (record buffer)))
   "An active transcript seed with immutable record metadata and a private circular buffer."
@@ -478,11 +481,14 @@
         (more-p   (not (null older-cursor))))
     (block collect-page
       (funcall visit
-               (lambda (record)
+               (lambda (record &optional retained-charge)
                  (when (>= count limit)
                    (setf more-p t)
                    (return-from collect-page nil))
-                 (multiple-value-bind (record charge) (application-transcript--bounded-record record)
+                 (multiple-value-bind (record charge)
+                     (if retained-charge
+                         (values record retained-charge)
+                         (application-transcript--bounded-record record))
                    (when (> (+ charge charged) budget)
                      (setf more-p t)
                      (return-from collect-page nil))
@@ -494,6 +500,14 @@
       (when (and more-p (null (getf page :next-cursor)))
         (setf (getf page :next-cursor) older-cursor))
       (application-transcript--annotate page :world world :channel channel :limit budget))))
+
+(-> application-transcript--emit-locals (list function (integer 0)) list)
+(defun application-transcript--emit-locals (entries emit minimum)
+  "Emit charged entries down to and including sequence MINIMUM. Return the older entries."
+  (loop for tail on entries
+        for (record . charge) = (first tail)
+        when (< (first (getf record :order)) minimum) return tail
+        do (funcall emit record charge)))
 
 (-> application-client-history-load (conversation &key (:application (option application))
                                                       (:world (option world))
@@ -519,6 +533,8 @@ forward page reports the highest sequence that was verified within the cut."
           (with-recursive-lock-held ((conversation-append-lock conversation))
             (application-transcript--page-locals application scope :position position
                                                                  :generation generation
+                                                                 :through    through-record-sequence
+                                                                 :limit      (min 128 limit)
                                                                  :forward-p  forward-p))
         (let* ((before-sequence  (when (and position (not forward-p))
                                    (if (plusp (second position)) (first position) (1- (first position)))))
@@ -527,26 +543,19 @@ forward page reports the highest sequence that was verified within the cut."
                (page
                 (application-client-history--collect
                  (lambda (emit)
-                   (flet ((emit-local (record)
-                            (let ((order (getf record :order)))
-                              (when (and (or (null through-record-sequence)
-                                             (<= (first order) through-record-sequence))
-                                         (or (null position) (application-client-history--order< order position)))
-                                (funcall emit record)))))
-                     (setf verified-through
-                           (conversation--map-record-window
-                            conversation
-                            (lambda (raw)
-                              ;; Local ordinals follow the durable record at the same sequence.
-                              (loop while (and locals (>= (first (getf (first locals) :order))
-                                                          (application--record-sequence raw)))
-                                    do (emit-local (pop locals)))
-                              (when-let ((record (application-transcript--durable scope raw)))
-                                (funcall emit record)))
-                            :forward-p forward-p
-                            :low       (if (and forward-p position) (1+ (first position)) 1)
-                            :high      (when bounds (reduce #'min bounds))))
-                     (mapc #'emit-local locals)))
+                   (setf verified-through
+                         (conversation--map-record-window
+                          conversation
+                          (lambda (raw)
+                            ;; Local ordinals follow the durable record at the same sequence.
+                            (setf locals (application-transcript--emit-locals
+                                          locals emit (application--record-sequence raw)))
+                            (when-let ((record (application-transcript--durable scope raw)))
+                              (funcall emit record)))
+                          :forward-p forward-p
+                          :low       (if (and forward-p position) (1+ (first position)) 1)
+                          :high      (when bounds (reduce #'min bounds))))
+                   (application-transcript--emit-locals locals emit 0))
                  :limit (min 128 limit) :world world :channel (conversation-identifier conversation)
                  :forward-p forward-p)))
           (when loss-p
@@ -581,21 +590,38 @@ forward page reports the highest sequence that was verified within the cut."
      :kind kind :time (get-universal-time) :data data
      :generation (application-transcript-generation application))))
 
-(-> application-transcript--retain (application list) null)
+(-> application-transcript--local-index (deque list) (integer 0))
+(defun application-transcript--local-index (records order)
+  "Find the first entry at or after ORDER. New records normally follow the last entry."
+  (let ((low  0)
+        (high (deque-count records)))
+    (flet ((earlier-p (index)
+             (application-client-history--order< (getf (first (deque-ref records index)) :order) order)))
+      (when (and (plusp high) (earlier-p (1- high)))
+        (return-from application-transcript--local-index high))
+      (loop for middle = (ash (+ low high) -1)
+            while (< low high)
+            do (if (earlier-p middle)
+                   (setf low (1+ middle))
+                   (setf high middle))))
+    low))
+
+(-> application-transcript--retain (application list) list)
 (defun application-transcript--retain (application record)
-  "Retain the newest 32 settled volatile records and track the order of the newest eviction."
-  (let ((records (application-transcript-local-records application)))
-    (push record (application-transcript-local-records application))
-    (when (>= (length records) 32)
-      (let* ((sorted (sort (application-transcript-local-records application)
-                           #'application-client-history--order< :key (lambda (item) (getf item :order))))
-             (old    (first sorted))
-             (order  (getf old :order))
-             (prior  (application-transcript-loss-order application)))
-        (setf (application-transcript-local-records application) (rest sorted))
-        (when (or (null prior) (application-client-history--order< prior order))
-          (setf (application-transcript-loss-order application) order)))))
-  nil)
+  "Insert RECORD in cursor order, even when a stream settles late. Return its bounded form."
+  (let ((records (or (application-transcript-local-records application)
+                     (setf (application-transcript-local-records application)
+                           (make-deque :maximum-weight  *application-transcript-local-byte-limit*
+                                       :weight-function #'rest)))))
+    (multiple-value-bind (bounded charge) (application-transcript--bounded-record record)
+      (let* ((index   (application-transcript--local-index records (getf bounded :order)))
+             (evicted (nth-value 1 (deque-insert records index (cons bounded charge)))))
+        (when (plusp (length evicted))
+          (let ((order (getf (first (aref evicted (1- (length evicted)))) :order))
+                (prior (application-transcript-loss-order application)))
+            (when (or (null prior) (application-client-history--order< prior order))
+              (setf (application-transcript-loss-order application) order)))))
+      bounded)))
 
 (-> application-transcript--through (application) (integer 0))
 (defun application-transcript--through (application)
@@ -607,9 +633,10 @@ forward page reports the highest sequence that was verified within the cut."
 
 (-> application-transcript--page-locals
     ((option application) string &key (:position list) (:generation (option string))
+                                   (:through (option integer)) (:limit (integer 1))
                                    (:forward-p boolean)) (values list boolean (option (integer 0))))
-(defun application-transcript--page-locals (application scope &key position generation forward-p)
-  "Return settled volatile records, a loss flag, and the last visible durable sequence.
+(defun application-transcript--page-locals (application scope &key position generation through (limit 64) forward-p)
+  "Return up to LIMIT plus one charged entries, a loss flag, and the last visible durable sequence.
 
 Return the records newest first. If SCOPE does not identify the resident channel,
 return no records or sequence. If GENERATION no longer matches, set the loss flag
@@ -625,11 +652,21 @@ and omit the records. Forward pages omit all volatile records."
           (if (or forward-p
                   (and generation (not (string= generation (application-transcript-generation application)))))
               (values nil (not (null generation)) cut)
-              (values (sort (copy-list (application-transcript-local-records application))
-                            (lambda (left right) (application-client-history--order< right left))
-                            :key (lambda (record) (getf record :order)))
-                      (and evicted (not (and position (application-client-history--order< position evicted))))
-                      cut))))))
+              (let* ((records (application-transcript-local-records application))
+                     (before  (if (and through (or (null position) (< through (first position))))
+                                  (list (1+ through) 0)
+                                  position))
+                     (end     (cond
+                                ((null records)
+                                 0)
+                                (before
+                                 (application-transcript--local-index records before))
+                                (t
+                                 (deque-count records)))))
+                (values (loop for index downfrom (1- end) to 0
+                              repeat (1+ limit) collect (deque-ref records index))
+                        (and evicted (not (and position (application-client-history--order< position evicted))))
+                        cut)))))))
 
 (-> application-transcript-reset (application) null)
 (defun application-transcript-reset (application)
@@ -650,9 +687,8 @@ and omit the records. Forward pages omit all volatile records."
   (when (and (slot-boundp application 'conversation) (application-conversation application))
     (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
       (with-recursive-lock-held ((application-transcript-lock application))
-        (let ((record (application-transcript--bounded-record
-                       (application-transcript--volatile application kind data))))
-          (application-transcript--retain application record)
+        (let ((record (application-transcript--retain
+                       application (application-transcript--volatile application kind data))))
           (application-transcript--publish application (list :op ':insert :records (list record)))))))
   nil)
 
@@ -757,8 +793,8 @@ and omit the records. Forward pages omit all volatile records."
                 (push id remove-ids)
                 (push (list :id id :records canonical) streams))
                (finish-p
-                 (let ((record (application-transcript--stream-record stream)))
-                  (application-transcript--retain application record)
+                (let ((record (application-transcript--retain
+                               application (application-transcript--stream-record stream))))
                   (push record settled)
                   (push id remove-ids)
                   (push (list :id id :records (list id)) streams)))
@@ -842,14 +878,11 @@ and omit the records. Forward pages omit all volatile records."
                             (loop for index downfrom (1- (deque-count tail)) to 0
                                   for raw = (first (deque-ref tail index))
                                   for sequence = (application--record-sequence raw)
-                                  do (loop while (and locals (>= (first (getf (first locals) :order)) sequence))
-                                           do (funcall emit (pop locals)))
+                                  do (setf locals (application-transcript--emit-locals locals emit sequence))
                                      (when (<= sequence through)
                                        (when-let ((record (application-transcript--durable scope raw)))
                                          (funcall emit record))))
-                            (dolist (local locals)
-                              (when (>= (first (getf local :order)) (1- tail-floor))
-                                (funcall emit local))))
+                            (application-transcript--emit-locals locals emit (1- tail-floor)))
                           :limit        64
                           :world        world
                           :channel      (conversation-identifier conversation)

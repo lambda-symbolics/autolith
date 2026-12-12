@@ -306,8 +306,8 @@ Clicking the rendered call's header inserts it into the composer.")
    (transcript-local-records
     :initform      nil
     :accessor      application-transcript-local-records
-    :type          list
-    :documentation "The bounded set of settled volatile records.")
+    :type          (option deque)
+    :documentation "Settled volatile records and their frame charges, oldest first.")
    (transcript-loss-order
     :initform      nil
     :accessor      application-transcript-loss-order
