@@ -2,10 +2,6 @@
 
 ;;;; -- Lode Store --
 
-;; The lode store is computed from the state root. No function in this file
-;; creates a directory. The distribution client creates checkouts when it fetches
-;; a lode.
-
 (-> lode-store-root (configuration) pathname)
 (defun lode-store-root (configuration)
   "Return CONFIGURATION's per-user lode store root."

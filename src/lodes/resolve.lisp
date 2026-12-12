@@ -1,13 +1,5 @@
 (in-package #:autolith)
 
-;;;; -- Lode Resolution --
-;;;
-;;; A declaration owns the origin of its name. Candidates from one origin are
-;;; filtered by every requirement and the highest version wins. Candidates from
-;;; different origins are rejected and both origins are reported. A per-lode
-;;; problem becomes a failure in the resolution; it never aborts startup.
-
-
 ;;;; -- Resolution Data --
 
 (defclass lode-demand ()

@@ -1,11 +1,6 @@
 (in-package #:autolith)
 
 ;;;; -- Lode Install Verification --
-;;;
-;;; Verification runs in a disposable worker. The worker loads the lode system
-;;; with compile failures as errors, runs the system's test-op when it defines
-;;; one, and probes activation with a scratch context. The active image never
-;;; loads lode code. A failed step blocks enabling the lode.
 
 (define-condition lode-verification-error (autolith-error)
   ((system

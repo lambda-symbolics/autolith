@@ -2,11 +2,6 @@
 
 ;;;; -- Lode Preflight --
 
-;; An ASD file is executable code. Preflight reads one candidate manifest in a
-;; disposable worker: autolith-asdf loaded, the checkout as the only source tree,
-;; and the metadata returned as portable data. No lode code runs in the active
-;; image, and the active image never registers the candidate system.
-
 (defparameter *lode-preflight-manifest-keys*
   '(:defsystem-depends-on :class :version :depends-on
     :activate :capabilities :activation-depends-on :components)
