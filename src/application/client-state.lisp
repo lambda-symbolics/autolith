@@ -123,15 +123,8 @@
                       :detached    (not (null (getf row :detached))))))
     (ecase kind
       (:job
-       ;; Ordinary job descriptions may fall back to the full operation input.
-       (let* ((name  (getf row :tool))
-              (tool  (application-client--activity-label name "tool"))
-              (label (cond ((and name (tool-recursive-inference-p name))
-                            (application-client--activity-label (getf row :description) tool))
-                           ((equal name "shell.run")
-                            "shell command")
-                           (t
-                            tool))))
+       (let* ((tool  (application-client--activity-label (getf row :tool) "tool"))
+              (label (application-client--activity-label (getf row :public-description) tool)))
          (append common (list :tool            tool
                               :description     label
                               :activity-age-ms (getf row :activity-age-ms)))))

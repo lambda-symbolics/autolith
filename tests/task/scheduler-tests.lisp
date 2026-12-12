@@ -468,13 +468,15 @@
                      (= (execution-count) (1+ before)))
                 "a slow default shell call hands off its existing execution job")
                (let* ((activity (session-job-live-activity job))
+                      (public   (application-client--activity-row activity ':job))
                       (summary  (tool-execution-job-summary job)))
                  (test-assert
                   (and (null (tool-execution-job-description job))
                        (string= (getf activity :description) summary)
+                       (equal (getf public :description) "shell.run")
                        (<= (length summary) *tool-execution-summary-limit*)
                        (search "sleep 1" (string-downcase summary)))
-                  "an omitted description uses the retained bounded job summary"))
+                  "Only the local row includes the command if the description is missing."))
               (multiple-value-bind (snapshot terminal-p) (session-job-await job 2)
                 (test-assert
                  (and terminal-p
@@ -494,6 +496,7 @@
                                 "[IO.File]::WriteAllText(~A,'started'); Start-Sleep 1; [IO.File]::WriteAllText(~A,'finished')")
                                (test-fixture-shell-quote *platform* (namestring started-path))
                                (test-fixture-shell-quote *platform* (namestring finished-path)))
+                       "description" "Write the completion marker"
                        "async" t))
                     (details    (tool-result-details result))
                     (job        (handoff-job result))
@@ -505,6 +508,9 @@
                      (task-tests--wait-until
                       (lambda () (probe-file started-path)) 2))
                 "explicit async returns an inspectable shell job while it runs")
+              (let ((public (application-client--activity-row (session-job-live-activity job) ':job)))
+                (test-assert (equal (getf public :description) "Write the completion marker")
+                             "Clients see the explicit shell description."))
               (let* ((get-result (tool-execute (tool-registry-find registry "job" "get")
                                                context (json-object "id" identifier)))
                      (record     (getf (rest (tool-result-details get-result)) :job)))

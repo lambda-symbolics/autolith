@@ -380,26 +380,26 @@ pool's own JOB-TERMINAL-P."
             (with-lock-held ((cl-jobpond::job--lock job))
               (values (tool-execution-job-activity job)
                       (tool-execution-job-activity-at job)))
-          (list :id       (session-job-identifier job)
-                :type     ':tool
-                :index    (session-job-order job)
-                :tool     (tool-execution-job-tool-name job)
-                :description
-                (if (tool-recursive-inference-p (tool-execution-job-tool-name job))
-                    (or activity "starting")
-                    (let ((description (tool-execution-job-description job)))
-                      (if (non-empty-string-p description)
-                          description
-                          (tool-execution-job-summary job))))
-                :activity-age-ms
-                (and (or activity-at (job-started-at job))
-                     (task--milliseconds-between
-                      (or activity-at (job-started-at job)) now))
-                :state    state
-                :duration-ms
-                (and (job-started-at job)
-                     (task--milliseconds-between (job-started-at job) now))
-                :detached (session-job-detached-p job)))))))
+          (let* ((tool        (tool-execution-job-tool-name job))
+                 (description (if (tool-recursive-inference-p tool)
+                                  (or activity "starting")
+                                  (tool-execution-job-description job))))
+            ;; Local summaries can include the full command or other tool arguments.
+            (list :id                 (session-job-identifier job)
+                  :type               ':tool
+                  :index              (session-job-order job)
+                  :tool               tool
+                  :public-description description
+                  :description        (or description (tool-execution-job-summary job))
+                  :activity-age-ms
+                  (and (or activity-at (job-started-at job))
+                       (task--milliseconds-between
+                        (or activity-at (job-started-at job)) now))
+                  :state              state
+                  :duration-ms
+                  (and (job-started-at job)
+                       (task--milliseconds-between (job-started-at job) now))
+                  :detached           (session-job-detached-p job))))))))
 
 (-> task-orchestrator-live-activities
     (task-orchestrator &key (:viewer (option agent)) (:owner (option string))) list)
