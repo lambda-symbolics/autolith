@@ -726,7 +726,7 @@
 
 (-> test-telemetry-secondary-root-settings () null)
 (defun test-telemetry-secondary-root-settings ()
-  "Interactive ACP and application settings use the process consent authority."
+  "Test that ACP and terminal users see and change consent for the whole process."
   (test-telemetry--call
    (lambda (configuration)
      (telemetry-attach configuration)
@@ -740,14 +740,16 @@
                     "A copied snapshot is not the consent authority.")
        (let* ((name    ':telemetry-enabled-p)
               (setting (find-setting name))
-              (item    (application-client--setting-item application setting))
+              (item    (find "telemetry-enabled-p" (getf (application-client-settings application) :items)
+                             :key (lambda (row) (getf row :name)) :test #'equal))
               (picker  (find "telemetry-enabled-p" (application--setting-items application)
-                             :key  (lambda (row) (getf row :value))
-                             :test #'equal)))
+                             :key (lambda (row) (getf row :value)) :test #'equal)))
          (test-assert (and (eq (getf item :value) t)
-                           (eq (getf item :source) (configuration-setting-source configuration name))
-                           (equal (getf picker :detail) (setting-render-value setting t)))
-                      "ACP and the terminal picker display process-authoritative consent.")
+                           (equal (getf item :source)
+                                  (string-downcase (configuration-setting-source configuration name))))
+                      "The ACP setting contains the process consent and its source.")
+         (test-assert (equal (getf picker :detail) (setting-render-value setting t))
+                      "The terminal picker shows consent for the whole process.")
          (test-assert
           (equalp (application--setting-value-entry application name)
                   (application--setting-value-entry

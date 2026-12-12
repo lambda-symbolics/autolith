@@ -479,7 +479,7 @@
 
 (-> test-built-in-application-command-calls () null)
 (defun test-built-in-application-command-calls ()
-  "Test built-ins expose ordinary lambda lists without implicit picker calls."
+  "Test that built-ins accept native arguments without implicit picker calls."
   (let ((command (application-command-find "ste")))
     (test-assert
      (equal (application-command-static-options command) '(t nil))
@@ -536,11 +536,15 @@
     (let ((*application-command-interactive-p* t))
       (test-assert
        (eq (application--builtin-model-command application nil) ':continue)
-       "an explicit NIL optional argument never invokes its picker"))
-    (let ((*application-command-interactive-p* nil))
-      (test-assert
-       (eq (application--builtin-open-command application) ':continue)
-       "noninteractive omission remains nonmodal")))
+       "an explicit NIL optional argument never invokes its picker")))
+  (with-test-configuration (configuration)
+    (let* ((conversation (conversation-create configuration :identifier "built-in-calls"))
+           (application  (make-instance 'application :configuration configuration
+                                                     :conversation  conversation)))
+      (let ((*application-command-interactive-p* nil))
+        (test-assert
+         (eq (application--builtin-open-command application) ':continue)
+         "noninteractive omission does not open a channel picker"))))
   nil)
 
 (-> test-rename-command () null)
@@ -1405,16 +1409,19 @@
 
 (-> test-command-view-permissions-and-conversations () null)
 (defun test-command-view-permissions-and-conversations ()
-  "Present saved exact approvals and conversation metadata as semantic fields."
+  "Test that saved approvals and channel permission changes have semantic styles."
   (with-test-configuration (configuration root)
-    (let* ((rules       (list (make-instance 'command-permission :command "echo 猫"
-                                                               :directory (namestring root))
-                              (make-instance 'command-permission :command   "server.lookup {}"
-                                                                 :kind      ':external-tool
-                                                                 :directory (namestring root))))
-           (application (make-instance 'application :configuration    configuration
-                                                    :permission-state (make-instance 'permission-state :rules rules)))
-           (entries     nil))
+    (let* ((conversation (conversation-create configuration :identifier "permission-view"))
+           (rules        (list (make-instance 'command-permission :command   "echo 猫"
+                                                                  :directory (namestring root))
+                               (make-instance 'command-permission :command   "server.lookup {}"
+                                                                  :kind      ':external-tool
+                                                                  :directory (namestring root))))
+           (state        (make-instance 'permission-state :rules rules))
+           (application  (make-instance 'application :configuration    configuration
+                                                     :conversation     conversation
+                                                     :permission-state state))
+           (entries      nil))
       (test-call-with-function-replacements
        (list (list 'application-present (lambda (application entry)
                                            (declare (ignore application)) (push entry entries) nil)))

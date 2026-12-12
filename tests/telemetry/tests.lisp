@@ -626,11 +626,12 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
              (model-catalog-context-fetch run (first *model-catalog-sources*))
              (test-assert (and (zerop reads) (null requests))
                           "Existing contexts cannot inspect diagnostics, upload or fetch the telemetry catalog.")
-             (let ((item (application-client--setting-item
-                          application (configuration-setting loaded ':telemetry-enabled-p))))
-               (test-assert (and (not (getf item :value)) (eq (getf item :source) ':environment)
-                                 (not (getf item :adjustable-p)))
-                            "The TUI reports the process override as read-only and off."))
+             (let ((item (find "telemetry-enabled-p" (getf (application-client-settings application) :items)
+                               :key (lambda (row) (getf row :name)) :test #'equal)))
+               (test-assert (and (null (getf item :value t))
+                                 (equal (getf item :source) "environment")
+                                 (null (getf item :adjustable-p t)))
+                            "Clients see telemetry as off and read-only under DO_NOT_TRACK=1."))
              (setf (config :telemetry-diagnostics-p loaded) nil
                    (config :telemetry-diagnostics-p loaded) t)
              (test-assert (null (telemetry--begin-run loaded))

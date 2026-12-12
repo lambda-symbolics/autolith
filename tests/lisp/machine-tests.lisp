@@ -443,12 +443,12 @@
                 "approval-requiring tools wait instead of joining the reader"))
              (deque-clear work-items)
              (recording-terminal-reset terminal)
-             ;; Submissions run on the reader thread in a live session.
+             ;; Simulate an attached approver and a submission on the input reader.
              (test-call-with-function-replacements
-              (list (list 'application-input-controller-reader-thread-p
-                          (lambda (controller)
-                            (declare (ignore controller))
-                            t)))
+              (list (list 'application-approval-possible-p
+                          (lambda (candidate) (eq candidate application)))
+                    (list 'application-input-controller-reader-thread-p
+                          (lambda (candidate) (eq candidate controller))))
               (lambda ()
                 (application-input-controller--handle-submission
                  controller
