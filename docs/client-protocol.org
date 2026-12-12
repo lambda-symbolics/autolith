@@ -366,6 +366,20 @@ If the previous connection still has the scope, the handshake fails with
 If the scope has expired, the server assigns a new one. Compare the returned
 scope with the previous one before you query an earlier operation.
 
+In Lisp clients, create one private handle with =(make-world-mux-resumption)=.
+Pass it as =:resumption= to =world-mux-connect= on the first connection and
+on each reconnect to the same endpoint. Keep the handle in memory. After an
+unexpected disconnect:
+
+1. Save the operation ID from =world-mux-interrupted-operation-id= and the
+   previous scope from =world-mux-connection-hello=.
+2. Call =world-mux-await-closed= on the old connection. Reconnect with the
+   same handle. On =:busy=, only retry the handshake.
+3. If the scopes match, call =world-mux-call= on the new connection with
+   method =:operation-status= and =:fields (list :operation-id id)=.
+   If the scope changed, check the current state before taking further action.
+4. Subscribe again to the channels you need. Do not replay the mutation.
+
 Read =:status= in the result of =:operation-status=:
 
 - =:pending= means that the server accepted the operation and has no final result yet.

@@ -85,6 +85,22 @@
   "Return true if ROUTE accepts evaluation requests."
   (not (null (getf (world-mux-route-fields route) :evaluates-p))))
 
+(defstruct (world-mux-resumption (:constructor make-world-mux-resumption ()) (:copier nil))
+  "Private state for resuming an operation scope at the same world endpoint."
+  (lock (make-lock "Autolith world resumption"))
+  active-p
+  host
+  port
+  server-id
+  scope
+  proof
+  (counter 0))
+
+(defmethod print-object ((resumption world-mux-resumption) stream)
+  "Omit the resume proof from printed output."
+  (print-unreadable-object (resumption stream :type t :identity t))
+  resumption)
+
 (defstruct world-mux-connection
   "State common to the consumer and provider ends of the physical protocol."
   socket
@@ -97,6 +113,7 @@
   failure
   principal
   scope
+  resumption
   resume-proof
   scope-lease
   (operation-counter 0)

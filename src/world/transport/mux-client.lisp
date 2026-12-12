@@ -99,9 +99,15 @@ The connection mutex must be held."
           (world-mux-reject ':unavailable "The channel subscription is unavailable."))
         (unless (get-properties arguments '(:subscription-id))
           (setf arguments (list* :subscription-id (world-mux-route-identifier route) arguments))))
-      (when (and (fourth (world-mux--method-row method))
-                 (not (get-properties arguments '(:operation-id))))
-        (setf arguments (list* :operation-id (world-mux--next-operation-locked connection) arguments)))
+      (when (fourth (world-mux--method-row method))
+        (cond
+          ((not (get-properties arguments '(:operation-id)))
+           (setf arguments (list* :operation-id (world-mux--next-operation-locked connection) arguments)))
+          ((world-mux-connection-resumption connection)
+           (when-let ((counter (world-operation-ledger--counter (getf arguments :operation-id)
+                                                                (world-mux-connection-scope connection))))
+             (setf (world-mux-connection-operation-counter connection)
+                   (max counter (world-mux-connection-operation-counter connection)))))))
       (world-mux--submit-locked connection method :fields arguments))))
 
 (-> world-mux-await-call (world-mux-connection world-mux-ticket) t)
@@ -465,6 +471,14 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
             (max (getf hello :operation-counter)
                  (if (equal scope (getf hello :operation-scope))
                      (world-mux-connection-operation-counter connection) 0)))
+      (when-let ((resumption (world-mux-connection-resumption connection)))
+        ;; Snapshot the verified identity before the caller can modify the public hello.
+        (let ((endpoint (world-mux-connection-endpoint connection)))
+          (setf (world-mux-resumption-host resumption) (getf endpoint :host)
+                (world-mux-resumption-port resumption) (getf endpoint :port)
+                (world-mux-resumption-server-id resumption) (copy-seq (getf hello :server-id))
+                (world-mux-resumption-scope resumption) (copy-seq (getf hello :operation-scope))
+                (world-mux-resumption-proof resumption) (world-mux-connection-resume-proof connection))))
       (world-mux--wake connection)))
   nil)
 
@@ -554,6 +568,37 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
              (sleep 0.05)))
   nil)
 
+(-> world-mux--claim-resumption (world-mux-connection world-mux-resumption) null)
+(defun world-mux--claim-resumption (connection resumption)
+  "Reserve RESUMPTION for CONNECTION and restore the last operation scope."
+  (with-lock-held ((world-mux-resumption-lock resumption))
+    (when (world-mux-resumption-active-p resumption)
+      (world-mux-reject ':busy "The operation scope is in use."))
+    (when-let ((server-id (world-mux-resumption-server-id resumption)))
+      (let ((endpoint (world-mux-connection-endpoint connection)))
+        (unless (and (equal (getf endpoint :host) (world-mux-resumption-host resumption))
+                     (eql (getf endpoint :port) (world-mux-resumption-port resumption))
+                     (equal (getf endpoint :server-id server-id) server-id))
+          (world-mux-reject ':invalid-arguments "The operation scope belongs to another world endpoint.")))
+      (setf (getf (world-mux-connection-endpoint connection) :server-id) server-id
+            (world-mux-connection-scope connection) (world-mux-resumption-scope resumption)
+            (world-mux-connection-resume-proof connection) (world-mux-resumption-proof resumption)
+            (world-mux-connection-operation-counter connection) (world-mux-resumption-counter resumption)))
+    (setf (world-mux-connection-resumption connection) resumption
+          (world-mux-resumption-active-p resumption) t))
+  nil)
+
+(-> world-mux--release-resumption (world-mux-connection) null)
+(defun world-mux--release-resumption (connection)
+  "Release the scope and retain the highest issued counter if hello succeeded."
+  (when-let ((resumption (world-mux-connection-resumption connection)))
+    (with-lock-held ((world-mux-resumption-lock resumption))
+      (when (world-mux-connection-hello connection)
+        (setf (world-mux-resumption-counter resumption) (world-mux-connection-operation-counter connection)))
+      (setf (world-mux-resumption-active-p resumption) nil
+            (world-mux-connection-resumption connection) nil)))
+  nil)
+
 (-> world-mux--client-owner (world-mux-connection sb-bsd-sockets:socket) null)
 (defun world-mux--client-owner (connection socket)
   "Own physical incarnations and replace the socket only on a planned transition."
@@ -568,6 +613,7 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
            (with-lock-held ((world-mux-connection-lock connection))
              (setf (world-mux-connection-failure connection) condition))))
     (with-lock-held ((world-mux-connection-lock connection))
+      (world-mux--release-resumption connection)
       (setf (world-mux-connection-closed-p connection) t
             (world-mux-connection-resume-proof connection) nil
             (world-mux-connection-endpoint connection) nil
@@ -576,18 +622,25 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
     (world-mux--finish-routes connection (or (world-mux-connection-reason connection) ':disconnected)))
   nil)
 
-(-> world-mux-connect (list &key (:capabilities list)) world-mux-connection)
-(defun world-mux-connect (endpoint &key capabilities)
-  "Connect to a numeric IPv4 endpoint, negotiate hello and return its logical connection."
+(-> world-mux-connect (list &key (:capabilities list) (:resumption (option world-mux-resumption))) world-mux-connection)
+(defun world-mux-connect (endpoint &key capabilities resumption)
+  "Connect to a numeric IPv4 endpoint, negotiate hello and return the logical connection.
+Pass the same RESUMPTION from MAKE-WORLD-MUX-RESUMPTION to reclaim the operation scope
+on successive connections. Compare the returned scope with the old one before querying receipts."
   (let* ((host  (or (getf endpoint :host) "127.0.0.1"))
          (port  (getf endpoint :port))
          (token (getf endpoint :token)))
     (unless (and (stringp host) (typep port '(integer 1 65535)) (stringp token))
       (world-mux-reject ':invalid-arguments "Invalid world endpoint."))
     (let ((connection (make-world-mux-connection :endpoint (copy-list endpoint) :capabilities capabilities))
-          (socket     (world-mux--connect-socket host port)))
+          (socket     nil))
       (unwind-protect
            (with-lock-held ((world-mux-connection-lock connection))
+             (when resumption
+               (setf host (copy-seq host)
+                     (getf (world-mux-connection-endpoint connection) :host) host)
+               (world-mux--claim-resumption connection resumption))
+             (setf socket (world-mux--connect-socket host port))
              (setf (world-mux-connection-supervisor connection)
                    (make-thread (lambda () (world-mux--client-owner connection socket))
                                 :name "Autolith world connection owner"))
@@ -600,8 +653,11 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
         (unless (world-mux-connection-hello connection)
           (if (world-mux-connection-supervisor connection)
               (world-mux-close connection)
-              (handler-case (sb-bsd-sockets:socket-close socket)
-                (error () nil)))))
+              (progn
+                (world-mux--release-resumption connection)
+                (when socket
+                  (handler-case (sb-bsd-sockets:socket-close socket)
+                    (error () nil)))))))
       connection)))
 
 (-> world-mux-begin-close (world-mux-connection &key (:reason keyword)) null)
