@@ -1678,7 +1678,7 @@ Each transcript event takes a line of its own."
                                       (:geometry :rows 50 :columns 150)
                                       (:cancel)
                                       (:mode :value :ask)
-                                      (:invoke "permissions" (:auto))
+                                      (:invoke :operation "permissions" :arguments (:auto))
                                       (:detach)))
                      (test-assert (search "only watches" (apply #'refusal watcher command))
                                   (format nil "a watching client's ~(~A~) command is refused" (first command))))

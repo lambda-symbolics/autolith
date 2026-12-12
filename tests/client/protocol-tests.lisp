@@ -433,13 +433,12 @@
   "Test a failed command write wakes another pending call and releases reply entries."
   (client-protocol-tests--call
    (lambda (application entry)
-     (declare (ignore application))
      (let* ((received   (sb-thread:make-semaphore))
             (release    (sb-thread:make-semaphore))
             (completed  (sb-thread:make-semaphore))
             (connection (world-terminal-client-connect entry :approves-p nil))
             (broken     (make-string-output-stream))
-            (command    #'world-terminal--client-command)
+            (run        #'application-client-run)
             (stream     #'world-terminal-client-connection-stream)
             (writer     (current-thread))
             (failure    nil)
@@ -448,14 +447,12 @@
        (unwind-protect
             (test-call-with-function-replacements
              (list
-              (list 'world-terminal--client-command
-                    (lambda (session operation arguments &key attachment)
-                       (if (eq operation ':client-state)
-                          (progn
-                            (sb-thread:signal-semaphore received)
-                            (sb-thread:wait-on-semaphore release :timeout 10)
-                            nil)
-                          (funcall command session operation arguments :attachment attachment))))
+              (list 'application-client-run
+                    (lambda (target command &rest arguments)
+                      (when (and (eq target application) (eq command ':client-state))
+                        (sb-thread:signal-semaphore received)
+                        (sb-thread:wait-on-semaphore release :timeout 10))
+                      (apply run target command arguments)))
               (list 'world-terminal-client-connection-stream
                     (lambda (candidate)
                       (if (and (eq candidate connection) (eq (current-thread) writer))
