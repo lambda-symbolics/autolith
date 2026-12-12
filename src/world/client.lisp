@@ -8,6 +8,8 @@
   (let ((panel (world-sidebar-create
                 (lambda (method fields) (world-mux-call connection method :fields fields))))
         (route nil))
+    ;; Wait for the first screen layout before requesting catalogue pages.
+    (screen-panel-set-visible panel nil)
     (world-sidebar-start panel)
     (unwind-protect
          (progn

@@ -80,6 +80,11 @@
     :accessor      world-catalogue-participant-world
     :type          (option world)
     :documentation "Durable fallback for mentions until a current topology is published. Protected by LOCK.")
+   (resolution-world
+    :initform      nil
+    :accessor      world-catalogue-resolution-world
+    :type          (option world)
+    :documentation "Durable and hosted channels for lookups before the first page at this topology revision. Protected by LOCK.")
    (history-changes
     :initform      (list nil)
     :accessor      world-catalogue-history-changes
@@ -138,6 +143,7 @@
       (let ((revision (incf (world-catalogue-revision catalogue))))
         (when (member ':catalogue domains)
           (setf (world-catalogue-topology-revision catalogue) revision
+                (world-catalogue-resolution-world catalogue) nil
                 (world-catalogue-participant-world catalogue) nil))
         (when (member ':history domains)
           (setf (world-catalogue-history-changes catalogue)
@@ -256,7 +262,8 @@ Only participant lookups may use a world without the hosted channel projections.
       (let ((revision (world-catalogue-topology-revision catalogue)))
         (values (if (and snapshot (= revision (world-catalogue-snapshot-topology-revision snapshot)))
                     (world-catalogue-snapshot-world snapshot)
-                    (when participants-only-p (world-catalogue-participant-world catalogue)))
+                    (or (world-catalogue-resolution-world catalogue)
+                        (when participants-only-p (world-catalogue-participant-world catalogue))))
                 revision)))))
 
 (-> world-catalogue-mention-world (world-catalogue) (option world))
@@ -274,11 +281,15 @@ Only participant lookups may use a world without the hosted channel projections.
 
 (-> world-catalogue--resolve-world (world-catalogue) world)
 (defun world-catalogue--resolve-world (catalogue)
-  "Read the current published topology without waiting for status-only builds."
-  (or (world-catalogue--current-world catalogue)
-      (with-lock-held ((world-catalogue-build-lock catalogue))
-        (or (world-catalogue--current-world catalogue)
-            (world-catalogue-snapshot-world (world-catalogue--snapshot catalogue))))))
+  "Resolve against durable and hosted channels without gathering sidebar rows or reading histories."
+  (multiple-value-bind (current revision) (world-catalogue--current-world catalogue)
+    (or current
+        (let* ((hosted (world-catalogue--copy-wire-value (funcall (world-catalogue-statuses-function catalogue))))
+               (world  (world-channel--project (world-load (world-catalogue-configuration catalogue)) hosted)))
+          (with-lock-held ((world-catalogue-lock catalogue))
+            (when (= revision (world-catalogue-topology-revision catalogue))
+              (setf (world-catalogue-resolution-world catalogue) world)))
+          world))))
 
 (-> world-catalogue--designator-p (t) boolean)
 (defun world-catalogue--designator-p (value)
