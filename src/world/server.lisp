@@ -1840,8 +1840,8 @@ forgotten again when no thread could start."
       (error 'world-error :message
              "--provider requires --model MODEL; a channel cannot take a provider alone."
              :operation ':open)))
-  (let* ((base   (world-server-configuration server))
-         (launch (getf arguments :launch))
+  (let* ((base    (world-server-configuration server))
+         (launch  (getf arguments :launch))
          (configuration
           (apply #'configuration-copy base :working-directory
                  (uiop/pathname:ensure-directory-pathname directory)
@@ -1851,6 +1851,7 @@ forgotten again when no thread could start."
                           (or (getf launch :provider) "")
                           :model-selection-override-p t))
                   (when (getf launch :immutable-p) (list :immutable-p t)))))
+         (timings nil)
          (application
           (application--build configuration :conversation-id conversation-id
                               :mcp-pool                      (world-server-mcp-pool server)
@@ -1865,15 +1866,20 @@ forgotten again when no thread could start."
                               :client-pane
                               (list :rows    (getf arguments :rows)
                                     :columns (getf arguments :columns))
+                              :mark
+                              (lambda (key)
+                                (setf (getf timings key) (get-internal-real-time)))
                               :tool-registry-function
                               (when-let ((servers (getf arguments :mcp-servers)))
                                 (lambda (configuration conversation)
                                   (declare (ignore conversation))
                                   (acp-mcp-create-tool-registry
                                      configuration (mapcar #'acp-extension-value servers))))))
-         (host   (make-instance 'world-host :application application)))
+         (host    (make-instance 'world-host :application application)))
     (setf (application-world-server application) server)
     (with-lock-held ((world-server-lock server))
+      (when startup
+        (setf (world-startup-timings startup) (append timings (world-startup-timings startup))))
       (push host (world-server-hosts server)))
     (handler-case
      (progn

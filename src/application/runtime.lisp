@@ -1313,6 +1313,7 @@ AGENT, when supplied, retains its participant state and execution resources."
                         (:pristine-p boolean)
                         (:mutation-replay-failures list)
                         (:client-pane list)
+                        (:mark function)
                         (:tool-registry-function (option function))
                         (:mcp-pool (option mcp-manager-pool)))
     application)
@@ -1320,10 +1321,11 @@ AGENT, when supplied, retains its participant state and execution resources."
     (configuration &key conversation-id (permission-mode ':ask) pristine-p
                         explicit-permission-mode ignore-saved-permission-mode-p
                         mutation-replay-failures client-pane
-                        tool-registry-function mcp-pool)
+                        tool-registry-function mcp-pool (mark (constantly nil)))
   "Build one connected application on bootstrapped CONFIGURATION.
 
 Load CONVERSATION-ID if supplied; otherwise create a fresh conversation.
+Call MARK with a keyword after each startup milestone.
 MUTATION-REPLAY-FAILURES are the private image replay diagnostics to report.
 CLIENT-PANE is a plist of the :ROWS and :COLUMNS of the client a hosted
 channel opens for. Without it, use this process's terminal setup.
@@ -1348,12 +1350,15 @@ MCP servers. Release acquired resources if construction fails."
                   nil configuration selected-conversation-id)
                  (application--conversation-create-owned nil configuration)))
            (channel-loading-report 4 "Initializing provider and tools")
+           (funcall mark :history-loaded-at)
            (let* ((permission-state (permissions-load configuration))
                   (configuration
                     (application--configuration-for-conversation
                      configuration conversation)))
+             (funcall mark :configuration-ready-at)
              (multiple-value-bind (provider provenance update)
                  (application--prepare-connection-provider configuration)
+               (funcall mark :provider-ready-at)
                (setf registry (if tool-registry-function
                                    (funcall tool-registry-function configuration conversation)
                                    (application--create-tool-registry
@@ -1379,13 +1384,18 @@ MCP servers. Release acquired resources if construction fails."
                       :client-pane             client-pane)
                      (application-mutation-replay-failures application)
                      mutation-replay-failures)
+              (funcall mark :application-created-at)
               (annealing-sync configuration)
+              (funcall mark :annealing-synced-at)
               (application--initialize-connection application)
+              (funcall mark :connection-initialized-at)
               (application-connect-task-presentation application)
+              (funcall mark :task-presentation-connected-at)
               (application--load-goal application)
               (when explicit-permission-mode
                 (application-set-channel-permission-mode application explicit-permission-mode))
               (application-world-sync application)
+              (funcall mark :world-synced-at)
               (telemetry--call-safely
                (lambda () (telemetry-attach configuration)))
               (setf completed-p t)
