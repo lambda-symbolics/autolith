@@ -1,12 +1,6 @@
 (in-package #:autolith)
 
 ;;;; -- Lode Lock --
-;;;
-;;; The lock records one entry per resolved lode name: the chosen source,
-;;; revision, version and checkout, the requirers that constrained it, the
-;;; strengths that the choice satisfies, and the rejected alternatives with
-;;; their reasons. The readable form is portable data and the file is
-;;; published atomically.
 
 (defparameter *lode-lock-version* 2
   "The supported readable lode lock format version.")
