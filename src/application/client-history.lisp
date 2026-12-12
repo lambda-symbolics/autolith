@@ -5,7 +5,7 @@
 (defparameter *client-history-wire-keywords*
   '(:active-p :actions :append :arguments :array :assistant :author :call-id
     :compaction :cursor :data :details :durable :end :error :format :history :id :info
-    :input :insert :job-id :kind :label :lisp :markdown :mentions :message
+    :input :insert :job-id :kind :label :lisp :live-job-count :markdown :mentions :message
     :more-p :name :next-cursor :none :notice :null :object :offset :ok :op
     :order :output :participant-id :plain :records :remove-ids :replace
     :retain-from :role :severity :start :status :streams :text :thought :through-record-sequence
@@ -155,9 +155,9 @@
       (getf fields key default)
       default))
 
-(-> application-transcript--shell-streams (t string) (option list))
-(defun application-transcript--shell-streams (sections text)
-  "Return the stream boundaries and samples if they reproduce the visible TEXT."
+(-> application-transcript--shell-streams (t &optional string) (option list))
+(defun application-transcript--shell-streams (sections &optional text)
+  "Return the public stream samples. If TEXT is supplied, require an exact match."
   (when (and (proper-list-p sections) (<= 1 (length sections) 2))
     (let ((samples
             (loop for section in sections
@@ -167,12 +167,12 @@
                   for omitted = (application-transcript--detail section ':omitted-bytes)
                   unless (and (eq stream (application-transcript--detail section ':stream))
                               (stringp head) (stringp tail)
-                              (<= (+ (length head) (length tail)) (length text))
+                              (<= (+ (length head) (length tail)) *application-transcript-text-limit*)
                               (typep omitted '(unsigned-byte 64)))
                     do (return nil)
                   collect (list (list "stream" (string-downcase stream))
                                 (list "head" head) (list "tail" tail) (list "omitted-bytes" omitted)))))
-      (when (and samples (string= text (shell-output--text sections)))
+      (when (and samples (or (null text) (string= text (shell-output--text sections))))
         (list (list "output-streams" samples))))))
 
 (-> application-transcript--result-details (list t) (option list))
@@ -223,6 +223,37 @@
               (setf (getf data :details) details)))
         data))))
 
+(defparameter *application-transcript-job-outcomes*
+  '(:success :failure :cancelled :aborted :cancellation-pending)
+  "Job outcomes that have a transcript presentation.")
+
+(-> application-transcript--completion (list) list)
+(defun application-transcript--completion (fields)
+  "Project the job outcome and the output intended for the transcript. Omit the model message."
+  (let* ((job      (getf fields :job-completion))
+         (id       (getf job :job-id))
+         (outcome  (getf job :outcome))
+         (shell    (getf job :transcript-shell))
+         (details  (application-transcript--detail shell ':details))
+         (sections (application-transcript--detail details ':output-streams))
+         (streams  (application-transcript--shell-streams sections))
+         (summary  (getf job :summary))
+         (text     (cond
+                     (streams
+                      (shell-output--text sections))
+                     ((and (not shell) (stringp summary)
+                           (member outcome '(:failure :cancelled :aborted :cancellation-pending)))
+                      summary)
+                     (t
+                      "")))
+         (data     (application-transcript--text ':plain text :name "job-completion")))
+    (append data
+            (when (non-empty-string-p id) (list :job-id id))
+            (when (member outcome *application-transcript-job-outcomes*)
+              (list :status (string-downcase outcome)))
+            (when shell (list :label "shell.run"))
+            (when (and streams (not (getf data :truncated-p))) (list :details streams)))))
+
 (-> application-transcript--durable (string list) (option list))
 (defun application-transcript--durable (scope record)
   "Project RECORD without reference to a terminal, its geometry or display policy."
@@ -238,13 +269,23 @@
              (cond
                ((getf fields :operation-request)
                 (application-transcript--operation-request (getf fields :operation-request)))
-               ((or (getf fields :automatic-p) (getf fields :job-completion))
-                (values ':notice
-                        (application-transcript--text
-                         ':plain (if (getf fields :job-completion) "A job finished." "Continued."))))
+               ((or (getf fields :job-completion) (application--job-completion-message-p fields))
+                (values ':notice (application-transcript--completion fields)))
+               ((or (getf fields :automatic-p) (and (stringp text) (application--goal-continuation-message-p text)))
+                ;; Only the goal and job prompts have public labels. A scheduled
+                ;; wakeup has no marker that distinguishes it from private input.
+                (let ((prompt (cond
+                                ((equal text *application-goal-continuation-prompt*)
+                                 text)
+                                ((or (equal text *application-job-completion-continuation-prompt*)
+                                     (equal text *application-job-cancellation-continuation-prompt*))
+                                 *application-job-completion-continuation-prompt*))))
+                  (when prompt
+                    (values ':notice (application-transcript--text
+                                      ':plain (terminal--spans-text (application--continuation-entry prompt))
+                                      :name "continuation")))))
                ((and (member role '(:user :assistant)) (stringp text))
-                (unless (application--goal-continuation-message-p text)
-                  (values ':message (application-transcript--text ':markdown text :role role)))))))
+                (values ':message (application-transcript--text ':markdown text :role role))))))
           (:provider-item
            (application-transcript--provider scope fields))
           (:tool-result
@@ -260,14 +301,12 @@
                (setf (getf data :severity) ':warning))
              (values ':notice data)))
           (:assistant-yield
-           (values ':notice (application-transcript--text ':plain "Yielded.")))
-          ((:summary :native-compaction)
-           (values ':compaction
-                   (application-transcript--text
-                    ':plain (or (compaction-recovery-notice (getf fields :recovery))
-                                "Compacted conversation context."))))
-          (:turn-aborted
-           (values ':notice (application-transcript--text ':plain "Turn aborted." :severity ':warning))))
+           (let ((count (getf fields :job-count)))
+             (when (typep count '(integer 1))
+               (values ':notice (application-transcript--text ':plain "" :name "yield" :live-job-count count)))))
+          (:summary
+           (when-let ((notice (compaction-recovery-notice (getf fields :recovery))))
+             (values ':compaction (application-transcript--text ':plain notice)))))
       (when kind
         (when (and (member kind '(:tool-call :tool-result)) (non-empty-string-p (getf fields :tool-label)))
           (let ((label (getf fields :tool-label)))
@@ -313,7 +352,7 @@
           (case (getf record :kind)
             (:tool-call
              (setf (getf data :arguments) ':null))
-            (:tool-result
+            ((:tool-result :notice)
              (remf data :details)))
           (setf (getf data :truncated-p) t
                 (getf copy :data) data)
@@ -388,7 +427,9 @@
                   for text = (application-transcript--mention-text record)
                   for mentions = (and text (application-transcript--mentions world text))
                   for data = (getf record :data)
-                  for author = (when (and (eq (getf record :kind) ':message) (not (getf data :author)))
+                  for author = (when (and (not (getf data :author))
+                                          (or (eq (getf record :kind) ':message)
+                                              (and (eq (getf record :kind) ':notice) (equal (getf data :name) "yield"))))
                                  (if (eq (getf data :role) ':user) person agent))
                   collect (if (or mentions author)
                               (let ((annotated (copy-list record)))

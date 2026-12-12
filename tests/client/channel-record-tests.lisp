@@ -65,6 +65,46 @@
                  "a finished stream no longer accepts deltas"))
   nil)
 
+(-> channel-record-test--completion (terminal-channel-records fullscreen-terminal-ui list) null)
+(defun channel-record-test--completion (renderer ui call)
+  "Test that a job result replaces its handoff, even across a history page boundary."
+  (let* ((handoff (application-transcript--durable
+                   "scope" '(:tool-result :seq 2 :tool "shell.run" :call-id "a" :status :ok :output ""
+                             :details (:tool-execution :handed-off-p t :job (:id "exec:7" :state :running)))))
+         (notice  (application-transcript--durable
+                   "scope" '(:message :seq 3 :role :user :automatic-p t :content "private envelope"
+                             :job-completion
+                             (:job-id "exec:7" :outcome :success :summary "private summary"
+                              :transcript-shell
+                              (:details (:shell-logs "private logs" :output-streams
+                                         ((:stream :combined :head "workdir" :tail "" :omitted-bytes 0))))))))
+         (resume  (application-transcript--durable
+                   "scope" (list :message :seq 4 :role ':user :automatic-p t
+                                 :content *application-job-completion-continuation-prompt*))))
+    (test-assert (null (application-transcript--durable
+                        "scope" '(:message :seq 5 :role :user :automatic-p t :content "private prompt")))
+                 "An unclassified automatic input is private.")
+    (test-assert (not (search "private" (prin1-to-string notice)))
+                 "The projected notice includes only public output.")
+    (terminal-channel-records-reset renderer (list call handoff) nil)
+    (terminal-channel-records-apply renderer (list :op ':insert :records (list notice resume)))
+    (let ((live (channel-record-test--contents ui)))
+      (test-assert (and (= 2 (length live)) (search "pwd" (first live)) (search "✓" (first live))
+                        (search "workdir" (first live))
+                        (search (terminal--spans-text
+                                 (application--continuation-entry *application-job-completion-continuation-prompt*))
+                                (second live)))
+                   "The completed invocation precedes the continuation hint.")
+      (terminal-channel-records-reset renderer (list notice resume) nil)
+      (let ((unmatched (first (channel-record-test--contents ui))))
+        (test-assert (and (search "exec:7" unmatched) (search "workdir" unmatched))
+                     "An unmatched job notice shows its identity and output."))
+      (terminal-channel-records-prepend renderer (list call handoff))
+      (let ((paged (channel-record-test--contents ui)))
+        (test-assert (and (= 2 (length paged)) (equal (first live) (first paged)))
+                     "Loading the call moves the output to the invocation exactly once."))))
+  nil)
+
 (-> channel-record-test--tool-outcomes () null)
 (defun channel-record-test--tool-outcomes ()
   "Test that live and replayed results update the call in place and clicking inserts its arguments."
@@ -88,6 +128,7 @@
                             (search (terminal-style-sequence ':success)
                                     (clinedi:transcript-viewport-row-display (fullscreen-terminal-ui-viewport ui) 0)))
                        "Success colors the invocation without adding an empty output block."))
+        (channel-record-test--completion renderer ui call)
         (terminal-channel-records-reset renderer (list call failure) nil)
         (let ((chunks (channel-record-test--contents ui)))
           (test-assert (and (= 1 (length chunks)) (search "!" (first chunks)) (search "refused" (first chunks)))

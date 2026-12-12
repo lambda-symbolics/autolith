@@ -539,6 +539,16 @@ part of the record is visible.
 | =:tool-call= | =:name=, =:arguments= and =:call-id= |
 | =:tool-result= | =:call-id= of the matching call, =:status= and =:text= |
 
+For =:notice= records, check =:name= in =:data=:
+
+- For ="job-completion"=, match =:job-id= to the earlier tool result.
+  Update the invocation from =:status= and the available output. If the
+  invocation is outside the visible history, display a separate notice.
+- For ="continuation"=, display the hint in =:text=.
+- For ="yield"=, display the number of pending jobs in =:live-job-count=.
+
+You receive a =:compaction= record if there is a recovery notice.
+
 Completed Markdown messages can include up to 16 entries in =:data=
 under =:mentions=. Each entry contains a label and a participant ID:
 

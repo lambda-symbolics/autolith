@@ -57,7 +57,7 @@ Callers hold the lock of UI while they read or update this state."
     (let* ((details (getf data :details))
            (streams (field "output-streams" details))
            (edit    (field "resource-edit" details))
-           (job     (getf data :job-id)))
+           (job     (and (getf data :call-id) (getf data :job-id))))
       (cond
         (job
          (list :tool-execution :handed-off-p t :job (list :id job :state ':running)))
@@ -142,8 +142,14 @@ Callers hold the lock of UI while they read or update this state."
            (setf (terminal-channel-block-markdown block) state)
            (append committed (loop for row in tail
                                    append (append row (list (terminal-span ':plain (string #\Newline)))))))))
+      (:compaction
+       (terminal-notice-line source))
       (otherwise
-       (or (and (eq (getf data :format) ':lisp)
+       (or (when (typep (getf data :live-job-count) '(integer 1))
+             (let ((*world-agent-name* (or (getf data :author) *world-agent-name*)))
+               (conversation-record-entry
+                application (list :assistant-yield :job-count (getf data :live-job-count) :time (getf record :time)))))
+           (and (eq (getf data :format) ':lisp)
                 (syntax--highlight-spans source :language *application-common-lisp-language*))
            (list (terminal-span (case (getf data :severity)
                                   (:error
@@ -153,14 +159,40 @@ Callers hold the lock of UI while they read or update this state."
                                   (otherwise
                                    ':plain)) source)))))))
 
+(-> terminal-channel-records--notice (list) (option list))
+(defun terminal-channel-records--notice (record)
+  "Return a conversation record for a notice with a native presentation."
+  (let* ((data   (getf record :data))
+         (name   (getf data :name))
+         (text   (getf data :text))
+         (fields (list :time (getf record :time) :seq (first (getf record :order)))))
+    (cond
+      ((equal name "job-completion")
+       (let* ((outcome (find (getf data :status) *application-transcript-job-outcomes*
+                             :key #'string-downcase :test #'equal))
+              (shell   (when (equal (getf data :label) "shell.run")
+                         (list :details
+                               (or (terminal-channel-records--result-details data)
+                                   (list :output-streams (list (list :stream ':combined :head text))))))))
+         (list* :message :role ':user :automatic-p t :job-completion
+                (list :job-id (getf data :job-id) :outcome outcome :summary text :transcript-shell shell)
+                fields)))
+      ((equal name "continuation")
+       (list* :side-status :spans (list (terminal-span ':hint text)) fields)))))
+
 (-> terminal-channel-records--presentation (terminal-channel-records terminal-channel-block) list)
 (defun terminal-channel-records--presentation (renderer block)
   "Translate one block for the shared transcript presenter."
   (let* ((application (terminal-channel-records-application renderer))
          (record      (terminal-channel-block-record block))
-         (id          (getf record :id)))
-    (if (member (getf record :kind) '(:tool-call :tool-result))
-        (let ((presentation (application--record-presentation application (terminal-channel-records--tool record))))
+         (id          (getf record :id))
+         (source      (case (getf record :kind)
+                        ((:tool-call :tool-result)
+                         (terminal-channel-records--tool record))
+                        (:notice
+                         (terminal-channel-records--notice record)))))
+    (if source
+        (let ((presentation (application--record-presentation application source)))
           (when presentation
             (setf (first presentation) id))
           presentation)
@@ -408,6 +440,19 @@ unknown or the event cannot continue a tracked stream."
       (terminal-channel-records--publish renderer))
     status))
 
+(-> terminal-channel-records--earlier-jobs (terminal-channel-records terminal-channel-records) list)
+(defun terminal-channel-records--earlier-jobs (renderer prefix)
+  "Return the notices in RENDERER whose calls are on the earlier page PREFIX."
+  (let ((index       (fullscreen-terminal-ui-presentation-records (terminal-channel-records-ui prefix)))
+        (application (terminal-channel-records-application prefix)))
+    (loop for block being the hash-values of (terminal-channel-records-resident renderer)
+          for record = (terminal-channel-block-record block)
+          for data = (getf record :data)
+          when (and (eq (getf record :kind) ':notice) (equal (getf data :name) "job-completion")
+                    (gethash (application--tool-outcome-key application ':job (getf data :job-id)) index))
+            collect record into notices
+          finally (return (sort notices #'terminal-channel-records--earlier-p)))))
+
 (-> terminal-channel-records-prepend (terminal-channel-records list &key (:initial-p boolean)) boolean)
 (defun terminal-channel-records-prepend (renderer records &key initial-p)
   "Prepend an earlier page to RENDERER, keeping the visible row if retained.
@@ -421,15 +466,21 @@ With INITIAL-P, require the entire page to fit without eviction and preserve fol
              (prefix   (terminal-channel-records-create page))
              (resident (terminal-channel-records-resident renderer))
              (limit    (clinedi:transcript-viewport-character-limit viewport))
-             (follow-p (clinedi:transcript-viewport-following-p viewport)))
+             (follow-p (clinedi:transcript-viewport-following-p viewport))
+             (notices  nil))
         (terminal-channel-records-reset
          prefix (append (remove-if (lambda (item) (gethash (getf item :id) resident)) records)
                         (terminal-channel-records-unmatched renderer)) nil)
+        (setf notices (terminal-channel-records--earlier-jobs renderer prefix))
+        (terminal-channel-records--insert prefix notices)
         (when (and initial-p limit
                    (or (terminal-channel-records-older-evicted-p prefix)
                        (> (+ (clinedi:transcript-viewport-resident-characters (fullscreen-terminal-ui-viewport page))
                              (clinedi:transcript-viewport-resident-characters viewport)) limit)))
           (return nil))
+        (when notices
+          (terminal-channel-records--replace
+           renderer (list :remove-ids (loop for record in notices collect (getf record :id)))))
         (terminal-ui-fullscreen-prepend-history ui page)
         (setf (terminal-channel-records-unmatched renderer) (terminal-channel-records-unmatched prefix))
         (maphash (lambda (id block) (setf (gethash id resident) block)) (terminal-channel-records-resident prefix))
@@ -439,7 +490,7 @@ With INITIAL-P, require the entire page to fit without eviction and preserve fol
                      (remhash id resident))) resident)
         (setf (terminal-channel-records-older-evicted-p renderer) (terminal-channel-records-older-evicted-p prefix))
         (when (and initial-p follow-p)
-          (clinedi:transcript-viewport-follow viewport))
+          (clinedi:transcript-viewport-follow (fullscreen-terminal-ui-viewport ui)))
         (terminal-channel-records--publish renderer)
         t))))
 
