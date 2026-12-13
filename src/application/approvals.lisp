@@ -26,7 +26,7 @@ TITLE and ENTRY in APPLICATION. Return the chosen value, or NIL if no choice is 
              (let ((interaction
                      (application-interaction-open
                       application :owner ':channel :kind ':approval :title title
-                      :content       (list :kind kind :entry (bounded-string entry :limit 4096) :choices choices)
+                      :content       (list :kind kind :entry entry :choices choices)
                       :actions       '((:id :choose :label "Choose") (:id :cancel :label "Dismiss"))
                       :answer-schema (list (list :action ':choose :schema (list :type ':string :enum ids))
                                            '(:action :cancel :schema (:type :null))))))

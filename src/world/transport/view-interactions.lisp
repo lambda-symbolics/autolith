@@ -6,7 +6,7 @@
 
 (defstruct (channel-view-interactions (:constructor channel-view-interactions-create (ui answer-function)))
   "The terminal dialogs for one channel view. ANSWER-FUNCTION takes ID, REVISION, ACTION and VALUE."
-  ui answer-function entries owns-display-p saved-cursor-visible-p showing-picker-p)
+  ui answer-function entries owns-display-p saved-cursor-visible-p showing-picker-p saved-program-status)
 
 (-> channel-view-interactions-open-p (channel-view-interactions) boolean)
 (defun channel-view-interactions-open-p (controller)
@@ -52,7 +52,7 @@
   (when (eq (getf descriptor :kind) ':onboarding)
     (return-from channel-view-interaction--create
       (channel-view-interaction--make :descriptor descriptor :onboarding (onboarding-client-create ui descriptor))))
-  (when (eq (getf descriptor :kind) ':picker)
+  (when (member (getf descriptor :kind) '(:picker :approval))
     (return-from channel-view-interaction--create
       (channel-view-interaction--make :descriptor descriptor :picker (channel-view-interaction--picker descriptor))))
   (let* ((content       (getf descriptor :content))
@@ -136,7 +136,10 @@
                   collect (let ((entry (find (getf descriptor :id) previous :test #'equal
                                             :key                                  (lambda (item) (getf (channel-view-interaction-descriptor item) :id)))))
                             (if (and entry (or (channel-view-interaction-fact-manager entry)
-                                               (channel-view-interaction-onboarding entry)))
+                                               (channel-view-interaction-onboarding entry)
+                                               (and (channel-view-interaction-picker entry)
+                                                    (eql (getf descriptor :revision)
+                                                         (getf (channel-view-interaction-descriptor entry) :revision)))))
                                 (progn
                                   (when (> (getf descriptor :revision)
                                            (getf (channel-view-interaction-descriptor entry) :revision))
@@ -307,10 +310,20 @@
 (-> channel-view-interactions-paint (channel-view-interactions) null)
 (defun channel-view-interactions-paint (controller)
   "Paint the active dialog unless the boot screen owns the display."
-  (let* ((ui      (channel-view-interactions-ui controller))
-         (entry   (first (channel-view-interactions-entries controller)))
-         (picker  (and entry (channel-view-interaction-picker entry)))
-         (restore (channel-view-interactions-showing-picker-p controller)))
+  (let* ((ui           (channel-view-interactions-ui controller))
+         (entry        (first (channel-view-interactions-entries controller)))
+         (picker       (and entry (channel-view-interaction-picker entry)))
+         (restore      (channel-view-interactions-showing-picker-p controller))
+         (previous     (channel-view-interactions-saved-program-status controller))
+         (permission-p (and entry (eq (getf (channel-view-interaction-descriptor entry) :kind) ':approval)
+                            (not (terminal-ui-boot-waiting-p ui)))))
+    (cond
+      ((and permission-p (null previous))
+       (setf (channel-view-interactions-saved-program-status controller) (copy-list (terminal-ui-program-status ui)))
+       (terminal-ui-report-program-status ui ':blocked :kind ':permission))
+      ((and previous (not permission-p))
+       (setf (channel-view-interactions-saved-program-status controller) nil)
+       (terminal-ui-report-program-status ui (first previous) :kind (second previous))))
     (unless (terminal-ui-boot-waiting-p ui)
       (when (and restore (not picker))
         (terminal-ui--hide-picker ui)
@@ -464,16 +477,22 @@
 (-> channel-view-interaction--picker-event (channel-view-interaction t) list)
 (defun channel-view-interaction--picker-event (entry event)
   "Filter complete lists locally and request a new page when a paged query changes."
-  (let* ((session (channel-view-interaction-picker entry))
-         (content (getf (channel-view-interaction-descriptor entry) :content))
-         (query   (clinedi:selection-session-query session)))
-    (case event
-      (:delete
+  (let* ((session     (channel-view-interaction-picker entry))
+         (descriptor  (channel-view-interaction-descriptor entry))
+         (content     (getf descriptor :content))
+         (query       (clinedi:selection-session-query session))
+         (page-action (case event
+                        (:page-up
+                         ':previous)
+                        (:page-down
+                         ':next))))
+    (cond
+      ((and (eq event ':delete) (channel-view-interaction--action-schema descriptor ':remove))
        (when-let ((id (clinedi:selection-session-selected-id session)))
          (channel-view-interaction--answer entry ':remove id)))
-      ((:page-up :page-down)
-       (channel-view-interaction--valueless-answer entry (if (eq event ':page-up) ':previous ':next)))
-      (otherwise
+      ((and page-action (channel-view-interaction--action-schema descriptor page-action))
+       (channel-view-interaction--valueless-answer entry page-action))
+      (t
        (multiple-value-bind (action item) (clinedi:selection-session-handle-event session event)
          (case action
            (:accept

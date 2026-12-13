@@ -169,7 +169,8 @@ Test that losing the last approver denies an unanswered approval."
    (lambda (application event admit)
      (flet ((approve ()
               "Ask for a shared approval."
-              (application-select-approval application :kind ':command :title "Approve" :entry "Example"
+              (application-select-approval application :kind ':command :title "Approve"
+                                           :entry (make-string 8192 :initial-element #\x)
                                            :items '((:name "Allow" :value :allow)))))
        (test-assert
         (equal '(:allow)
@@ -178,6 +179,9 @@ Test that losing the last approver denies an unanswered approval."
                 (lambda ()
                   (let* ((descriptor (funcall event ':interaction-opened))
                          (hub        (application-client-hub application)))
+                    (test-assert (string= (make-string 8192 :initial-element #\x)
+                                          (getf (getf descriptor :content) :entry))
+                                 "Approvers receive the complete request beyond 4096 characters.")
                     (with-lock-held ((client-hub-lock hub))
                       (test-assert (equal (list descriptor) (application-interactions-snapshot-locked
                                                              application "approver" :route (interaction-tests--route "approver")))
