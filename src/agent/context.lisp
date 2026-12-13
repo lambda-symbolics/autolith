@@ -548,11 +548,11 @@ stays cached across midnight; this separate block carries the change instead."
 
 (-> context-estimate-known-tokens
     (configuration conversation
-     &key (:tool-registry (option tool-registry)) (:hurry-up-p boolean)
+     &key (:tool-registry (option tool-registry))
           (:family (option keyword)) (:provider (option model-provider)))
     (values (integer 0) boolean))
 (defun context-estimate-known-tokens
-    (configuration conversation &key tool-registry hurry-up-p family provider)
+    (configuration conversation &key tool-registry family provider)
   "Return shared input accounting and whether all covered input is unchanged.
 
 A matched measurement already includes request-local guidance. Charge only
@@ -592,7 +592,7 @@ new retained history here; admission replaces temporary context when encoding."
     (values
      (provider-context--input-tokens
       provider nil (vector (provider-system-prompt provider configuration)
-                           (request-context-session-state configuration :hurry-up-p hurry-up-p)
+                           (request-context-session-state configuration)
                            (coerce items 'vector) tools))
      nil)))
 

@@ -68,10 +68,6 @@
                                      "review commentary is omitted"))
              (prompt-tests--contains prompt "RECURSIVE INFERENCE IS AVAILABLE"
                                      "RLM guidance rides with registered rlm tools")
-             (prompt-tests--absent context "SIMPLE TECHNICAL ENGLISH MODE IS ACTIVE"
-                                   "STE is omitted when the preference is off")
-             (prompt-tests--absent context "HURRY-UP MODE IS ACTIVE"
-                                   "hurry-up is omitted unless requested")
              (prompt-tests--absent prompt "hosted web_search"
                                    "hosted search is omitted unless the request hosts it")
              (prompt-tests--absent prompt "This session was started with --immutable"
@@ -81,10 +77,6 @@
                                      "hosted search guidance follows the request binding")
              (prompt-tests--absent prompt "Use web.run"
                                    "hosted search takes precedence over web.run"))
-           (let ((context (request-context-session-state
-                           configuration :hurry-up-p t)))
-             (prompt-tests--contains context "HURRY-UP MODE IS ACTIVE"
-                                     "hurry-up guidance rides in mutable context"))
            (setf (config :web-search-mode configuration) ':disabled)
            (let ((prompt (provider-system-prompt (provider-create configuration) configuration)))
              (prompt-tests--absent prompt "WEB SEARCH IS AVAILABLE"
@@ -96,16 +88,7 @@
              (prompt-tests--contains prompt "The self namespace is inspection-only"
                                      "an immutable session uses inspection-only tools")
              (prompt-tests--absent prompt "Your main power is the live image"
-                                   "an immutable session omits live-image guidance"))
-           (setf (config :immutable-p configuration) nil)
-           (let ((stable-prompt (system-prompt configuration)))
-             (setf (config :simple-technical-english-p configuration) t)
-             (test-assert (string= stable-prompt (system-prompt configuration))
-                          "an STE toggle does not rewrite the stable system prompt")
-             (prompt-tests--contains
-              (request-context-session-state configuration)
-              "SIMPLE TECHNICAL ENGLISH MODE IS ACTIVE"
-              "STE guidance rides in mutable context")))
+                                   "an immutable session omits live-image guidance")))
       (platform-delete-directory-tree *platform* (test-configuration-root configuration)
                                       :validate          t
                                       :if-does-not-exist ':ignore)))

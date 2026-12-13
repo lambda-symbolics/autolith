@@ -480,10 +480,9 @@
 (-> test-built-in-application-command-calls () null)
 (defun test-built-in-application-command-calls ()
   "Test that built-ins accept native arguments without implicit picker calls."
-  (let ((command (application-command-find "ste")))
-    (test-assert
-     (equal (application-command-static-options command) '(t nil))
-     "finite command options retain native boolean values"))
+  (let ((command (application-command-find "permissions")))
+    (test-assert (member ':ask (application-command-static-options command))
+                 "Finite command options contain native keyword values."))
   (dolist (objective '("fix argument mismatches without crashing the application"
                        "Fix the \"widget="))
     (let ((invocation
@@ -503,7 +502,7 @@
                    (declare (ignore candidate entry))
                    t)))
           (lambda ()
-             (dolist (name '("cwd" "ste" "hurry-up" "papercut" "papercut-close"))
+            (dolist (name '("cwd" "papercut" "papercut-close"))
                (test-assert
                 (null (application-operation-call application name))
                 (format nil "(~A) accepts its omitted optional argument" name)))))
@@ -646,85 +645,6 @@
         (tool-registry-close-runtime-state (application-tool-registry application))
         (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist
                                         ':ignore))))
-  nil)
-
-(-> test-application-typed-boolean-controls () null)
-(defun test-application-typed-boolean-controls ()
-  "Test completed boolean calls, query defaults, and invalid native controls."
-  (test-call-with-typed-control-application
-   (lambda (application root observations)
-     (declare (ignore root observations))
-     (let ((configuration (application-configuration application))
-           (entries       (application-operation-completion-entries application))
-           (*read-eval*   nil))
-       (dolist
-           (case
-            '(("ste" :simple-technical-english-p) ("hurry-up" :hurry-up-p)))
-         (destructuring-bind (name setting) case
-           (let* ((completions
-                    (remove-if-not
-                     (lambda (entry) (equal (getf entry :primary) (format nil "(~A" name)))
-                     entries))
-                  (forms (mapcar (lambda (entry) (read-from-string (getf entry :name)))
-                                 completions))
-                  (boolean-completions
-                    (remove-if-not
-                     (lambda (entry)
-                       (typep (second (read-from-string (getf entry :name))) 'boolean))
-                     completions))
-                  (hint  (application-operation-completion-argument
-                          (application-operation-find application name)))
-                  (hint-values
-                    (mapcar #'read-from-string
-                            (uiop:split-string (string-trim '(#\[ #\] #\)) hint)
-                                               :separator "|"))))
-             (test-assert
-              (equal (mapcar (lambda (entry) (second (read-from-string (getf entry :name))))
-                             boolean-completions)
-                     '(t nil))
-              (format nil "~A completes both native boolean values" name))
-             (test-assert (equal hint-values (mapcar #'second forms))
-                          "native argument hints advertise the completed native values")
-             (dolist (entry boolean-completions)
-               (let* ((source     (getf entry :name))
-                      (value      (second (read-from-string source)))
-                      (evaluation (application-lisp-evaluate source :application application)))
-                 (test-assert
-                  (and (eq (application-lisp-evaluation-status evaluation) ':ok)
-                       (eq (config setting configuration) value))
-                  (format nil "completed ~A evaluates and applies its boolean value" source)))))
-           (dolist (value '(t nil :on :off))
-             (application-operation-call application name value)
-             (test-assert
-              (eq (config setting configuration) (not (null (member value '(t :on)))))
-              (format nil "~A applies the native boolean ~S" name value)))
-           (application-operation-call application name t)
-           (let ((saved
-                   (uiop/stream:read-file-string
-                    (configuration-preferences-path configuration))))
-              (let ((receipts 0))
-                (test-call-with-function-replacements
-                 (list (list 'application-present
-                             (lambda (candidate entry)
-                               (declare (ignore candidate entry))
-                               (incf receipts))))
-                 (lambda ()
-                   (application-operation-call application name)
-                   (test-assert (= receipts 1) "an omitted boolean action reports once")
-                   (application-operation-call application name ':status)
-                   (test-assert (= receipts 2) "explicit boolean status reports once"))))
-             (dolist (invalid '("on" 42 :unknown))
-               (test-assert
-                (handler-case
-                    (progn (application-operation-call application name invalid) nil)
-                  (configuration-error () t))
-                (format nil "~A rejects non-native control ~S" name invalid)))
-             (test-assert
-              (and (eq (config setting configuration) t)
-                   (string= saved
-                            (uiop/stream:read-file-string
-                             (configuration-preferences-path configuration))))
-              "status and invalid controls do not change state or preferences")))))))
   nil)
 
 (-> test-application-authentication-command () null)
@@ -1081,7 +1001,7 @@
              "a named setting changes through the command")
             (test-application--setting-value-entry
              configuration (first presented) ':cache-miss-notices-p)
-            (dolist (name '(:hurry-up-p :model :channel-idle-minutes :terminal-theme))
+            (dolist (name '(:model :channel-idle-minutes :terminal-theme))
               (test-application--setting-value-entry
                configuration (application--setting-value-entry application name) name))
             (test-assert

@@ -410,8 +410,7 @@ in that image. To send text from a file, or to attach an image, use
   Browse a namespace with =(help :lisp)= or use =(help :all)= for the full
   reference.
 - Press Tab after =(help = to complete a topic or operation. For command
-  options, press Tab after a command name and a space. For example, complete
-  =(ste t)= to request Simple Technical English and =(ste nil)= to turn it off.
+  options, press Tab after a command name and a space.
 
 Use =?= followed by whitespace to evaluate one Lisp form in the background.
 This also works for a bare variable. Input such as =?text= or =??= is plain text.
@@ -1247,7 +1246,7 @@ Settings have four scopes:
 - *Durable.* Your model, reasoning effort, reasoning traces, timestamps and
   saved permission mode belong to this scope. Changes are saved immediately
   in =preferences.sexp= under the configuration directory.
-- *Session.* Settings such as hurry-up mode last until exit.
+- *Session.* Changes apply until you exit.
 - *Process.* Startup sets the configuration roots and management endpoint.
 - *Derived.* The provider endpoint and context window depend on the model.
   For the context window, Autolith tries the declared value first, then the

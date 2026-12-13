@@ -492,24 +492,12 @@ exist yet, and is only put in directory form."
                                     (list ':5m ':1h))
   :default                        ':5m)
 
-(define-setting :simple-technical-english-p (boolean-setting)
-  :label                                    "Simple Technical English"
-  :group                                    :behavior
-  :documentation                            "Whether natural-language replies use Simple Technical English."
-  :scope                                    :durable)
-
 (define-setting :session-title-generation-p (boolean-setting)
   :label                                    "Generated session titles"
   :group                                    :behavior
   :documentation                            "Whether the provider may infer session titles and initial agent names."
   :scope                                    :durable
   :default                                  t)
-
-(define-setting :hurry-up-p (boolean-setting)
-  :label                    "Hurry-up mode"
-  :group                    :behavior
-  :documentation            "Whether requests carry hurry-up guidance favoring direct work."
-  :scope                    :session)
 
 (define-setting :onboarding-p (boolean-setting)
   :label                      "Onboarding"

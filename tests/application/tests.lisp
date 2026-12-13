@@ -2623,7 +2623,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                         (make-instance 'recording-terminal :columns 80)))))
               (lambda ()
                 (setf application (application-create configuration))
-                (application-set-hurry-up application t)
                 (setf application
                       (application-reconnect
                        application
@@ -2634,8 +2633,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    (conversation-identifier
                     (application-conversation application))
                    (conversation-identifier explicit))
-                  (application-hurry-up-p application)
-                  (agent-hurry-up-p (application-agent application))
                   (zerop (application-rendered-sequence application)))
                  "explicit resume restores the selected conversation")
                 (check-history "explicit message")
@@ -3942,10 +3939,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 command (application-operation--command-invocation command arguments)))))
     (dolist (case '(("model" ("gpt-5.6-luna") :apply)
                     ("effort" (:high) :apply) ("mcp" (:refresh) :apply)
-                    ("permissions" (:full) :apply) ("hurry-up" (t) :apply)
+                    ("permissions" (:full) :apply)
                     ("cwd" ("one/") :apply) ("cwd" () :execute)
                     ("goal" (:pause) :apply) ("mcp" () :execute)
-                    ("hurry-up" () :execute) ("model" () :apply-interactive)
+                    ("model" () :apply-interactive)
                     ("effort" () :apply-interactive) ("permissions" () :apply-interactive)
                     ("status" () :execute) ("compact" () :apply)))
       (destructuring-bind (name arguments expected) case
@@ -7943,57 +7940,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
       (when controller
         (application-input-controller-stop controller))
       (terminal-ui-stop ui)
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  nil)
-
-(-> test-hurry-up-mode () null)
-(defun test-hurry-up-mode ()
-  "Test urgent prompt selection, notices, and hard child-agent limits."
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration))
-         (conversation  (conversation-create configuration :identifier "hurry-up"))
-         (registry      (task-augment-tool-registry (make-default-tool-registry)))
-         (agent         (agent-create :configuration configuration
-                                      :conversation  conversation
-                                      :tool-registry registry
-                                      :worker        ':unused))
-         (terminal      (make-instance 'recording-terminal :columns 100))
-         (ui            (terminal-ui-create :terminal terminal))
-         (application   (make-instance 'application
-                                       :configuration configuration
-                                       :conversation  conversation
-                                       :provider      (agent-provider agent)
-                                       :tool-registry registry
-                                       :agent         agent
-                                       :worker        ':unused
-                                       :ui            ui)))
-    (unwind-protect
-         (progn
-           (terminal-ui-start ui)
-           (application-run-lisp-input application "(hurry-up)")
-           (test-assert
-            (and (not (application-hurry-up-p application))
-                 (search "hurry-up mode is disabled"
-                         (recording-terminal-output terminal)))
-            "(hurry-up) reports status without changing policy")
-           (application-run-lisp-input application "(hurry-up t)")
-           (test-assert (and (application-hurry-up-p application)
-                             (agent-hurry-up-p agent))
-                        "(hurry-up t) synchronizes application and agent state")
-           (test-assert (terminal-ui-notice ui)
-                        "hurry-up presents a transient live notice")
-           (application-set-model application "gpt-5.6-luna")
-           (test-assert
-            (and (application-hurry-up-p application)
-                 (agent-hurry-up-p (application-agent application)))
-            "configuration replacement preserves hurry-up mode")
-           (application-run-lisp-input application "(hurry-up nil)")
-           (test-assert
-            (and (not (application-hurry-up-p application))
-                 (not (agent-hurry-up-p (application-agent application))))
-            "(hurry-up nil) restores ordinary policy"))
-      (ignore-errors (terminal-ui-stop ui))
-      (ignore-errors (tool-registry-close-runtime-state registry))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 

@@ -430,15 +430,9 @@ if notices are disabled."
        (list "cache misses"
              (application--toggle-state
               (application-cache-miss-notices-p application)))
-       (list "STE"
-             (application--toggle-state
-              (config :simple-technical-english-p configuration)))
        (list "session titles"
              (application--toggle-state
               (config :session-title-generation-p configuration)))
-       (list "hurry-up"
-             (application--toggle-state
-              (application-hurry-up-p application)))
        (list "permissions"
              (application--permission-mode-name
               (application-permission-mode application))))))))
@@ -638,17 +632,6 @@ combination."
            :message (format nil "Expected one of ~{~S~^, ~}, not ~S." choices value)))
   value)
 
-(-> application--boolean-control (t) keyword)
-(defun application--boolean-control (value)
-  "Return the explicit boolean or status action represented by VALUE."
-  (cond
-    ((eq value t)
-     ':on)
-    ((null value)
-     ':off)
-    (t
-     (application--control-choice value '(:on :off :status)))))
-
 (-> application-set-reasoning-traces (application boolean) null)
 (defun application-set-reasoning-traces (application enabled-p)
   "Persist and apply whether future reasoning summaries are visible."
@@ -657,23 +640,6 @@ combination."
     (provider-set-reasoning-summaries provider enabled-p))
   (unless enabled-p
     (terminal-ui-set-preview-rows (application-ui application) nil))
-  nil)
-
-(-> application--boolean-setting-command (application keyword t) null)
-(defun application--boolean-setting-command (application name argument)
-  "Report NAME or apply ARGUMENT through the setting's runtime policy."
-  (let* ((mode    (application--boolean-control argument))
-         (setting (configuration-setting (application-configuration application) name)))
-    (unless (eq mode ':status)
-      (application-apply-setting application name (eq mode ':on)))
-    (multiple-value-bind (value source)
-        (application--setting-state application setting)
-      (application-present
-       application
-       (format nil "~A: ~A (~A)."
-               (setting-label setting)
-               (setting-render-value setting value)
-               (application--setting-source-text source setting)))))
   nil)
 
 (-> application-set-turn-timestamps (application boolean) null)
@@ -687,13 +653,6 @@ combination."
   "Persist and apply whether prompt-cache misses are reported after requests."
   (setf (application-cache-miss-notices-p application) enabled-p)
   nil)
-
-(-> application-simple-technical-english-command
-    (application &optional t)
-    null)
-(defun application-simple-technical-english-command (application &optional (argument ':status))
-  "Show or change APPLICATION's Simple Technical English response style."
-  (application--boolean-setting-command application ':simple-technical-english-p argument))
 
 (-> application--credentialed-provider-names (application) list)
 (defun application--credentialed-provider-names (application)
@@ -1879,44 +1838,6 @@ ALLOW-DIRTY-P permits uncommitted source changes and marks the generation dirty.
       (application-clients-publish-state application)))
   nil)
 
-(-> application-set-hurry-up (application boolean) null)
-(defun application-set-hurry-up (application enabled-p)
-  "Apply ENABLED-P to APPLICATION's prompt and agent."
-  (setf (application-hurry-up-p application) enabled-p)
-  (let ((agent (and (slot-boundp application 'agent)
-                    (application-agent application))))
-    (when (typep agent 'agent)
-      (setf (agent-hurry-up-p agent) enabled-p)))
-  (let ((notice (if enabled-p
-                    "time is of the essence; acting directly with at most two child agents"
-                    "hurry-up mode is off"))
-        (ui     (and (slot-boundp application 'ui) (application-ui application))))
-    (cond
-      ((application-hosted-p application)
-       (application-present application notice))
-      ((typep ui 'terminal-ui)
-       (terminal-ui-set-notice ui notice :duration-seconds (if enabled-p 8 3)))))
-  nil)
-
-(-> application-hurry-up-command (application &optional t) null)
-(defun application-hurry-up-command (application &optional (argument ':status))
-  "Show or change APPLICATION's session-scoped hurry-up mode."
-  (let ((mode (application--boolean-control argument)))
-    (cond
-      ((eq mode ':status)
-       (application-present
-        application
-        (format nil "Hurry-up mode is ~:[disabled~;enabled~]."
-                (application-hurry-up-p application))))
-      ((eq mode ':on)
-       (application-set-hurry-up application t))
-      ((eq mode ':off)
-       (application-set-hurry-up application nil))
-      (t
-       (error 'configuration-error
-              :message "Usage: (hurry-up t) or (hurry-up nil)."))))
-  nil)
-
 
 ;;;; -- Settings Page --
 
@@ -2047,8 +1968,6 @@ use the same setters in the settings page and commands."
        ;; The model's resource operations and documentation depend on the
        ;; mode, so the session's tools are rebuilt for the next request.
        (application-reload-mcp application))
-      (:hurry-up-p
-       (application-set-hurry-up application value))
       (:terminal-theme
        (application-set-terminal-theme application value))
       (:permission-mode
@@ -2638,32 +2557,6 @@ show."
      application
      (application-selection-line
       (config :reasoning-effort (application-configuration application)))))
-  ':continue)
-
-(define-application-command application--builtin-simple-technical-english-command
-    (:name              "ste"
-     :help-topic        :display
-     :help-order        5
-     :description       "use Simple Technical English for replies"
-     :tip               "Use `(ste t)` to request short, direct Simple Technical English, or `(ste nil)` to remove that style instruction."
-     :busy-behavior     :inspect
-     :terminal-behavior :shared
-     :static-options    (t nil))
-    (application &optional (mode ':status))
-  (application-simple-technical-english-command application mode)
-  ':continue)
-
-(define-application-command application--builtin-hurry-up-command
-    (:name              "hurry-up"
-     :help-topic        :models
-     :help-order        6
-     :description       "show or change hurry-up mode"
-     :tip               "Use `(hurry-up t)` to favor direct work with at most two child agents, or `(hurry-up nil)` for normal delegation limits."
-     :busy-behavior     :inspect
-     :terminal-behavior :shared
-     :static-options    (t nil))
-    (application &optional (mode ':status))
-  (application-hurry-up-command application mode)
   ':continue)
 
 (define-application-command application--builtin-permissions-command

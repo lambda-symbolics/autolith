@@ -580,8 +580,8 @@
              (test-assert (member "(exit)" entry-names :test #'string=)
                           "completion offers the no-argument exit command")
              (test-assert
-              (and (member "(ste t)" entry-names :test #'string=)
-                   (member "(ste nil)" entry-names :test #'string=))
+              (and (member "(permissions :ask)" entry-names :test #'string=)
+                   (member "(permissions :auto)" entry-names :test #'string=))
               "Lisp completion offers every finite command option")
              (flet ((primary-of (name)
                       "Return the :PRIMARY of the completion entry named NAME."
@@ -590,8 +590,8 @@
                                   :test #'string=)
                             :primary)))
                (test-assert
-                 (and (equal (primary-of "(ste nil)") "(ste")
-                      (null (primary-of "(ste")))
+                 (and (equal (primary-of "(permissions :ask)") "(permissions")
+                      (null (primary-of "(permissions")))
                 "finite option entries stay behind their canonical command rows")
                (test-assert
                   (equal (primary-of "(usage)") "(status)")

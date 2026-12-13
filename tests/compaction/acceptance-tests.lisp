@@ -325,7 +325,7 @@ it submits a checkpoint."
                               (declare (ignore c web-run-p hosted-web-search-p))
                               "small"))
                       (list 'request-context-session-state
-                            (lambda (c &key hurry-up-p) (declare (ignore c hurry-up-p)) ""))
+                            (lambda (configuration) (declare (ignore configuration)) ""))
                       ;; Isolate final admission: the prepared soft check would
                       ;; otherwise compact this oversized request first.
                       (list 'agent-should-compact-p
@@ -419,7 +419,7 @@ it submits a checkpoint."
                        (declare (ignore c web-run-p hosted-web-search-p))
                        "small"))
                (list 'request-context-session-state
-                     (lambda (c &key hurry-up-p) (declare (ignore c hurry-up-p)) "")))
+                     (lambda (configuration) (declare (ignore configuration)) "")))
          (lambda ()
            (test-assert (not (agent-should-compact-p agent))
                         "the fresh known estimate is below the soft threshold")
@@ -492,7 +492,7 @@ it submits a checkpoint."
                        (declare (ignore c web-run-p hosted-web-search-p))
                        "small policy"))
                (list 'request-context-session-state
-                     (lambda (c &key hurry-up-p) (declare (ignore c hurry-up-p)) "")))
+                     (lambda (configuration) (declare (ignore configuration)) "")))
          (lambda ()
            (conversation-append-user-message conversation "Measured request.")
            (context-admission-test--measure
@@ -617,7 +617,7 @@ it submits a checkpoint."
                               (declare (ignore c web-run-p hosted-web-search-p))
                               "small"))
                       (list 'request-context-session-state
-                            (lambda (c &key hurry-up-p) (declare (ignore c hurry-up-p)) "")))
+                            (lambda (configuration) (declare (ignore configuration)) "")))
                 (lambda ()
                   (handler-case (agent-compact-conversation agent (make-instance 'agent-observer))
                     (error (condition) (setf failure condition)))))

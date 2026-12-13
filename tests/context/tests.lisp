@@ -171,8 +171,7 @@
     (unwind-protect
          (progn
            (conversation-append-user-message conversation "inspect session state")
-           (let* ((*request-context-hurry-up-p* t)
-                  (delivery
+           (let* ((delivery
                     (context-resolve-request configuration conversation #()))
                   (contribution
                     (find "session-state"
@@ -181,8 +180,8 @@
                           :key  #'context-contribution-identifier)))
              (test-assert
               (and contribution
-                   (search "HURRY-UP MODE IS ACTIVE"
-                           (context-contribution-instruction contribution)))
+                   (string= (request-context-session-state configuration)
+                            (context-contribution-instruction contribution)))
               "the built-in contributor delivers current mutable session state"))
            (let* ((*system-prompt-override* "compact frame prompt")
                   (delivery
@@ -403,8 +402,8 @@
                      (declare (ignore configuration web-run-p hosted-web-search-p))
                      prompt))
              (list 'request-context-session-state
-                   (lambda (configuration &key hurry-up-p)
-                     (declare (ignore configuration hurry-up-p))
+                   (lambda (configuration)
+                     (declare (ignore configuration))
                      session-state))
              (list 'tool-registry-provider-schemas
                    (lambda (registry &key canonical-names)
@@ -435,18 +434,17 @@
 (defun test-context-estimate-cache ()
   "Cache known-input counts across progress repaints and invalidate at state boundaries."
   (with-test-configuration (configuration)
-    (let* ((conversation       (conversation-create configuration))
-           (registry           (make-instance 'tool-registry))
-           (ui                 (terminal-ui-create
-                                :terminal (make-instance 'recording-terminal :columns 100)))
-           (application        (make-instance 'application
-                                              :configuration configuration
-                                              :conversation  conversation
-                                              :provider nil :tool-registry registry :ui ui))
-           (prompt-calls       0)
-           (session-calls      0)
-           (schema-calls       0)
-           (session-hurry-up-p nil))
+    (let* ((conversation  (conversation-create configuration))
+           (registry      (make-instance 'tool-registry))
+           (ui            (terminal-ui-create
+                           :terminal (make-instance 'recording-terminal :columns 100)))
+           (application   (make-instance 'application
+                                         :configuration configuration
+                                         :conversation  conversation
+                                         :provider nil :tool-registry registry :ui ui))
+           (prompt-calls  0)
+           (session-calls 0)
+           (schema-calls  0))
       (test-call-with-function-replacements
        (list
         (list 'system-prompt
@@ -455,11 +453,10 @@
                 (incf prompt-calls)
                 (make-string 64 :initial-element #\p)))
         (list 'request-context-session-state
-              (lambda (configuration &key hurry-up-p)
+              (lambda (configuration)
                 (declare (ignore configuration))
                 (incf session-calls)
-                (setf session-hurry-up-p hurry-up-p)
-                (if hurry-up-p (make-string 400 :initial-element #\h) "")))
+                ""))
         (list 'tool-registry-provider-schemas
               (lambda (registry &key canonical-names)
                 (declare (ignore registry canonical-names))
@@ -471,29 +468,23 @@
            (application-set-activity application (format nil "progress ~D" index)))
          (test-assert (equal (list prompt-calls session-calls schema-calls) '(1 1 1))
                       "unchanged progress never rebuilds known request inputs")
-         (let ((before (terminal-ui-context-used ui)))
-           (setf (config :hurry-up-p configuration) t)
-           (application-set-activity application "hurry")
-           (test-assert (and session-hurry-up-p
-                             (> (terminal-ui-context-used ui) before))
-                        "the estimate uses the application's actual hurry-up state"))
          (conversation-append-user-message conversation "new request input")
          (application-set-activity application "new input")
-         (test-assert (= prompt-calls 3)
+         (test-assert (= prompt-calls 2)
                       "conversation changes invalidate known-input counts")
          (setf (application-tool-registry application) (make-instance 'tool-registry))
          (application-set-activity application "new registry")
-         (test-assert (= schema-calls 4) "registry replacement refreshes schema counts")
-         (setf (config :simple-technical-english-p configuration) t)
+         (test-assert (= schema-calls 3) "registry replacement refreshes schema counts")
+         (setf (config :reasoning-effort configuration) "medium")
          (application-set-activity application "new prompt setting")
-         (test-assert (= prompt-calls 5) "in-place prompt settings invalidate the estimate")
+         (test-assert (= prompt-calls 4) "in-place prompt settings invalidate the estimate")
          (setf (application-context-estimate-cache application) nil)
          (application-set-activity application "request boundary")
-         (test-assert (= session-calls 6) "a new request samples mutable session inputs")
+         (test-assert (= session-calls 5) "a new request samples mutable session inputs")
          (setf (conversation-last-total-tokens conversation) 1234)
          (application-set-activity application "reported usage")
          (test-assert (and (terminal-ui-context-estimated-p ui)
-                           (= prompt-calls 6))
+                           (= prompt-calls 5))
                       "unverified historical totals do not replace current input accounting")
          (setf (conversation-last-total-tokens conversation) 0)
          (let ((before   (application-context-usage application))
@@ -507,12 +498,12 @@
            (application-set-activity application "ephemeral input")
            (test-assert (and (= sequence (conversation-next-sequence conversation))
                              (> (terminal-ui-context-used ui) before)
-                             (= prompt-calls 7))
+                             (= prompt-calls 6))
                         "ephemeral input invalidates without requiring a durable append")
            (conversation-clear-ephemeral-input-items conversation)
            (application-set-activity application "ephemeral input removed")
            (test-assert (and (= (terminal-ui-context-used ui) before)
-                             (= prompt-calls 8))
+                             (= prompt-calls 7))
                         "clearing ephemeral input refreshes the estimate"))
          (dotimes (index 2)
            (tool-registry-register
@@ -521,7 +512,7 @@
                                  :description "Known estimate tool."
                                  :parameters  (json-object "type" "object")))
            (application-set-activity application "tool replacement")
-           (test-assert (= schema-calls (+ 9 index))
+           (test-assert (= schema-calls (+ 8 index))
                         "in-place registration and same-name replacement refresh schema counts"))))))
   nil)
 
@@ -545,8 +536,8 @@
                      (declare (ignore configuration web-run-p hosted-web-search-p))
                      ""))
              (list 'request-context-session-state
-                   (lambda (configuration &key hurry-up-p)
-                     (declare (ignore configuration hurry-up-p))
+                   (lambda (configuration)
+                     (declare (ignore configuration))
                      "")))
        (lambda ()
          (setf (config :model-provider configuration) "grok"

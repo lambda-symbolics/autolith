@@ -2055,11 +2055,11 @@
   (let* ((terminal (make-instance 'recording-terminal :columns 72))
          (completions
            '((:name "(help)" :argument nil :description "show this reference")
-             (:name "(ste" :argument "[on|off])" :description "toggle STE")
-             (:name "(ste \"on\")" :argument nil :description "enable STE"
-              :primary "(ste")
-             (:name "(ste \"off\")" :argument nil :description "disable STE"
-              :primary "(ste")
+             (:name "(permissions" :argument "[ask|auto])" :description "choose command access")
+             (:name "(permissions :ask)" :argument nil :description "ask before commands"
+              :primary "(permissions")
+             (:name "(permissions :auto)" :argument nil :description "classify commands"
+              :primary "(permissions")
              (:name "(resource.read" :argument ":uri URI)"
               :description "read one resource")))
          (ui       (terminal-ui-create :terminal terminal :completions completions)))
@@ -2104,13 +2104,13 @@
                          (terminal-ui--matching-completions active-ui))))
           (terminal-ui-set-input active-ui "/h")
           (test-assert (null (matching-names)) "a leading slash does not offer command completion")
-          (terminal-ui-set-input active-ui "(s")
+          (terminal-ui-set-input active-ui "(p")
           (test-assert
-           (equal (matching-names) '("(ste"))
+           (equal (matching-names) '("(permissions"))
            "a Lisp prefix offers one canonical row instead of every option")
-          (terminal-ui-set-input active-ui "(ste ")
+          (terminal-ui-set-input active-ui "(permissions ")
           (test-assert
-           (equal (matching-names) '("(ste \"on\")" "(ste \"off\")"))
+           (equal (matching-names) '("(permissions :ask)" "(permissions :auto)"))
            "Lisp argument prefixes offer finite command options")))))
   nil)
 

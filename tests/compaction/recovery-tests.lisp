@@ -22,7 +22,7 @@
                    (declare (ignore configuration web-run-p hosted-web-search-p))
                    "small"))
            (list 'request-context-session-state
-                 (lambda (conversation &key hurry-up-p) (declare (ignore conversation hurry-up-p)) "")))
+                 (lambda (configuration) (declare (ignore configuration)) "")))
      function)))
 
 (-> test-compaction-recovery-encrypted-history () null)
@@ -872,7 +872,6 @@
          (input         (context-estimate-known-tokens
                          configuration (application-conversation application)
                          :tool-registry (agent-tool-registry agent)
-                         :hurry-up-p    (agent-hurry-up-p agent)
                          :family        (provider-family (agent-provider agent))))
          (threshold     (configuration-compaction-token-limit configuration)))
     (test-assert (>= input threshold) "The reduced history still crosses the real soft compaction threshold.")

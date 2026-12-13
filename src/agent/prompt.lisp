@@ -2,9 +2,6 @@
 
 ;;;; -- System Prompt --
 
-(defvar *request-context-hurry-up-p* nil
-  "Whether the current provider request uses hurry-up guidance.")
-
 (defvar *system-prompt-session-date* nil
   "The process identifier and local date the system prompt reports, as (PROCESS-ID . DATE).
 
@@ -206,10 +203,8 @@ prompt instead of the full Autolith persona.")
                          marker)
             marker))))
 
-(-> request-context--config
-    (configuration &key (:hurry-up-p boolean))
-    hash-table)
-(defun request-context--config (configuration &key hurry-up-p)
+(-> request-context--config (configuration) hash-table)
+(defun request-context--config (configuration)
   "Return mutable request-local org-templater bindings for CONFIGURATION."
   (let* ((agenda (or (agenda-prompt-item-lines configuration) ""))
          (image-entries
@@ -217,24 +212,18 @@ prompt instead of the full Autolith persona.")
             (lisp-image-prompt-entries configuration)
             *request-context-lisp-image-limit*)))
     (dict 'eq
-          :simple-technical-english-p
-          (config :simple-technical-english-p configuration)
-          :hurry-up-p         hurry-up-p
           :lisp-image-entries image-entries
           :agenda
           (request-context--bounded-complete-lines
            agenda *request-context-agenda-limit*)
           :agenda-p           (plusp (length agenda)))))
 
-(-> request-context-session-state
-    (configuration &key (:hurry-up-p boolean))
-    string)
-(defun request-context-session-state
-    (configuration &key (hurry-up-p *request-context-hurry-up-p*))
+(-> request-context-session-state (configuration) string)
+(defun request-context-session-state (configuration)
   "Render mutable session state for delivery behind conversation history."
   (org-templater:render
    :template       (request-context--template)
-   :config         (request-context--config configuration :hurry-up-p hurry-up-p)
+   :config         (request-context--config configuration)
    :output-profile ':prompt))
 
 (-> system-prompt

@@ -13,46 +13,9 @@ do not invalidate the stable provider cache prefix.
 
 | Key                         | Kind    | Current Lisp source                            |
 |-----------------------------+---------+------------------------------------------------|
-| =:simple-technical-english-p= | boolean | =preferences-simple-technical-english-p=       |
-| =:hurry-up-p=                 | boolean | =*request-context-hurry-up-p*=                  |
 | =:lisp-image-entries=         | text    | bounded rows from =lisp-image-prompt-entries=   |
 | =:agenda=                     | text    | bounded active rows from =agenda-prompt-item-lines= |
 | =:agenda-p=                   | boolean | current workspace agenda has active items          |
-
-* Simple Technical English
-:PROPERTIES:
-:WHEN: :simple-technical-english-p
-:END:
-
-SIMPLE TECHNICAL ENGLISH MODE IS ACTIVE.
-Talk in a way inspired by ASD-STE100.
-Use common, concrete words and use each term with one meaning.
-Use short, direct sentences and active voice.
-Use imperative wording for instructions.
-Avoid idioms, slang, metaphors, vague words, unnecessary jargon, and
-long noun groups.
-Preserve exact code, commands, identifiers, paths, quotations,
-diagnostics, tool arguments, and structured output.
-Keep all necessary technical detail.
-
-* Hurry-up
-:PROPERTIES:
-:WHEN: :hurry-up-p
-:END:
-
-HURRY-UP MODE IS ACTIVE.
-Time is of the essence.
-Move directly down the critical path.
-Hurry up, the user is short on time.
-Make reasonable assumptions and implement the requested result instead
-of broad exploration, audits, speculative work, review rounds, or
-opportunistic self-improvement.
-Delegate only when indispensable and clearly faster, never create
-reviewer swarms, and use at most 2 child agents.
-Run only essential focused verification, then stop when the request is
-correctly complete.
-Ask a question only when missing user input or authority genuinely
-blocks progress.
 
 * Saved worker images
 

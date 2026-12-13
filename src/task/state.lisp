@@ -68,7 +68,7 @@
    (lock
     :initform      (make-lock "Autolith task orchestrator")
     :accessor      task-orchestrator-lock
-    :documentation "The lock protecting naming, ordering, hurry-up, and listeners.")
+    :documentation "The lock protecting naming, ordering and listeners.")
    (artifact-lock
     :initform      (make-lock "Autolith task artifacts")
     :reader        task-orchestrator-artifact-lock

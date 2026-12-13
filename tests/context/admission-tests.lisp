@@ -108,8 +108,8 @@
                        (declare (ignore configuration web-run-p hosted-web-search-p))
                        "small prompt"))
                (list 'request-context-session-state
-                     (lambda (configuration &key hurry-up-p)
-                       (declare (ignore configuration hurry-up-p)) ""))
+                     (lambda (configuration)
+                       (declare (ignore configuration)) ""))
                (list 'tool-registry-provider-schemas
                      (lambda (registry &key canonical-names tools)
                        (declare (ignore registry canonical-names tools)) #())))
@@ -851,8 +851,8 @@ admission."
                        (declare (ignore configuration web-run-p hosted-web-search-p))
                        "small policy"))
                (list 'request-context-session-state
-                     (lambda (configuration &key hurry-up-p)
-                       (declare (ignore configuration hurry-up-p)) ""))
+                     (lambda (configuration)
+                       (declare (ignore configuration)) ""))
                (list 'context-resolve-request
                      (lambda (configuration conversation tools &key goal-context compaction-p)
                        (declare (ignore configuration conversation tools goal-context compaction-p)) nil)))
@@ -992,8 +992,8 @@ admission."
             (guidance      (make-string 800 :initial-element #\g)))
        (test-call-with-function-replacements
         (list (list 'request-context-session-state
-                    (lambda (configuration &key hurry-up-p)
-                      (declare (ignore configuration hurry-up-p))
+                    (lambda (configuration)
+                      (declare (ignore configuration))
                       guidance)))
         (lambda ()
           (context-admission-test--measure agent :goal-context guidance)

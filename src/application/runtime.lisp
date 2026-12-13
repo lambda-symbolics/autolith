@@ -442,9 +442,6 @@ Clicking the rendered call's header inserts it into the composer.")
 (define-application-setting-accessor application-cache-miss-notices-p :cache-miss-notices-p
   "Return whether provider requests that re-read uncached context are reported.")
 
-(define-application-setting-accessor application-hurry-up-p :hurry-up-p
-  "Return whether the session runs in hurry-up mode.")
-
 (defvar *active-application* nil
   "The live application root retained in saved generations.")
 
@@ -721,9 +718,6 @@ An explicit model selection for this launch overrides the recorded selection."
   "Atomically replace APPLICATION's task listener and active UI projection."
   (with-lock-held ((application-task-presentation-lock application))
     (application--disconnect-task-presentation-locked application)
-    (let ((agent (and (slot-boundp application 'agent) (application-agent application))))
-      (when (typep agent 'agent)
-        (setf (agent-hurry-up-p agent) (application-hurry-up-p application))))
     (let ((orchestrator (application--task-orchestrator application)))
       (when orchestrator
         (let ((listener (lambda (channel payload)
@@ -972,7 +966,6 @@ the conversation. A warning follows if the previous runtime was not fully restor
                         :provider          new-provider
                         :conversation      (application-conversation application)
                         :tool-registry     new-registry
-                         :hurry-up-p       (application-hurry-up-p application)
                         :worker            (application-worker application))
                        retirement-started-p t
                        failure-stage ':retire)
@@ -1245,13 +1238,13 @@ Return NIL for the provider if no model is selected."
           (:permission-mode (member :ask :auto :sandboxed :full-access))
           (:pristine-p boolean) (:installation-provenance installation-provenance)
           (:update-availability (option update-availability))
-          (:client-pane list) (:hurry-up-p boolean)
-            (:agent (option agent)) (:mcp-pool (option mcp-manager-pool)))
+          (:client-pane list)
+          (:agent (option agent)) (:mcp-pool (option mcp-manager-pool)))
     application)
 (defun application--make-connected-application
     (&key configuration conversation conversation-lease provider tool-registry worker
           permission-state (permission-mode ':ask) pristine-p installation-provenance
-          update-availability client-pane hurry-up-p agent mcp-pool)
+          update-availability client-pane agent mcp-pool)
   "Construct an application around caller-owned resources without initializing history.
 The caller must retain the result before fallible connection initialization.
 AGENT, when supplied, retains its participant state and execution resources."
@@ -1260,7 +1253,6 @@ AGENT, when supplied, retains its participant state and execution resources."
                                   :provider      provider
                                   :conversation  conversation
                                   :tool-registry tool-registry
-                                  :hurry-up-p    hurry-up-p
                                   :worker        worker)))
          (ui    (application-terminal-ui-create
                  :client-pane   client-pane
@@ -1420,7 +1412,6 @@ MCP servers. Release acquired resources if construction fails."
                    (permission-mode ':ask) explicit-permission-mode)
   "Build and commit a replacement using PERMISSION-MODE without damaging APPLICATION."
   (let* ((previous                               (application-configuration application))
-         (hurry-up-p                             (application-hurry-up-p application))
          (effective-immutable-p
            (if immutable-p-supplied-p
                immutable-p
@@ -1492,8 +1483,7 @@ MCP servers. Release acquired resources if construction fails."
                            :previous-provider
                            (and (slot-boundp application 'provider)
                                 (application-provider application)))
-                         (setf (config :hurry-up-p configuration) hurry-up-p
-                               worker (lisp-worker-pool-create configuration)
+                         (setf worker (lisp-worker-pool-create configuration)
                                registry (application--create-tool-registry
                                          configuration :mcp-pool (application-mcp-pool application))
                                new-application
@@ -1511,8 +1501,7 @@ MCP servers. Release acquired resources if construction fails."
                                                              permission-mode)
                                 :pristine-p              (application-pristine-p application)
                                 :installation-provenance provenance
-                                :update-availability     update
-                                :hurry-up-p              hurry-up-p)
+                                :update-availability     update)
                                (application-mutation-replay-failures new-application) nil)
                          (application--initialize-connection new-application)
                          (application--load-goal new-application)
@@ -1619,21 +1608,20 @@ MCP servers. Release acquired resources if construction fails."
   "Identify known request inputs without rebuilding prompt, session, or schemas.
 
 Conversation appends and request starts delimit mutable session snapshots.
-Configuration replacement, prompt settings, tool replacement, and hurry-up
-changes also invalidate the cache. External files are sampled at these boundaries."
+Configuration replacement, prompt settings and tool replacement also invalidate
+the cache. External files are sampled at these boundaries."
   (let ((configuration (application-configuration application))
         (conversation  (application-conversation application)))
     (list configuration
           (loop for setting in '(:working-directory :source-root :immutable-p
                                  :model :model-provider :provider-endpoint :reasoning-effort
-                                 :web-search-mode :simple-technical-english-p)
+                                 :web-search-mode)
                 collect (config setting configuration))
           conversation
           (conversation-next-sequence conversation)
           (conversation-log-generation conversation)
           (conversation-ephemeral-input-entries conversation)
           family
-          (application-hurry-up-p application)
           (application-prompt-cache-request-started-at application)
           (and (slot-boundp application 'tool-registry)
                (let ((registry (application-tool-registry application)))
@@ -1655,9 +1643,8 @@ changes also invalidate the cache. External files are sampled at these boundarie
       (multiple-value-bind (tokens exact-p)
           (context-estimate-known-tokens
            configuration (application-conversation application)
-           :hurry-up-p (application-hurry-up-p application)
-           :family     family
-           :provider   provider
+           :family   family
+           :provider provider
            :tool-registry
            (and (slot-boundp application 'tool-registry)
                 (application-tool-registry application)))
@@ -1711,7 +1698,6 @@ changes also invalidate the cache. External files are sampled at these boundarie
                                             :conversation      active-conversation
                                             :tool-registry     (application-tool-registry
                                                                 application)
-                                             :hurry-up-p       (application-hurry-up-p application)
                                             :worker            (application-worker application))))
     (setf (application-configuration application) configuration
           (application-conversation application) active-conversation
@@ -1773,7 +1759,6 @@ retiring the old registry."
                     :provider                       provider
                     :conversation                   conversation
                     :tool-registry                  registry
-                     :hurry-up-p                    (application-hurry-up-p application)
                     :worker                         (application-worker application))))
              (setf completed-p t)
              (values provider registry agent retained)))

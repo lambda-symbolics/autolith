@@ -136,12 +136,6 @@
     :reader        agent-worker
     :type          t
     :documentation "The disposable Lisp worker supplied to lisp.* calls.")
-   (hurry-up-p
-    :initarg       :hurry-up-p
-    :initform      nil
-    :accessor      agent-hurry-up-p
-    :type          boolean
-    :documentation "Whether provider requests use the urgent execution profile.")
    (turn-lock
     :initform      (make-lock "Autolith agent turn")
     :reader        agent-turn-lock
@@ -474,11 +468,11 @@ recorded as automatic input that the transcript shows as that operation."
 (-> agent-create
     (&key (:configuration configuration) (:provider (option model-provider))
           (:conversation (option conversation)) (:tool-registry (option tool-registry))
-          (:hurry-up-p boolean) (:worker t) (:participant-state (option participant-state))
+          (:worker t) (:participant-state (option participant-state))
           (:class symbol) (:initargs list))
     agent)
 (defun agent-create (&key configuration provider conversation tool-registry
-                          (hurry-up-p nil) worker participant-state (class 'agent)
+                          worker participant-state (class 'agent)
                           initargs)
   "Create an execution of CLASS for PARTICIPANT-STATE, filling missing resources.
 INITARGS supplies subclass assignment metadata, never participant state."
@@ -496,7 +490,6 @@ INITARGS supplies subclass assignment metadata, never participant state."
          :conversation      conversation
          :tool-registry     (or tool-registry
                                 (make-default-tool-registry :configuration configuration))
-         :hurry-up-p        hurry-up-p
          :worker            (or worker (lisp-worker-pool-create configuration))
          initargs))
 
@@ -2042,7 +2035,6 @@ A provider without a request encoder gets the known-history estimate."
         (context-estimate-known-tokens
          (agent-configuration agent) conversation
          :tool-registry (agent-tool-registry agent)
-         :hurry-up-p    (agent-hurry-up-p agent)
          :provider      provider
          :family        (provider-family provider))))
     (let* ((*provider-context-request*
@@ -2058,7 +2050,6 @@ A provider without a request encoder gets the known-history estimate."
            (*provider-cache-request-prefix*   nil)
            ;; Encode as the loop does, which observes cache prefixes.
            (*provider-cache-prefix-function*  (lambda (prefix) (declare (ignore prefix))))
-           (*request-context-hurry-up-p*      (agent-hurry-up-p agent))
            (*context-request-contributions*
              (and tools-p (not tool-restriction-p)
                   (agent--mcp-context-contributions agent)))
@@ -2108,24 +2099,23 @@ Return issued request count and optional next-request details."
    (agent-configuration agent)
    (lambda (report)
      (agent--prepare-provider-request agent observer)
-     (let* ((conversation                 (agent-conversation agent))
-            (request-prefix               nil)
+     (let* ((conversation    (agent-conversation agent))
+            (request-prefix  nil)
             (compaction
               (multiple-value-bind (capture prefix)
                   (conversation-compaction-portable-capture
                    (conversation-compaction-capture conversation))
                 (setf request-prefix prefix)
                 capture))
-            (request-context              (mission-request-view-context conversation))
+            (request-context (mission-request-view-context conversation))
             (recovery
               (make-compaction-recovery
                (lambda (details)
                  (conversation-append-provider-metadata
                   conversation (list :compaction-recovery details))
                  (agent-observer-status observer :compaction-recovery details))))
-            (experience-p                 (annealing-enabled-p (agent-configuration agent)))
-            (unfinished-work              nil)
-            (*request-context-hurry-up-p* (agent-hurry-up-p agent)))
+            (experience-p    (annealing-enabled-p (agent-configuration agent)))
+            (unfinished-work nil))
        ;; Announce compaction before reading job storage, which can take a while.
        (agent-observer-status
         observer
@@ -2308,8 +2298,6 @@ compaction before the user message."
                                  (*provider-cache-request-prefix*  nil)
                                  (*provider-cache-prefix-function*
                                    (lambda (prefix) (setf cache-prefix prefix)))
-                                 (*request-context-hurry-up-p*
-                                   (agent-hurry-up-p agent))
                                  (*context-request-contributions*
                                    (and tools-p
                                         (not tool-restriction-p)

@@ -956,7 +956,6 @@
   test-built-in-application-command-calls
   test-rename-command
   test-channel-id-command
-  test-application-typed-boolean-controls
   test-application-settings-command
   test-application-mcp-reload-capability-change
   test-command-view-fields-and-mcp
@@ -1587,7 +1586,6 @@
   test-fix-skipped-definitions-prompt
   test-application-git-branch
   test-explicit-update-operation
-  test-hurry-up-mode
   test-command-permission-modes
   test-automatic-permission-presentation
   test-end-of-input-open-instruction
