@@ -8,11 +8,12 @@
   (application-interaction-available-p application ':approval :owner ':channel))
 
 (-> application-select-approval
-    (application &key (:kind keyword) (:title string) (:items list) (:entry string))
+    (application &key (:kind keyword) (:title string) (:items list) (:entry string) (:hint (or string list)))
     (or null string keyword))
-(defun application-select-approval (application &key kind title items entry)
+(defun application-select-approval (application &key kind title items entry hint)
   "Ask admitted clients to choose from ITEMS for the approval described by KIND,
-TITLE and ENTRY in APPLICATION. Return the chosen value, or NIL if no choice is made."
+TITLE and ENTRY in APPLICATION. HINT contains plain text or terminal spans.
+Return the chosen value, or NIL if no choice is made."
   (if (and *application-local-user-evaluation-p* (not *application-command-interactive-p*))
       (error 'configuration-error :message "This operation requires interactive approval."))
   (let* ((values  (mapcar (lambda (item) (or (getf item :value) (getf item :name))) items))
@@ -26,7 +27,9 @@ TITLE and ENTRY in APPLICATION. Return the chosen value, or NIL if no choice is 
              (let ((interaction
                      (application-interaction-open
                       application :owner ':channel :kind ':approval :title title
-                      :content       (list :kind kind :entry entry :choices choices)
+                      :content       (list :kind kind :entry entry :choices choices
+                                           :hint       (if (consp hint) (terminal--spans-text hint) hint)
+                                           :hint-spans (when (consp hint) (application-transcript--notice hint)))
                       :actions       '((:id :choose :label "Choose") (:id :cancel :label "Dismiss"))
                       :answer-schema (list (list :action ':choose :schema (list :type ':string :enum ids))
                                            '(:action :cancel :schema (:type :null))))))

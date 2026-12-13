@@ -223,7 +223,7 @@ supplied, require that revision number. Return two NIL values if the update fail
                     (:onboarding
                      (not (member action '(:cancel :refuse))))
                     (:picker
-                     (member action '(:search :next :previous))))))))
+                     (member action '(:remove :search :next :previous))))))))
 
 (-> application-interaction--close-locked (application-interaction keyword &key (:preserve-answer-p boolean)) null)
 (defun application-interaction--close-locked (interaction reason &key preserve-answer-p)
@@ -349,13 +349,21 @@ For owned interactions, also require the original route and owner."
 
 (-> application-interactions-snapshot-locked (application string &key (:route t)) list)
 (defun application-interactions-snapshot-locked (application principal &key route)
-  "Return the descriptors of unanswered, unprotected interactions in APPLICATION
-that are visible to PRINCIPAL on ROUTE. The hub lock must be held."
-  (loop for interaction being the hash-values of (client-hub-interactions (application-client-hub application))
-        if (and (not (application-interaction-protected-p interaction))
-                (not (application-interaction-action interaction))
-                (application-interaction--route-matches-p interaction route principal))
-          collect (application-interaction-descriptor interaction)))
+  "Return visible, unprotected descriptors, with unanswered dialogs above pending revisions.
+The hub lock must be held."
+  (let ((interactions
+          (loop for interaction being the hash-values of (client-hub-interactions (application-client-hub application))
+                for action = (application-interaction-action interaction)
+                if (and (not (application-interaction-protected-p interaction))
+                        (or (null action)
+                            (application-interaction-revises-p (application-interaction-descriptor interaction) action))
+                        (application-interaction--route-matches-p interaction route principal))
+                  collect interaction)))
+    (mapcar #'application-interaction-descriptor
+            (stable-sort interactions
+                         (lambda (left right)
+                           (and (null (application-interaction-action left))
+                                (application-interaction-action right) t))))))
 
 (-> application-interactions-admission-changed-locked (application) null)
 (defun application-interactions-admission-changed-locked (application)

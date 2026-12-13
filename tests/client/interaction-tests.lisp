@@ -285,6 +285,50 @@ Test that a current choice returns a native value and preemption returns without
                                 (application-interactions-cancel application :owner "owner" :reason ':preempted))))
                       "Preemption wakes the picker without applying a choice.")
          (funcall event ':interaction-settled)))))
+  (interaction-tests--run
+   (lambda (application event admit)
+     (declare (ignore admit))
+     (let ((items '((:name "Left" :value "left") (:name "Right" :value "right"))))
+       (test-assert
+        (equal '("right" :accepted)
+               (interaction-tests--produce
+                application
+                (lambda ()
+                  (application--pick-identifier
+                   application :items items
+                   :remove-function
+                   (lambda (item)
+                     (if (eq ':remove (application-select-approval
+                                       application :title "Remove?" :entry (getf item :name)
+                                       :items '((:name "Keep" :value :keep) (:name "Remove" :value :remove))))
+                         (setf items (remove item items :test #'equal)))
+                     items)))
+                (lambda ()
+                  (let* ((parent   (funcall event ':interaction-opened))
+                         (choices  (getf (getf parent :content) :choices))
+                         (target   (getf (first choices) :id))
+                         (survivor (getf (second choices) :id)))
+                    (interaction-tests--answer application parent ':remove :value target)
+                    (funcall event ':interaction-settled)
+                    (let* ((approval (funcall event ':interaction-opened))
+                           (hub      (application-client-hub application))
+                           (snapshot (with-lock-held ((client-hub-lock hub))
+                                       (application-interactions-snapshot-locked
+                                        application "owner" :route *application-client-route*))))
+                      (test-assert (equal snapshot (list approval parent)) "Put the approval above the pending parent.")
+                      (test-assert (eq ':conflict (interaction-tests--answer application (second snapshot) ':remove :value target))
+                                   "Reject a repeated intermediate answer from a snapshot.")
+                      (interaction-tests--answer application approval ':choose :value "remove")
+                      (funcall event ':interaction-settled))
+                    (let ((updated (funcall event ':interaction-updated)))
+                      (test-assert (and (equal (getf parent :id) (getf updated :id))
+                                        (equal (mapcar (lambda (choice) (getf choice :id))
+                                                       (getf (getf updated :content) :choices))
+                                               (list survivor)))
+                                   "Revise the parent and preserve the surviving opaque identity.")
+                      (interaction-tests--answer application updated ':choose :value survivor))))))
+        "Continue browsing after confirmed removal.")
+       (funcall event ':interaction-settled))))
   nil)
 
 (-> test-semantic-restart-arguments () null)

@@ -144,13 +144,21 @@ turn, external work on another thread, pending input, and live asynchronous jobs
      :tip               "deletes this channel by default, stopping its turn once confirmed; a channel ID or an agent's name selects another."
      :busy-behavior     :execute
      :terminal-behavior :exclusive)
-    (application &optional identifier)
+    (application &optional (identifier nil identifier-p))
   (let* ((world   (application-world application))
          (current (conversation-identifier (application-conversation application)))
-         (target  (if identifier
-                      (application-world-channel-identifier application (princ-to-string identifier))
+         (target  (if identifier-p
+                      (and identifier
+                           (application--channel-or-ask application (princ-to-string identifier)
+                                                        :title "delete which channel?"
+                                                        :usage "Usage: (delete \"NAME-OR-PATH\")"))
                       current))
-         (channel (world--require-channel world target ':delete-channel)))
+         (channel (and target (world-channel-find world target))))
+    (unless target
+      (return-from application--builtin-delete-command ':continue))
+    (unless channel
+      (application-present application (terminal-failure-line "That channel no longer exists. Nothing was deleted."))
+      (return-from application--builtin-delete-command ':continue))
     (when (channel-inbox-p channel)
       (error 'configuration-error :message "The inbox cannot be deleted."))
     (when (eq ':remove

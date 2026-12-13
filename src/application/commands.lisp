@@ -1215,9 +1215,9 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
     (application &key (title "select") items (usage "") empty-notice hint visible-count
       initial-name initial-value search-p remove-function (cancel-label "Cancel"))
   "Offer the choices in ITEMS in a picker for APPLICATION.
-Return the selected value and :ACCEPTED. If a choice is removed, call
-REMOVE-FUNCTION and return NIL and :ACCEPTED. Otherwise return NIL and the
-closing status if there is no selection."
+Return the selected value and :ACCEPTED, or NIL and the closing status.
+REMOVE-FUNCTION takes the marked item and returns the refreshed items after
+confirmation, refusal or removal. Removal is an intermediate action."
   (declare (special *application-input-picker-interrupted-p*))
   (unless items
     (if empty-notice (application-present application (application-hint-line empty-notice)))
@@ -1237,7 +1237,52 @@ closing status if there is no selection."
          (offset       0)
          (previous-end nil)
          (interaction  nil))
-    (labels ((page ()
+    (labels ((filter-choices ()
+               "Return the matching choices and normalized query, or the complete list and NIL."
+               (if (null query)
+                   (values choices nil)
+                   (let ((session (clinedi:make-selection-session
+                                   :items choices :search-p t
+                                   :search-key (lambda (choice)
+                                                 (terminal-ui--picker-default-search-text
+                                                  (list* :name (getf choice :label) choice))))))
+                     (clinedi:selection-session-handle-event session (list ':insert query))
+                     (values (selector-items (clinedi:selection-session-selector session))
+                             (clinedi:selection-session-query session)))))
+
+             (native-identity (item)
+               "Return the tagged native value or fallback label of ITEM."
+               (if-let ((value (getf item :value)))
+                 (cons ':value value)
+                 (cons ':name (getf item :name))))
+
+             (refresh (new-items selected-id)
+               "Refresh the choices and reuse opaque identities for surviving native values."
+               (let ((identities (make-hash-table :test #'equal))
+                     (position   (or (position selected-id matches :test #'equal
+                                                                   :key  (lambda (choice) (getf choice :id))) 0)))
+                 (dolist (entry (reverse entries))
+                   (push (first entry) (gethash (native-identity (rest entry)) identities)))
+                 (setf entries
+                       (loop for item in new-items
+                             for identifier = (pop (gethash (native-identity item) identities))
+                             collect (cons (or identifier (make-identifier)) item))
+                       items new-items
+                       identifiers (mapcar #'first entries)
+                       choices (mapcar #'application--picker-choice identifiers items)
+                       matches (filter-choices))
+                 (when (and choices (null matches)
+                            (not (find selected-id choices :test #'equal :key (lambda (choice) (getf choice :id)))))
+                   (setf query "" matches choices))
+                 (setf default-id (if (find selected-id matches :test #'equal :key (lambda (choice) (getf choice :id)))
+                                     selected-id
+                                     (and matches (getf (nth (min position (1- (length matches))) matches) :id)))
+                       previous-end nil
+                       offset (if paged-p
+                                  (or (position default-id matches :test #'equal :key (lambda (choice) (getf choice :id))) 0)
+                                  0))))
+
+             (page ()
                "Return the content, actions and answer schemas within the wire budgets."
                (loop
                  (when previous-end
@@ -1310,19 +1355,13 @@ closing status if there is no selection."
                   (let ((item (rest (assoc value entries :test #'equal))))
                     (return (values (or (getf item :value) (getf item :name)) ':accepted))))
                  (:remove
-                  (funcall remove-function (rest (assoc value entries :test #'equal)))
-                  (return (values nil ':accepted)))
+                  (refresh (funcall remove-function (rest (assoc value entries :test #'equal))) value)
+                  (unless items (return (values nil ':accepted))))
                  (:search
-                  (let ((session (clinedi:make-selection-session
-                                  :items choices :search-p t
-                                  :search-key (lambda (choice)
-                                                (terminal-ui--picker-default-search-text
-                                                 (list* :name (getf choice :label) choice))))))
-                    (clinedi:selection-session-handle-event session (list ':insert value))
-                    (setf offset 0
-                          previous-end nil
-                          query (clinedi:selection-session-query session)
-                          matches (selector-items (clinedi:selection-session-selector session)))))
+                  (setf offset 0
+                        previous-end nil
+                        query value)
+                  (multiple-value-setq (matches query) (filter-choices)))
                  (:next
                   (setf offset (or previous-end (+ offset page-size))
                         previous-end nil))
@@ -1431,24 +1470,40 @@ searches every task directory."
 or NIL if no channel is selected. Request approval if another channel is marked for removal."
   (let ((current (conversation-identifier (application-conversation application))))
     (application--pick-identifier
-     application :title "Switch channel" :items (application--channel-items application)
+     application :title "switch channel" :items (application--channel-items application)
      :initial-value current :search-p t :usage "Usage: (open \"ID\")"
-     :empty-notice "No other channels exist."
+     :empty-notice "no other channels exist"
+     :hint         (list (terminal-span ':legend-accent "Enter")
+                         (terminal-span ':legend-dim " select ")
+                         (terminal-span ':legend-accent "Delete")
+                         (terminal-span ':legend-dim " remove ")
+                         (terminal-span ':legend-accent "Escape")
+                         (terminal-span ':legend-dim " cancel"))
      :remove-function
      (lambda (item)
-       (let ((identifier (getf item :value)))
-         (cond
-           ((equal identifier current)
-            (application-present application (terminal-failure-line "Switch away before removing this channel.")))
-           ((eq ':remove
-                (application-select-approval
-                 application
-                 :kind  ':channel-deletion
-                 :title "Delete channel?"
-                 :entry (format nil "Delete channel ~A and every channel nested in it."
-                                (conversation-identifier-display identifier))
-                 :items (reverse (application--channel-remove-confirm-items item))))
-            (application--delete-channel application identifier :tool-name "(open)" :allow-unrecorded-p nil))))))))
+       (handler-case
+           (let ((identifier (getf item :value)))
+             (cond
+               ((equal identifier current)
+                (application-present application (terminal-failure-line "this terminal shows that channel; switch away to remove it")))
+               ((eq ':remove
+                    (application-select-approval
+                     application
+                     :kind  ':channel-deletion
+                     :title (format nil "remove ~A?" (string-trim " " (getf item :name)))
+                     :hint  (list (terminal-span ':legend-accent "Enter")
+                                  (terminal-span ':legend-dim " confirm ")
+                                  (terminal-span ':legend-accent "Escape")
+                                  (terminal-span ':legend-dim " return"))
+                     :entry (format nil "Delete channel ~A and every channel nested in it."
+                                    (conversation-identifier-display identifier))
+                     :items (reverse (application--channel-remove-confirm-items item))))
+                (application--delete-channel application identifier :tool-name "(open)" :allow-unrecorded-p nil))))
+         (autolith-error (condition)
+           (application-present application (terminal-failure-line (autolith-error-message condition))))
+         (file-error ()
+           (application-present application (terminal-failure-line "Could not remove the channel because a file operation failed."))))
+       (application--channel-items application)))))
 
 (-> application--agent-items (application) list)
 (defun application--agent-items (application)
@@ -2305,17 +2360,20 @@ Return true if the request was published."
                                                        :new-p t :switch-p t)))
          (identifier    (getf result :channel-id)))
     (unless (application--navigate-client application identifier)
-      (application-present application (terminal-notice-line
-                                        (format nil "Opened channel ~A." (conversation-identifier-display identifier))))))
+      (let ((display (conversation-identifier-display identifier)))
+        (application-present application (terminal-notice-line
+                                          (format nil "new channel ~A opened; (open ~S) goes there" display display))))))
   ':continue)
 
 (-> application--switch-target (application string) string)
 (defun application--switch-target (application designator)
   "Return the identifier of the channel resolved from DESIGNATOR."
-  (getf (world-catalogue-resolve
-         (world-server-catalogue (application-world-server application)) designator
-         :channel-id (conversation-identifier (application-conversation application)))
-        :channel-id))
+  (if-let ((server (application-world-server application)))
+    (getf (world-catalogue-resolve
+           (world-server-catalogue server) designator
+           :channel-id (conversation-identifier (application-conversation application)))
+          :channel-id)
+    (application-world-channel-identifier application designator)))
 
 (-> application--channel-or-ask (application string &key (:title string) (:usage string)) (option string))
 (defun application--channel-or-ask (application designator &key title usage)
@@ -2331,7 +2389,7 @@ show."
       (application--pick-among application designator (world-channel-ambiguous-channels condition)
                                :title title
                                :usage usage))
-    (world-error (condition)
+    (autolith-error (condition)
       (application-present application
                            (terminal-failure-line (autolith-error-message condition)))
       nil)))
@@ -2391,7 +2449,8 @@ show."
        (application-present application
                             (terminal-notice-line (format nil "already in channel ~A" display))))
       ((not (application--navigate-client application identifier))
-       (application-present application (terminal-notice-line (format nil "Channel ~A." display))))))
+       (application-present application
+                            (terminal-failure-line (format nil "no terminal controls this channel to move to ~A" display))))))
   ':continue)
 
 (define-application-command application--builtin-rename-command
