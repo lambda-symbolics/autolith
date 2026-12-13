@@ -13,11 +13,13 @@
                  :directory (uiop:ensure-directory-pathname directory)))
 
 (-> lode-verification-tests--write-lode
-    (pathname string &key (:source string) (:activate (option string)) (:capabilities list))
+    (pathname string &key (:source string) (:activate (option string))
+     (:capabilities list) (:depends-on list))
     pathname)
 (defun lode-verification-tests--write-lode
-    (directory name &key (source "") activate capabilities)
-  "Write one fixture lode named NAME under DIRECTORY and return its ASD pathname."
+    (directory name &key (source "") activate capabilities depends-on)
+  "Write one fixture lode named NAME under DIRECTORY and return its ASD pathname.
+DEPENDS-ON becomes the manifest's :depends-on list."
   (let ((asd (merge-pathnames (format nil "~A.asd" name) directory)))
     (with-open-file (stream asd :direction          ':output
                                  :if-exists         ':supersede
@@ -27,6 +29,7 @@
                              :defsystem-depends-on '("autolith-asdf")
                              :class                'autolith-asdf:system
                              :components           '((:file "source")))
+                       (when depends-on (list :depends-on depends-on))
                        (when activate (list :activate activate))
                        (when capabilities (list :capabilities capabilities)))
                stream)
@@ -84,3 +87,74 @@
                           (lode-verification-step report :test))
                          ':skipped)
                      "a system without a test-op skips the test step")))))
+
+(-> test-lode-verification-dependency-names () null)
+(defun test-lode-verification-dependency-names ()
+  "Test that a dependency entry yields every system name it names."
+  (flet ((names (entry) (lode-verification--dependency-names entry)))
+    (test-assert (equal (names "alexandria") '("alexandria"))
+                 "a string entry names its system")
+    (test-assert (equal (names 'alexandria) '("ALEXANDRIA"))
+                 "a symbol entry names its system")
+    (test-assert (equal (names '(:version "alexandria" "1.0")) '("alexandria"))
+                 "a version entry names the versioned system")
+    (test-assert (equal (names '(:feature :sbcl "alexandria")) '("alexandria"))
+                 "a feature entry names its dependency")
+    (test-assert (equal (names '(:feature :sbcl (:version "alexandria" "1.0")))
+                        '("alexandria"))
+                 "a feature entry names a nested version dependency")
+    (test-assert (equal (names '(:feature :sbcl "alexandria" "bordeaux-threads"))
+                        '("alexandria" "bordeaux-threads"))
+                 "a feature entry names every dependency")
+    (test-assert (null (names '(:require :sb-posix)))
+                 "a require entry names no system")
+    (test-assert (null (names '(:feature :sbcl)))
+                 "a feature entry without a dependency names no system and no NIL symbol"))
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let ((manifest (merge-pathnames "feature-lode.asd" root)))
+      (with-open-file (stream manifest
+                              :direction         ':output
+                              :if-exists         ':supersede
+                              :if-does-not-exist ':create)
+        (format stream "(asdf:defsystem \"feature-lode\" :defsystem-depends-on (\"autolith-asdf\") :depends-on (\"alexandria\" (:version \"cl-ppcre\" \"2.0\") (:feature :sbcl \"bordeaux-threads\" \"trivia\") (:require :sb-posix)))~%"))
+      (test-assert (equal (lode-verification--manifest-dependency-names manifest)
+                          '("alexandria" "cl-ppcre" "bordeaux-threads" "trivia"
+                            "autolith-asdf"))
+                   "a manifest yields every name its entries declare"))))
+
+(-> test-lode-verification-external-dependency () null)
+(defun test-lode-verification-external-dependency ()
+  "Test that a lode loads an external dependency from its declared source."
+  (with-test-configuration (configuration root)
+    (let* ((directory (ensure-directories-exist (merge-pathnames "external/" root)))
+           (checkout  (lode-verification-tests--checkout directory)))
+      (lode-verification-tests--write-lode
+       directory "external-lode"
+       :depends-on '("alexandria")
+       :source     "(defun biggest (items) (alexandria:extremum items #'>))")
+      (let ((report (lode-verify configuration checkout "external-lode")))
+        (test-assert (lode-verification-passed-p report)
+                     "a lode with an external dependency passes verification")
+        (test-assert (eq (lode-verification-step-status
+                          (lode-verification-step report :load))
+                         ':ok)
+                     "the load step resolves the external dependency")))))
+
+(-> test-lode-verification-feature-dependency () null)
+(defun test-lode-verification-feature-dependency ()
+  "Test that a lode manifest rejects a raw :feature dependency entry."
+  (with-test-configuration (configuration root)
+    (let* ((directory (ensure-directories-exist (merge-pathnames "feature/" root)))
+           (checkout  (lode-verification-tests--checkout directory)))
+      (lode-verification-tests--write-lode
+       directory "feature-lode"
+       :depends-on '((:feature :sbcl "alexandria"))
+       :source     "(defun biggest (items) (alexandria:extremum items #'>))")
+      (let ((report (lode-verify configuration checkout "feature-lode")))
+        (test-assert (not (lode-verification-passed-p report))
+                     "a raw feature entry blocks verification")
+        (test-assert (eq (lode-verification-step-status
+                          (lode-verification-step report :load))
+                         ':failed)
+                     "the load step reports the manifest shape error")))))

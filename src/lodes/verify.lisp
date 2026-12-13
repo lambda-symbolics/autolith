@@ -97,18 +97,25 @@
                               name)))
     root))
 
-(-> lode-verification--dependency-name (t) (option string))
-(defun lode-verification--dependency-name (entry)
-  "Return the system name an ASD dependency ENTRY names, or NIL."
+(-> lode-verification--designated-name (t) list)
+(defun lode-verification--designated-name (designator)
+  "Return the system name DESIGNATOR names, as a fresh list, or NIL."
+  (typecase designator
+    (string (list designator))
+    (symbol (when (and designator (not (keywordp designator)))
+              (list (symbol-name designator))))
+    (otherwise nil)))
+
+(-> lode-verification--dependency-names (t) list)
+(defun lode-verification--dependency-names (entry)
+  "Return every system name the ASD dependency ENTRY names, in order."
   (typecase entry
-    (string entry)
-    (symbol (symbol-name entry))
     (cons (case (first entry)
-            (:feature (lode-verification--dependency-name (third entry)))
-            (:version (second entry))
+            (:feature (mapcan #'lode-verification--dependency-names (cddr entry)))
+            (:version (lode-verification--designated-name (second entry)))
             (:require nil)
-            (otherwise (let ((first (first entry)))
-                         (when (stringp first) first)))))))
+            (otherwise (lode-verification--designated-name (first entry)))))
+    (otherwise (lode-verification--designated-name entry))))
 
 (-> lode-verification--manifest-dependency-names (pathname) list)
 (defun lode-verification--manifest-dependency-names (manifest-path)
@@ -123,9 +130,8 @@
               return (loop for key in '(:depends-on :defsystem-depends-on)
                            append (let ((tail (member key (cddr form) :test #'eq)))
                                     (when (rest tail)
-                                      (remove nil
-                                              (mapcar #'lode-verification--dependency-name
-                                                      (second tail))))))))))
+                                      (mapcan #'lode-verification--dependency-names
+                                              (second tail)))))))))
 
 (-> lode-verification--dependency-roots (pathname) list)
 (defun lode-verification--dependency-roots (manifest-path)
@@ -144,11 +150,10 @@
                                  (error () nil))))
                      (when root
                        (pushnew (namestring root) roots :test #'string=)))
-                   (dolist (entry (append (asdf:system-depends-on system)
-                                          (asdf:system-defsystem-depends-on system)))
-                     (let ((dependency (lode-verification--dependency-name entry)))
-                       (when dependency
-                         (push dependency names))))))))
+                      (dolist (entry (append (asdf:system-depends-on system)
+                                            (asdf:system-defsystem-depends-on system)))
+                        (dolist (dependency (lode-verification--dependency-names entry))
+                            (pushnew dependency names :test #'equal)))))))
     (nreverse roots)))
 
 (-> lode-verification--runner-source-form (list) list)

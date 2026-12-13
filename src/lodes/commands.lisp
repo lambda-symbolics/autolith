@@ -93,10 +93,12 @@
     (&key operation name definition-name argument description tip
           (help-topic ':runtime) help-order busy-behavior terminal-behavior
           (presentation ':markdown))
-  "Declare the prompt command of OPERATION and return its declaration."
+  "Declare the prompt command of OPERATION and return its declaration.
+
+OPERATION is stored downcased, so declarations and lookups agree on one name."
   (lode-command-declaration-register
    (make-instance 'lode-command-declaration
-                  :operation-name    operation
+                  :operation-name    (string-downcase operation)
                   :name              name
                   :definition-name   definition-name
                   :argument          argument

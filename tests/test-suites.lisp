@@ -435,11 +435,15 @@
   test-lode-preflight-worker-failures
   test-lode-preflight-active-image-isolation
   test-lode-preflight-record-validation
+    test-lode-preflight-distinct-dependency-fasls
   test-lode-activation-contributes
   test-lode-activation-unwinds-on-failure
    test-lode-deactivation-drains
    test-lode-verification-compile-failure
     test-lode-verification-activation-probe
+    test-lode-verification-dependency-names
+    test-lode-verification-external-dependency
+    test-lode-verification-feature-dependency
     test-lode-install-tool-verifies-and-enables
     test-lode-activate-tool-contributes
     test-lode-deactivate-tool-drains
@@ -450,7 +454,19 @@
     test-lode-change-rollback
     test-lode-change-rejects-invalid
     test-lode-change-tools-register
+    test-lode-tool-operation-error
+    test-lode-commit-tool-without-title
+    test-lode-tool-user-callable
+    test-lode-tool-storm-guard-exemption
+    test-lode-diff-tool-reports-change-failure
+    test-lode-change-reload-attribution
     test-lode-change-commands-register)
+
+(define-test-suite lode-command
+  test-lode-command-registration
+  test-lode-command-presentation
+  test-lode-command-missing-operation
+  test-lode-command-mixed-case-operation)
 
 (define-test-suite fullscreen
   test-fullscreen-transcript-residency
