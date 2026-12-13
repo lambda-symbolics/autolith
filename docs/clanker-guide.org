@@ -1082,8 +1082,7 @@ per-user roots. See [[*Configure Autolith][Configure Autolith]].
 
 Conversation writer leases are under the data root. Endpoint records and
 recovery state are under the state root. The management REPL socket defaults to
-=management/repl.sock= there on platforms with filesystem sockets. Channel
-clients use private authenticated loopback connections.
+=management/repl.sock= there on platforms with filesystem sockets.
 
 Before upgrading from 0.74.1 or earlier, stop all Autolith processes that share
 the data root. Those versions used conversation writer locks under the state

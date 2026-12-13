@@ -41,9 +41,9 @@
                      "The exclusive cursor gives the preceding record of the unloaded channel."))
       id)))
 
-(-> independent-client-tests--exchange (stream string string) null)
-(defun independent-client-tests--exchange (stream token channel)
-  "Browse, open and submit to CHANNEL on binary STREAM using TOKEN."
+(-> independent-client-tests--exchange (stream string) null)
+(defun independent-client-tests--exchange (stream channel)
+  "Browse, open and submit to CHANNEL on binary STREAM."
   (let ((request-id 0)
         (events     nil))
     (labels ((receive ()
@@ -116,7 +116,7 @@
                                    (search "approved shell output" (getf data :text "")))))
                           (getf history :records))
                     "Channel history includes the approved shell output.")))))
-      (let* ((hello       (request ':hello :token token :versions '(1) :capabilities '(:interactions :approvals)))
+      (let* ((hello       (request ':hello :versions '(1) :capabilities '(:interactions :approvals)))
              (scope       (getf hello :operation-scope))
              (id          (independent-client-tests--browse #'request channel))
              (opened      (request ':open :channel id :operation-id (format nil "~A:1" scope)))
@@ -240,7 +240,7 @@
                                                                 :output       t
                                                                 :element-type '(unsigned-byte 8)
                                                                 :buffering    ':full)
-                      (getf locator :token) channel))
+                      channel))
                 (sb-bsd-sockets:socket-close socket))))
           :permission-mode ':ask)))))
   nil)

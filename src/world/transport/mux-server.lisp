@@ -8,16 +8,15 @@
 (defstruct (world-mux-server (:constructor %world-mux-server-create))
   "The admission gate and registry for accepted connections to a world."
   host
-  token
   identity
   (lock (make-lock "Autolith world mux server"))
   (connections (make-hash-table :test 'eq))
   quiescing-p)
 
-(-> world-mux-server-create (t &key (:token string) (:identity list)) world-mux-server)
-(defun world-mux-server-create (host &key token identity)
-  "Create a registry for HOST with its stable endpoint token and identity record."
-  (%world-mux-server-create :host host :token token :identity identity))
+(-> world-mux-server-create (t &key (:identity list)) world-mux-server)
+(defun world-mux-server-create (host &key identity)
+  "Create a registry for HOST with its identity record."
+  (%world-mux-server-create :host host :identity identity))
 
 (-> world-mux--public-error (keyword string) list)
 (defun world-mux--public-error (code message)
@@ -56,28 +55,24 @@
 
 (-> world-mux--server-hello (world-mux-connection list) list)
 (defun world-mux--server-hello (connection fields)
-  "Authenticate and negotiate one physical connection."
+  "Negotiate one physical connection."
   (let* ((server       (world-mux-connection-server connection))
-         (token        (getf fields :token))
          (versions     (getf fields :versions))
          (capabilities (getf fields :capabilities))
-         (resume       (getf fields :operation-scope))
-         (proof        (getf fields :resume-token)))
-    (unless (and (stringp token) (string= token (world-mux-server-token server)))
-      (world-mux-reject ':authentication-failed "World protocol authentication failed."))
+         (resume       (getf fields :operation-scope)))
     (unless (and (listp versions) (member 1 versions :test #'eql))
       (world-mux-reject ':version-mismatch "The client must offer world protocol version 1."))
     (unless (and (listp capabilities) (every #'keywordp capabilities)
                  (or (not (get-properties fields '(:client-pid)))
                      (typep (getf fields :client-pid) '(integer 1)))
-                 (or (not (get-properties fields '(:operation-scope :resume-token)))
-                     (and (non-empty-string-p resume) (non-empty-string-p proof))))
+                 (or (not (get-properties fields '(:operation-scope)))
+                     (non-empty-string-p resume)))
       (world-mux-reject ':invalid-arguments "Invalid world hello fields."))
     (let ((ledger (world-server-operation-ledger (world-mux-server-host server))))
-      (multiple-value-bind (scope counter lease resume-token)
-          (world-operation-ledger-scope ledger :resume-scope resume :resume-token proof :pin-p t)
+      (multiple-value-bind (scope counter lease)
+          (world-operation-ledger-scope ledger :resume-scope resume :pin-p t)
         (when (and (not scope) (eq counter ':unavailable))
-          (multiple-value-setq (scope counter lease resume-token)
+          (multiple-value-setq (scope counter lease)
             (world-operation-ledger-scope ledger :pin-p t)))
         (unless scope
           (world-mux-reject ':busy "No world operation scope is available."))
@@ -93,7 +88,7 @@
                 (list :version 1 :server-version *autolith-version*
                       :connection-id     (world-mux-connection-principal connection)
                       :capabilities      (world-mux-connection-capabilities connection)
-                      :operation-scope scope :operation-counter counter :resume-token resume-token
+                      :operation-scope scope :operation-counter counter
                       :methods           (mapcar #'first (append *world-mux-world-methods*
                                                                  *world-mux-channel-methods*
                                                                  *application-client-methods*))
@@ -544,14 +539,14 @@ if the retirement event cannot fit."
         (let ((outcome (handler-case
                            (multiple-value-bind (method fields) (world-mux--request-fields hello)
                              (unless (eq method ':hello)
-                               (world-mux-reject ':authentication-failed "Authenticate before sending requests."))
+                               (world-mux-reject ':invalid-arguments "Send hello before other requests."))
                              (prog1 (list :result (world-mux--server-hello connection fields))
                                (setf accepted-p t)))
                          (world-mux-request-error (condition) (world-mux--error-outcome condition)))))
           (world-mux--send-outcome connection identifier outcome
                                      :ready-p accepted-p
                                    :after     (unless accepted-p
-                                                (lambda () (world-mux--stop connection ':authentication-failed)))))
+                                                (lambda () (world-mux--stop connection ':invalid-arguments)))))
         ;; On refusal, wait for the writer to flush the response. Do not execute peer requests.
         (if accepted-p
             (loop

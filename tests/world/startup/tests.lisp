@@ -68,14 +68,14 @@
                (push ':launch events)
                process))
            (*world-startup-wait-function*
-             (lambda (wait-configuration token old-pid &key alive-p)
+             (lambda (wait-configuration launch-id old-pid &key alive-p)
                (declare (ignore alive-p))
                (let ((ticket (rest (world-startup-selection wait-configuration (namestring pathname)))))
-                 (test-assert (and (equal (getf ticket :token) token)
+                 (test-assert (and (equal (getf ticket :launch-id) launch-id)
                                    (= (getf ticket :old-pid) old-pid (current-process-id)))
-                              "Readiness is tied to the token and process of the owned launch."))
+                              "Readiness requires the launch ID and process of the owned launch."))
                (push ':wait events)
-               (setf locator (list :host "127.0.0.1" :port 12345 :token token :server-id "world"))))
+               (setf locator (list :host "127.0.0.1" :port 12345 :launch-id launch-id :server-id "world"))))
            (*world-startup-stop-function*
              (lambda (stopped-process ticket-pathname)
                (push (list ':stop stopped-process ticket-pathname) events))))
@@ -109,15 +109,15 @@
   "Test that only the live replacement for the owned launch satisfies readiness."
   (with-test-configuration (configuration)
     (configuration-ensure-directories configuration)
-    (let ((locator '(:host "127.0.0.1" :port 12345 :token "fixture-token" :server-id "world")))
+    (let ((locator '(:host "127.0.0.1" :port 12345 :launch-id "fixture-launch" :server-id "world")))
       (world-startup-publish-endpoint configuration locator)
-      (dolist (case '(("fixture-token" 10 t (:pid 20) t)
-                      ("fixture-token" 20 t (:pid 20) nil)
-                      ("fixture-token" 10 t (:pid 20 :stopping-p t) nil)
-                      ("fixture-token" 10 t nil nil)
-                      ("fixture-token" 10 nil (:pid 20) nil)
-                      ("other-token" 10 t (:pid 20) nil)))
-        (destructuring-bind (token old-pid running-p status accepted-p) case
+      (dolist (case '(("fixture-launch" 10 t (:pid 20) t)
+                      ("fixture-launch" 20 t (:pid 20) nil)
+                      ("fixture-launch" 10 t (:pid 20 :stopping-p t) nil)
+                      ("fixture-launch" 10 t nil nil)
+                      ("fixture-launch" 10 nil (:pid 20) nil)
+                      ("other-launch" 10 t (:pid 20) nil)))
+        (destructuring-bind (launch-id old-pid running-p status accepted-p) case
           (test-call-with-function-replacements
            (list (list 'world-server-running-p (constantly running-p))
                  (list 'world-startup--locator-status
@@ -125,9 +125,9 @@
                          (test-assert (equal published locator) "Probe the published locator.")
                          status)))
            (lambda ()
-             (test-assert (equal (world-startup--wait-for-fresh configuration token old-pid)
+             (test-assert (equal (world-startup--wait-for-fresh configuration launch-id old-pid)
                                  (and accepted-p locator))
-                          "Readiness requires a live replacement with the owned token.")))))))
+                          "Readiness requires a live replacement with the owned launch ID.")))))))
   nil)
 
 (-> test-world-startup-process-ownership () null)

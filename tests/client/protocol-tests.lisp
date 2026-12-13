@@ -118,7 +118,7 @@
   (let ((*world-frame-keywords* (world-mux--wire-table)))
     (let ((hello (world-frame-read stream)))
       (client-protocol-tests--write
-       stream (format nil "(:reply :id ~D :result (:version 1 :server-id \"world\" :connection-id \"peer\" :operation-scope \"scope\" :operation-counter 0 :resume-token \"fixture\"))"
+       stream (format nil "(:reply :id ~D :result (:version 1 :server-id \"world\" :connection-id \"peer\" :operation-scope \"scope\" :operation-counter 0))"
                       (third hello))))
     (let* ((earlier (world-frame-read stream))
            (later   (world-frame-read stream)))
@@ -183,11 +183,9 @@ Test that one blocked subscription does not delay delivery to another."
                       :name "Protocol test peer")))
     (unwind-protect
          (progn
-           (setf connection (world-mux-connect (list :port port :token "fixture" :server-id "world")))
+           (setf connection (world-mux-connect (list :port port :server-id "world")))
            (test-assert (equal (getf (world-mux-connection-hello connection) :operation-scope) "scope")
                         "The client exposes the negotiated operation scope.")
-           (test-assert (null (get-properties (world-mux-connection-hello connection) '(:resume-token)))
-                        "The client does not expose the resume proof in public hello data.")
            (let* ((earlier (world-mux-begin-call connection ':status))
                   (later   (world-mux-begin-call connection ':status)))
              (test-assert (= 1 (world-mux-await-call connection earlier)) "Use the earlier request identity.")
@@ -269,7 +267,7 @@ Test that one blocked subscription does not delay delivery to another."
   (let* ((listener   (world-server--open-listener 0))
          (port       (nth-value 1 (sb-bsd-sockets:socket-name listener)))
          (peer       (make-instance 'sb-bsd-sockets:inet-socket :type ':stream :protocol ':tcp))
-         (server     (world-mux-server-create nil :token "fixture" :identity nil))
+         (server     (world-mux-server-create nil :identity nil))
          (connection (make-world-mux-connection :server server :physical-ready-p t))
          (socket     nil))
     (unwind-protect

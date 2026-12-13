@@ -72,7 +72,7 @@
   "Literal catalogue payload keywords admitted by the wire codec.")
 
 (defparameter *world-mux-world-methods*
-  '((:hello (:token :versions :capabilities) (:operation-scope :resume-token :client-pid))
+  '((:hello (:versions :capabilities) (:operation-scope :client-pid))
     (:subscribe (:subscription-id :topics) (:channel-id :epoch :cursor :incarnation :evaluates-p :watches-p :approves-p))
     (:unsubscribe (:subscription-id) ())
     (:operation-status (:operation-id) ())
@@ -122,7 +122,7 @@ optional fields, and whether the method can change state.")
     :state :history :inbox :streams :revision :incarnation :started-p :status :outcome
     :pending :settled :unavailable :busy :stopped :conflict :cancelled :protocol-error
     :invalid-arguments :not-found :permission-denied :stale-cursor :unsupported
-    :unsupported-capability :internal-error :authentication-failed :version-mismatch
+    :unsupported-capability :internal-error :version-mismatch
     :object :array :null :presentation :evaluation :evaluation-cancel :interactions
     :interaction-opened :interaction-updated :interaction-settled
     :choice :form :confirmation :approval :page :restart :secret :value

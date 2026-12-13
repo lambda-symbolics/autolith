@@ -1,6 +1,6 @@
 #+TITLE: Native client protocol, version 1
 
-Use one authenticated connection to the world server for all channels.
+Use one loopback connection to the world server for all channels.
 The terminal and ACP adapter use the same service. The server stores durable
 channels and runs agents. Clients control navigation, editing and layout.
 
@@ -47,17 +47,15 @@ or the mode is unknown, the command fails before the client starts.
 In the client, read one frame from standard input, then expect EOF. For example:
 
 #+begin_src lisp
-(:endpoint :host "127.0.0.1" :port 49152 :token "example" :version 1 :server-id "w1")
+(:endpoint :host "127.0.0.1" :port 49152 :version 1 :server-id "w1")
 #+end_src
 
-The host, token and server identifier are strings. The port and protocol
-version are integers. Open a TCP connection to the loopback address and
-port in the frame. Send =:hello= first. Replace the example token with the
-token from the launcher. Keep it out of logs. Request only capabilities
-you support.
+The host and server identifier are strings. The port and protocol version
+are integers. Open a TCP connection to the loopback address and port in
+the frame. Send =:hello= first. Request only capabilities you support.
 
 #+begin_src lisp
-(:hello :id 1 :token "example" :versions (1) :capabilities (:interactions))
+(:hello :id 1 :versions (1) :capabilities (:interactions))
 #+end_src
 
 If you attach an interactive terminal, you can include =:client-pid= in
@@ -66,9 +64,9 @@ is for display in =autolith status=. It is not proof of process identity.
 
 The =:result= of the handshake contains =:server-id=, =:connection-id=, the
 selected =:version= and =:capabilities=, =:methods=, =:interaction-types=,
-=:operation-scope=, =:operation-counter=, =:resume-token= and =:limits=.
-Verify that =:server-id= matches the identifier from the launcher. Keep the
-resume token private. Check the returned capabilities before you subscribe.
+=:operation-scope=, =:operation-counter= and =:limits=.
+Verify that =:server-id= matches the identifier from the launcher.
+Check the returned capabilities before you subscribe.
 For approval requests alone, request =:approvals=. For general
 dialogs, request =:interactions=. Add =:protected-interactions= if you can
 handle secrets. Request =:evaluation= and =:evaluation-cancel= only if you
@@ -105,7 +103,7 @@ is for display. Some errors include =:details=.
 
 If the identifier is missing, ambiguous or out of order, the connection
 closes. Invalid arguments to an identifiable request result in an error
-reply. Authentication and version errors end the handshake.
+reply. A version mismatch ends the handshake.
 
 * Service methods
 
@@ -415,14 +413,14 @@ and request the outcome as follows:
 (:operation-status :id 4 :operation-id "s7:1")
 #+end_src
 
-After a disconnect, include the previous =:operation-scope= and
-=:resume-token= in =:hello=. Only one connection can use a scope at a time.
-If the previous connection still has the scope, the handshake fails with
-=:busy=. Reconnect and retry the handshake with the same resume fields.
+After a disconnect, include the previous =:operation-scope= in =:hello=.
+Only one connection can use a scope at a time. If the previous connection
+still has the scope, the handshake fails with =:busy=. Reconnect and retry
+the handshake with the same scope.
 If the scope has expired, the server assigns a new one. Compare the returned
 scope with the previous one before you query an earlier operation.
 
-In Lisp clients, create one private handle with =(make-world-mux-resumption)=.
+In Lisp clients, create a handle with =(make-world-mux-resumption)=.
 Pass it as =:resumption= to =world-mux-connect= on the first connection and
 on each reconnect to the same endpoint. Keep the handle in memory. After an
 unexpected disconnect:
@@ -546,8 +544,8 @@ Before a planned checkpoint you may receive a final frame:
 (:goaway :reason :checkpoint :reconnect-id "r2")
 #+end_src
 
-If you receive =:goaway=, reconnect to the same address with the original
-endpoint token. Include the previous scope and resume token in =:hello=.
+If you receive =:goaway=, reconnect to the same address. Include the
+previous =:operation-scope= in =:hello=.
 Check that =:server-id= matches the previous server. If you received a
 =:reconnect-id=, compare it with =:transition-id= in the reply. Restore
 subscriptions from the last epoch and cursor you applied. If you recovered

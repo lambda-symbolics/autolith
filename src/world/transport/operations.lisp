@@ -37,9 +37,8 @@
   "An opaque lease for one connected scope."
   (name "" :type string :read-only t))
 
-(defstruct (world-operation-scope (:constructor world-operation-scope--make (resume-digest)))
-  "A scope with a resume token verifier, the highest admitted operation counter, and pending operations."
-  (resume-digest nil :read-only t)
+(defstruct (world-operation-scope (:constructor world-operation-scope--make ()))
+  "A scope with the highest admitted operation counter, an exclusive lease and pending operations."
   (high-water 0 :type (unsigned-byte 64))
   (lease nil :type (option world-operation-lease))
   (pending (make-hash-table) :type hash-table :read-only t))
@@ -60,47 +59,37 @@
   (world-operation-ledger--make))
 
 (-> world-operation-ledger-scope
-    (world-operation-ledger &key (:resume-scope t) (:resume-token t) (:pin-p boolean))
-    (values (option string) (or (unsigned-byte 64) keyword) &optional (option world-operation-lease) string))
-(defun world-operation-ledger-scope (ledger &key resume-scope resume-token pin-p)
-  "Allocate a scope, or resume RESUME-SCOPE with a valid RESUME-TOKEN.
-Return the scope name, the highest admitted operation counter, a lease if PIN-P
-is true (otherwise NIL), and the resume token.
-Return NIL and :BUSY if PIN-P is true and the scope is already leased, or if
-allocation requires retiring a scope and none can be retired.
-Return NIL and :UNAVAILABLE if resumption cannot be authorized or no more scope
-names can be issued."
-  (let* ((resume-p (or resume-scope resume-token))
-         (token    (if resume-p
-                       (when (and (stringp resume-token) (= (length resume-token) 64)
-                                  (every (lambda (character) (find character "0123456789ABCDEF")) resume-token))
-                         (copy-seq resume-token))
-                       (daemon-random-token)))
-         (digest   (when token (world-operation-ledger--resume-digest token))))
-    (with-lock-held ((world-operation-ledger-lock ledger))
-      (let ((scopes (world-operation-ledger-scopes ledger)))
-        (cond
-          (resume-p
-           (let ((scope (and digest (stringp resume-scope) (fifo-cache-get scopes resume-scope))))
-             (cond
-               ((not (and scope (world-operation-ledger--resume-digest-matches-p scope digest)))
-                (values nil ':unavailable))
-               ((and pin-p (world-operation-scope-lease scope))
-                (values nil ':busy))
-               (t
-                (fifo-cache-move-to-back scopes resume-scope)
-                (world-operation-ledger--scope-values resume-scope scope :pin-p pin-p :token token)))))
-          ((= (world-operation-ledger-issued ledger) #xffffffffffffffff)
-           (values nil ':unavailable))
-          ((and (>= (fifo-cache-count scopes) (world-operation-ledger-scope-limit ledger))
-                (not (world-operation-ledger--retire-scope ledger)))
-           (values nil ':busy))
-          (t
-           (let ((name  (format nil "~A.~D" (world-operation-ledger-nonce ledger)
-                                (incf (world-operation-ledger-issued ledger))))
-                 (scope (world-operation-scope--make digest)))
-             (fifo-cache-put scopes name scope)
-             (world-operation-ledger--scope-values name scope :pin-p pin-p :token token))))))))
+    (world-operation-ledger &key (:resume-scope t) (:pin-p boolean))
+    (values (option string) (or (unsigned-byte 64) keyword) &optional (option world-operation-lease)))
+(defun world-operation-ledger-scope (ledger &key resume-scope pin-p)
+  "Allocate a scope, or resume RESUME-SCOPE.
+Return the scope name, the highest admitted operation counter and an optional lease.
+Return NIL and :BUSY if the scope is already leased or no retained scope can be retired.
+Return NIL and :UNAVAILABLE if RESUME-SCOPE is not retained or no more names can be issued."
+  (with-lock-held ((world-operation-ledger-lock ledger))
+    (let ((scopes (world-operation-ledger-scopes ledger)))
+      (cond
+        (resume-scope
+         (let ((scope (and (stringp resume-scope) (fifo-cache-get scopes resume-scope))))
+           (cond
+             ((null scope)
+              (values nil ':unavailable))
+             ((and pin-p (world-operation-scope-lease scope))
+              (values nil ':busy))
+             (t
+              (fifo-cache-move-to-back scopes resume-scope)
+              (world-operation-ledger--scope-values resume-scope scope :pin-p pin-p)))))
+        ((= (world-operation-ledger-issued ledger) #xffffffffffffffff)
+         (values nil ':unavailable))
+        ((and (>= (fifo-cache-count scopes) (world-operation-ledger-scope-limit ledger))
+              (not (world-operation-ledger--retire-scope ledger)))
+         (values nil ':busy))
+        (t
+         (let ((name  (format nil "~A.~D" (world-operation-ledger-nonce ledger)
+                              (incf (world-operation-ledger-issued ledger))))
+               (scope (world-operation-scope--make)))
+           (fifo-cache-put scopes name scope)
+           (world-operation-ledger--scope-values name scope :pin-p pin-p)))))))
 
 (-> world-operation-ledger-release-scope (world-operation-ledger t) boolean)
 (defun world-operation-ledger-release-scope (ledger lease)
@@ -288,28 +277,15 @@ no receipt, return :PENDING or :UNAVAILABLE with NIL as the second value."
               (values nil nil)))
         (values nil nil))))
 
-(-> world-operation-ledger--resume-digest (string) (vector (unsigned-byte 8)))
-(defun world-operation-ledger--resume-digest (token)
-  "Return the SHA-256 verifier for TOKEN."
-  (ironclad:digest-sequence ':sha256 (utf8-string-to-octets token)))
-
-(-> world-operation-ledger--resume-digest-matches-p (world-operation-scope (vector (unsigned-byte 8))) boolean)
-(defun world-operation-ledger--resume-digest-matches-p (scope digest)
-  "Compare the fixed-size verifiers without an early exit on differing bytes."
-  (let ((expected   (world-operation-scope-resume-digest scope))
-        (difference 0))
-    (dotimes (index (length digest) (zerop difference))
-      (setf difference (logior difference (logxor (aref expected index) (aref digest index)))))))
-
 (-> world-operation-ledger--scope-values
-    (string world-operation-scope &key (:pin-p boolean) (:token string))
-    (values string (unsigned-byte 64) (option world-operation-lease) string))
-(defun world-operation-ledger--scope-values (name scope &key pin-p token)
-  "Return a copy of NAME, the high water for SCOPE, an optional lease, and TOKEN."
+    (string world-operation-scope &key (:pin-p boolean))
+    (values string (unsigned-byte 64) (option world-operation-lease)))
+(defun world-operation-ledger--scope-values (name scope &key pin-p)
+  "Return a copy of NAME, the high water for SCOPE and an optional exclusive lease."
   (let ((lease (when pin-p (world-operation-lease--make (copy-seq name)))))
     (when lease
       (setf (world-operation-scope-lease scope) lease))
-    (values (copy-seq name) (world-operation-scope-high-water scope) lease token)))
+    (values (copy-seq name) (world-operation-scope-high-water scope) lease)))
 
 (-> world-operation-ledger--retire-scope (world-operation-ledger) boolean)
 (defun world-operation-ledger--retire-scope (ledger)

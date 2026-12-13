@@ -211,7 +211,7 @@
   "Return the external client command."
   (make-command
    :name        "client"
-   :description "launch a trusted program with the local world endpoint and access token on standard input"
+   :description "launch a program with the local world endpoint on standard input"
    :usage       "[--immutable] -- PROGRAM [ARG ...]"
    :handler     (lambda (command)
                   (declare (ignore command))
@@ -232,7 +232,7 @@
                (unwind-protect
                     (world-frame-write input
                                        (list :endpoint :host (getf locator :host)
-                                             :port (getf locator :port) :token (getf locator :token)
+                                             :port     (getf locator :port)
                                              :version version :server-id (getf locator :server-id)))
                  (close input :abort t))
                (prog1 (uiop:wait-process process)

@@ -62,7 +62,7 @@
 
 (-> world-server-tests--call-with-mux (world-server function &key (:capabilities list)) t)
 (defun world-server-tests--call-with-mux (server function &key capabilities)
-  "Call FUNCTION with an authenticated connection to SERVER, and close it on exit."
+  "Call FUNCTION with a connection to SERVER, and close it on exit."
   (let ((connection (world-mux-connect (world-server-locator server) :capabilities capabilities)))
     (unwind-protect (funcall function connection)
       (world-mux-close connection))))
@@ -95,10 +95,9 @@
                      :code (if (and (equal (rest sb-ext:*posix-argv*)
                                            '("two words" "literal;arg" "--immutable"))
                                     (eq (first frame) :endpoint)
-                                    (= (length endpoint) 10)
+                                    (= (length endpoint) 8)
                                     (equal (getf endpoint :host) "127.0.0.1")
                                     (typep (getf endpoint :port) '(integer 1 65535))
-                                    (plusp (length (getf endpoint :token)))
                                     (= (getf endpoint :version) 1)
                                     (plusp (length (getf endpoint :server-id))))
                                75
@@ -801,7 +800,7 @@ the version the client says it is, when it says one."
 
 (-> test-world-client-stop-outcomes () null)
 (defun test-world-client-stop-outcomes ()
-  "Run stop against an absent world and an authenticated world."
+  "Test that stop succeeds for both an absent world and a running world."
   (with-test-configuration (configuration)
     (test-call-with-function-replacements
      (list (list 'main--world-configuration (lambda () configuration)))
@@ -815,7 +814,7 @@ the version the client says it is, when it says one."
            configuration
            (lambda (server)
              (invoke)
-             (test-assert (world-server-stopping-p server) "The authenticated world is stopping.")))))))
+             (test-assert (world-server-stopping-p server) "The running world is stopping.")))))))
   nil)
 
 (-> test-world-server-new-channel () null)
@@ -1146,7 +1145,7 @@ the version the client says it is, when it says one."
                               (zerop (world-server-open-count server)))
                          "the world retires the failed host, releases its lease and completes open admission")
             (test-assert (get-properties (world-mux-call connection ':history :channel-id other-id) '(:records))
-                         "another channel answers through the same authenticated connection")))))))
+                         "another channel answers through the same connection")))))))
   nil)
 
 (-> world-server-tests--hosting-lifecycle () null)
@@ -1916,7 +1915,7 @@ the version the client says it is, when it says one."
                  (sb-ext:with-timeout 30
                    (with-open-stream (stream (world-mux--socket-stream
                                               (world-mux--connect-socket (getf locator :host) (getf locator :port))))
-                     (world-frame-write stream (list :hello :id 1 :token (getf locator :token)
+                     (world-frame-write stream (list :hello :id 1
                                                     :versions '(1) :capabilities nil))
                      (let* ((hello   (getf (rest (world-frame-read stream)) :result))
                             (scope   (getf hello :operation-scope))
@@ -2284,15 +2283,15 @@ the version the client says it is, when it says one."
                   (test-assert (handler-case (world-mux-close (world-mux-connect other :resumption resumption))
                                  (world-mux-request-error (condition)
                                    (eq (world-mux-request-error-code condition) ':invalid-arguments)))
-                               "The client refused to send the proof to a different world."))
+                               "Resumption was rejected for a different world."))
                 (setf connection (world-mux-connect locator :resumption resumption))
                 (let* ((hello   (world-mux-connection-hello connection))
                        (receipt (world-mux-call connection ':operation-status :fields (list :operation-id id)))
                        (next    (world-mux-begin-call connection ':park :channel-id (getf opened :channel-id))))
-                  (test-assert (and (equal (getf hello :operation-scope) scope) (not (getf hello :resume-token))
+                  (test-assert (and (equal (getf hello :operation-scope) scope)
                                     (eq (getf receipt :status) ':settled) opened
                                     (equal (getf (getf receipt :outcome) :result) opened))
-                               "The client recovered the original receipt without exposing the proof.")
+                               "The client recovered the original scope and receipt.")
                   (test-assert (and (not (equal (world-mux-ticket-operation-id next)
                                                 (world-mux-ticket-operation-id pause)))
                                     (getf (world-mux-await-call connection next) :closed-p))
@@ -2415,7 +2414,7 @@ the version the client says it is, when it says one."
 (defun test-world-client-startup-reuses-world ()
   "Test that a start request joins the running world through its locator."
   (with-test-configuration (configuration)
-    (let ((locator     '(:host "127.0.0.1" :port 12345 :server-id "world" :token "fixture-token"))
+    (let ((locator     '(:host "127.0.0.1" :port 12345 :server-id "world" :launch-id "fixture-launch"))
           (connection  (list :connection))
           (running-p   nil)
           (launches    0)
@@ -3020,7 +3019,7 @@ the version the client says it is, when it says one."
                (lambda ()
                  (with-open-stream (stream (world-mux--socket-stream
                                             (world-mux--connect-socket (getf locator :host) (getf locator :port))))
-                   (world-frame-write stream (list :hello :id 1 :token (getf locator :token)
+                   (world-frame-write stream (list :hello :id 1
                                                   :versions '(1) :capabilities nil))
                    (let* ((hello   (getf (rest (world-frame-read stream)) :result))
                           (scope   (getf hello :operation-scope))

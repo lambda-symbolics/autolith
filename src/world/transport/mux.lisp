@@ -93,13 +93,7 @@
   port
   server-id
   scope
-  proof
   (counter 0))
-
-(defmethod print-object ((resumption world-mux-resumption) stream)
-  "Omit the resume proof from printed output."
-  (print-unreadable-object (resumption stream :type t :identity t))
-  resumption)
 
 (defstruct world-mux-connection
   "State common to the consumer and provider ends of the physical protocol."
@@ -116,7 +110,6 @@
   principal
   scope
   resumption
-  resume-proof
   scope-lease
   (operation-counter 0)
   (request-counter 0)

@@ -6,7 +6,7 @@
 (defun test-client-ledger-settlement ()
   "Test that a normalized operation can be admitted and settled once within its scope."
   (let ((ledger (world-operation-ledger-create)))
-    (multiple-value-bind (scope high-water lease token) (world-operation-ledger-scope ledger)
+    (multiple-value-bind (scope high-water lease) (world-operation-ledger-scope ledger)
       (declare (ignore lease))
       (let ((identity (format nil "~A:2" scope))
             (other    (world-operation-ledger-scope ledger))
@@ -58,7 +58,7 @@
                   (multiple-value-list (world-operation-ledger-status ledger identity :scope scope)))
            "Changing a returned outcome changed the receipt.")
           (multiple-value-bind (resumed water)
-              (world-operation-ledger-scope ledger :resume-scope scope :resume-token token)
+              (world-operation-ledger-scope ledger :resume-scope scope)
             (test-assert (and (equal scope resumed) (eql water 2))
                          "Resuming a retained scope did not return the scope and the high-water mark."))))))
   nil)
@@ -133,23 +133,15 @@
   (let* ((*world-operation-scope-limit*  1)
          (*world-operation-active-limit* 1)
          (ledger                         (world-operation-ledger-create)))
-    (multiple-value-bind (scope high-water lease token) (world-operation-ledger-scope ledger :pin-p t)
-      (let ((first       (format nil "~A:1" scope))
-            (second      (format nil "~A:2" scope))
-            (wrong-token (copy-seq token)))
-        (setf (char wrong-token 0) (if (char= (char token 0) #\A) #\B #\A))
+    (multiple-value-bind (scope high-water lease) (world-operation-ledger-scope ledger :pin-p t)
+      (let ((first  (format nil "~A:1" scope))
+            (second (format nil "~A:2" scope)))
         (test-assert (and (stringp scope) (eql high-water 0) lease)
                      "A fresh connected scope did not return its lease and zero high water.")
-        (dolist (proof (list nil wrong-token))
-          (test-assert
-           (equal '(nil :unavailable)
-                  (multiple-value-list
-                   (world-operation-ledger-scope ledger :resume-scope scope :resume-token proof :pin-p t)))
-           "An invalid proof did not give the same result as a missing scope."))
         (test-assert
          (equal '(nil :busy)
                 (multiple-value-list
-                 (world-operation-ledger-scope ledger :resume-scope scope :resume-token token :pin-p t)))
+                 (world-operation-ledger-scope ledger :resume-scope scope :pin-p t)))
          "Two connections could acquire the same scope.")
         (multiple-value-bind (disposition handle)
             (world-operation-ledger-admit ledger first :scope scope :method ':submit)
@@ -179,17 +171,11 @@
           (test-assert
            (equal '(nil :busy) (multiple-value-list (world-operation-ledger-scope ledger :pin-p t)))
            "Scope pressure retired a disconnected scope with pending work.")
-          (test-assert
-           (equal '(nil :unavailable)
-                  (multiple-value-list
-                   (world-operation-ledger-scope ledger :resume-scope scope :resume-token wrong-token :pin-p t)))
-           "An invalid proof acquired a disconnected scope.")
-          (multiple-value-bind (resumed water resumed-lease resumed-token)
-              (world-operation-ledger-scope ledger :resume-scope scope :resume-token token :pin-p t)
+          (multiple-value-bind (resumed water resumed-lease)
+              (world-operation-ledger-scope ledger :resume-scope scope :pin-p t)
             (test-assert (and (equal scope resumed) (eql water 2) resumed-lease
-                              (equal token resumed-token)
                               (not (world-operation-ledger-release-scope ledger lease)))
-                         "Resuming should preserve the scope, high-water mark and token. It should issue a new lease and reject the previous one.")
+                         "The resumed scope has the previous high-water mark and a new lease. The old lease is invalid.")
             (test-assert (world-operation-ledger-settle ledger handle :result nil)
                          "The pending operation could not settle after reconnect.")
             (test-assert (world-operation-ledger-release-scope ledger resumed-lease)
@@ -199,7 +185,7 @@
            (and (stringp replacement) (not (string= replacement scope))
                 (equal '(nil :unavailable)
                        (multiple-value-list
-                        (world-operation-ledger-scope ledger :resume-scope scope :resume-token token :pin-p t)))
+                        (world-operation-ledger-scope ledger :resume-scope scope :pin-p t)))
                 (eq ':unavailable (world-operation-ledger-admit ledger first :scope scope :method ':submit))
                 (eq ':unavailable (world-operation-ledger-status ledger first :scope scope)))
            "A retired scope could be resumed or an old identity could execute again.")))))

@@ -7,7 +7,7 @@
          (pathname   (world-startup--pathname configuration identifier)))
     (world-startup--write-record
      pathname (list :world-startup :version *world-startup-version*
-                    :launch-id identifier :token (daemon-random-token)
+                    :launch-id     identifier
                     :created-at (get-universal-time) :state ':pending
                     :old-pid (current-process-id) :replacement-pid nil))
     pathname))

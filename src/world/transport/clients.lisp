@@ -82,7 +82,7 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
     (t t keyword &key (:fields list) (:upload-store t) (:ledger (option world-operation-ledger))
                      (:handle (option world-operation-handle))) t)
 (defun world-mux-dispatch-channel (target route method &key fields upload-store ledger handle)
-  "Run a channel method in the interaction scope of the authenticated route."
+  "Run a channel method in the interaction scope of ROUTE."
   (world-mux--check-channel-admission target route method
                                      :submit-origin (when handle (world-operation-handle-submit-origin handle)))
   (let* ((application                            (world-channel-target-application target))

@@ -434,18 +434,16 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
 
 (-> world-mux--client-handshake (world-mux-connection) null)
 (defun world-mux--client-handshake (connection)
-  "Authenticate a new physical channel and validate any planned transition."
-  (let* ((token     (getf (world-mux-connection-endpoint connection) :token))
-         (old       (world-mux-connection-hello connection))
+  "Negotiate a new physical channel and validate any planned transition."
+  (let* ((old       (world-mux-connection-hello connection))
          (scope     (world-mux-connection-scope connection))
          (ticket    (with-lock-held ((world-mux-connection-lock connection))
                       (world-mux--submit-locked
-                       connection ':hello :fields (append (list :token token :versions '(1)
+                       connection ':hello :fields (append (list :versions      '(1)
                                                                  :client-pid   (current-process-id)
                                                                  :capabilities (world-mux-connection-capabilities connection))
                                                           (when scope
-                                                            (list :operation-scope scope
-                                                                  :resume-token    (world-mux-connection-resume-proof connection)))))))
+                                                            (list :operation-scope scope))))))
          (hello     (world-mux--ticket-result connection ticket))
          (server-id (or (getf old :server-id) (getf (world-mux-connection-endpoint connection) :server-id)))
          (reconnect (world-mux-connection-reconnect-id connection)))
@@ -453,7 +451,6 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
                  (eql (getf hello :version) 1)
                  (stringp (getf hello :server-id))
                  (stringp (getf hello :operation-scope))
-                 (non-empty-string-p (getf hello :resume-token))
                  (typep (getf hello :operation-counter) '(integer 0 #xffffffffffffffff)))
       (world-mux-reject ':protocol-error "Invalid world hello result."))
     (when (and server-id (not (equal (getf hello :server-id) server-id)))
@@ -463,8 +460,6 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
     (with-lock-held ((world-mux-connection-lock connection))
       (when (world-mux-connection-reason connection)
         (world-mux--interrupt connection ticket))
-      (setf (world-mux-connection-resume-proof connection) (getf hello :resume-token))
-      (remf hello :resume-token)
       (setf (world-mux-connection-hello connection) hello
             (world-mux-connection-physical-ready-p connection) t
             (world-mux-connection-scope connection) (getf hello :operation-scope)
@@ -478,8 +473,7 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
           (setf (world-mux-resumption-host resumption) (getf endpoint :host)
                 (world-mux-resumption-port resumption) (getf endpoint :port)
                 (world-mux-resumption-server-id resumption) (copy-seq (getf hello :server-id))
-                (world-mux-resumption-scope resumption) (copy-seq (getf hello :operation-scope))
-                (world-mux-resumption-proof resumption) (world-mux-connection-resume-proof connection))))
+                (world-mux-resumption-scope resumption) (copy-seq (getf hello :operation-scope)))))
       (world-mux--wake connection)))
   nil)
 
@@ -551,7 +545,7 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
 
 (-> world-mux--client-replace (world-mux-connection) null)
 (defun world-mux--client-replace (connection)
-  "Wait for the authenticated replacement at the stable address, or explicit closure."
+  "Wait for the replacement at the stable address, or explicit closure."
   (let* ((endpoint (world-mux-connection-endpoint connection))
          (host     (or (getf endpoint :host) "127.0.0.1"))
          (port     (getf endpoint :port)))
@@ -583,7 +577,6 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
           (world-mux-reject ':invalid-arguments "The operation scope belongs to another world endpoint.")))
       (setf (getf (world-mux-connection-endpoint connection) :server-id) server-id
             (world-mux-connection-scope connection) (world-mux-resumption-scope resumption)
-            (world-mux-connection-resume-proof connection) (world-mux-resumption-proof resumption)
             (world-mux-connection-operation-counter connection) (world-mux-resumption-counter resumption)))
     (setf (world-mux-connection-resumption connection) resumption
           (world-mux-resumption-active-p resumption) t))
@@ -616,7 +609,6 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
     (with-lock-held ((world-mux-connection-lock connection))
       (world-mux--release-resumption connection)
       (setf (world-mux-connection-closed-p connection) t
-            (world-mux-connection-resume-proof connection) nil
             (world-mux-connection-endpoint connection) nil
             (world-mux-connection-recovering-p connection) nil)
       (world-mux--wake connection))
@@ -628,10 +620,9 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
   "Connect to a numeric IPv4 endpoint, negotiate hello and return the logical connection.
 Pass the same RESUMPTION from MAKE-WORLD-MUX-RESUMPTION to reclaim the operation scope
 on successive connections. Compare the returned scope with the old one before querying receipts."
-  (let* ((host  (or (getf endpoint :host) "127.0.0.1"))
-         (port  (getf endpoint :port))
-         (token (getf endpoint :token)))
-    (unless (and (stringp host) (typep port '(integer 1 65535)) (stringp token))
+  (let* ((host (or (getf endpoint :host) "127.0.0.1"))
+         (port (getf endpoint :port)))
+    (unless (and (stringp host) (typep port '(integer 1 65535)))
       (world-mux-reject ':invalid-arguments "Invalid world endpoint."))
     (let ((connection (make-world-mux-connection :endpoint (copy-list endpoint) :capabilities capabilities))
           (socket     nil))

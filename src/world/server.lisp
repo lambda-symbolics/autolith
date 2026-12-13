@@ -363,16 +363,16 @@ the process could fork, and a new thread serves the application again."))
 
 (-> world-server-create
     (configuration &key (:permission-mode (member :ask :auto :sandboxed :full-access))
-                        (:token (option string)) (:created-at (option integer)))
+                        (:launch-id (option string)) (:created-at (option integer)))
     world-server)
 (defun world-server-create
-    (configuration &key (permission-mode ':ask) token created-at)
-  "Prepare this process as CONFIGURATION's world server and publish its endpoint.
+    (configuration &key (permission-mode ':ask) launch-id created-at)
+  "Prepare this process as the world server for CONFIGURATION and publish the endpoint.
 
-TOKEN and CREATED-AT name the endpoint the client that started this process
-waits for; without them the endpoint gets fresh ones. The process services,
-the management REPL and Slynk, start with the server. Pristine and retained
-images use their own endpoint namespace."
+LAUNCH-ID identifies this startup in the locator. CREATED-AT is the startup time.
+Fresh values are generated if these arguments are omitted. The management REPL
+and Slynk start with the server. Pristine and retained images use separate
+endpoint namespaces."
   (let* ((pristine-p   (equal *world-image-selection* "pristine"))
          (failures     (if *checkpoint-boot-generation*
                            (application--prepare-process configuration
@@ -404,7 +404,7 @@ images use their own endpoint namespace."
            (world-server--reconcile bootstrapped)
            (world-server--register-local server)
            (world-startup-assert-startup-active)
-           (world-server--runtime-start server :token token :created-at created-at)
+           (world-server--runtime-start server :launch-id launch-id :created-at created-at)
            (world-startup-finish-startup)
            (management-repl-start server)
            (slynk-start bootstrapped :background-p t)
@@ -565,23 +565,22 @@ Cut off pending checkpoint output and join the mux even if FUNCTION fails."
   nil)
 
 (-> world-server--runtime-start
-    (world-server &key (:token (option string)) (:created-at (option integer)))
+    (world-server &key (:launch-id (option string)) (:created-at (option integer)))
     null)
-(defun world-server--runtime-start (server &key token created-at)
+(defun world-server--runtime-start (server &key launch-id created-at)
   "Bind the world address and publish the local rendezvous."
-  (let* ((credential (or token (if (world-server-port server)
-                                   (getf (world-server-locator server) :token)
-                                   (daemon-random-token))))
-         (runtime    (make-instance 'world-endpoint
-                                    :mux (world-mux-server-create
-                                          server :token    credential
-                                                 :identity (world-server-mux-identity server)))))
+  (let* ((launch  (or launch-id (if (world-server-port server)
+                                  (getf (world-server-locator server) :launch-id)
+                                  (daemon-random-nonce))))
+         (runtime (make-instance 'world-endpoint
+                                 :mux (world-mux-server-create
+                                       server :identity (world-server-mux-identity server)))))
     (setf (world-server-created-at server) (or created-at (world-server-created-at server) (get-universal-time)))
     (setf (world-server-runtime server) runtime)
     (world-server--listener-start server runtime)
     (world-startup-publish-endpoint (world-server-configuration server)
                                     (list :host "127.0.0.1" :port (world-server-port server)
-                                          :token credential :server-id (world-server-identity server)
+                                          :launch-id launch :server-id (world-server-identity server)
                                           :immutable-p (config :immutable-p (world-server-configuration server)))))
   nil)
 
@@ -656,13 +655,10 @@ Cut off pending checkpoint output and join the mux even if FUNCTION fails."
     (configuration &key (:permission-mode (member :ask :auto :sandboxed :full-access)))
     (option integer))
 (defun world-server-run (configuration &key (permission-mode ':ask))
-  "Serve CONFIGURATION's world from this process until it is stopped.
-
-The endpoint takes the token of the startup handoff this process was
-launched with, so the launching client finds it. Return the launcher status
-a hosted session asked the process to exit with, or NIL."
+  "Serve the world for CONFIGURATION until it is stopped.
+Return the requested launcher exit status, or NIL."
   (let ((server (world-server-create configuration :permission-mode permission-mode
-                                                  :token            (getf (rest *world-startup-record*) :token)
+                                                  :launch-id        (getf (rest *world-startup-record*) :launch-id)
                                                   :created-at       (getf (rest *world-startup-record*) :created-at))))
     (unwind-protect
          (world-server-serve server)
@@ -1047,7 +1043,7 @@ its agent, serves it again. Nothing is unloaded while a checkpoint runs."
 
 (-> world-server-request (world-server keyword list &key (:connection t)) (values t &optional t))
 (defun world-server-request (server method fields &key connection)
-  "Dispatch one authenticated request and return the result.
+  "Dispatch one request and return the result.
 
 The second value marks a reserved stop result as terminal or supplies a
 checkpoint publisher to call once after attempting to queue the reply."
