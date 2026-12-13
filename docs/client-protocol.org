@@ -713,7 +713,7 @@ For choices, use the choice identifier rather than the index in the local list.
 Keep track of the action you sent. A settlement with =:status :accepted=
 is intermediate in these cases:
 
-- In a picker, you sent =:search=, =:previous= or =:next=.
+- In a picker, you sent =:search=, =:previous=, =:next= or =:remove=.
 - In the fact manager, you sent any action except =:cancel=.
 - In onboarding, you sent any action except =:cancel= or =:refuse=.
 
@@ -724,12 +724,22 @@ interactions above it. All other settlements are final.
 Process interactions while you wait for a =:submit= reply. Commands such as
 =(settings)= can require a choice before you receive the reply.
 
-In searchable pickers, match the label, group, detail and description.
-Use Backspace to edit the query. If =:query= is a string, send the full
-query as the value of =:search=. Otherwise, filter the choices locally.
-Use Page Up and Page Down for =:previous= and =:next= if offered. Use
-Delete for =:remove= if offered. After a search or page change, defer
-further input until you receive a new revision or the interaction ends.
+In pickers, display the entries in =:choices= in order. Select the entry
+with =:default-id= if present. On a new revision, restore the previous
+selection by =:id= if the entry is still visible. Use =:description-spans=
+and =:hint-spans= for styled text. The plain versions are =:description=
+and =:hint=.
+
+If =:search-p= is true, use Backspace to edit the query. If =:query= is
+=nil=, match the label, group, detail and description locally. If =:query=
+is a string, send the full edited string as the value of =:search=. Display
+the page as received. The number of matches across all pages is =:count=.
+Use Page Up and Page Down for =:previous= and =:next= if offered.
+
+If =:remove= is available, press Delete to request removal of the selected
+channel. Send the choice identifier as the value. Keep the picker open
+while you handle the confirmation. Update the list of channels when you
+receive the next revision.
 
 For example, cancel an interaction that offers =:cancel= as follows:
 
