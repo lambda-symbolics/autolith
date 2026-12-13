@@ -758,11 +758,19 @@ request it conflicts with from one that says nothing."
           (when (getopt* command ':immutable)
             (list :immutable-p t))))
 
+(-> main--channel-failure (string condition) string)
+(defun main--channel-failure (context condition)
+  "Return sanitized CONTEXT with the public request message, if available."
+  (sanitize-text (if (typep condition 'world-mux-request-error)
+                     (format nil "~A: ~A" context (autolith-error-message condition))
+                     context)
+                 :single-line-p t))
+
 (-> main--switch-failure (string condition) string)
 (defun main--switch-failure (identifier condition)
-  "Return what the terminal is told when its switch to channel IDENTIFIER failed with CONDITION."
-  (format nil "could not switch to ~A: ~A"
-          (conversation-identifier-display identifier) condition))
+  "Return a sanitized failure for a switch to channel IDENTIFIER."
+  (main--channel-failure (format nil "could not switch to ~A" (conversation-identifier-display identifier))
+                         condition))
 
 (-> main--call-with-channel-wait (world-terminal-screen function) t)
 (defun main--call-with-channel-wait (screen function)
@@ -966,38 +974,40 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
                 (application--banner-stacked-spans metadata content-width))))
            (spans
              (append header
-               (when update-notice
-                 (application--banner-terminate-row (list (terminal-span ':notice update-notice))))
-               (list (terminal-span ':dim "Sidebar: select channel. Enter: new. Ctrl-C/Z: quit.")
-                    (terminal-span ':plain (format nil "~%")))
-              (when notice
-                (list (terminal-span ':notice
-                       (format nil "~A~%" (sanitize-text (bounded-string notice :limit 200)
-                                                        :single-line-p t))))))))
-      (labels ((rows (content)
+                     (when update-notice
+                       (application--banner-terminate-row (list (terminal-span ':notice update-notice))))
+                     (list (terminal-span ':dim "Sidebar: select channel. Enter: new. Ctrl-C/Z: quit.")
+                           (terminal-span ':plain (format nil "~%"))))))
+      (labels ((rows (content &optional (columns content-width))
                  (wrap-styled-text (terminal--spans-text content)
-                                   (terminal--render-spans terminal content) content-width)))
-        (let* ((lines    (rows spans))
-               (warning  (rows (list (terminal-span ':notice
-                                       (format nil "! ~A executes model-generated code with your user privileges.~%  Sandboxing is no substitute for human oversight."
-                                              (product-command-name))))))
-               (tip-rows (when tip (rows tip))))
-          (when (> (length lines) height)
+                                   (terminal--render-spans terminal content) columns)))
+        (let* ((lines          (rows spans))
+               (failure-rows   (when notice
+                                 (rows (terminal-failure-line (sanitize-text notice :single-line-p t)) width)))
+               (failure-height (min height (length failure-rows)))
+               (banner-height  (- height failure-height))
+               (warning        (rows (list (terminal-span ':notice
+                                             (format nil "! ~A executes model-generated code with your user privileges.~%  Sandboxing is no substitute for human oversight."
+                                                     (product-command-name))))))
+               (tip-rows       (when tip (rows tip))))
+          (when (> (length lines) banner-height)
             (setf lines
                   (rows (append
                          (loop for row in metadata append (application--banner-terminate-row row))
                          (nthcdr (length header) spans)))))
-          (when (<= (+ (length lines) 1 (length warning)) height)
+          (when (<= (+ (length lines) 1 (length warning)) banner-height)
             (setf lines (append lines (list (list "" "")) warning)))
-          (when (and tip-rows (<= (+ (length lines) 1 (length tip-rows)) height))
+          (when (and tip-rows (<= (+ (length lines) 1 (length tip-rows)) banner-height))
             (setf lines (append lines (list (list "" "")) tip-rows)))
           (let* ((block-width (loop for (text) in lines maximize (text-cell-width text)))
-                 (top         (max 0 (floor (- height (length lines)) 2)))
+                 (top         (max 0 (floor (- banner-height (length lines)) 2)))
                  (left        (make-string (max 0 (floor (- width block-width) 2))
                                            :initial-element #\Space)))
             (clinedi:frame-snapshot-apply
-             nil (loop for line in lines for row from top below height
-                       collect (list row (concatenate 'string left (second line))))
+             nil (append (loop for line in lines for row from top below banner-height
+                               collect (list row (concatenate 'string left (second line))))
+                         (loop for line in failure-rows for row from banner-height below height
+                               collect (list row (second line))))
              :height height :width width :complete-p t)))))))
 
 (-> main--welcome-world-client
@@ -1124,7 +1134,7 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
                            (restoring-p
                             (setf last-channel nil)
                             (list :status 1 :message
-                                  (format nil "Could not restore the source channel: ~A" condition)))
+                                  (main--channel-failure "Could not restore the source channel" condition)))
                            (t
                             (error condition)))))
                    do (case (first exit)
@@ -1161,7 +1171,7 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
                              (error (condition)
                                (setf notice (if target
                                                 (main--switch-failure target condition)
-                                                (format nil "Could not open a channel: ~A" condition))
+                                                (main--channel-failure "Could not open a channel" condition))
                                      session-id origin
                                      incarnation origin-incarnation
                                       pending-input nil

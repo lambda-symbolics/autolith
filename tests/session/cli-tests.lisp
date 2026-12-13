@@ -56,30 +56,58 @@
          (multiple-value-bind (total local) (main--welcome-agent-counts connection directory)
            (test-assert (and (= total 3) (= local 2))
                         "The welcome counts agents by residence, including two in the same channel.")))))
+    (let* ((message (format nil "The channel is busy.~CWait for it.~C" #\Newline #\Escape))
+           (refusal (make-condition 'world-mux-request-error :code ':conflict :message message
+                                                            :details '("Private recovery data")))
+           (notice  (main--switch-failure (format nil "target~C" #\Escape) refusal)))
+      (test-assert (and (search (sanitize-text message :single-line-p t) notice)
+                        (string= notice (sanitize-text notice :single-line-p t))
+                        (not (search "Private" notice)))
+                   "Only the sanitized public request message is displayed after a failed switch.")
+      (test-assert (not (search "Private" (main--channel-failure
+                                           "Could not open a channel"
+                                           (make-condition 'simple-error :format-control "Private diagnostic data"))))
+                   "Unexpected conditions are not printed in channel failure messages."))
     (test-call-with-function-replacements
      (list (list 'terminal--render-spans
                  (lambda (terminal spans) (declare (ignore terminal)) (terminal--spans-text spans))))
      (lambda ()
        (dolist (geometry '((120 32) (120 10) (60 10) (44 12) (20 8) (1 1)))
          (destructuring-bind (width height) geometry
-           (let* ((terminal (make-instance 'recording-terminal :columns width :rows height))
-                  (screen   (world-terminal-screen-create :terminal terminal))
-                  (notice   (update-availability-notice
-                             (make-instance 'update-availability :tag "v99.0.0" :method ':nix)))
-                  (frame    (main--welcome-frame screen "/launch/" :total 4 :local 2
-                                                :immutable-p t :update-notice notice))
-                  (rows     (coerce (clinedi:frame-snapshot-rows frame) 'list))
-                  (nonempty (remove-if (lambda (row) (zerop (length (string-trim " " row)))) rows)))
+            (let* ((terminal  (make-instance 'recording-terminal :columns width :rows height))
+                   (screen    (world-terminal-screen-create :terminal terminal))
+                   (notice    (update-availability-notice
+                               (make-instance 'update-availability :tag "v99.0.0" :method ':nix)))
+                   (failure   (format nil "Could not open a channel: ~C~{~A~^ ~}~C The final detail is visible."
+                                      #\Escape (make-list 12 :initial-element "The requested channel is temporarily unavailable.") #\Return))
+                   (failed    (main--welcome-frame screen "/launch/" :total 4 :local 2
+                                                  :immutable-p t :update-notice notice :notice failure))
+                   (fail-rows (coerce (clinedi:frame-snapshot-rows failed) 'list))
+                   (frame     (main--welcome-frame screen "/launch/" :total 4 :local 2
+                                                  :immutable-p t :update-notice notice))
+                   (rows      (coerce (clinedi:frame-snapshot-rows frame) 'list))
+                   (nonempty  (remove-if (lambda (row) (zerop (length (string-trim " " row)))) rows)))
              (test-assert (and (= (clinedi:frame-snapshot-height frame) height)
                                (= (clinedi:frame-snapshot-width frame) width)
-                               (every (lambda (row) (<= (text-cell-width row) width)) rows))
+                               (every (lambda (row) (<= (text-cell-width row) width)) (append rows fail-rows)))
                           "welcome fits wide, compact and one-cell geometry")
+             (test-assert (and (plusp (length (string-trim " " (first (last fail-rows)))))
+                               (every (lambda (row) (notany (lambda (char) (< (char-code char) 32)) row)) fail-rows)
+                               (or (> height 1) (search "!" (first fail-rows))))
+                          "A sanitized failure is visible immediately above the composer, even in one cell.")
              (when (= width 120)
                (let* ((block-width (loop for row in nonempty
                                          maximize (text-cell-width (string-left-trim " " row))))
                       (left        (loop for row in nonempty minimize (position-if-not (lambda (char) (char= char #\Space)) row))))
                  (test-assert (= left (floor (- width block-width) 2))
                               "center the actual content block within the pane")))
+             (when (= height 32)
+               (let* ((title  (format nil "~:@(~A~)" (product-name)))
+                      (before (find-if (lambda (row) (search title row)) rows))
+                      (after  (find-if (lambda (row) (search title row)) fail-rows)))
+                 (test-assert (and before after (= (search title before) (search title after))
+                                   (search "final detail" (format nil "~{~A~%~}" fail-rows)))
+                              "Long failures retain the final detail without shifting the centered header.")))
              (when (>= width 44)
                (let ((text (format nil "~{~A~%~}" rows)))
                  (test-assert (and (search "99.0.0" text) (search "flake" text) (search "profile" text))
