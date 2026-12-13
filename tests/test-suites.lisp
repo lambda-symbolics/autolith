@@ -792,7 +792,10 @@
 (define-test-suite terminal-channel-record
   test-terminal-channel-record-stream
   test-terminal-channel-record-script
-  test-terminal-channel-record-history)
+  test-terminal-channel-record-history
+  test-terminal-channel-record-incremental-markdown
+  test-terminal-channel-record-settlement
+  test-terminal-ui-lock-admission)
 
 (define-test-suite channel-view-interaction
   test-channel-view-interaction-lifecycle

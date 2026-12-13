@@ -118,6 +118,15 @@ When output exceeds the limit, older output is evicted and can be loaded with (h
                  (gethash owner (fullscreen-terminal-ui-evicted-sequences ui) 0)))))
   nil)
 
+(-> terminal-ui-fullscreen--identifiers (fullscreen-terminal-ui list) list)
+(defun terminal-ui-fullscreen--identifiers (ui identifiers)
+  "Return the semantic identities associated with the chunk IDENTIFIERS."
+  (remove-duplicates
+   (loop for identifier in identifiers
+         for record = (gethash identifier (fullscreen-terminal-ui-presentation-records ui))
+         append (or (getf record :identifiers) (list identifier)))
+   :test #'equal))
+
 (-> terminal-ui-fullscreen--forget-evicted (fullscreen-terminal-ui list &key (:older-p boolean)) null)
 (defun terminal-ui-fullscreen--forget-evicted (ui identifiers &key (older-p t))
   "Forget evicted chunks, their associated outcomes and all resident identity aliases."
@@ -511,7 +520,8 @@ row that still overruns instead of scrolling."
                    (setf (gethash identifier index) record)))
                (fullscreen-terminal-ui-presentation-records page))
       (dolist (identifiers kept)
-        (terminal-ui--remember-finalized ui identifiers :note-output-p nil))
+        (terminal-ui--remember-finalized ui (terminal-ui-fullscreen--identifiers ui identifiers)
+                                         :note-output-p nil))
       (dolist (identifiers dropped)
         (terminal-ui-fullscreen--forget-evicted ui identifiers :older-p nil)))
     (terminal-ui--paint-live ui))

@@ -102,6 +102,10 @@
     (values string string list list))
 (defun terminal-ui-fullscreen--record-content (ui record width &key (entry nil entry-p))
   "Lay out resident RECORD at WIDTH, optionally reusing its initial ENTRY."
+  (when-let ((layout (getf record :content-layout)))
+    (multiple-value-bind (text display regions) (funcall layout width (getf record :prefix ""))
+      (return-from terminal-ui-fullscreen--record-content
+        (values text display regions nil))))
   (when (getf record :markdown)
     (return-from terminal-ui-fullscreen--record-content
       (terminal-ui-fullscreen--markdown-content ui record width)))
@@ -158,7 +162,8 @@
     (fullscreen-terminal-ui list) (option function))
 (defun terminal-ui-fullscreen--record-layout-function (ui record)
   "Keep RECORD's source callback with its chunk until replacement or eviction."
-  (when (or (getf record :markdown) (getf record :entry-layout) (getf record :body-layout))
+  (when (or (getf record :markdown) (getf record :entry-layout) (getf record :body-layout)
+            (getf record :content-layout))
     (lambda (width)
       (multiple-value-bind (text display regions tail)
           (terminal-ui-fullscreen--record-content ui record width)
@@ -173,7 +178,7 @@
   (let* ((group  (getf metadata :group))
          (record (append
                   (list :identifier identifier
-                        :entry      (unless (or (getf metadata :markdown)
+                        :entry      (unless (or (getf metadata :markdown) (getf metadata :content-layout)
                                                 (getf metadata :entry-layout)) entry)
                         :prefix     (if (terminal-ui--separated-p
                                          (terminal-ui-compact-tail-group ui) group)
@@ -190,7 +195,7 @@
       (when (getf record :body-layout)
         (setf (getf record :body) nil))
       (when (or (eq (getf record :kind) ':call) (getf record :markdown)
-                (getf record :entry-layout))
+                (getf record :entry-layout) (getf record :content-layout))
         (terminal-ui-fullscreen--index-record ui record))
       (clinedi:transcript-viewport-append
        (fullscreen-terminal-ui-viewport ui) text display :regions regions :tag (getf record :tag)

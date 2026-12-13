@@ -10,8 +10,11 @@
 (-> channel-view--refresh-history-bound (channel-view) null)
 (defun channel-view--refresh-history-bound (view)
   "Set the paging flag in the UI from the server and resident bounds. Hold the UI lock."
-  (setf (fullscreen-terminal-ui-history-more-p (channel-view-ui view))
-        (not (null (channel-view--history-before view))))
+  (let ((renderer (channel-view-records view)))
+    (setf (fullscreen-terminal-ui-history-more-p (channel-view-ui view))
+          (not (null (or (channel-view-history-cursor view)
+                         (and (terminal-channel-records-older-evicted-p renderer)
+                              (plusp (hash-table-count (terminal-channel-records-resident renderer)))))))))
   nil)
 
 (-> channel-view--load-transcript-history (channel-view &key (:initial-limit (option (integer 1)))) boolean)

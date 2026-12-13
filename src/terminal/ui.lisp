@@ -223,12 +223,25 @@ jumps between as messages. MENTION-FUNCTION completes @ participant names."
                     :visible-count *terminal-ui-visible-completions*
                     :arrangement   ':vertical))))
 
+(-> terminal-ui--call-with-lock (terminal-ui function) (values &rest t))
+(defun terminal-ui--call-with-lock (ui function)
+  "Call FUNCTION under the presentation lock with serialized nonrecursive admission."
+  (let ((presentation (terminal-ui-lock ui))
+        (admission    (terminal-ui-admission-lock ui)))
+    (if (sb-thread:holding-mutex-p presentation)
+        (funcall function)
+        (sb-sys:without-interrupts
+          (unwind-protect
+               (progn
+                 (sb-thread:with-mutex (admission)
+                   (sb-sys:with-local-interrupts (sb-thread:grab-mutex presentation)))
+                 (sb-sys:with-local-interrupts (funcall function)))
+            (when (sb-thread:holding-mutex-p presentation)
+              (sb-thread:release-mutex presentation)))))))
+
 (defmacro with-terminal-ui-locked ((ui) &body body)
-  "Run BODY while holding UI's recursive presentation lock."
-  (let ((locked-ui (gensym "UI")))
-    `(let ((,locked-ui ,ui))
-       (with-recursive-lock-held ((terminal-ui-lock ,locked-ui))
-         ,@body))))
+  "Run BODY under the recursive presentation lock with serialized admission."
+  `(terminal-ui--call-with-lock ,ui (lambda () ,@body)))
 
 (defgeneric terminal-ui-load-history (ui entries &key offset older-function newer-function)
   (:documentation
@@ -2309,12 +2322,10 @@ Each entry in MENTIONS contains a name, a style, and optionally a participant ID
                             (let ((mention (assoc name mentions :test #'string=)))
                               (values (second mention) (third mention)))))))))
 
-(-> terminal-ui--markdown-render
-    (list integer &key (:state list) (:base-directory pathname)) (values list list list))
-(defun terminal-ui--markdown-render (publication width &key state (base-directory (uiop:getcwd)))
-  "Return committed spans, speculative rows and reusable local state at WIDTH.
-Append-only streams consume new text once. Replay after resizing, source replacement,
-mention changes or completion, when trailing whitespace must be trimmed."
+(-> terminal-ui--markdown-advance
+    (list integer &key (:state list) (:base-directory pathname)) (values list list list boolean))
+(defun terminal-ui--markdown-advance (publication width &key state (base-directory (uiop:getcwd)))
+  "Return newly committed rows, speculative rows, reusable state and whether state was reused."
   (let* ((stream-p   (getf publication :stream-p))
          (finished-p (getf publication :finished-p))
          (source     (getf publication :source))
@@ -2327,7 +2338,8 @@ mention changes or completion, when trailing whitespace must be trimmed."
                           (equal base-directory (getf state :base-directory))
                           (eq #'highlight-lines (getf state :highlighter))
                           (<= (length previous) (length source))
-                          (string= previous source :end2 (length previous))))
+                          (or (getf publication :append-only-p)
+                              (string= previous source :end2 (length previous)))))
          (renderer   (if reuse-p (getf state :renderer)
                          (terminal-ui--markdown-renderer width :mentions mentions
                                                          :base-directory base-directory)))
@@ -2345,17 +2357,28 @@ mention changes or completion, when trailing whitespace must be trimmed."
                                         :pending          (if reuse-p (getf state :pending) "")
                                         :finished-p       finished-p
                                         :trailing-empty-p (not stream-p))
-      (let ((committed (if reuse-p (append (getf state :rows) rows) rows)))
-        (values
-         (append (getf publication :header)
-                 (loop for row in (if (and stream-p finished-p) (append committed (list nil)) committed)
-                       append (append row (list (terminal-span ':plain (string #\Newline)))))
-                 (getf publication :footer))
-         tail
-         (when (and stream-p (not finished-p))
-           (list :width width :source source :mentions mentions :highlighter #'highlight-lines
-                :base-directory base-directory
-                 :renderer renderer :rows committed :pending pending)))))))
+      (values rows tail
+              (when (and stream-p (not finished-p))
+                (list :width width :source source :mentions mentions :highlighter #'highlight-lines
+                      :base-directory base-directory :renderer renderer :pending pending))
+              (not (null reuse-p))))))
+
+(-> terminal-ui--markdown-render
+    (list integer &key (:state list) (:base-directory pathname)) (values list list list))
+(defun terminal-ui--markdown-render (publication width &key state (base-directory (uiop:getcwd)))
+  "Return committed spans, speculative rows and reusable local state at WIDTH."
+  (multiple-value-bind (rows tail next reuse-p)
+      (terminal-ui--markdown-advance publication width :state state :base-directory base-directory)
+    (let ((committed (if reuse-p (append (getf state :rows) rows) rows)))
+      (when next
+        (setf (getf next :rows) committed))
+      (values
+       (append (getf publication :header)
+               (loop for row in (if (and (getf publication :stream-p) (getf publication :finished-p))
+                                    (append committed (list nil)) committed)
+                     append (append row (list (terminal-span ':plain (string #\Newline)))))
+               (getf publication :footer))
+       tail next))))
 
 (defgeneric terminal-ui-stream-markdown (ui identifier &key source header mentions finished-p)
   (:documentation "Publish a semantic Markdown stream under a stable IDENTIFIER at UI's pane width."))

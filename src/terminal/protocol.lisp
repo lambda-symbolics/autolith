@@ -115,6 +115,10 @@ hide its side panel while such frames show, as during the boot screen."))
     :reader        terminal-ui-lock
     :type          t
     :documentation "The recursive lock serializing editor state and terminal writes.")
+   (admission-lock
+    :initform      (make-lock "Autolith terminal UI admission")
+    :reader        terminal-ui-admission-lock
+    :documentation "The mutex that orders nonrecursive presentation lock acquisition.")
    (terminal
     :initarg       :terminal
     :reader        terminal-ui-terminal
