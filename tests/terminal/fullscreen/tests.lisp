@@ -1813,7 +1813,7 @@
                                  (format nil "the expanded input aligns the binding values in ~A" short-line))))))
             (let* ((record     (gethash key (fullscreen-terminal-ui-presentation-records active)))
                    (entry      (funcall (getf record :expanded-entry-layout) 100))
-                   (invocation (application--tool-call-invocation "lisp.eval" item)))
+                   (invocation (application--tool-call-invocation (application--provider-call item))))
               (test-assert (find ':syntax-keyword entry :key #'terminal-span-style)
                            "expanded input uses the existing Lisp syntax renderer")
               (test-assert (and invocation

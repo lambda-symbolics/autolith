@@ -2631,6 +2631,37 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
          (plusp (length (string-trim '(#\Space #\Tab #\Newline #\Return) text)))
          text)))
 
+(-> application--provider-call (json-object) list)
+(defun application--provider-call (item)
+  "Decode the arguments of a provider call once for presentation and reflow."
+  (let ((source (json-get item "arguments")))
+    (list :name (function-call-canonical-name item) :call-id (json-get item "call_id")
+          :arguments (if (non-empty-string-p source)
+                         (handler-case
+                             (let ((arguments (application--transcript-json source)))
+                               (and (json-object-p arguments) arguments))
+                           (json-error ()
+                             nil))
+                         (json-object)))))
+
+(-> application--tool-call-invocation (list) (option string))
+(defun application--tool-call-invocation (call)
+  "Return a Lisp invocation if CALL has a name and a complete argument object."
+  (when (and (non-empty-string-p (getf call :name)) (getf call :arguments))
+    (application-operation-tool-call-form (getf call :name) (getf call :arguments))))
+
+(-> application--call-entry (application list (option string)) list)
+(defun application--call-entry (application call label)
+  "Present CALL under LABEL and retain its canonical name for clicks."
+  (let ((name (getf call :name)))
+    (if (equal name "web_search")
+        (application--transcript-entry application :style  ':tool
+                                                  :header "▸ (web search)"
+                                                  :detail (getf call :text))
+        (let ((*application-tool-presentation-label* label)
+              (*application-tool-call-invocation*    (application--tool-call-invocation call)))
+          (application-tool-call-entry (application--find-tool application name) application call)))))
+
 (-> response-item-entry
     (application json-object &key (:timestamp (option timestamp))
                                  (:tool-label (option string)))
@@ -2652,36 +2683,13 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
            (when summary
              (application--reasoning-summary-entry application summary)))))
       ((string= (or type "") "function_call")
-       (let* ((*application-tool-presentation-label* tool-label)
-              (canonical-name                        (function-call-canonical-name item))
-              (tool                                  (application--find-tool application canonical-name))
-              (*application-tool-call-invocation*    (application--tool-call-invocation
-                                                      canonical-name item)))
-         (application-tool-call-entry tool application item)))
+       (application--call-entry application (application--provider-call item) tool-label))
       ((string= (or type "") "web_search_call")
-       (application--transcript-entry
-        application
-        :style  ':tool
-        :header "▸ (web search)"
-        :detail (let ((detail (web-search-call-detail item)))
-                  (and (non-empty-string-p detail)
-                       detail))))
+       (application--call-entry application (list :name "web_search" :text (web-search-call-detail item)) nil))
       ((string= (or type "") "tool_search_output")
        (application--tool-search-entry application item))
       (t
        nil))))
-
-(-> application--tool-call-invocation ((option string) json-object) (option string))
-(defun application--tool-call-invocation (canonical-name call)
-  "Return the local Lisp call repeating function CALL, or NIL when it cannot.
-
-A call without a name, or whose arguments do not decode to one JSON object,
-has no faithful invocation."
-  (let ((arguments (application--function-call-arguments call)))
-    (when (and (non-empty-string-p canonical-name)
-               (or arguments
-                   (not (non-empty-string-p (json-get call "arguments")))))
-      (application-operation-tool-call-form canonical-name arguments))))
 
 (-> application--job-completion-message-p (list) boolean)
 (defun application--job-completion-message-p (properties)
@@ -2795,6 +2803,8 @@ A channel message shows its sender and channel instead of an operation."
           :header    (format nil "● ~A" (application-agent-name application))
           :detail    (format nil "yielded (~D jobs will wake AL soon)" count)
           :timestamp (getf (rest record) :time)))))
+    (:tool-call
+     (application--call-entry application (rest record) (getf (rest record) :label)))
     (:tool-result
      (let* ((*application-tool-presentation-label* (getf (rest record) :tool-label))
             (canonical-name                        (getf (rest record) :tool))
@@ -3013,6 +3023,8 @@ A channel message shows its sender and channel instead of an operation."
             (setf kind ':reasoning))
            (t
             (setf kind ':message)))))
+      (:tool-call
+       (setf group (if single-row-p (getf properties :name) ':call)))
       (:tool-result
        (cond
          ((application--tool-execution-handoff record)

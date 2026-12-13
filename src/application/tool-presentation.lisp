@@ -36,17 +36,6 @@
 (defvar *application-provider-call-presentation* nil
   "The provider function call currently being rendered as one transcript entry.")
 
-(-> application--function-call-arguments (json-object) (option json-object))
-(defun application--function-call-arguments (call)
-  "Decode exactly one CALL argument object, returning NIL when it is malformed."
-  (let ((source (json-get call "arguments")))
-    (when (non-empty-string-p source)
-      (handler-case
-          (let ((arguments (application--transcript-json source)))
-            (and (json-object-p arguments) arguments))
-        (json-error ()
-          nil)))))
-
 (-> application--lisp-simple-symbol-name-p (string) boolean)
 (defun application--lisp-simple-symbol-name-p (name)
   "Return whether NAME is a conservative unescaped Lisp symbol token."
@@ -611,12 +600,12 @@ structural discriminator as a readable heading instead."
              :limit                 *application-tool-call-lines*)))))
 
 (-> application--generic-tool-call-entry
-    (application json-object &key (:name (option string)) (:arguments (option json-object))
+    (application list &key (:name (option string)) (:arguments (option json-object))
                                   (:detail (option string)))
     list)
 (defun application--generic-tool-call-entry
-    (application call &key (name (or *application-tool-presentation-label* (function-call-canonical-name call)))
-                           (arguments (application--function-call-arguments call))
+    (application call &key (name (or *application-tool-presentation-label* (getf call :name)))
+                           (arguments (getf call :arguments))
                            detail)
   "Render CALL with the given NAME and decoded ARGUMENTS."
   (application--tool-entry
@@ -627,33 +616,28 @@ structural discriminator as a readable heading instead."
    :rows   (application--generic-argument-rows application arguments)))
 
 (defmethod application-tool-call-entry :around
-    ((tool t) (application application) (call hash-table))
+    ((tool t) (application application) (call list))
   "Use Lisp keyword labels for CALL's argument fields, without changing results."
   (declare (ignore tool application))
   (let ((*application-provider-call-presentation* call))
     (call-next-method)))
 
-(defmethod application-tool-call-entry :around
-    ((tool mcp-provider-tool) (application application) (call hash-table))
-  "Render MCP identity labels without changing the provider call or dispatch names."
-  (let ((display-call (make-hash-table :test (hash-table-test call))))
-    (maphash (lambda (key value) (setf (gethash key display-call) value)) call)
-    (setf (gethash "namespace" display-call) (tool-display-namespace tool)
-          (gethash "name" display-call)
-          (mcp-tool-name (mcp-provider-tool-raw-tool tool)))
-    (call-next-method tool application display-call)))
+(defmethod application-tool-call-entry ((tool mcp-provider-tool) (application application) (call list))
+  "Show the server and operation names without changing the dispatch identity."
+  (application--generic-tool-call-entry
+   application call :name (or *application-tool-presentation-label* (tool-display-name tool))))
 
 (defmethod application-tool-call-entry
-    ((tool t) (application application) (call hash-table))
+    ((tool t) (application application) (call list))
   "Present CALL using the generic readable argument layout."
   (declare (ignore tool))
   (application--generic-tool-call-entry application call))
 
 (defmethod application-tool-call-entry
-    ((tool papercut-report-tool) (application application) (call hash-table))
+    ((tool papercut-report-tool) (application application) (call list))
   "Present papercut.report's title without duplicating its complete body."
   (declare (ignore tool))
-  (let* ((arguments (application--function-call-arguments call))
+  (let* ((arguments (getf call :arguments))
          (title     (and arguments (json-get arguments "title"))))
     (application--tool-entry
      application
@@ -666,10 +650,10 @@ structural discriminator as a readable heading instead."
 
 ;;; Tool call specializations
 
-(-> application--procedure-call-entry (application json-object) (option list))
+(-> application--procedure-call-entry (application list) (option list))
 (defun application--procedure-call-entry (application call)
   "Return the named procedure call, or NIL if CALL has no faithful display form."
-  (let* ((arguments (application--function-call-arguments call))
+  (let* ((arguments (getf call :arguments))
          (name      (and arguments (json-get arguments "id"))))
     (when (rule-name-p name)
       (multiple-value-bind (keywords present-p) (gethash "arguments" arguments)
@@ -682,27 +666,27 @@ structural discriminator as a readable heading instead."
            :detail    "procedure"))))))
 
 (defmethod application-tool-call-entry
-    ((tool procedure-run-tool) (application application) (call hash-table))
+    ((tool procedure-run-tool) (application application) (call list))
   "Present CALL as the procedure name and direct keyword arguments."
   (or (application--procedure-call-entry application call) (call-next-method)))
 
 (defmethod application-tool-call-entry
-    ((tool null) (application application) (call hash-table))
+    ((tool null) (application application) (call list))
   "Present recorded procedure calls even if the procedure tool is unavailable."
-  (or (and (equal (function-call-canonical-name call) "procedure.run")
+  (or (and (equal (getf call :name) "procedure.run")
            (application--procedure-call-entry application call))
       (call-next-method)))
 
-(-> application--lisp-input-description (application json-object string) list)
+(-> application--lisp-input-description (application list string) list)
 (defun application--lisp-input-description (application call argument-name)
   "Retain CALL's decoded display data without rendering its expanded source."
   (application--transcript-source-value
    (list ':source-input call argument-name *application-tool-call-invocation*)
    (lambda ()
-     (let* ((arguments     (application--function-call-arguments call))
+     (let* ((arguments     (getf call :arguments))
             (value         (and arguments (json-get arguments argument-name)))
             (restart-value (and arguments (json-get arguments "restart-value")))
-            (tool-name     (function-call-canonical-name call)))
+            (tool-name     (getf call :name)))
         (list :version 1 :header (format nil "▸ ~A" tool-name)
               :sources        (if (and (vectorp value) (not (stringp value)) (every #'stringp value))
                                   (coerce value 'list)
@@ -711,7 +695,7 @@ structural discriminator as a readable heading instead."
                                 (application--argument-fields arguments :excluded-keys (list argument-name "restart-value")))
               :restart-value  (and (stringp restart-value) restart-value)
               :input-key      (when (terminal-ui-fullscreen-p (application-ui application))
-                                (application--tool-outcome-key application ':call (json-get call "call_id")))
+                                (application--tool-outcome-key application ':call (getf call :call-id)))
               :invocation     *application-tool-call-invocation*
               :detail         (application--turn-timestamp-text application nil)
               :line-limit     *application-tool-call-lines*
@@ -825,7 +809,7 @@ structural discriminator as a readable heading instead."
              when row
                append (application--tool-row-spans-at-columns columns row))))))
 
-(-> application--lisp-call-entry (application json-object string) list)
+(-> application--lisp-call-entry (application list string) list)
 (defun application--lisp-call-entry (application call argument-name)
   "Return syntax-highlighted Lisp input that a click expands in the fullscreen transcript."
   (application--source-input-entry
@@ -958,12 +942,10 @@ structural discriminator as a readable heading instead."
             rows)))))
 
 (defmethod application-tool-call-entry
-    ((tool plan-update-tool) (application application) (call hash-table))
+    ((tool plan-update-tool) (application application) (call list))
   "Present plan.update as a wrapped checklist."
   (declare (ignore tool))
-  (let ((rows
-          (application--plan-update-rows
-           application (application--function-call-arguments call))))
+  (let ((rows (application--plan-update-rows application (getf call :arguments))))
     (application--tool-entry
      application
      :style  ':tool
@@ -972,19 +954,6 @@ structural discriminator as a readable heading instead."
               (list (list (terminal-span ':dim "• ")
                           (terminal-span ':strong "updated plan")))
               rows))))
-
-(-> application--task-run-arguments
-    (task-run-tool json-object)
-    (option json-object))
-(defun application--task-run-arguments (tool call)
-  "Decode CALL through TOOL's exact task JSON policy, or return NIL."
-  (let ((source (json-get call "arguments")))
-    (when (non-empty-string-p source)
-      (handler-case
-          (let ((arguments (tool-decode-arguments tool source)))
-            (and (json-object-p arguments) arguments))
-        (error ()
-          nil)))))
 
 (-> application--task-run-summary-text (string) string)
 (defun application--task-run-summary-text (text)
@@ -1032,9 +1001,10 @@ structural discriminator as a readable heading instead."
              (format nil "invalid task request: ~A" condition))))))
 
 (defmethod application-tool-call-entry
-    ((tool task-run-tool) (application application) (call hash-table))
+    ((tool task-run-tool) (application application) (call list))
   "Present child.spawn children as structured assignment previews."
-  (let ((arguments (application--task-run-arguments tool call)))
+  (declare (ignore tool))
+  (let ((arguments (getf call :arguments)))
     (application--tool-entry
      application
      :style  ':tool
@@ -1349,10 +1319,10 @@ declared operation coordinates."
                        (format nil "… +~D more operation~:P" omitted))))))))))
 
 (defmethod application-tool-call-entry
-    ((tool shell-run-tool) (application application) (call hash-table))
+    ((tool shell-run-tool) (application application) (call list))
   "Present shell.run arguments immediately above the shell source rail."
   (declare (ignore tool))
-  (let* ((arguments (application--function-call-arguments call))
+  (let* ((arguments (getf call :arguments))
          (command   (or (and arguments (json-get arguments "command")) "")))
     (application--tool-entry
      application
@@ -1366,15 +1336,15 @@ declared operation coordinates."
                                                 :prompt   "$ ")))))
 
 (defmethod application-tool-call-entry
-    ((tool lisp-source-input) (application application) (call hash-table))
+    ((tool lisp-source-input) (application application) (call list))
   "Present the call's Lisp source as bounded, highlighted source and its other arguments above it."
   (application--lisp-call-entry application call (tool-source-argument tool)))
 
 (defmethod application-tool-call-entry
-    ((tool self-set-tool) (application application) (call hash-table))
+    ((tool self-set-tool) (application application) (call list))
   "Present a self.set binding and syntax-highlighted value form."
   (declare (ignore tool))
-  (let* ((arguments (application--function-call-arguments call))
+  (let* ((arguments (getf call :arguments))
          (value
            (application--presentation-value
             (or (and arguments (json-get arguments "value")) ""))))

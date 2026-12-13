@@ -84,22 +84,16 @@ Callers hold the lock of UI while they read or update this state."
 
 (-> terminal-channel-records--tool (list) list)
 (defun terminal-channel-records--tool (record)
-  "Reconstruct the input of the original renderer from a semantic call or result."
+  "Return a call or result with native arguments and its scoped identifier."
   (let* ((data   (getf record :data))
          (name   (getf data :name))
-         (id     (prin1-to-string (getf data :call-id)))
-         (fields (list :seq (first (getf record :order)) :tool-label (getf data :label))))
+         (fields (list :seq (first (getf record :order)) :call-id (getf data :call-id))))
     (if (eq (getf record :kind) ':tool-result)
-        (list* :tool-result :tool name :call-id id :status (getf data :status)
+        (list* :tool-result :tool name :tool-label (getf data :label) :status (getf data :status)
                :output (getf data :text) :details (terminal-channel-records--result-details data) fields)
-        (let* ((arguments (application-client--command-value (getf data :arguments)))
-               (dot       (position #\. name))
-               (item      (json-object "type" (if (equal name "web_search") "web_search_call" "function_call")
-                                       "call_id" id "name" (if dot (subseq name (1+ dot)) name)
-                                       "arguments" (json-encode arguments))))
-          (when dot
-            (setf (gethash "namespace" item) (subseq name 0 dot)))
-          (list* :provider-item :wire-json (json-encode item) fields)))))
+        (let ((arguments (application-client--command-value (getf data :arguments))))
+          (list* :tool-call :name name :label (getf data :label) :text (getf data :text)
+                 :arguments (and (hash-table-p arguments) (json-normalize arguments)) fields)))))
 
 (-> terminal-channel-records--mention-bindings (t) list)
 (defun terminal-channel-records--mention-bindings (mentions)

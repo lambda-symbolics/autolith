@@ -243,7 +243,7 @@
       (dolist (target (list uri relative absolute))
         (let* ((arguments (json-object "uri" target "base-revision" (resource-observation-state-alias state)
                                        "operations" operations))
-               (call      (agent-test-call :namespace "resource" :name "edit" :arguments (json-encode arguments)))
+               (call      (list :name "resource.edit" :arguments arguments))
                (spans     (application-tool-call-entry tool application call))
                (text      (uiop:split-string (terminal--spans-text spans) :separator '(#\Newline)))
                (inserted  (position-if (lambda (row) (search "inserted" row)) text))

@@ -1349,7 +1349,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                (application-input-controller--process-event controller ':escape)
                                (application-input-controller--deliver-turn-cancellation controller)
                                (setf tool-state ':completed))))))
-      (application-tool-call-entry tool application (agent-test-call :name "gate"))
+      (application-tool-call-entry tool application '(:name "gate"))
       (tool-registry-register registry tool)
       (queued-recording-terminal-enqueue terminal '(:insert "run the gated tool"))
       (queued-recording-terminal-enqueue terminal ':submit)

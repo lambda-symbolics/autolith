@@ -136,13 +136,14 @@
           ((member type '("function_call" "web_search_call") :test #'equal)
            (let ((id (or (provider-item-call-identifier item) (json-get item "id"))))
              (when (stringp id)
-               (values ':tool-call
-                        (list :call-id  (application-transcript--call-id scope id)
-                             :name      (if (equal type "function_call")
-                                            (or (function-call-canonical-name item) "tool")
-                                            "web_search")
-                             :arguments (application-transcript--arguments
-                                         (json-get item "arguments"))))))))))))
+               (let ((call-id (application-transcript--call-id scope id)))
+                 (values ':tool-call
+                         (if (equal type "web_search_call")
+                             (application-transcript--text ':plain (web-search-call-detail item)
+                                                           :name "web_search" :call-id call-id :arguments '(:object))
+                             (list :call-id   call-id
+                                   :name      (or (function-call-canonical-name item) "tool")
+                                   :arguments (application-transcript--arguments (json-get item "arguments"))))))))))))))
 
 (-> application-transcript--operation-request (list) (values keyword list))
 (defun application-transcript--operation-request (request)

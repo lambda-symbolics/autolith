@@ -250,10 +250,10 @@ observation. Otherwise return FUNCTION's values."
       uri))
 
 (defmethod application-tool-call-entry
-    ((tool resource-edit-tool) (application application) (call hash-table))
+    ((tool resource-edit-tool) (application application) (call list))
   "Present resource.edit operations through resource-specific change adapters."
   (declare (ignore tool))
-  (let* ((arguments  (application--function-call-arguments call))
+  (let* ((arguments  (getf call :arguments))
          (uri        (let ((value (and arguments (json-get arguments "uri"))))
                        (if (stringp value) (resource-tool-identity value) "")))
          (revision

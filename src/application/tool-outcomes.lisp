@@ -5,7 +5,7 @@
 (-> application--tool-outcome-key (application keyword t) (option list))
 (defun application--tool-outcome-key (application kind identifier)
   "Scope a provider call or job IDENTIFIER to APPLICATION's conversation."
-  (when (non-empty-string-p identifier)
+  (when (or (non-empty-string-p identifier) (consp identifier))
     (list kind
           (conversation-identifier (application-conversation application))
           identifier)))
@@ -101,24 +101,25 @@
 
 METADATA-ONLY-P suppresses formatted outcome bodies during history selection."
   (case (first record)
-    (:provider-item
-     (let* ((wire-json (getf (rest record) :wire-json))
-            (item      (if item-supplied-p
-                           item
-                           (and (stringp wire-json) (application--transcript-json wire-json))))
-            (call-key  (when (function-call-item-p item)
-                         (application--tool-outcome-key
-                          application ':call (json-get item "call_id")))))
-       (when call-key
-         (let* ((tool     (application--find-tool application (function-call-canonical-name item)))
+    ((:provider-item :tool-call)
+     (let* ((native-p (eq (first record) ':tool-call))
+            (fields   (rest record))
+            (wire     (getf fields :wire-json))
+            (item     (if item-supplied-p item (and wire (application--transcript-json wire))))
+            (id       (if native-p (getf fields :call-id)
+                          (and (function-call-item-p item) (json-get item "call_id"))))
+            (name     (if native-p (getf fields :name) (and id (function-call-canonical-name item))))
+            (call-key (application--tool-outcome-key application ':call id)))
+       (when (and call-key (not (equal name "web_search")))
+         (let* ((tool     (application--find-tool application name))
                 (source-p (typep tool 'lisp-source-input)))
            (append
             (list :kind ':call :call-key call-key :state ':pending :expandable-input-p source-p)
             (when (and source-p (not metadata-only-p))
-              (let ((*application-tool-call-invocation*
-                      (application--tool-call-invocation (function-call-canonical-name item) item)))
+              (let* ((call                              (if native-p fields (application--provider-call item)))
+                     (*application-tool-call-invocation* (application--tool-call-invocation call)))
                 (list :source-input
-                      (application--lisp-input-description application item (tool-source-argument tool))))))))))
+                      (application--lisp-input-description application call (tool-source-argument tool))))))))))
     (:tool-result
      (application--tool-result-outcome application record entry :metadata-only-p metadata-only-p))
     (:message
