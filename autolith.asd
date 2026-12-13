@@ -282,6 +282,7 @@
                                                          (:file "git")
                                                          (:file "preflight")
                                                          (:file "verify")
+                                                         (:file "operations")
                                                          (:file "tools")
                                                          (:file "installation")
                                                          (:file "changes")

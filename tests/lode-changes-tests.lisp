@@ -153,7 +153,6 @@
       (test-assert (tool-registry-find registry "lode" name)
                    (format nil "the lode.~A tool is registered" name)))))
 
-
 (-> test-lode-change-commands-register () null)
 (defun test-lode-change-commands-register ()
   "Test that the lode change commands are registered."

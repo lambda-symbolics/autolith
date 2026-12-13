@@ -103,10 +103,12 @@
   (typecase entry
     (string entry)
     (symbol (symbol-name entry))
-    (cons (let ((first (first entry)))
-            (cond ((stringp first) first)
-                  ((eq first ':version) (second entry))
-                  (t nil))))))
+    (cons (case (first entry)
+            (:feature (lode-verification--dependency-name (third entry)))
+            (:version (second entry))
+            (:require nil)
+            (otherwise (let ((first (first entry)))
+                         (when (stringp first) first)))))))
 
 (-> lode-verification--manifest-dependency-names (pathname) list)
 (defun lode-verification--manifest-dependency-names (manifest-path)
