@@ -610,6 +610,7 @@
   test-annealing-background-scheduler
   test-annealing-review-progress
   test-annealing-modeline
+  test-annealing-client-progress
   test-annealing-rule-proposals)
 
 (define-test-suite diagnosis

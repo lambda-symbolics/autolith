@@ -229,6 +229,7 @@
                           :keybinds         (application-client--keybinds application configuration)
                           :terminal-theme   (bounded-string (symbol-name (config :terminal-theme configuration)) :limit 64)
                           :compacting-p     (application-compacting-p application)
+                          :annealing-progress (annealing-progress-snapshot configuration)
                           :provider         (config :model-provider configuration)
                           :permission-mode  (application-permission-mode application)
                           :permission-modes (application-client-permission-modes)

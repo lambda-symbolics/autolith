@@ -125,12 +125,13 @@ Include the parameters and documentation of the procedures."
     (application)
   (let ((configuration (application-configuration application))
         (conversation  (application-conversation application)))
-    (if (annealing-enabled-p configuration)
-        (progn
-          (experience-recover-compactions configuration conversation)
-          (unless (annealing-start configuration :force-p     t
-                                                :conversation conversation
-                                                :observer     (application-agent-observer application))
-            (application-present application (application-hint-line "no new experience or due definitions to review"))))
+      (if (annealing-enabled-p configuration)
+          (progn
+            (experience-recover-compactions configuration conversation)
+            (if (annealing-start configuration :force-p     t
+                                              :conversation conversation
+                                              :observer     (application-agent-observer application))
+                (application-clients-publish-state application)
+                (application-present application (application-hint-line "no new experience or due definitions to review"))))
         (application-present application (application-hint-line "annealing is disabled; use (settings :annealing-p t) to enable it"))))
   ':continue)

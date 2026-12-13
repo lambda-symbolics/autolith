@@ -3329,6 +3329,18 @@ seen can offer the notice again."
                (terminal-ui-compaction-started-at ui) nil)
          (terminal-ui--paint-live ui)))))
   ui)
+(defgeneric terminal-ui-set-annealing-progress (ui progress)
+  (:documentation
+   "Replace UI's shared annealing progress and request a modeline repaint."))
+
+(defmethod terminal-ui-set-annealing-progress ((ui terminal-ui) progress)
+  "Replace UI's shared annealing progress and request a modeline repaint."
+  (with-terminal-ui-locked (ui)
+    (unless (equal progress (terminal-ui-annealing-snapshot ui))
+      (setf (terminal-ui-annealing-snapshot ui) (and progress (copy-list progress)))
+      (when (terminal-ui-started-p ui)
+        (terminal-ui--paint-live ui))))
+  ui)
 
 (defgeneric terminal-ui-set-idle-status-details (ui details)
   (:documentation

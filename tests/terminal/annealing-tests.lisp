@@ -101,3 +101,24 @@
               (test-assert (and (search "rule update" text) (search "procedure update" text))
                           "the transcript identifies both kinds of definition")))))))
   nil)
+
+(-> test-annealing-client-progress () null)
+(defun test-annealing-client-progress ()
+  "Test that a hosted client installs and clears shared annealing progress."
+  (let ((client (terminal-ui-create :terminal (make-instance 'recording-terminal)
+                                    :fullscreen-p t)))
+    (test-assert (null (terminal-ui--annealing-progress client))
+                 "a client without progress renders no annealing label")
+    (terminal-ui-set-annealing-progress
+     client '(:phase "review" :completed 0 :total 0 :status :running))
+    (test-assert (equal "review" (getf (terminal-ui--annealing-progress client) :phase))
+                 "the client renders the progress it receives")
+    (test-assert (find ':annealing-progress
+                       (terminal-ui--status-row-at client 1 80)
+                       :key #'first)
+                 "the received progress contributes the flashing label")
+    (terminal-ui-set-annealing-progress
+     client '(:phase "complete" :completed 8 :total 8 :status :completed))
+    (test-assert (null (terminal-ui--annealing-progress client))
+                 "a completed snapshot clears the label"))
+  nil)
