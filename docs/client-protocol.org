@@ -741,3 +741,42 @@ approval.
 Handle key bindings, editing and layout locally. To display more history,
 request older pages until the transcript fills the pane or you reach the
 first record. Lay out the same records again after a resize.
+
+** Fact manager
+
+For =:kind :fact-manager=, read =:mode= in =:content= on each revision.
+In =:browse= mode, display =:choices= from =:offset=. Select the choice
+whose =:id= matches =:default-id=. Use =:focus= to start in the list or the
+detail pane. The number of matches is =:count=. The number of facts before
+filtering is =:total=.
+
+To inspect a visible choice, send the ID as the value of =:inspect=. To
+scroll or resize, send =:window=. Count =index= and =top= from zero in the
+full list of matches. For example, to select the eighteenth match and show
+ten rows from the thirteenth match, send:
+
+#+begin_src lisp
+(:answer-interaction :id 8 :channel-id "c23" :subscription-id "1"
+                     :operation-id "s7:4" :interaction-id "i9"
+                     :revision 3 :action :window
+                     :value (:object ("index" 17) ("top" 12) ("limit" 10)))
+#+end_src
+
+Use the returned =:offset= even if it differs from the requested top row.
+Send the full query for =:search=. To change scope, use the action for the
+new scope. To reload the facts, send =:refresh=.
+
+The =:detail= field contains the =:id= and styled =:spans= of the selected
+fact. If nothing is selected, the value is nil. Display the spans in order.
+A span can include =:action= for a widget. In browse and edit modes, display
+=:message= as a list of spans.
+
+- After =:new= or =:edit=, wait for =:mode :edit=. Populate the editor from
+  =:fields=. Send =:save= with an object that contains four strings: =title=,
+  =tags= (comma separated), =scope= and =content=. After a successful save,
+  return to the browser. On error, display the draft and the error message.
+- After =:forget=, wait for =:mode :forget=. Ask for confirmation using the
+  returned =:label=. Send =:confirm= to forget the selected fact. Display
+  the result in the browser.
+- Send =:back= to discard a draft or decline confirmation and return to the
+  browser. Send =:cancel= to close the fact manager from any mode.
