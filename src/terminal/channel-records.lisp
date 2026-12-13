@@ -51,33 +51,19 @@ Callers hold the lock of UI while they read or update this state."
 
 (-> terminal-channel-records--result-details (list) list)
 (defun terminal-channel-records--result-details (data)
-  "Decode the display fields allowed in a projected result."
-  (flet ((field (key pairs)
-           (second (assoc key pairs :test #'equal))))
-    (let* ((details (getf data :details))
-           (streams (field "output-streams" details))
-           (edit    (field "resource-edit" details))
-           (job     (and (getf data :call-id) (getf data :job-id))))
-      (cond
-        (job
-         (list :tool-execution :handed-off-p t :job (list :id job :state ':running)))
-        (streams
-         (list :output-streams
-               (loop for sample in streams
-                     collect (list :stream        (cond
-                                                    ((equal (field "stream" sample) "stderr")
-                                                     ':stderr)
-                                                    ((equal (field "stream" sample) "stdout")
-                                                     ':stdout)
-                                                    (t
-                                                     ':combined))
-                                   :head (field "head" sample) :tail (field "tail" sample)
-                                   :omitted-bytes (field "omitted-bytes" sample)))))
-        (edit
-         (list :resource-edit (list :summary             (application--first-line-summary (getf data :text))
-                                    :delimiter-warning-p (field "delimiter-warning-p" edit))))
-        ((and (equal (getf data :name) "shell.run") (eq (getf data :status) ':error))
-         (list :shell-invocation-diagnostic-p t))))))
+  "Return the projected display plist with locally derived presentation fields."
+  (let* ((details (getf data :details))
+         (edit    (getf details :resource-edit))
+         (job     (and (getf data :call-id) (getf data :job-id))))
+    (cond
+      (job
+       (list :tool-execution :handed-off-p t :job (list :id job :state ':running)))
+      (edit
+       (list :resource-edit (list* :summary (application--first-line-summary (getf data :text)) edit)))
+      ((and (equal (getf data :name) "shell.run") (eq (getf data :status) ':error) (null details))
+       (list :shell-invocation-diagnostic-p t))
+      (t
+       details))))
 
 (-> terminal-channel-records--tool (list) list)
 (defun terminal-channel-records--tool (record)
@@ -87,9 +73,9 @@ Callers hold the lock of UI while they read or update this state."
         (list :tool-result :tool (getf data :name) :tool-label (getf data :label) :call-id (getf data :call-id)
               :status (getf data :status) :output (getf data :text)
               :details (terminal-channel-records--result-details data))
-        (let ((arguments (application-client--command-value (getf data :arguments)))
-              (call      (copy-list data)))
-          (setf (getf call :arguments) (and (hash-table-p arguments) (json-normalize arguments)))
+        (let ((call (copy-list data)))
+          (when (eq (getf call :arguments) ':null)
+            (setf (getf call :arguments) nil))
           (cons ':tool-call call)))))
 
 (-> terminal-channel-records--mention-bindings (t) list)

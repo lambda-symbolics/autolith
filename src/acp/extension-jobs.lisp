@@ -12,9 +12,8 @@
                       ((:tool-call :tool-result)
                        (let ((fields (copy-list data)))
                          (setf (getf fields :call-id) (format nil "~D:~A" (getf data :turn-sequence) (getf data :call-id)))
-                         (if (eq kind ':tool-call)
-                             (setf (getf fields :arguments) (agentcomms:json-decode (getf data :arguments)))
-                             (setf (getf fields :text) (getf data :output)))
+                         (when (eq kind ':tool-result)
+                           (setf (getf fields :text) (getf data :output)))
                          (list :kind kind :data fields)))
                       (otherwise
                        record))))

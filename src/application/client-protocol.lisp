@@ -58,57 +58,64 @@
 (define-condition application-client-invalid-argument (autolith-error) ()
   (:documentation "A client argument has an invalid data representation."))
 
-(-> application-client--json-data (t) t)
-(defun application-client--json-data (value)
-  "Project JSON objects and arrays into tagged native values."
-  (portable-value-map
-   value
-   (lambda (item child)
-     (flet ((member-value (member)
-              "Project a JSON member and retain an explicit null marker."
-              (let ((projected (funcall child member)))
-                (if (null member) ':null projected))))
-       (typecase item
-         (hash-table
-          (cons :object (loop for key being the hash-keys of item using (hash-value member)
-                              collect (list (if (stringp key)
-                                                (funcall child key)
-                                                (error 'application-client-unavailable
-                                                       :reason "JSON object keys must be strings."))
-                                            (member-value member)))))
-         (string
-          item)
-         (vector
-          (cons :array (map 'list #'member-value item)))
-         (null
-          ':null)
-         (t
-          (unless (json-false-p item) item)))))
-   :containers-p t :proper-lists-p t
-   :maximum-depth 32 :maximum-nodes 16384 :list-node-policy ':container))
+(-> application-client--json-scalar (t) t)
+(defun application-client--json-scalar (value)
+  "Encode standalone JSON null and false with the native scalar conventions."
+  (cond
+    ((null value)
+     ':null)
+    ((json-false-p value)
+     nil)
+    (t
+     value)))
 
-(-> application-client--structured-data-p (t) boolean)
-(defun application-client--structured-data-p (value)
-  "Return true for a tagged structured object or array."
-  (and (consp value) (not (null (member (first value) '(:object :array))))))
-
-(-> application-client--structured-value (t) t)
-(defun application-client--structured-value (value)
-  "Decode the wire representation or reject a malformed structured argument."
-  (handler-case (cl-llm-provider-api:output-sexp->json value)
-    (error ()
-      (error 'application-client-invalid-argument :message "Invalid structured argument."))))
+(-> application-client--json-data (t &key (:owned-p boolean)) t)
+(defun application-client--json-data (value &key owned-p)
+  "Return bounded native JSON values. If OWNED-P is true, normalize collections in place."
+  (application-client--json-scalar
+   (portable-value-map
+    value
+    (lambda (item child)
+      (cond
+        ((or (null item) (eq item ':null))
+         nil)
+        ((or (eq item t) (json-false-p item))
+         item)
+        ((stringp item)
+         (when (> (length item) 262144)
+           (error 'application-client-invalid-argument :message "The JSON string exceeds its character limit."))
+         (if owned-p item (copy-seq item)))
+        ((hash-table-p item)
+         (let* ((reuse-p (and owned-p (eq (hash-table-test item) 'equal)))
+                (object  (if reuse-p item (make-hash-table :test #'equal))))
+           (maphash (lambda (key member)
+                      (unless (and (stringp key) (or reuse-p (not (nth-value 1 (gethash key object)))))
+                        (error 'application-client-invalid-argument :message "JSON object keys must be unique strings."))
+                      (setf (gethash (funcall child key) object) (funcall child member)))
+                    item)
+           object))
+        ((vectorp item)
+         (if owned-p
+             (progn
+               (dotimes (index (length item))
+                 (setf (aref item index) (funcall child (aref item index))))
+               item)
+             (map 'vector child item)))
+        ((or (and (integerp item) (<= (integer-length item) 256))
+             (and (floatp item) (world-frame--finite-float-p item)))
+         item)
+        (t
+         (error 'application-client-invalid-argument :message "The value has no JSON representation."))))
+    :containers-p t :proper-lists-p t
+    :list (lambda (items)
+            (declare (ignore items))
+            (error 'application-client-invalid-argument :message "JSON collections must be hashes or vectors."))
+    :maximum-depth 32 :maximum-nodes 16384 :list-node-policy ':container)))
 
 (-> application-client--command-value (t) t)
 (defun application-client--command-value (value)
-  "Convert tagged native arguments to the objects used by command handlers."
-  (cond
-    ((eq value ':null)
-     nil)
-    ((application-client--structured-data-p value)
-     (application-client--structured-value value))
-    (t
-     value)))
+  "Return native command values with the scalar null marker decoded."
+  (if (eq value ':null) nil value))
 
 
 ;;;; -- Application Dispatch --

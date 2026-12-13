@@ -230,7 +230,7 @@ Reread only overlapping blocks. Stop at the first span rejected by COLLECTOR."
                      (lambda ()
                        (list :call-id       (json-get item "call_id")
                              :name          (function-call-canonical-name item)
-                             :arguments     (json-get item "arguments")
+                             :arguments     (application-transcript--arguments (json-get item "arguments"))
                              :turn-sequence turn-sequence)))))))
       (:tool-result
        (funcall emit ':tool-result

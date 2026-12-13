@@ -7,36 +7,10 @@
 
 (-> acp-json->native (t) t)
 (defun acp-json->native (value)
-  "Convert a bounded JSON value to the native structured value grammar."
-  (handler-case
-      (portable-value-map
-       value
-       (lambda (item child)
-         (cond
-           ((argo:json-false-p item)
-            nil)
-           ((or (null item) (eq item ':null))
-            ':null)
-           ((eq item t)
-            t)
-           ((stringp item)
-            (when (> (length item) 262144)
-              (agentcomms:acp-invalid-params "The JSON string exceeds its character limit."))
-            item)
-           ((hash-table-p item)
-            (cons ':object
-                  (loop for key being the hash-keys of item using (hash-value member)
-                        collect (progn
-                                  (unless (stringp key)
-                                    (agentcomms:acp-invalid-params "A JSON object key is not a string."))
-                                  (list (funcall child key) (funcall child member))))))
-           ((vectorp item)
-            (cons ':array (map 'list child item)))
-           ((or (floatp item) (and (integerp item) (<= (integer-length item) 256)))
-            item)
-           (t
-            (agentcomms:acp-invalid-params "The JSON value has no native representation."))))
-       :containers-p t :maximum-depth 32 :maximum-nodes 16384)
+  "Return bounded native JSON values or signal invalid ACP parameters."
+  (handler-case (application-client--json-data value)
+    (application-client-invalid-argument (condition)
+      (agentcomms:acp-invalid-params (autolith-error-message condition)))
     (portable-value-error ()
       (agentcomms:acp-invalid-params "The JSON value exceeds its structural limit."))))
 
@@ -165,12 +139,6 @@
                                    (encode member)))
                            item)
                   object))
-               ((and (consp item) (eq (first item) ':object))
-                (let ((object (agentcomms:json-object)))
-                  (dolist (entry (rest item) object)
-                    (setf (gethash (first entry) object) (encode-structured (second entry))))))
-               ((and (consp item) (eq (first item) ':array))
-                (map 'vector #'encode-structured (rest item)))
                ((plist-p item)
                 (let ((object (agentcomms:json-object)))
                  (loop for (key member) on item by (partial #'nthcdr 2)
@@ -180,10 +148,7 @@
                ((or (consp item) (vectorp item))
                 (map 'vector #'encode item))
                (t
-                 item)))
-
-           (encode-structured (item)
-             (if (null item) (argo:json-false) (encode item))))
+                 item))))
     (encode (acp-extension--copy value))))
 
 (-> acp-extension-result (keyword &key (:value t) (:report (option string))
@@ -330,8 +295,10 @@
                  (:tool
                   (unless (or (null arguments) (hash-table-p arguments))
                     (agentcomms:acp-invalid-params "Tool arguments must be an object."))
-                  (loop for (key value) in (rest (acp-json->native arguments))
-                        append (list key value)))))))
+                  (if arguments
+                      (loop for key being the hash-keys of (acp-json->native arguments) using (hash-value value)
+                            append (list key (application-client--json-scalar value)))
+                      nil))))))
       (:jobs
        (list :cursor (acp-extension--offset (field "cursor")) :limit (field "limit" ':integer)))
       ((:job :job-cancel)

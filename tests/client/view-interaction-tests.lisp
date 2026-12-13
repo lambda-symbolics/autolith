@@ -134,7 +134,8 @@
       (channel-view-interactions-dispatch view event))
     (test-assert (null answers) "Leaving a dirty form requests local confirmation before any answer.")
     (channel-view-interactions-dispatch view ':submit)
-    (test-assert (equal answers '(("facts" 3 :save (:object ("title" "Title") ("content" "Content")))))
+    (test-assert (and (= 1 (length answers)) (equal (subseq (first answers) 0 3) '("facts" 3 :save))
+                      (equalp (fourth (first answers)) (json-object "title" "Title" "content" "Content")))
                  "Saving submits both field values after cancelling the discard confirmation."))
   nil)
 

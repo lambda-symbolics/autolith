@@ -172,31 +172,92 @@
                              (world-frame--fail ':syntax)))
                           (write-char character stream))))
 
-             (read-value (depth)
-               "Read the next value at DEPTH."
-               (skip-space)
+             (charge (depth)
+               "Charge one wire list or atom at DEPTH."
                (unless (and (<= depth *world-frame-depth-limit*)
                             (<= (incf count) *world-frame-value-limit*))
-                 (world-frame--fail ':structure))
-               (case (peek)
-                 (#\(
-                  (take-character)
-                  (loop do (skip-space)
-                        until (eql (peek) #\))
-                        collect (read-value (1+ depth)) into values
-                        finally (take-character) (return values)))
-                 (#\"
-                  (take-character)
-                  (read-string-value))
-                 (otherwise
-                  (let ((start index))
-                    (loop for character = (peek)
-                          while (and character (not (space-p character))
-                                     (not (find character '(#\( #\) #\"))))
-                          do (incf index)
-                             (when (> (- index start) 160)
-                               (world-frame--fail ':syntax)))
-                    (world-frame--atom (subseq source start index)))))))
+                 (world-frame--fail ':structure)))
+
+             (expect (character)
+               "Consume CHARACTER after any whitespace."
+               (skip-space)
+               (unless (eql (take-character) character) (world-frame--fail ':syntax)))
+
+             (read-object (depth)
+               "Read string-keyed members directly into an object at DEPTH."
+               (let ((object (make-hash-table :test #'equal)))
+                 (loop do (skip-space)
+                       until (eql (peek) #\))
+                       do (charge (1+ depth))
+                          (expect #\()
+                          (let* ((key   (read-value (+ depth 2)))
+                                 (value (read-value (+ depth 2) t)))
+                            (unless (and (stringp key) (not (nth-value 1 (gethash key object))))
+                              (world-frame--fail ':syntax))
+                            (setf (gethash key object) value))
+                          (expect #\)))
+                 (take-character)
+                 object))
+
+             (read-array (depth)
+               "Read array members directly into a vector at DEPTH."
+               (let ((array (make-array 0 :adjustable t :fill-pointer 0)))
+                 (loop do (skip-space)
+                       until (eql (peek) #\))
+                       do (vector-push-extend (read-value (1+ depth) t) array))
+                 (take-character)
+                 array))
+
+             (read-list (depth)
+               "Read a list or a structured collection at DEPTH."
+               (skip-space)
+               (if (eql (peek) #\))
+                   (progn (take-character) nil)
+                   (let ((first (read-value (1+ depth))))
+                     (case first
+                       (:object
+                        (read-object depth))
+                       (:array
+                        (read-array depth))
+                       (otherwise
+                        (cons first
+                              (loop do (skip-space)
+                                    until (eql (peek) #\))
+                                    collect (read-value (1+ depth))
+                                    finally (take-character))))))))
+
+             (read-value (depth &optional structured-p)
+               "Read the next value at DEPTH with distinct structured false and null values."
+               (skip-space)
+               (charge depth)
+               (let ((value
+                       (case (peek)
+                         (#\(
+                          (take-character)
+                          (read-list depth))
+                         (#\"
+                          (take-character)
+                          (read-string-value))
+                         (otherwise
+                          (let ((start index))
+                            (loop for character = (peek)
+                                  while (and character (not (space-p character))
+                                             (not (find character '(#\( #\) #\"))))
+                                  do (incf index)
+                                  (when (> (- index start) 160) (world-frame--fail ':syntax)))
+                            (world-frame--atom (subseq source start index)))))))
+                 (if structured-p
+                     (cond
+                       ((null value)
+                        (json-false))
+                       ((eq value ':null)
+                        nil)
+                       ((or (eq value t) (stringp value) (numberp value)
+                            (hash-table-p value) (vectorp value))
+                        value)
+                       (t
+                        (world-frame--fail ':syntax)))
+                     value))))
       (let ((value (read-value 0)))
         (skip-space)
         (unless (= index size)
@@ -237,11 +298,26 @@
   "Render MESSAGE as one bounded data form."
   (let ((stream (bounded-output-stream-create (world-frame--octet-limit)))
         (count  0))
-    (labels ((emit (value depth)
-               "Write VALUE at DEPTH."
+    (labels ((charge (depth)
+               "Charge one emitted list or atom at DEPTH."
                (unless (and (<= depth *world-frame-depth-limit*)
                             (<= (incf count) *world-frame-value-limit*))
-                 (world-frame--fail ':structure))
+                 (world-frame--fail ':structure)))
+
+             (emit (value depth &optional structured-p)
+               "Write VALUE at DEPTH with structured scalar spelling if STRUCTURED-P is true."
+               (charge depth)
+               (when structured-p
+                   (cond
+                     ((null value)
+                      (setf value ':null))
+                     ((json-false-p value)
+                      (setf value nil))
+                     ((or (eq value t) (eq value ':null) (stringp value) (numberp value)
+                          (hash-table-p value) (vectorp value))
+                      nil)
+                     (t
+                      (world-frame--fail ':syntax))))
                (typecase value
                  (cons
                   (write-char #\( stream)
@@ -259,6 +335,32 @@
                         do (when (find character '(#\" #\\)) (write-char #\\ stream))
                            (write-char character stream))
                   (write-char #\" stream))
+                 (hash-table
+                  (when (> (+ count 1 (* 3 (hash-table-count value))) *world-frame-value-limit*)
+                    (world-frame--fail ':structure))
+                  (let ((keys (sort (loop for key being the hash-keys of value
+                                         collect (if (stringp key) key (world-frame--fail ':syntax)))
+                                    #'string<)))
+                    (write-char #\( stream)
+                    (emit ':object (1+ depth))
+                    (loop for tail on keys
+                          for key = (first tail)
+                          do (when (and (rest tail) (string= key (second tail)))
+                               (world-frame--fail ':syntax))
+                             (write-string " (" stream)
+                             (charge (1+ depth))
+                             (emit key (+ depth 2))
+                             (write-char #\Space stream)
+                             (emit (gethash key value) (+ depth 2) t)
+                             (write-char #\) stream))
+                    (write-char #\) stream)))
+                 (vector
+                  (write-char #\( stream)
+                  (emit ':array (1+ depth))
+                  (loop for member across value
+                        do (write-char #\Space stream)
+                           (emit member (1+ depth) t))
+                  (write-char #\) stream))
                  (keyword
                   (let ((name (symbol-name value)))
                    (unless (eq (world-frame--keyword name) value)

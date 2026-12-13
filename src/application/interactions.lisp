@@ -243,58 +243,54 @@ Return :CANCELLED if a cancellation was accepted before closure."
     (application-interaction--close-locked interaction reason)
     (application-interaction-reason interaction)))
 
-(-> application-interaction--sequence-length (t) (option (integer 0)))
-(defun application-interaction--sequence-length (value)
-  "Return the length of a proper list VALUE, or NIL if VALUE is not a proper list."
-  (handler-case (list-length value)
-    (type-error () nil)))
-
 (-> application-interaction--object-p (list t) boolean)
 (defun application-interaction--object-p (schema value)
-  "Return true if VALUE is a wire object that satisfies SCHEMA."
-  (and (consp value) (eq (first value) ':object)
-       (application-interaction--sequence-length (rest value))
-       (loop with keys = (make-hash-table :test #'equal)
-             with properties = (getf schema :properties)
-             for pair in (rest value)
-             always (and (eql (application-interaction--sequence-length pair) 2)
-                         (stringp (first pair))
-                         (not (gethash (first pair) keys))
-                         (setf (gethash (first pair) keys) t)
-                         (let ((property (assoc (first pair) properties :test #'equal)))
+  "Return true if VALUE is a native object that satisfies SCHEMA."
+  (and (hash-table-p value)
+       (loop with properties = (getf schema :properties)
+             for key being the hash-keys of value using (hash-value member)
+             always (and (stringp key)
+                         (let ((property (assoc key properties :test #'equal)))
                            (or (null properties)
-                               (and property (application-interaction--value-p (second property) (second pair))))))
-             finally (return (every (lambda (key) (gethash key keys)) (getf schema :required))))))
+                               (and property (application-interaction--value-p (second property) member t))))))
+       (every (lambda (key) (nth-value 1 (gethash key value))) (getf schema :required))))
 
 (-> application-interaction--array-p (list t) boolean)
 (defun application-interaction--array-p (schema value)
-  "Return true if VALUE is a wire array that satisfies SCHEMA."
-  (let ((length (and (consp value) (eq (first value) ':array)
-                     (application-interaction--sequence-length (rest value))))
-        (items  (getf schema :items)))
-    (and length (<= length (getf schema :max-items length))
+  "Return true if VALUE is a native array that satisfies SCHEMA."
+  (let ((items (getf schema :items)))
+    (and (vectorp value) (not (stringp value))
+         (<= (length value) (getf schema :max-items (length value)))
          (or (null items)
-             (every (lambda (item) (application-interaction--value-p items item)) (rest value))))))
+             (every (lambda (item) (application-interaction--value-p items item t)) value)))))
 
-(-> application-interaction--value-p (list t) boolean)
-(defun application-interaction--value-p (schema value)
-  "Return true if VALUE has the type, length and permitted value specified by SCHEMA."
+(-> application-interaction--value-p (list t &optional boolean) boolean)
+(defun application-interaction--value-p (schema value &optional structured-p)
+  "Return true if VALUE satisfies SCHEMA with distinct collection null and false values."
   (let* ((missing (list nil))
          (enum    (getf schema :enum missing)))
     (and (case (getf schema :type)
            (:null
-            (eq value ':null))
+            (if structured-p (null value) (eq value ':null)))
            (:string
             (and (stringp value) (<= (length value) (getf schema :max-length (length value)))))
            (:integer
             (and (integerp value) (<= (getf schema :minimum value) value (getf schema :maximum value))))
            (:boolean
-            (typep value 'boolean))
+            (or (eq value t) (json-false-p value) (and (not structured-p) (null value))))
            (:object
             (application-interaction--object-p schema value))
            (:array
             (application-interaction--array-p schema value)))
-         (or (eq enum missing) (member value enum :test #'equal))
+         (or (eq enum missing)
+             (member (cond
+                       ((json-false-p value)
+                        nil)
+                       ((and structured-p (null value))
+                        ':null)
+                       (t
+                        value))
+                     enum :test #'equal))
          t)))
 
 (-> application-interaction-answer

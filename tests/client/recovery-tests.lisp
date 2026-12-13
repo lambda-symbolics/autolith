@@ -207,11 +207,11 @@
                      "Only the marked cache notice has warning severity, even for identical text."))
                   (test-assert
                    (equal (mapcar (lambda (data) (getf data :details)) results)
-                          '((("output-streams"
-                              ((("stream" "stdout") ("head" "α") ("tail" "β") ("omitted-bytes" 42))
-                               (("stream" "stderr") ("head" "bad") ("tail" "") ("omitted-bytes" 0)))))
-                            (("resource-edit" (("delimiter-warning-p" t))))
-                            (("evaluation" (("backtrace" "frame"))))
+                          '((:output-streams
+                             ((:stream :stdout :head "α" :tail "β" :omitted-bytes 42)
+                              (:stream :stderr :head "bad" :tail "" :omitted-bytes 0)))
+                            (:resource-edit (:delimiter-warning-p t))
+                            (:evaluation (:backtrace "frame"))
                             nil nil nil))
                    "The live results include only the visible sections and the delimiter warning.")
                   (test-assert (and (equal results (client-recovery-tests--results (getf history :records)))

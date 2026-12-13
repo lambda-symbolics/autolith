@@ -128,7 +128,11 @@ Test that disconnect preserves an accepted durable answer and discards a protect
        (let ((protected (application-interaction-open
                          application :owner "owner" :kind ':onboarding :title "Protected"
                          :protected-p t :actions '((:id :submit))
-                         :answer-schema '((:action :submit :schema (:type :string))))))
+                         :answer-schema '((:action :submit
+                                           :schema (:type :object :required ("enabled" "none" "items")
+                                                    :properties (("enabled" (:type :boolean))
+                                                                 ("none" (:type :null))
+                                                                 ("items" (:type :array :max-items 2 :items (:type :boolean))))))))))
          (multiple-value-bind (descriptor audience retain-p protected-p) (funcall event ':interaction-opened)
            (test-assert (and (getf descriptor :protected-p) (equal audience '("owner")) (not retain-p) protected-p)
                         "protected descriptors use private nonretained delivery")
@@ -136,8 +140,18 @@ Test that disconnect preserves an accepted durable answer and discards a protect
             (test-assert (null (application-interactions-snapshot-locked
                                 application "owner" :route *application-client-route*))
                          "a protected interaction is absent even from its owner snapshot"))
-           (test-assert (eq ':accepted (interaction-tests--answer application descriptor ':submit :value "example"))
-                        "the owner can answer a protected interaction")
+           (let* ((value   (json-object "enabled" (json-false) "items" (vector t (json-false))))
+                  (invalid (json-object "enabled" nil "none" nil "items" #())))
+             (setf (gethash "none" value) nil)
+             (test-assert (eq ':invalid-arguments
+                              (interaction-tests--answer application descriptor ':submit :value invalid))
+                          "A collection null cannot satisfy a boolean property.")
+             (test-assert (eq ':accepted
+                              (interaction-tests--answer application descriptor ':submit
+                                                         :value (getf (rest (world-frame-decode
+                                                                             (world-frame-encode (list :reply :result value))))
+                                                                      :result)))
+                          "The owner can answer a protected interaction with native null, false and arrays."))
            (multiple-value-bind (data audience retain-p protected-p) (funcall event ':interaction-settled)
              (test-assert (and (equal data (list :id (getf descriptor :id) :revision 1 :status ':accepted))
                                (equal audience '("owner")) (not retain-p) protected-p)

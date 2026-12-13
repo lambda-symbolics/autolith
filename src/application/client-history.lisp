@@ -3,13 +3,14 @@
 ;;;; -- Client Transcript History --
 
 (defparameter *client-history-wire-keywords*
-  '(:active-p :actions :append :arguments :array :assistant :author :call-id
-    :compaction :cursor :data :details :durable :end :error :format :history :id :info
-    :input :insert :job-id :kind :label :lisp :live-job-count :markdown :mentions :message
-    :more-p :name :next-cursor :none :notice :null :object :offset :ok :op
-    :order :output :participant-id :plain :records :remove-ids :replace
-    :retain-from :role :severity :start :status :streams :text :thought :through-record-sequence
-    :time :tool-call :tool-result :truncated-p :user :volatile :volatile-loss-p :warning)
+  '(:active-p :actions :append :arguments :array :assistant :author :backtrace :call-id
+    :combined :compaction :cursor :data :delimiter-warning-p :details :durable :end :error :evaluation
+    :format :head :history :id :info :input :insert :job-id :kind :label :lisp :live-job-count
+    :markdown :mentions :message :more-p :name :next-cursor :none :notice :null :object :offset :ok
+    :omitted-bytes :op :order :output :output-streams :participant-id :plain :records :remove-ids
+    :replace :resource-edit :retain-from :role :severity :start :status :stderr :stdout :stream
+    :streams :tail :text :thought :through-record-sequence :time :tool-call :tool-result
+    :truncated-p :user :volatile :volatile-loss-p :warning)
   "The keywords emitted by the transcript service, including nested values.")
 
 (defparameter *application-client-history-frame-limit* (* 1024 1024)
@@ -114,7 +115,8 @@
                                        ((stringp arguments)
                                         (json-decode arguments))
                                        (t
-                                        arguments)))
+                                        arguments))
+                                     :owned-p (stringp arguments))
     (error () ':null)))
 
 (-> application-transcript--provider (string list) (values (option keyword) list))
@@ -140,7 +142,7 @@
                  (values ':tool-call
                          (if (equal type "web_search_call")
                              (application-transcript--text ':plain (web-search-call-detail item)
-                                                           :name "web_search" :call-id call-id :arguments '(:object))
+                                                           :name "web_search" :call-id call-id :arguments (json-object))
                              (list :call-id   call-id
                                    :name      (or (function-call-canonical-name item) "tool")
                                    :arguments (application-transcript--arguments (json-get item "arguments"))))))))))))))
@@ -191,14 +193,13 @@
                               (<= (+ (length head) (length tail)) *application-transcript-text-limit*)
                               (typep omitted '(unsigned-byte 64)))
                     do (return nil)
-                  collect (list (list "stream" (string-downcase stream))
-                                (list "head" head) (list "tail" tail) (list "omitted-bytes" omitted)))))
+                  collect (list :stream stream :head head :tail tail :omitted-bytes omitted))))
       (when (and samples (or (null text) (string= text (shell-output--text sections))))
-        (list (list "output-streams" samples))))))
+        (list :output-streams samples)))))
 
 (-> application-transcript--result-details (list t) (option list))
 (defun application-transcript--result-details (data details)
-  "Return the display fields for DATA as pairs of string keys and values."
+  "Return a plist of the permitted display fields for DATA."
   (let ((name   (getf data :name))
         (status (getf data :status))
         (text   (getf data :text)))
@@ -209,7 +210,7 @@
        (let* ((edit    (application-transcript--detail details ':resource-edit))
               (warning (application-transcript--detail edit ':delimiter-warning-p ':missing)))
          (when (typep warning 'boolean)
-           (list (list "resource-edit" (list (list "delimiter-warning-p" warning)))))))
+           (list :resource-edit (list :delimiter-warning-p warning)))))
       ((and (eq status ':error) (not (getf data :truncated-p))
             (member name '("lisp.eval" "lisp.scratchpad-run" "lisp.describe" "lisp.source"
                            "lisp.load-system" "lisp.run-tests") :test #'equal))
@@ -218,7 +219,7 @@
          (when (and (non-empty-string-p backtrace)
                     (<= (length backtrace) *evaluation-section-character-limit*)
                     (uiop:string-suffix-p text backtrace))
-           (list (list "evaluation" (list (list "backtrace" backtrace))))))))))
+           (list :evaluation (list :backtrace backtrace))))))))
 
 (-> application-transcript--tool-result (string list) (option list))
 (defun application-transcript--tool-result (scope record)

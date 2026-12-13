@@ -145,10 +145,28 @@
         (terminal-ui-process-event ui '(:release 4 1))
         (test-assert (string= "Explain (shell.run :command \"pwd\")" (line-editor-text (terminal-ui-editor ui)))
                      "Clicking the call inserts the original arguments at the cursor.")
-        (dolist (arguments '((:object ("items" (:array t :null nil))) :null))
+        (let* ((call    (application-transcript--record
+                         "scope" :order '(5 0) :kind ':tool-call
+                         :data (list :name "lisp.eval" :call-id (application-transcript--call-id "scope" "error")
+                                     :arguments (json-object "code" "(error)"))))
+               (failure (application-transcript--durable
+                         "scope" (list :tool-result :seq 6 :tool "lisp.eval" :call-id "error" :status ':error
+                                       :output  (format nil "Condition details~%~%Backtrace:~%evaluation frame")
+                                       :details '(:evaluation (:backtrace "evaluation frame"))))))
+          (terminal-channel-records-reset renderer (list call failure) nil)
+          (let ((text     (format nil "~{~A~%~}" (channel-record-test--contents ui)))
+                (viewport (fullscreen-terminal-ui-viewport ui)))
+            (test-assert (and (search "Condition details" text) (search "evaluation frame" text))
+                         "Filtered evaluation details retain the failure text and the backtrace.")
+            (test-assert (loop for index below (clinedi:transcript-viewport-row-count viewport)
+                               for row = (clinedi:transcript-viewport-row-display viewport index)
+                               thereis (and (search "evaluation frame" row) (search (terminal-style-sequence ':dim) row)))
+                         "The projected backtrace has the dim style.")))
+        (dolist (arguments (list (json-object "items" (vector t nil (json-false))) ':null))
           (let ((record (application-transcript--record
                          "scope" :order '(4 0) :kind ':tool-call
                          :data (list :name "sample.echo" :call-id "b" :arguments arguments))))
+            (setf record (getf (rest (world-frame-decode (world-frame-encode (list :reply :result record)))) :result))
             (terminal-channel-records-reset renderer (list record) nil)
             (terminal-ui-set-input ui "")
             (terminal-ui-process-event ui '(:click 4 1))

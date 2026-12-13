@@ -71,20 +71,19 @@
            (when (application-fact-manager-deletable-p item) '((:forget "Forget")))
            '((:back "Back to facts") (:cancel "Close")))))
 
-(-> fact-manager--initial-draft ((option fact-manager-item)) list)
+(-> fact-manager--initial-draft ((option fact-manager-item)) hash-table)
 (defun fact-manager--initial-draft (item)
   "Return the editable field values of ITEM, or the defaults for a new fact."
   (let ((fact (and item (fact-manager-item-data item))))
-    (list ':object
-          (list "title" (or (and fact (fact-title fact)) ""))
-          (list "tags" (format nil "~{~A~^, ~}" (and fact (fact-tags fact))))
-          (list "scope" (string-downcase (symbol-name (if fact (fact-scope fact) ':workspace))))
-          (list "content" (or (and fact (fact-content fact)) "")))))
+    (json-object "title" (or (and fact (fact-title fact)) "")
+                 "tags" (format nil "~{~A~^, ~}" (and fact (fact-tags fact)))
+                 "scope" (string-downcase (symbol-name (if fact (fact-scope fact) ':workspace)))
+                 "content" (or (and fact (fact-content fact)) ""))))
 
-(-> fact-manager--draft-value (list string) string)
+(-> fact-manager--draft-value (hash-table string) string)
 (defun fact-manager--draft-value (draft field)
   "Return the string for FIELD in a validated DRAFT."
-  (second (assoc field (rest draft) :test #'equal)))
+  (gethash field draft))
 
 (-> fact-manager--draft-schema () list)
 (defun fact-manager--draft-schema ()
@@ -94,7 +93,7 @@
           :properties (loop for field in fields
                             collect (list field (list :type ':string :max-length *fact-content-limit*))))))
 
-(-> fact-manager--editor ((option fact-manager-item) list (option string)) list)
+(-> fact-manager--editor ((option fact-manager-item) hash-table (option string)) list)
 (defun fact-manager--editor (item draft notice)
   "Return the description of the editor for ITEM. Populate the fields from DRAFT."
   (fact-manager--arguments
@@ -123,7 +122,7 @@
                           (bounded-string (fact-manager-item-title item) :limit 200)))
    '((:confirm "Forget fact") (:back "Back") (:cancel "Close"))))
 
-(-> fact-manager--save-draft (application (option fact-manager-item) list) fact)
+(-> fact-manager--save-draft (application (option fact-manager-item) hash-table) fact)
 (defun fact-manager--save-draft (application item draft)
   "Write DRAFT as a new fact or a guarded edit of ITEM."
   (let* ((title   (fact-manager--draft-value draft "title"))

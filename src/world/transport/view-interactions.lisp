@@ -373,13 +373,14 @@
            (channel-view-interaction--valueless-answer entry action)))
         (progn (setf (channel-view-interaction-notice entry) "Try the example shown above.") nil))))
 
-(-> channel-view-interaction--form-values (channel-view-interaction) list)
+(-> channel-view-interaction--form-values (channel-view-interaction) hash-table)
 (defun channel-view-interaction--form-values (entry)
-  "Return the protocol object for the edited fields of ENTRY."
-  (cons ':object
-        (loop for control in (channel-view-interaction-controls entry)
-              when (eq (getf control :kind) ':field)
-                collect (list (getf control :id) (copy-seq (line-editor-text (getf control :editor)))))))
+  "Return the native object for the edited fields of ENTRY."
+  (let ((values (make-hash-table :test #'equal)))
+    (dolist (control (channel-view-interaction-controls entry) values)
+      (when (eq (getf control :kind) ':field)
+        (setf (gethash (getf control :id) values)
+              (copy-seq (line-editor-text (getf control :editor))))))))
 
 (-> channel-view-interaction--dirty-p (channel-view-interaction) boolean)
 (defun channel-view-interaction--dirty-p (entry)

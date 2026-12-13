@@ -8,7 +8,7 @@
   (if (typep operation 'application-tool-operation)
       (if-let ((schema (tool-parameters (application-operation-backend operation))))
         (application-client--json-data schema)
-        '(:object ("type" "object")))
+        (json-object "type" "object"))
       (list :type  :list
             :items (list :type :any))))
 
@@ -39,19 +39,24 @@
                        when (application-client-operation-admitted-p operation)
                          collect (application-client-catalog--operation-row operation busy-p)))))
 
-(-> application-client--tool-arguments (list) list)
+(-> application-client--tool-arguments (list) json-object)
 (defun application-client--tool-arguments (arguments)
-  "Decode the unique string keys and structured values of one tool invocation."
-  (unless (and (evenp (length arguments))
-               (loop with seen = (make-hash-table :test #'equal)
-                     for (key) on arguments by #'cddr
-                     always (and (non-empty-string-p key) (not (gethash key seen))
-                                 (setf (gethash key seen) t))))
+  "Decode unique string keys and native JSON values into one tool argument object."
+  (unless (evenp (length arguments))
     (error 'application-client-invalid-argument :message "Tool arguments require unique string keys."))
-  (loop for (key value) on arguments by #'cddr
-        append (list key (if (or (application-client--structured-data-p value) (eq value ':null))
-                             (application-client--structured-value value)
-                             value))))
+  (let ((object (json-object)))
+    (loop for (key value) on arguments by #'cddr
+          do (unless (and (non-empty-string-p key) (not (nth-value 1 (gethash key object))))
+               (error 'application-client-invalid-argument :message "Tool arguments require unique string keys."))
+             (setf (gethash key object)
+                   (cond
+                     ((null value)
+                      (json-false))
+                     ((eq value ':null)
+                      nil)
+                     (t
+                      value))))
+    (application-client--json-data object)))
 
 (-> application-client--read-invocation (string) (option list))
 (defun application-client--read-invocation (input)

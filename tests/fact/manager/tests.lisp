@@ -63,11 +63,12 @@
   "Return the choice identities in DESCRIPTOR."
   (mapcar (lambda (choice) (getf choice :id)) (getf (getf descriptor :content) :choices)))
 
-(-> fact-manager-tests--draft (list) list)
+(-> fact-manager-tests--draft (list) hash-table)
 (defun fact-manager-tests--draft (descriptor)
   "Return the initial draft in DESCRIPTOR as an answer object."
-  (cons ':object (mapcar (lambda (field) (list (getf field :id) (getf field :initial-value)))
-                         (getf (getf descriptor :content) :fields))))
+  (let ((draft (make-hash-table :test #'equal)))
+    (dolist (field (getf (getf descriptor :content) :fields) draft)
+      (setf (gethash (getf field :id) draft) (getf field :initial-value)))))
 
 (-> test-fact-manager-navigation () null)
 (defun test-fact-manager-navigation ()
@@ -133,9 +134,9 @@
   (with-test-configuration (configuration)
     (let* ((application (fact-manager-model-tests--application configuration))
            (body        (format nil "First line~%Second line"))
-           (invalid     `(:object ("title" "Draft") ("tags" "one, two") ("scope" "bad") ("content" ,body)))
-           (valid       `(:object ("title" "Draft") ("tags" "one, two") ("scope" "workspace") ("content" ,body)))
-           (edit        '(:object ("title" "My edit") ("tags" "") ("scope" "workspace") ("content" "Replacement")))
+           (invalid     (json-object "title" "Draft" "tags" "one, two" "scope" "bad" "content" body))
+           (valid       (json-object "title" "Draft" "tags" "one, two" "scope" "workspace" "content" body))
+           (edit        (json-object "title" "My edit" "tags" "" "scope" "workspace" "content" "Replacement"))
            identifier)
       (fact-manager-tests--drive
        application (lambda () (application-fact-manager application))
@@ -153,7 +154,7 @@
                (values ':save invalid))
              (lambda (descriptor)
                (test-assert (and (null (application-fact-manager-items application))
-                                 (equal invalid (fact-manager-tests--draft descriptor)))
+                                 (equalp invalid (fact-manager-tests--draft descriptor)))
                             "a refused save writes nothing and returns the submitted values")
                (values ':save valid))
              (lambda (descriptor)
@@ -170,7 +171,7 @@
                                               :title "Concurrent edit" :content "Concurrent content")
                (values ':save edit))
              (lambda (descriptor)
-               (test-assert (and (equal edit (fact-manager-tests--draft descriptor))
+                (test-assert (and (equalp edit (fact-manager-tests--draft descriptor))
                                  (equal "Concurrent content" (fact-content (fact-find configuration identifier))))
                             "an edit conflict keeps the submitted values without overwriting the record")
                (values ':save edit))

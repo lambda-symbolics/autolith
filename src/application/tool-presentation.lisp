@@ -1436,6 +1436,15 @@ declared operation coordinates."
          (backtrace      (getf sections :backtrace))
          (restarts       (getf sections :restarts))
          (retry          (getf sections :retry)))
+    (when (and (non-empty-string-p backtrace) (null condition-text)
+               (not (member ':values sections)))
+      (let ((text (or (getf (rest record) :output) "")))
+        (when (uiop:string-suffix-p text backtrace)
+          (return-from application--evaluation-result-rows
+            (append (application--failure-result-rows
+                     (subseq text 0 (- (length text) (length backtrace)))
+                     :tool-name (getf (rest record) :tool))
+                    (application--preview-rows backtrace ':dim *application-tool-output-lines* :gutter "│ "))))))
     (when sections
       (append
        (when condition-text
