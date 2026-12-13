@@ -3163,11 +3163,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
               "the compaction event enables its indicator and activity phase")
              (let* ((rows (terminal-ui--prompt-prefix-rows ui 0))
                     (text (terminal--spans-text (second rows))))
-               (test-assert (and (search "REPL" text) (search "COMPACTING  ━━━━━" text)
+               (test-assert (and (search "REPL" text) (search "COMPACTING" text)
                                  (not (search "ctx" text :test #'char-equal))
                                  (= 1 (count-if (lambda (row) (search "COMPACTING" (terminal--spans-text row)))
                                                 rows)))
-                            "The compaction bar replaces the context meter in the modeline."))
+                            "The compaction label replaces the context meter in the modeline."))
              (conversation-append-provider-metadata
               conversation
               (list :compaction ':summary :usage '(("total_tokens" 270000))))
