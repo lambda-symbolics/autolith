@@ -476,9 +476,9 @@ The caller must hold the presentation lock of UI."
     (multiple-value-bind (key compacting-p) (get-properties state '(:compacting-p))
       (when (and key (typep compacting-p 'boolean))
         (terminal-ui-set-compacting ui compacting-p)))
-      (multiple-value-bind (key progress) (get-properties state '(:annealing-progress))
-        (when key
-          (terminal-ui-set-annealing-progress ui progress)))
+    (multiple-value-bind (key progress) (get-properties state '(:annealing-progress))
+      (when key
+        (terminal-ui-set-annealing-progress ui progress)))
     (channel-view--update-activities view state)
     (when (get-properties state '(:inbox-p))
       (setf (terminal-ui-placeholder ui) (if (getf state :inbox-p)

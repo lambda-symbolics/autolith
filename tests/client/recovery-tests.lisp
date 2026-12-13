@@ -537,8 +537,8 @@
                                                                                           :annealing-progress '(:phase "review" :completed 3 :total 8 :status :running)
                                                                                         :title "Channel" :activities (list job child)
                                                                                         :model "model" :effort "high" :git-branch "main"
-                                                                                        :usage          '(:context-used 200 :context-limit 1000 :compaction-limit 800)
-                                                                                        :live-job-count 1)))))))
+                                                                                        :usage                '(:context-used 200 :context-limit 1000 :compaction-limit 800)
+                                                                                        :live-job-count       1)))))))
                                        :result)))
     (flet ((deliver (topic data)
              "Present one semantic event to the writable view."
@@ -554,7 +554,7 @@
                                       '(:status-model :status-dim :status-effort :status-dim :status-branch
                                         :status-dim :status-accent))
                                (terminal-ui-compacting-p ui)
-                                 (equal (getf (terminal-ui-annealing-snapshot ui) :phase) "review")
+                               (equal (getf (terminal-ui-annealing-snapshot ui) :phase) "review")
                                (equal (getf (first (terminal-ui-command-activities ui)) :id) "job")
                                (equal (getf (first (terminal-ui-agent-activities ui)) :id) "child")
                                (equal (getf (first (terminal-ui-judgments ui)) :label) "shell command"))

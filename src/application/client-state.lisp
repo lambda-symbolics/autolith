@@ -222,25 +222,25 @@
         (controller    (application-input-controller application)))
     (multiple-value-bind (turn-state turn-token)
         (application-input-controller-turn-observation controller)
-      (let ((state (list* :workspace        (namestring (config :working-directory configuration))
-                          :activity         (application-client--activity-label (first activity))
-                          :elapsed-ms       (when activity (task--milliseconds-between (second activity) (get-internal-real-time)))
-                          :worked-seconds   (third activity)
-                          :keybinds         (application-client--keybinds application configuration)
-                          :terminal-theme   (bounded-string (symbol-name (config :terminal-theme configuration)) :limit 64)
-                          :compacting-p     (application-compacting-p application)
+      (let ((state (list* :workspace          (namestring (config :working-directory configuration))
+                          :activity           (application-client--activity-label (first activity))
+                          :elapsed-ms         (when activity (task--milliseconds-between (second activity) (get-internal-real-time)))
+                          :worked-seconds     (third activity)
+                          :keybinds           (application-client--keybinds application configuration)
+                          :terminal-theme     (bounded-string (symbol-name (config :terminal-theme configuration)) :limit 64)
+                          :compacting-p       (application-compacting-p application)
                           :annealing-progress (annealing-progress-running-snapshot configuration)
-                          :provider         (config :model-provider configuration)
-                          :permission-mode  (application-permission-mode application)
-                          :permission-modes (application-client-permission-modes)
-                          :turn-state       turn-state
-                          :turn-token       turn-token
-                          :usage            (application-client--usage application usage)
-                          :live-job-count   (application-client-live-job-count application)
-                          :goal             (application-client--goal application)
-                          :plan             (application-client--plan configuration)
-                          :activities       (application-client--activities application)
-                          :interactions     interactions
+                          :provider           (config :model-provider configuration)
+                          :permission-mode    (application-permission-mode application)
+                          :permission-modes   (application-client-permission-modes)
+                          :turn-state         turn-state
+                          :turn-token         turn-token
+                          :usage              (application-client--usage application usage)
+                          :live-job-count     (application-client-live-job-count application)
+                          :goal               (application-client--goal application)
+                          :plan               (application-client--plan configuration)
+                          :activities         (application-client--activities application)
+                          :interactions       interactions
                           (application-status-state application))))
         (setf (getf state :completion-revision) (application-client--completion-revision application))
         (when pending-input
