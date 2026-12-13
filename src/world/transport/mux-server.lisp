@@ -68,6 +68,8 @@
     (unless (and (listp versions) (member 1 versions :test #'eql))
       (world-mux-reject ':version-mismatch "The client must offer world protocol version 1."))
     (unless (and (listp capabilities) (every #'keywordp capabilities)
+                 (or (not (get-properties fields '(:client-pid)))
+                     (typep (getf fields :client-pid) '(integer 1)))
                  (or (not (get-properties fields '(:operation-scope :resume-token)))
                      (and (non-empty-string-p resume) (non-empty-string-p proof))))
       (world-mux-reject ':invalid-arguments "Invalid world hello fields."))
@@ -79,7 +81,8 @@
             (world-operation-ledger-scope ledger :pin-p t)))
         (unless scope
           (world-mux-reject ':busy "No world operation scope is available."))
-        (setf (world-mux-connection-scope connection) scope
+        (setf (world-mux-connection-client-pid connection) (getf fields :client-pid)
+              (world-mux-connection-scope connection) scope
               (world-mux-connection-scope-lease connection) lease
               (world-mux-connection-capabilities connection)
               (intersection capabilities *world-mux-capabilities*)

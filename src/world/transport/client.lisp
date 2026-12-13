@@ -18,13 +18,13 @@
 
 (-> world-terminal--status-state-text (list) string)
 (defun world-terminal--status-state-text (status)
-  "Return STATUS's concise state label."
-  (string-downcase (symbol-name (getf (rest status) :state))))
+  "Return the concise state label for STATUS."
+  (string-downcase (symbol-name (or (getf status :state) ':unknown))))
 
 (-> world-terminal--status-state-style (list) terminal-style)
 (defun world-terminal--status-state-style (status)
-  "Return the semantic terminal style for STATUS's current state."
-  (case (getf (rest status) :state)
+  "Return the semantic terminal style for the current state in STATUS."
+  (case (getf status :state)
     (:idle
      ':success)
     (:failed
@@ -38,11 +38,11 @@
 
 (-> world-terminal--status-activity-text (list) string)
 (defun world-terminal--status-activity-text (status)
-  "Return STATUS's compact queue and job activity summary."
-  (format nil "q:~D s:~D jobs:~D"
-          (getf (rest status) :queued-input-count)
-          (getf (rest status) :steering-input-count)
-          (getf (rest status) :job-live-count 0)))
+  "Return the queue and job counts in STATUS."
+  (format nil "q:~A s:~A jobs:~A"
+          (or (getf status :queued-input-count) "-")
+          (or (getf status :steering-input-count) "-")
+          (or (getf status :job-live-count) "-")))
 
 (-> world-terminal--status-timestamp-text (timestamp) string)
 (defun world-terminal--status-timestamp-text (timestamp)
@@ -55,22 +55,15 @@
 
 (-> world-terminal--status-started-text (list) string)
 (defun world-terminal--status-started-text (status)
-  "Return STATUS's encoded or recorded session start time for display."
-  (let* ((values     (rest status))
-         (identifier (getf values :session-id))
-         (timestamp
-           (and (stringp identifier)
-                (session-identifier-timestamp identifier))))
-    (if timestamp
-        (world-terminal--status-timestamp-text timestamp)
-        (let ((created-at (getf values :created-at)))
-          (if (typep created-at 'timestamp)
-              (world-terminal--status-timestamp-text created-at)
-              "unknown")))))
+  "Return the recorded runtime start time in STATUS."
+  (let ((created-at (getf status :created-at)))
+    (if (typep created-at 'timestamp)
+        (world-terminal--status-timestamp-text created-at)
+        "unknown")))
 
 (-> world-terminal--status-field-label (keyword) string)
 (defun world-terminal--status-field-label (field)
-  "Return FIELD's compact human-readable table heading."
+  "Return the compact human-readable table heading for FIELD."
   (ecase field
     (:session
      "CHANNEL")
@@ -89,31 +82,30 @@
 
 (-> world-terminal--status-field-text (list keyword) string)
 (defun world-terminal--status-field-text (status field)
-  "Return STATUS's display text for FIELD."
-  (let ((values (rest status)))
-    (ecase field
-      (:session
-       (session-identifier-display (getf values :session-id)))
-      (:pid
-       (let ((pid (getf values :terminal-client-pid)))
-         (if (typep pid '(integer 1))
-             (format nil "~D" pid)
-             "-")))
-      (:state
-       (world-terminal--status-state-text status))
-      (:started
-       (world-terminal--status-started-text status))
-      (:conversation
-       (or (getf values :conversation-title)
-           (getf values :conversation-display-id)))
-      (:activity
-       (world-terminal--status-activity-text status))
-      (:workspace
-       (getf values :cwd)))))
+  "Return the display text in STATUS for FIELD."
+  (ecase field
+    (:session
+     (conversation-identifier-display (getf status :channel-id)))
+    (:pid
+     (let ((pids (getf status :terminal-client-pids)))
+       (if pids
+           (format nil "~{~D~^,~}" pids)
+           "-")))
+    (:state
+     (world-terminal--status-state-text status))
+    (:started
+     (world-terminal--status-started-text status))
+    (:conversation
+     (or (getf status :conversation-title)
+         (conversation-identifier-display (getf status :channel-id))))
+    (:activity
+     (world-terminal--status-activity-text status))
+    (:workspace
+     (or (getf status :cwd) "-"))))
 
 (-> world-terminal--status-field-style (list keyword) terminal-style)
 (defun world-terminal--status-field-style (status field)
-  "Return the semantic style for STATUS's FIELD."
+  "Return the semantic style for FIELD in STATUS."
   (case field
     (:session
      ':code)
@@ -124,7 +116,7 @@
     (:started
      ':timestamp-time)
     (:conversation
-     (if (getf (rest status) :conversation-title) ':plain ':code))
+     (if (getf status :conversation-title) ':plain ':code))
     (:activity
      ':dim)
     (:workspace
@@ -319,6 +311,19 @@ HEADER-P renders field labels rather than status values."
                        (world-terminal--write-styled-line
                         stream (world-terminal--status-table-separator (list columns))
                         styled-p))))))
+  nil)
+
+(-> world-client-print-server (list (integer 0) stream) null)
+(defun world-client-print-server (status channel-count stream)
+  "Print the observed server identity and open channel count to STREAM."
+  (world-terminal--write-styled-line
+   stream
+   (list (terminal-span ':notice "· world server PID ")
+         (terminal-span ':success (princ-to-string (getf status :pid)))
+         (terminal-span ':notice
+                        (format nil ", Autolith ~A, ~D open channel~:P~:[~;, stopping~]"
+                                (getf status :autolith-version) channel-count (getf status :stopping-p))))
+   (world-terminal--status-output-styled-p stream))
   nil)
 
 (-> world-terminal--client-cleanup-failure (string condition) list)

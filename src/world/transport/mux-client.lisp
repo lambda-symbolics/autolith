@@ -441,6 +441,7 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
          (ticket    (with-lock-held ((world-mux-connection-lock connection))
                       (world-mux--submit-locked
                        connection ':hello :fields (append (list :token token :versions '(1)
+                                                                 :client-pid   (current-process-id)
                                                                  :capabilities (world-mux-connection-capabilities connection))
                                                           (when scope
                                                             (list :operation-scope scope

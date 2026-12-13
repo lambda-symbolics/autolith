@@ -24,6 +24,7 @@
   (world nil :type (option world) :read-only t)
   (topology #() :type vector :read-only t)
   (statuses #() :type vector :read-only t)
+  (runtime #() :type vector :read-only t)
   (hosted (make-hash-table :test #'equal) :type hash-table :read-only t))
 
 (defstruct (world-catalogue-publication (:constructor world-catalogue--publication (read publish)))
@@ -153,30 +154,32 @@
 
 (-> world-catalogue-page
     (world-catalogue &key (:revision t) (:topology-revision t) (:offset t) (:limit t)
-                     (:status-only-p t) (:details-p t))
+                     (:status-only-p t) (:details-p t) (:runtime-p t))
     list)
 (defun world-catalogue-page (catalogue &key revision topology-revision (offset 0)
-                                            (limit *world-catalogue-page-limit*) status-only-p details-p)
+                                            (limit *world-catalogue-page-limit*) status-only-p details-p runtime-p)
   "Return a bounded catalogue page, an unchanged reply, or a stale continuation reply.
 
 Return :UNCHANGED-P at offset zero if REVISION is current. For a positive
 OFFSET, use the retained snapshot for REVISION or return :STALE-P if none exists.
 Return a :STATUS page if STATUS-ONLY-P is true and TOPOLOGY-REVISION matches the
 revision of the snapshot topology. Otherwise, return a :FULL page. Add channel
-metadata to full pages if DETAILS-P is true."
+metadata to full pages if DETAILS-P is true. Return hosted channel table fields
+without topology if RUNTIME-P is true."
   (unless (and (typep offset '(and fixnum (integer 0)))
                (typep limit '(and fixnum (integer 1)))
                (or (null revision) (typep revision '(and fixnum (integer 1))))
                (or (null topology-revision) (typep topology-revision '(and fixnum (integer 1))))
                (typep status-only-p 'boolean)
-               (typep details-p 'boolean))
+               (typep details-p 'boolean)
+               (typep runtime-p 'boolean))
     (error 'world-error :operation ':catalogue :message "Invalid catalogue paging arguments."))
   (let ((continuation-p (plusp offset)))
     (flet ((reply (snapshot current topology)
              "Format a page, a stale reply, or an unchanged reply."
              (let* ((page-revision (if snapshot (world-catalogue-snapshot-revision snapshot) current))
                     (page-topology (if snapshot (world-catalogue-snapshot-topology-revision snapshot) topology))
-                    (status-p      (and status-only-p (eql page-topology topology-revision)))
+                    (status-p      (or runtime-p (and status-only-p (eql page-topology topology-revision))))
                     (header        (list :kind (if status-p ':status ':full) :revision page-revision
                                          :topology-revision page-topology :offset offset)))
                (if snapshot
@@ -184,7 +187,8 @@ metadata to full pages if DETAILS-P is true."
                                                                      :offset        offset
                                                                      :limit         (min limit *world-catalogue-page-limit*)
                                                                      :status-only-p status-p
-                                                                     :details-p     details-p)
+                                                                     :details-p     details-p
+                                                                     :runtime-p     runtime-p)
                    (append header (if continuation-p (list :stale-p t) (list :unchanged-p t))))))
 
            (select-page (build-p)
@@ -285,13 +289,13 @@ Only participant lookups may use a world without the hosted channel projections.
 
 (-> world-catalogue--page-records
     (world-catalogue world-catalogue-snapshot &key (:header list) (:offset integer) (:limit integer)
-                                               (:status-only-p boolean) (:details-p boolean)) list)
-(defun world-catalogue--page-records (catalogue snapshot &key header offset limit status-only-p details-p)
+                                               (:status-only-p boolean) (:details-p boolean) (:runtime-p boolean)) list)
+(defun world-catalogue--page-records (catalogue snapshot &key header offset limit status-only-p details-p runtime-p)
   "Collect up to LIMIT rows from OFFSET within the encoded byte budget.
 Collect status rows alone if STATUS-ONLY-P is true. Add details to channel rows
 if DETAILS-P is true. Signal an error if the first row exceeds the budget."
   (let* ((topology (if status-only-p #() (world-catalogue-snapshot-topology snapshot)))
-         (statuses (world-catalogue-snapshot-statuses snapshot))
+         (statuses (if runtime-p (world-catalogue-snapshot-runtime snapshot) (world-catalogue-snapshot-statuses snapshot)))
          (split    (length topology))
          (total    (+ split (length statuses)))
          (bytes    (+ 2 (world-catalogue--record-bytes (append header (list :next-offset total :records nil)))))
@@ -350,6 +354,19 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
     (autolith-error () nil)
     (file-error () nil)))
 
+(-> world-catalogue--runtime-statuses (list) vector)
+(defun world-catalogue--runtime-statuses (hosted)
+  "Project HOSTED observations into measured rows for the status table."
+  (map 'vector
+       (lambda (status)
+         (let ((record (list* :kind ':status :channel-id (getf status :session-id)
+                             (loop for key in '(:state :created-at :cwd :conversation-title
+                                                :queued-input-count :steering-input-count
+                                                :job-live-count :terminal-client-pids)
+                                   append (list key (getf status key))))))
+           (cons (world-catalogue--record-bytes record) record)))
+       hosted))
+
 (-> world-catalogue--hosted-details (list) hash-table)
 (defun world-catalogue--hosted-details (hosted)
   "Capture only the hosted metadata that can appear in channel details."
@@ -367,7 +384,9 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
     :full :status :home :workspace :channel :participant :channel-id :channel-path :path
     :display-id :parent :rank :depth :updated-at :key :name :title :participant-id :participant-kind
     :agent :human :state :message-count :mention-count :terminal-attached-p :waiting-for-input-p
-    :waiting-for-jobs-p :waiting-for-agents-p :pending :preview :user-turn-count :live-p :model :created-at :last-activity-at)
+    :waiting-for-jobs-p :waiting-for-agents-p :pending :preview :user-turn-count :live-p :model :created-at :last-activity-at
+    :runtime-p :cwd :conversation-title :terminal-client-pids
+    :queued-input-count :steering-input-count :job-live-count)
   "Vocabulary for catalogue page records and resolved channel addresses.")
 
 (-> world-catalogue--record-bytes (list) (integer 0))
@@ -417,6 +436,7 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
                                  (world-catalogue-snapshot-topology previous)))
                    (snapshot (make-world-catalogue-snapshot
                               :revision revision :topology-revision topology :world world :topology records
+                              :runtime  (world-catalogue--runtime-statuses hosted)
                               :hosted   (world-catalogue--hosted-details hosted)
                               :statuses (world-catalogue--statuses catalogue world hosted
                                                                    :activity activity :inboxes inboxes))))

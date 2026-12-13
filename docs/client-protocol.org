@@ -60,6 +60,10 @@ you support.
 (:hello :id 1 :token "example" :versions (1) :capabilities (:interactions))
 #+end_src
 
+If you attach an interactive terminal, you can include =:client-pid= in
+=:hello=. Use the positive process ID of the terminal client. This value
+is for display in =autolith status=. It is not proof of process identity.
+
 The =:result= of the handshake contains =:server-id=, =:connection-id=, the
 selected =:version= and =:capabilities=, =:methods=, =:interaction-types=,
 =:operation-scope=, =:operation-counter=, =:resume-token= and =:limits=.
@@ -115,6 +119,10 @@ selecting a local file for upload.
    Read =:records= from each page. Repeat the request with the returned
    =:revision= and =:next-offset= as the new offset until =:next-offset= is
    =nil=. If =:stale-p= is true, discard the partial result and start over.
+   To list the open channels as in =autolith status=, include =:runtime-p t=
+   on every request. On subsequent pages, also include the returned
+   =:topology-revision=. Read the process IDs of the attached terminals
+   from =:terminal-client-pids=. Clients can omit their process IDs.
 2. Use =:resolve= with =:designator= for a path, name or identifier.
    Paths start at the world root. To resolve =@parent=, include the current
    =:channel-id=. To follow a mention, use =:participant-id= instead of

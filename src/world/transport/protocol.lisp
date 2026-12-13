@@ -72,7 +72,7 @@
   "Literal catalogue payload keywords admitted by the wire codec.")
 
 (defparameter *world-mux-world-methods*
-  '((:hello (:token :versions :capabilities) (:operation-scope :resume-token))
+  '((:hello (:token :versions :capabilities) (:operation-scope :resume-token :client-pid))
     (:subscribe (:subscription-id :topics) (:channel-id :epoch :cursor :incarnation :evaluates-p :watches-p :approves-p))
     (:unsubscribe (:subscription-id) ())
     (:operation-status (:operation-id) ())
@@ -85,7 +85,7 @@
     (:park (:channel-id) () t)
     (:detach (:channel-id) () t)
     (:tell (:text) (:channel-id :channel) t)
-    (:catalogue () (:revision :topology-revision :offset :limit :status-only-p :details-p))
+    (:catalogue () (:revision :topology-revision :offset :limit :status-only-p :details-p :runtime-p))
     (:resolve () (:participant-id :designator :channel-id))
     (:quiesce () (:channels) t)
     (:changed (:domains) (:channel-id))
@@ -137,7 +137,7 @@ optional fields, and whether the method can change state.")
     :required :properties :channel-exit :transition-mismatch
     :prefill :detached
     :started :unsupported-method
-    :pid :generation :transition-id :world-status :world-activity :shutdown :server-stopping
+    :pid :generation :transition-id :world-activity :shutdown :server-stopping
     :channel-state :work-finished :submission-id :accepted :queued :steering)
   "Envelope, negotiation and shared domain keywords in version one.")
 

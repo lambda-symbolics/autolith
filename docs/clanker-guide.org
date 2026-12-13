@@ -1041,10 +1041,8 @@ their workspace paths if the saved evidence is missing or ambiguous.
 
 *** Manage channels from the shell
 
-Run =autolith status= to see which channels the server hosts. Use
-=autolith status --sexp= in Lisp scripts. If the server is running, read
-one =:world-status= form followed by a property list for each hosted channel.
-Use =:server-id= in the first form and =:channel-id= in the channel records.
+Run =autolith status= to see the server process ID, the version of Autolith
+and the open channels.
 See the [[file:client-protocol.org][native protocol]] to connect a client to the server.
 
 #+BEGIN_SRC sh

@@ -9,14 +9,15 @@
     (configuration-ensure-directories configuration)
     configuration))
 
-(-> main--map-catalogue (t function) null)
-(defun main--map-catalogue (connection function)
+(-> main--map-catalogue (t function &key (:runtime-p boolean)) null)
+(defun main--map-catalogue (connection function &key runtime-p)
   "Call FUNCTION on each row of one consistent paged catalogue."
   (loop with revision = nil
         with topology = nil
         for offset = 0 then next
         for page = (world-mux-call connection ':catalogue
-                                   :fields (append (list :offset offset :limit 64)
+                                   :fields (append (list :offset offset)
+                                                   (when runtime-p (list :runtime-p t))
                                                    (when revision
                                                      (list :revision revision :topology-revision topology))))
         for next = (getf page :next-offset)
@@ -35,26 +36,21 @@
     (error 'configuration-error :message (format nil "~A accepts no arguments." name)))
   nil)
 
-(-> main--world-print-status (t &key (:sexp-p boolean) (:channels-p boolean)) null)
-(defun main--world-print-status (connection &key sexp-p channels-p)
-  "Print the server status and optionally list hosted channels."
-  (if connection
-      (let ((status (world-mux-call connection ':status)))
-        (if sexp-p
-            (write-line (prin1-to-string (cons ':world-status status)))
-            (format t "World server PID ~D~:[~; (stopping)~]~%"
-                    (getf status :pid) (getf status :stopping-p)))
-        (when channels-p
-          (main--map-catalogue
-           connection
-           (lambda (row)
-             (when (and (eq (getf row :kind) ':status) (getf row :state))
-               (if sexp-p
-                   (write-line (prin1-to-string row))
-                   (format t "  ~A  ~(~A~)~:[~; (attached)~]~%"
-                           (conversation-identifier-display (getf row :channel-id))
-                           (getf row :state) (getf row :terminal-attached-p))))))))
-      (unless sexp-p (write-line "No running world server.")))
+(-> main--world-statuses (t) list)
+(defun main--world-statuses (connection)
+  "Return hosted channel rows from one consistent catalogue stream."
+  (let ((statuses nil))
+    (main--map-catalogue connection (lambda (row) (push row statuses)) :runtime-p t)
+    (nreverse statuses)))
+
+(-> main--world-print-status (t &key (:channels-p boolean)) null)
+(defun main--world-print-status (connection &key channels-p)
+  "Print the observed server header and optional hosted channel statuses."
+  (let ((statuses (when connection (main--world-statuses connection))))
+    (when connection
+      (world-client-print-server (world-mux-call connection ':status) (length statuses) *standard-output*))
+    (when channels-p
+      (world-terminal-print-statuses statuses)))
   nil)
 
 (-> main--world-status-command () clingon:command)
@@ -63,14 +59,12 @@
   (make-command
    :name        "status"
    :description "show the world server and the channels it hosts"
-   :options     (list (make-option ':flag :long-name "sexp" :key ':sexp
-                                         :description "print statuses as readable forms"))
    :handler
    (lambda (command)
      (main--world-no-arguments command "status")
      (let ((connection (world-startup-connect (main--world-configuration))))
        (unwind-protect
-            (main--world-print-status connection :channels-p t :sexp-p (getopt command ':sexp))
+             (main--world-print-status connection :channels-p t)
          (when connection (world-mux-close connection)))))))
 
 (-> main--world-channel-command (string string keyword) clingon:command)

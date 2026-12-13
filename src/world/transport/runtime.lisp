@@ -177,6 +177,19 @@ Durable catalogues and channel writer leases are shared across selections."
             :recalled-input-p (not (null recalled-p)) :turn-cancelling-p (not (null cancelling-p))
             :reader-paused-p (not (null reader-paused-p)) :job-live-count job-live-count))))
 
+(-> world-terminal--client-pids (application) list)
+(defun world-terminal--client-pids (application)
+  "Return distinct informational PIDs for admitted interactive clients."
+  (let* ((hub    (application-client-hub application))
+         (routes (with-lock-held ((client-hub-lock hub))
+                   (copy-list (client-hub-routes hub))))
+         (pids   nil))
+    (dolist (route routes)
+      (when (application-client-interactive-p route)
+        (when-let ((pid (world-mux-connection-client-pid (world-mux-route-connection route))))
+          (pushnew pid pids))))
+    (sort pids #'<)))
+
 (-> world-terminal-status-snapshot (channel-endpoint) list)
 (defun world-terminal-status-snapshot (session)
   "Return a portable, internally consistent status snapshot for SESSION."
@@ -193,19 +206,20 @@ Durable catalogues and channel writer leases are shared across selections."
             (namestring (config :working-directory configuration)) :conversation-id
             (conversation-identifier conversation) :conversation-display-id
             (conversation-identifier-display (conversation-identifier conversation))
-            :conversation-title  (conversation-title conversation)
+            :conversation-title   (conversation-title conversation)
             :conversation-persisted-p
             (not (null (conversation-persisted-p conversation))) :model
             (config :model configuration) :reasoning-effort
             (config :reasoning-effort configuration) :permission-mode
             (application-permission-mode application)
-            :message-count       (conversation-message-count conversation)
+            :message-count        (conversation-message-count conversation)
             :mention-count
             (if-let ((person (application-world-human-identifier application)))
                 (gethash person (conversation-channel-mention-counts conversation) 0)
                 0)
-            :terminal-attached-p (application-terminal-attached-p application)
-            :created-at          (channel-endpoint-created-at session) activity)))
+            :terminal-attached-p  (application-terminal-attached-p application)
+            :terminal-client-pids (world-terminal--client-pids application)
+            :created-at           (channel-endpoint-created-at session) activity)))
 
 ;;;; -- World-Terminal Terminal Ownership --
 

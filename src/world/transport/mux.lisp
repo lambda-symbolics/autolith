@@ -108,6 +108,8 @@
   server
   endpoint
   capabilities
+  ;; Informational metadata from hello, not a process identity or authority.
+  client-pid
   hello
   physical-ready-p
   failure

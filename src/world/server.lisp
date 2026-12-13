@@ -1001,7 +1001,7 @@ its agent, serves it again. Nothing is unloaded while a checkpoint runs."
 ;;;; -- Requests --
 
 (defparameter *world-server-wire-keywords*
-  '(:status :stopped :stopping-p :world-status :autolith-version :channel-id
+  '(:status :stopped :stopping-p :autolith-version :channel-id
     :incarnation :started-p :closed-p :startup :pending-p :states :closing
     :hosted :closed :attached :running :idle :step :description :open-progress
     :resolution :catalogue :resolve :changed :person-unread :quiesce :park
@@ -1060,7 +1060,8 @@ checkpoint publisher to call once after attempting to queue the reply."
                                        :topology-revision (getf fields :topology-revision)
                                         :offset (getf fields :offset 0) :limit (getf fields :limit 64)
                                         :status-only-p    (getf fields :status-only-p)
-                                        :details-p        (getf fields :details-p)))
+                                        :details-p        (getf fields :details-p)
+                                        :runtime-p        (getf fields :runtime-p)))
       (:resolve
        (world-catalogue-resolve catalogue (getf fields :designator)
                                 :channel-id channel :participant-id (getf fields :participant-id)))
@@ -1172,8 +1173,9 @@ checkpoint publisher to call once after attempting to queue the reply."
         for session = (application-channel-endpoint (world-host-application host))
         collect (if (and session (eq health ':ready))
                     (append (world-terminal-status-snapshot session) (list :host-health health))
-                    (list :session-id (world-host-channel host) :cwd (world-host-workspace host)
-                          :state health :host-health health :terminal-attached-p nil))))
+                    (append (list :session-id (world-host-channel host) :cwd (world-host-workspace host)
+                                  :state health :host-health health :terminal-attached-p nil)
+                            (when session (list :created-at (channel-endpoint-created-at session)))))))
 
 (-> world-server-awaited-agent-count (world-server string) (integer 0))
 (defun world-server-awaited-agent-count (server channel)
