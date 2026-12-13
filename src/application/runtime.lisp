@@ -3383,12 +3383,13 @@ If HIGH is absent, also return the byte position after the complete log."
     outcomes))
 
 (-> application--select-history-records
-    (application list (integer 1) &key (:after-sequence integer) (:before-sequence (option integer)))
+    (application list (integer 0) &key (:after-sequence integer) (:before-sequence (option integer)))
     (values list integer hash-table hash-table integer integer))
 (defun application--select-history-records (application pathnames limit &key (after-sequence 0) before-sequence)
   "Select the newest LIMIT visible records and count one extra candidate if present.
 Return the page in chronological order, the count, the outcomes and the decoded sources.
-For startup, also return the raw sequence and byte position at the end of the active log."
+For startup, also return the raw sequence and byte position at the end of the active log.
+With a zero LIMIT, return the active log cut without selecting records."
   (let* ((identity     (conversation-pathname (application-conversation application)))
          (fullscreen-p (terminal-ui-fullscreen-p (application-ui application)))
          (later        (and before-sequence
@@ -3422,10 +3423,14 @@ For startup, also return the raw sequence and byte position at the end of the ac
                  (loop with bound = (or before-sequence next)
                        with high = (and bound (1- bound))
                        do (multiple-value-bind (batch upper end)
-                              (application--history-block identity segment :low low :high high :next next)
+                              (let ((*application-history-block-size*
+                                      (if (zerop limit) 1 *application-history-block-size*)))
+                                (application--history-block identity segment :low low :high high :next next))
                             (unless high
                               (setf latest   upper
                                     position end))
+                            (when (zerop limit)
+                              (return-from page))
                             (mapc #'consider batch)
                             (setf high (- upper (length batch)))
                             (when (< high low)
@@ -3440,11 +3445,13 @@ For startup, also return the raw sequence and byte position at the end of the ac
     (application (integer 0))
     null)
 (defun application--render-startup-history (application after-sequence)
-  "Replay the newest visible page after AFTER-SEQUENCE.
-On a normal resume, read older segments until the page is full."
+  "Synchronize the active log cut and replay the newest visible page after AFTER-SEQUENCE.
+Skip replay for hosted applications with a zero cursor."
   (let* ((conversation (application-conversation application))
          (identity     (conversation-pathname conversation))
          (limit        (application--history-page-size)))
+    (when (and (zerop after-sequence) (application-hosted-p application))
+      (setf limit 0))
     (loop
       (let* ((generation (conversation-log-generation conversation))
              (pathnames  (conversation-storage-pathnames identity))
@@ -3484,6 +3491,8 @@ On a normal resume, read older segments until the page is full."
                      application records :outcomes outcomes :source-caches sources)
                     (setf (application-history-floor-sequence application)
                           (cond
+                            ((zerop limit)
+                             nil)
                             ((or (zerop after-sequence)
                                  older-history-p
                                  (null
