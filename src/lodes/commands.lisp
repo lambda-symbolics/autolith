@@ -221,9 +221,9 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
 ;;;; -- Lode Command Registration --
 
 (defmethod tool-user-callable-p ((tool lode-operation-tool))
-  "Hide a tool whose operation also has a prompt command."
-  (null (lode-command-for-operation
-         (lode-operation-name (lode-operation-tool-operation tool)))))
+  "Hide only the info tool; the other lode tools are user-callable."
+  (not (string-equal "info"
+                     (lode-operation-name (lode-operation-tool-operation tool)))))
 
 (-> lode-command--context (t) lode-operation-context)
 (defun lode-command--context (application)
