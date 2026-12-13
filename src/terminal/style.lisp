@@ -110,14 +110,23 @@ annealing blue. The styles between blend the two colors in equal steps."
                                     :background background
                                     :bold       t)))))
 
+(defparameter *terminal-autolith-status-background* "#303030"
+  "The status background of the default theme, which is xterm color 236, as six hexadecimal digits.")
+
+(-> terminal--autolith-status-background () color)
+(defun terminal--autolith-status-background ()
+  "Return the 24-bit status background of the default theme with xterm color 236 as its fallback."
+  (hex-color *terminal-autolith-status-background* :fallback (indexed-color 236 :fallback ':black)))
+
 (-> terminal-style-table-autolith () list)
 (defun terminal-style-table-autolith ()
   "Return the default style table.
 
 General interface styles use the basic ANSI palette so Autolith follows the
 terminal's own theme. The startup marks, Lambda Symbolics logo, promoted child
-name, and status background opt into indexed colors. Surface fills use the
-neutral bright black because basic terminals cannot tint a row."
+name, and status background opt into indexed colors. The status background is
+24-bit so that the annealing fade ends in exactly the same color. Surface fills
+use the neutral bright black because basic terminals cannot tint a row."
   (append
    (terminal--style-table
     '((:plain nil) (:brand (:foreground :magenta :bold t))
@@ -159,7 +168,7 @@ neutral bright black because basic terminals cannot tint a row."
     (cons ':child-name (make-style :foreground (indexed-color 78 :fallback ':green)))
     (cons ':annealing-notice
           (make-style :foreground (indexed-color 32 :fallback ':bright-blue) :bold t)))
-   (terminal--annealing-fade-styles (indexed-color 236 :fallback ':black) "#303030")
+   (terminal--annealing-fade-styles (terminal--autolith-status-background) *terminal-autolith-status-background*)
    (loop for name in *terminal-brand-gradient-names*
          for index in '(193 157 121 85 84 83)
          collect (cons name
@@ -180,7 +189,7 @@ neutral bright black because basic terminals cannot tint a row."
                                                (:bold t)))
          collect (cons name
                        (apply #'make-style :foreground foreground :background
-                              (indexed-color 236 :fallback ':black) arguments)))))
+                              (terminal--autolith-status-background) arguments)))))
 
 (defparameter *almighty-palette*
   '((:ink . "#eff6ff")
