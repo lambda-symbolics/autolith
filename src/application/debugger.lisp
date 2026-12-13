@@ -2,6 +2,10 @@
 
 ;;;; -- Debugger Recovery --
 
+(defparameter *application-debugger-recovery-names*
+  '("AUTOLITH-RECOVERY-1" "AUTOLITH-RECOVERY-2" "AUTOLITH-RECOVERY-3")
+  "The fixed restart names available to an application debugger session.")
+
 (defparameter *application-debugger-snapshot* nil
   "The detached diagnostic snapshot bound during owner-thread restart selection.")
 
@@ -19,10 +23,6 @@
    (lock :initform      (make-lock "Autolith application debugger")
          :reader        application-debugger-lock
          :documentation "The diagnosis state lock.")
-   (condition-variable :initform      (make-condition-variable
-                                       :name "Autolith debugger state")
-                       :reader        application-debugger-condition-variable
-                       :documentation "The diagnosis state change notification.")
    (diagnosis-thread :initform      nil
                      :accessor      application-debugger-diagnosis-thread
                      :documentation "The independent diagnosis thread.")
@@ -31,13 +31,22 @@
                     :documentation "The diagnosis lifecycle state.")
    (explanation :initform      nil
                 :accessor      application-debugger-explanation
-                :documentation "The bounded diagnosis explanation.")
+                :documentation "The diagnosis explanation.")
    (failure :initform      nil
             :accessor      application-debugger-failure
             :documentation "The diagnosis failure condition, when any.")
    (proposals :initform      nil
               :accessor      application-debugger-proposals
               :documentation "The validated recovery proposals in reverse order.")
+   (changed-function :initform      nil
+                     :accessor      application-debugger-changed-function
+                     :documentation "The progress callback, invoked outside the diagnosis lock.")
+   (notifying-p :initform      nil
+                :accessor      application-debugger-notifying-p
+                :documentation "Whether a callback drainer is active.")
+   (change-pending-p :initform      nil
+                     :accessor      application-debugger-change-pending-p
+                     :documentation "Whether another progress notification is pending.")
    (cancelled-p :initform      nil
                 :accessor      application-debugger-cancelled-p
                 :documentation "Whether the owner cancelled diagnosis."))
@@ -59,27 +68,25 @@
                              :kind               (find (tool-argument arguments "kind" :required t)
                                                        (recovery-kinds)
                                                        :key #'symbol-name :test #'string-equal)
-                             :report             (bounded-string
-                                                  (tool-argument arguments "report" :required t))
+                             :report             (tool-argument arguments "report" :required t)
                              :restart-id         (tool-argument arguments "target-restart-id")
-                             :preparation-source (let ((source (tool-argument arguments "preparation-source")))
-                                                    (and source (bounded-string source)))
-                             :argument-source    (let ((source (tool-argument arguments "argument-source")))
-                                                   (and source (bounded-string source)))
-                             :return-source      (let ((source (tool-argument arguments "return-source")))
-                                                   (and source (bounded-string source))))))
+                             :preparation-source (tool-argument arguments "preparation-source")
+                             :argument-source    (tool-argument arguments "argument-source")
+                             :return-source      (tool-argument arguments "return-source"))))
         (let ((session (application-debugger-propose-tool-session tool)))
           (with-lock-held ((application-debugger-lock session))
             (when (application-debugger-cancelled-p session)
               (return-from tool-execute
                 (tool-failure "Debugger diagnosis was cancelled.")))
-            (when (>= (length (application-debugger-proposals session)) 3)
+            (when (>= (length (application-debugger-proposals session))
+                      (length *application-debugger-recovery-names*))
               (return-from tool-execute
-                (tool-failure "At most three debugger proposals are allowed.")))
+                (tool-failure (format nil "At most ~D debugger proposals are allowed."
+                                      (length *application-debugger-recovery-names*)))))
             (validate-recovery (application-debugger-portable-snapshot session)
                                proposal)
-            (push proposal (application-debugger-proposals session))
-            (condition-notify (application-debugger-condition-variable session)))
+            (push proposal (application-debugger-proposals session)))
+          (application-debugger--changed session)
           (tool-success "Debugger proposal accepted.")))
     (recovery-error (condition)
       (tool-failure (princ-to-string condition)))
@@ -109,12 +116,37 @@
                   '("kind" "report"))
                  :session     session))
 
+(-> application-debugger--changed (application-debugger-session) null)
+(defun application-debugger--changed (session)
+  "Drain coalesced progress notifications outside the diagnosis lock."
+  (let ((drain-p
+          (with-lock-held ((application-debugger-lock session))
+            (setf (application-debugger-change-pending-p session) t)
+            (unless (application-debugger-notifying-p session)
+              (setf (application-debugger-notifying-p session) t))))
+        (completed-p nil))
+    (when drain-p
+      (unwind-protect
+           (loop
+             (let ((function
+                     (with-lock-held ((application-debugger-lock session))
+                       (unless (application-debugger-change-pending-p session)
+                         (setf (application-debugger-notifying-p session) nil
+                               completed-p t)
+                         (return))
+                       (setf (application-debugger-change-pending-p session) nil)
+                       (application-debugger-changed-function session))))
+               (when function (funcall function))))
+        (unless completed-p
+          (with-lock-held ((application-debugger-lock session))
+            (setf (application-debugger-notifying-p session) nil))))))
+  nil)
+
 (-> application-debugger-start-diagnosis
-    (application-debugger-session configuration &key (:finished-function (option function)))
+    (application-debugger-session configuration &key (:changed-function (option function)))
     application-debugger-session)
-(defun application-debugger-start-diagnosis (session configuration &key finished-function)
-  "Start model diagnosis for SESSION using CONFIGURATION and return SESSION.
-If supplied, call FINISHED-FUNCTION on the diagnosis thread after recording the outcome."
+(defun application-debugger-start-diagnosis (session configuration &key changed-function)
+  "Start diagnosis for SESSION. Invoke progress callbacks outside the diagnosis lock."
   (with-lock-held ((application-debugger-lock session))
     (when (and (application-debugger-diagnosis-thread session)
                (thread-alive-p (application-debugger-diagnosis-thread session)))
@@ -125,7 +157,8 @@ If supplied, call FINISHED-FUNCTION on the diagnosis thread after recording the 
           (application-debugger-cancelled-p session) nil
           (application-debugger-failure session) nil
           (application-debugger-explanation session) nil
-          (application-debugger-proposals session) nil)
+          (application-debugger-proposals session) nil
+          (application-debugger-changed-function session) changed-function)
     (setf (application-debugger-diagnosis-thread session)
           (make-thread
            (lambda ()
@@ -149,18 +182,15 @@ If supplied, call FINISHED-FUNCTION on the diagnosis thread after recording the 
                                (worker
                                  (and application
                                       (application-worker application)))
-                               (text "")
+                               (chunks nil)
                                (text-lock
                                  (make-lock "Debugger diagnosis text"))
                                (observer
                                  (callback-agent-observer-create
                                   :text-callback
                                   (lambda (delta)
-                                    (with-lock-held (text-lock)
-                                      (setf text
-                                            (bounded-string
-                                             (concatenate 'string text delta)
-                                             :limit 8000)))))))
+                                   (with-lock-held (text-lock)
+                                     (push delta chunks))))))
                           (setf registry
                                 (application--create-tool-registry configuration))
                           (tool-registry-register
@@ -187,7 +217,9 @@ If supplied, call FINISHED-FUNCTION on the diagnosis thread after recording the 
                           (with-lock-held (text-lock)
                             (with-lock-held ((application-debugger-lock session))
                               (setf (application-debugger-explanation session)
-                                    (bounded-string text)))))
+                                    (with-output-to-string (stream)
+                                      (dolist (chunk (reverse chunks))
+                                        (write-string chunk stream)))))))
                       (condition (condition)
                         (with-lock-held ((application-debugger-lock session))
                           (unless (application-debugger-cancelled-p session)
@@ -203,9 +235,8 @@ If supplied, call FINISHED-FUNCTION on the diagnosis thread after recording the 
                                (eq (application-debugger-diagnosis-state session)
                                    :failed))
                      (setf (application-debugger-diagnosis-state session)
-                           :complete))
-                   (condition-notify (application-debugger-condition-variable session)))
-                 (if finished-function (funcall finished-function)))))
+                           :complete)))
+                 (application-debugger--changed session))))
            :name "Autolith debugger diagnosis")))
   session)
 
@@ -218,21 +249,14 @@ If supplied, call FINISHED-FUNCTION on the diagnosis thread after recording the 
     (with-lock-held ((application-debugger-lock session))
       (setf (application-debugger-cancelled-p session) t
             (application-debugger-diagnosis-state session) :cancelled
-            thread (application-debugger-diagnosis-thread session))
-      (condition-notify (application-debugger-condition-variable session)))
+            (application-debugger-changed-function session) nil
+            thread (application-debugger-diagnosis-thread session)))
     (when (and thread (thread-alive-p thread))
       ; mallet:suppress no-ignore-errors -- the thread may exit before the interrupt arrives
       (ignore-errors
         (interrupt-thread thread
                           (lambda ()
-                            (error 'application-debugger-cancelled))))
-      (loop repeat 100
-            while (thread-alive-p thread)
-            do (sleep 0.01))
-      (unless (thread-alive-p thread)
-        ; mallet:suppress no-ignore-errors -- a cancelled thread ends abnormally; joining only reaps it
-        (ignore-errors
-          (join-thread thread))))
+                            (error 'application-debugger-cancelled)))))
     session))
 
 (-> application-debugger-poll (application-debugger-session) list)

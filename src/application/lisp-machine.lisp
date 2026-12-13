@@ -292,30 +292,76 @@ journaling or provider conversation projection."
         (or (application-lisp-evaluation-condition evaluation)
             "unknown local evaluation failure")))))))
 
+(-> application-lisp--debugger-choice
+    (string string &key (:group string) (:spans list) (:action (option keyword)) (:argument-schema list)) list)
+(defun application-lisp--debugger-choice (id label &key group spans action argument-schema)
+  "Return a portable debugger row with opaque ID and styled SPANS."
+  (append (list :id id :label label :group group
+                :description       (terminal--spans-text spans)
+                :description-spans (application-transcript--notice spans))
+          (when action (list :action action))
+          (when argument-schema (list :argument-schema argument-schema))))
+
 (-> application-lisp--restart-items (list) list)
 (defun application-lisp--restart-items (restarts)
-  "Return public choices for the ordered live RESTARTS."
+  "Return numeric, styled choices for the ordered live RESTARTS."
   (loop for restart in restarts
+        for index from 0
         for name = (restart-name restart)
-        collect (list :id (make-identifier) :label (format nil "~(~A~)" name)
-                      :description     (bounded-string (sanitize-text (application-lisp--restart-report restart)
-                                                                      :single-line-p t)
-                                                       :limit 384)
-                      :argument-schema (if (member name *application-lisp-value-restart-names*)
-                                           '(:type :string :max-length 16384)))))
+        collect (application-lisp--debugger-choice
+                 (make-identifier) (format nil "~D" index)
+                 :group           "live restarts"
+                 :spans           (list (terminal-span (if (eq name 'abort-user-operation) ':failure ':code)
+                                                       (format nil "~(~A~)" name))
+                                        (terminal-span ':dim (format nil "  ~A" (application-lisp--restart-report restart))))
+                 :argument-schema (when (member name *application-lisp-value-restart-names*)
+                                    '(:type :string)))))
+
+(-> application-lisp--debugger-condition-entry (condition) list)
+(defun application-lisp--debugger-condition-entry (condition)
+  "Return the condition report, typed details and source location as terminal spans."
+  (let* ((snapshot *application-debugger-snapshot*)
+         (metadata (or (getf snapshot :condition-metadata) (condition-metadata condition)))
+         (location (getf metadata :location)))
+    (flet ((display-text (text)
+             "Sanitize one debugger field for terminal presentation."
+             (sanitize-text text :single-line-p t)))
+      (append
+       (list (terminal-span ':failure "! restart debugger")
+             (terminal-span ':dim "  ")
+             (terminal-span ':code (display-text (or (getf snapshot :condition-type)
+                                                     (string-downcase (string (type-of condition))))))
+             (terminal-span ':plain (string #\Newline))
+             (terminal-span ':notice (format nil "  ~A" (display-text (or (getf snapshot :condition-report)
+                                                                         (princ-to-string condition))))))
+       (loop for field in (getf metadata :fields)
+             append (list (terminal-span ':plain (string #\Newline))
+                          (terminal-span ':notice (format nil "~A: " (display-text (getf field :label))))
+                          (terminal-span ':code (display-text (getf field :value)))))
+       (when location
+         (list (terminal-span ':plain (string #\Newline))
+               (terminal-span ':notice "location: ")
+               (terminal-span ':code
+                              (display-text
+                               (format nil "~A~A" (or (getf location :pathname) "input")
+                                       (cond
+                                         ((getf location :line)
+                                          (format nil ":~D~@[:~D~]" (getf location :line) (getf location :column)))
+                                         ((getf location :position)
+                                          (format nil " at stream position ~D" (getf location :position)))
+                                         (t
+                                          "")))))))))))
 
 (-> application-lisp--read-restart-value (application-interaction) (option string))
 (defun application-lisp--read-restart-value (interaction)
-  "Revise INTERACTION to ask for a Lisp form that supplies the restart arguments.
-Return the submitted source or NIL if no source was accepted."
-  (if (application-interaction-revise
-       interaction :content '(:message "Enter one Lisp form. Its values become restart arguments.")
-       :actions             '((:id :submit :label "Invoke restart") (:id :cancel :label "Dismiss"))
-       :answer-schema       '((:action :submit :schema (:type :string :max-length 16384))
-                              (:action :cancel :schema (:type :null)))
-       :validate-answer     (lambda (action value) (or (eq action ':cancel) (non-empty-string-p value))))
-      (multiple-value-bind (action source) (application-interaction-await interaction)
-        (if (eq action ':submit) source))))
+  "Ask for a Lisp argument form through INTERACTION and return the submitted source."
+  (when (application-interaction-revise
+         interaction :content '(:message "enter one Lisp form; its multiple values become restart arguments")
+         :actions             '((:id :submit :label "Invoke restart") (:id :cancel :label "Dismiss"))
+         :answer-schema       '((:action :submit :schema (:type :string)) (:action :cancel :schema (:type :null)))
+         :validate-answer     (lambda (action value) (or (eq action ':cancel) (non-empty-string-p value))))
+    (multiple-value-bind (action source) (application-interaction-await interaction)
+      (when (eq action ':submit) source))))
 
 (-> application-lisp--preferred-restart-index (list) (integer 0))
 (defun application-lisp--preferred-restart-index (restarts)
@@ -333,68 +379,73 @@ Return the submitted source or NIL if no source was accepted."
     (application condition list)
     (values (option (or restart recovery)) (option string)))
 (defun application-lisp--select-restart (application condition restarts)
-  "Offer RESTARTS and any proposed recoveries in a dialog for APPLICATION.
-Return the selected restart or recovery and any Lisp source for the arguments.
-Return two NIL values if no choice was accepted."
-  (declare (ignore condition))
+  "Offer live RESTARTS and model recoveries through an owned interaction.
+Return the selected restart or recovery and any Lisp argument source, or two NIL values."
   (unless (application-interaction-available-p application ':restart)
     (return-from application-lisp--select-restart (values nil nil)))
-  (let* ((live-items  (application-lisp--restart-items restarts))
-         (default-id  (getf (nth (application-lisp--preferred-restart-index restarts) live-items) :id))
-         (recoveries  (loop repeat 3 collect (make-identifier)))
-         (session     (make-instance 'application-debugger-session
-                                     :snapshot *application-debugger-snapshot* :application application))
-         (interaction nil))
-    (labels ((describe-dialog (state)
-               "Return the dialog content, actions and schemas for the diagnosis STATE."
-               (let* ((proposals (if (eq state ':complete)
-                                     (reverse (getf (application-debugger-poll session) :proposals))))
-                      (items     (append live-items
-                                         (mapcar (lambda (id proposal)
-                                                   (list :id id :label "Autolith recovery"
-                                                         :description (bounded-string (recovery-report proposal)
-                                                                                      :limit 384)))
-                                                 recoveries proposals)))
-                      (choices   (mapcar (lambda (item) (getf item :id)) items))
-                      (extra     (case state
-                                   (:idle
-                                    ':diagnose)
-                                   (:running
-                                    ':cancel-diagnosis))))
-                 (values (list :choices items :default-id default-id
-                               :message (case state
-                                          (:running
-                                           "Autolith is diagnosing the failure.")
-                                          (:failed
-                                           "Autolith could not diagnose the failure.")
-                                          (:complete
-                                           "Autolith finished diagnosing the failure.")
-                                          (otherwise
-                                           "Choose a restart for this Lisp operation.")))
+  (let* ((live-items      (application-lisp--restart-items restarts))
+         (default-id      (getf (nth (application-lisp--preferred-restart-index restarts) live-items) :id))
+         (condition-entry (application-transcript--notice (application-lisp--debugger-condition-entry condition)))
+         (recovery-ids    (loop repeat (length *application-debugger-recovery-names*) collect (make-identifier)))
+         (diagnose-id     (make-identifier))
+         (cancel-id       (make-identifier))
+         (info-id         (make-identifier))
+         (session         (make-instance 'application-debugger-session
+                                         :snapshot *application-debugger-snapshot* :application application))
+         (interaction     nil))
+    (labels ((describe-dialog (diagnosing-p diagnosis-session)
+               "Return the content, actions and schemas for the current debugger page."
+               (let* ((snapshot  (application-debugger-poll diagnosis-session))
+                      (running-p (member (getf snapshot :state) '(:idle :running)))
+                      (items
+                        (append
+                         live-items
+                         (list
+                          (if diagnosing-p
+                              (if running-p
+                                  (application-lisp--debugger-choice
+                                   cancel-id "cancel-diagnosis" :group "Autolith diagnosis" :action ':cancel-diagnosis
+                                   :spans (list (terminal-span ':failure "cancel diagnosis")))
+                                  (application-lisp--debugger-choice
+                                   info-id "diagnosis" :group "Autolith diagnosis" :action ':back
+                                   :spans (list (terminal-span ':notice "diagnosis")
+                                                (terminal-span ':dim
+                                                               (format nil "  ~A" (or (getf snapshot :failure)
+                                                                                      (getf snapshot :explanation)
+                                                                                      "Diagnosis completed without an explanation."))))))
+                              (application-lisp--debugger-choice
+                               diagnose-id "ask-autolith" :group "Autolith diagnosis" :action ':diagnose
+                               :spans (list (terminal-span ':brand "Ask Autolith why this failed")))))
+                         (when diagnosing-p
+                           (loop for proposal in (reverse (getf snapshot :proposals))
+                                 for id in recovery-ids
+                                 for name in *application-debugger-recovery-names*
+                                 collect (application-lisp--debugger-choice
+                                          id name :group "Autolith recoveries"
+                                          :spans         (list (terminal-span ':success name)
+                                                               (terminal-span ':dim (format nil "  ~A" (recovery-report proposal))))))))))
+                 (values (list :choices items :default-id default-id :description-spans condition-entry :search-p nil)
                          (append '((:id :choose :label "Choose") (:id :cancel :label "Dismiss"))
-                                 (if extra
-                                     (list (list :id extra :label (if (eq extra ':diagnose)
-                                                                     "Ask Autolith" "Cancel diagnosis")))))
-                         (append (list (list :action ':choose :schema (list :type ':string :enum choices))
+                                 (if diagnosing-p
+                                     '((:id :cancel-diagnosis :label "Cancel diagnosis") (:id :back :label "Back"))
+                                     '((:id :diagnose :label "Ask Autolith"))))
+                         (append (list (list :action ':choose :schema
+                                            (list :type ':string :enum (loop for item in items
+                                                                           unless (getf item :action) collect (getf item :id))))
                                        '(:action :cancel :schema (:type :null)))
-                                 (if extra (list (list :action extra :schema '(:type :null))))))))
+                                 (if diagnosing-p
+                                     '((:action :cancel-diagnosis :schema (:type :null)) (:action :back :schema (:type :null)))
+                                     '((:action :diagnose :schema (:type :null))))))))
 
-             (revise-dialog (state &key pending-p expected-revision)
-               "Publish a new revision for STATE. On success, return true and the new revision number."
-               (multiple-value-bind (content actions schemas) (describe-dialog state)
+             (revise-dialog (diagnosing-p &key pending-p expected-revision (diagnosis-session session))
+               "Publish the current debugger page with an optional revision guard."
+               (multiple-value-bind (content actions schemas) (describe-dialog diagnosing-p diagnosis-session)
                  (application-interaction-revise interaction :content content :actions actions
                                                  :answer-schema schemas :pending-p pending-p
                                                  :expected-revision expected-revision)))
 
-             (diagnosis-finished (revision)
-               "Publish the diagnosis result if the running revision still matches REVISION
-and no answer has been accepted."
-               (let ((state (getf (application-debugger-poll session) :state)))
-                 (if (member state '(:complete :failed))
-                     (revise-dialog state :pending-p t :expected-revision revision))))
-
              (choose (id)
-               "Return the live restart or recovery selected by ID and any argument source."
+               "Resolve opaque ID to a live restart or a validated recovery."
                (let ((index (position id live-items :key (lambda (item) (getf item :id)) :test #'equal)))
                  (if index
                      (let ((restart (nth index restarts)))
@@ -402,38 +453,44 @@ and no answer has been accepted."
                            (let ((source (application-lisp--read-restart-value interaction)))
                              (values (and source restart) source))
                            (values restart nil)))
-                     (let ((index (position id recoveries :test #'equal)))
-                       (values (and index (nth index (reverse (getf (application-debugger-poll session) :proposals))))
-                               nil))))))
+                     (let ((index (position id recovery-ids :test #'equal)))
+                       (values (and index (nth index (reverse (getf (application-debugger-poll session) :proposals)))) nil))))))
       (unwind-protect
            (progn
-             (multiple-value-bind (content actions schemas) (describe-dialog ':idle)
+             (multiple-value-bind (content actions schemas) (describe-dialog nil session)
                (setf interaction (application-interaction-open
-                                  application :kind ':restart :title "Restart debugger"
+                                  application :kind ':restart :title "restart debugger"
                                   :content content :actions actions :answer-schema schemas)))
-             (if interaction
-                 (loop
-                   (multiple-value-bind (action id) (application-interaction-await interaction)
-                     (case action
-                       (:choose
-                        (return-from application-lisp--select-restart (choose id)))
-                       (:diagnose
-                        (multiple-value-bind (revised-p revision) (revise-dialog ':running)
-                          (unless revised-p (return))
-                          (handler-case
-                              (application-debugger-start-diagnosis
-                               session (application-configuration application)
-                               :finished-function (lambda () (diagnosis-finished revision)))
-                            (application-debugger-busy-error ()
-                              (revise-dialog ':failed :pending-p t :expected-revision revision)))))
-                       (:cancel-diagnosis
-                        (application-debugger-cancel-diagnosis session)
-                        (unless (revise-dialog ':idle) (return)))
-                       (otherwise
-                        (return)))))))
-        (if interaction (application-interaction-close interaction))
-        (if (eq (getf (application-debugger-poll session) :state) ':running)
-            (application-debugger-cancel-diagnosis session)))))
+             (when interaction
+               (loop
+                 (multiple-value-bind (action id) (application-interaction-await interaction)
+                   (case action
+                     (:choose
+                      (return-from application-lisp--select-restart (choose id)))
+                     (:diagnose
+                      (setf session (make-instance 'application-debugger-session
+                                                   :snapshot *application-debugger-snapshot* :application application))
+                      (multiple-value-bind (revised-p revision) (revise-dialog t)
+                        (unless revised-p (return))
+                        (let ((diagnosis-session  session)
+                              (diagnosis-revision revision))
+                          (application-debugger-start-diagnosis
+                           diagnosis-session (application-configuration application)
+                           :changed-function
+                           (lambda ()
+                             (when (eq session diagnosis-session)
+                               (multiple-value-bind (revised-p next-revision)
+                                   (revise-dialog t :pending-p t :expected-revision diagnosis-revision
+                                                    :diagnosis-session diagnosis-session)
+                                 (when revised-p (setf diagnosis-revision next-revision)))))))))
+                     ((:cancel-diagnosis :back)
+                      (application-debugger-cancel-diagnosis session)
+                      (unless (revise-dialog nil) (return)))
+                     (otherwise
+                      (return)))))))
+        (when interaction (application-interaction-close interaction))
+        (when (eq (getf (application-debugger-poll session) :state) ':running)
+          (application-debugger-cancel-diagnosis session)))))
   (values nil nil))
 
 (-> application-lisp-call-with-ui-debugger

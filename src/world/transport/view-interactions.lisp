@@ -2,7 +2,8 @@
 
 (defstruct (channel-view-interaction (:constructor channel-view-interaction--make))
   "The client state for one semantic interaction across revisions."
-  descriptor controls (focus 0) (top 0) anchor notice waiting-p discard-action picker revising-p fact-manager onboarding)
+  descriptor controls (focus 0) (top 0) anchor notice waiting-p discard-action picker revising-p fact-manager onboarding
+  ui composer-p composer-active-p saved-input saved-lisp-input-p)
 
 (defstruct (channel-view-interactions (:constructor channel-view-interactions-create (ui answer-function)))
   "The terminal dialogs for one channel view. ANSWER-FUNCTION takes ID, REVISION, ACTION and VALUE."
@@ -65,7 +66,11 @@
   (when (eq (getf descriptor :kind) ':onboarding)
     (return-from channel-view-interaction--create
       (channel-view-interaction--make :descriptor descriptor :onboarding (onboarding-client-create ui descriptor))))
-  (when (member (getf descriptor :kind) '(:picker :approval))
+  (when (and (eq (getf descriptor :kind) ':restart)
+             (channel-view-interaction--action-schema descriptor ':submit))
+    (return-from channel-view-interaction--create
+      (channel-view-interaction--make :descriptor descriptor :ui ui :composer-p t)))
+  (when (member (getf descriptor :kind) '(:picker :approval :restart))
     (let* ((picker  (channel-view-interaction--picker descriptor))
            (session (and previous (channel-view-interaction-picker previous)))
            (id      (and session (clinedi:selection-session-selected-id session)))
@@ -140,9 +145,14 @@
   (setf (fill-pointer buffer) 0)
   nil)
 
-(-> channel-view-interaction--clear (channel-view-interaction) null)
-(defun channel-view-interaction--clear (entry)
-  "Clear the masked fields of ENTRY."
+(-> channel-view-interaction--clear (channel-view-interaction &key (:release-p boolean)) null)
+(defun channel-view-interaction--clear (entry &key (release-p t))
+  "Clear masked fields. If RELEASE-P is true, restore the saved draft."
+  (when (and release-p (channel-view-interaction-composer-active-p entry))
+    (let ((ui (channel-view-interaction-ui entry)))
+      (terminal-ui-set-input ui (channel-view-interaction-saved-input entry))
+      (terminal-ui-set-lisp-input ui (channel-view-interaction-saved-lisp-input-p entry))
+      (setf (channel-view-interaction-composer-active-p entry) nil)))
   (dolist (control (channel-view-interaction-controls entry))
     (when-let ((buffer (getf control :buffer)))
       (channel-view-interaction--clear-buffer buffer)))
@@ -166,7 +176,8 @@
                                             :key                                  (lambda (item) (getf (channel-view-interaction-descriptor item) :id)))))
                             (if (and entry (or (channel-view-interaction-fact-manager entry)
                                                (channel-view-interaction-onboarding entry)
-                                               (and (channel-view-interaction-picker entry)
+                                               (and (or (channel-view-interaction-picker entry)
+                                                        (channel-view-interaction-composer-p entry))
                                                     (eql (getf descriptor :revision)
                                                          (getf (channel-view-interaction-descriptor entry) :revision)))))
                                 (progn
@@ -336,6 +347,27 @@
                                    (channel-view-interaction--action-schema descriptor ':search))
                              *terminal-ui-picker-search-hint*)))))
 
+(-> channel-view-interaction--show-composer (terminal-ui channel-view-interaction) null)
+(defun channel-view-interaction--show-composer (ui entry)
+  "Set aside the draft and display the native Lisp composer for ENTRY."
+  (unless (channel-view-interaction-composer-active-p entry)
+    (setf (channel-view-interaction-ui entry) ui
+          (channel-view-interaction-saved-input entry)
+          (terminal-ui--submission-input ui (line-editor-text (terminal-ui-editor ui)))
+          (channel-view-interaction-saved-lisp-input-p entry) (terminal-ui-lisp-input-p ui)
+          (channel-view-interaction-composer-active-p entry) t)
+    (terminal-ui-set-input ui "")
+    (terminal-ui-set-lisp-input ui t))
+  (terminal-ui-append-finalized
+   ui (format nil "debugger-input/~A/~D" (getf (channel-view-interaction-descriptor entry) :id)
+                                       (getf (channel-view-interaction-descriptor entry) :revision))
+   (application-hint-line (getf (getf (channel-view-interaction-descriptor entry) :content) :message)))
+  (when-let ((notice (channel-view-interaction-notice entry)))
+    (terminal-ui-append-finalized ui (list "debugger-input-notice" (getf (channel-view-interaction-descriptor entry) :id) notice)
+                                 (terminal-failure-line notice)))
+  (terminal-ui--paint-live ui)
+  nil)
+
 (-> channel-view-interactions-paint (channel-view-interactions) null)
 (defun channel-view-interactions-paint (controller)
   "Paint the active dialog unless the boot screen owns the display."
@@ -362,7 +394,7 @@
         (terminal-ui--hide-picker ui)
         (setf (channel-view-interactions-showing-picker-p controller) nil))
       (cond
-        ((and entry (not picker))
+        ((and entry (not picker) (not (channel-view-interaction-composer-p entry)))
          (unless (channel-view-interactions-owns-display-p controller)
            (unless (terminal-ui-live-output-suspended-p ui)
              (setf (channel-view-interactions-saved-cursor-visible-p controller)
@@ -388,6 +420,13 @@
                  (terminal-ui-live-output-suspended-p ui) nil
                  restore t)
            (terminal-ui-fullscreen-invalidate ui))
+         (when (and entry (eq (getf (channel-view-interaction-descriptor entry) :kind) ':restart))
+           (when-let ((notice (getf (getf (channel-view-interaction-descriptor entry) :content) :description-spans)))
+             (terminal-ui-append-finalized
+              ui (format nil "debugger-condition/~A" (getf (channel-view-interaction-descriptor entry) :id))
+              (terminal-channel-records--notice-spans (getf notice :text) (getf notice :details)))))
+         (when (and entry (channel-view-interaction-composer-p entry))
+           (channel-view-interaction--show-composer ui entry))
          (when picker
            (channel-view-interaction--show-picker ui entry)
            (setf (channel-view-interactions-showing-picker-p controller) t))
@@ -535,9 +574,14 @@
        (multiple-value-bind (action item) (clinedi:selection-session-handle-event session event)
          (case action
            (:accept
-            (channel-view-interaction--answer entry ':choose (getf item :value)))
+             (if (getf item :action)
+                 (channel-view-interaction--valueless-answer entry (getf item :action))
+                 (channel-view-interaction--answer entry ':choose (getf item :value))))
            (:cancel
-            (channel-view-interaction--valueless-answer entry ':cancel))))))))
+             (channel-view-interaction--valueless-answer
+              entry (if (channel-view-interaction--action-schema descriptor ':cancel-diagnosis)
+                        ':cancel-diagnosis
+                        ':cancel)))))))))
 
 (-> channel-view-interactions-waiting-p (channel-view-interactions) boolean)
 (defun channel-view-interactions-waiting-p (controller)
@@ -608,12 +652,40 @@
        (setf (channel-view-interaction-notice entry) (channel-view-interaction--edit control event))
        nil))))
 
+(-> channel-view-interaction--composer-answer (channel-view-interaction keyword t) list)
+(defun channel-view-interaction--composer-answer (entry action payload)
+  "Return a restart answer from native input, or retain rejected attachments for correction."
+  (case action
+    (:submit
+     (multiple-value-bind (text images)
+         (etypecase payload
+           (user-message-input
+            (values (user-message-input-text payload)
+                    (user-message-input-image-pathnames payload)))
+           (string
+            (values payload nil)))
+       (terminal-ui-set-input (channel-view-interaction-ui entry) payload)
+       (cond
+         (images
+          (setf (channel-view-interaction-notice entry) "restart argument input cannot include image attachments")
+          nil)
+         ((non-empty-string-p text)
+          (channel-view-interaction--answer entry ':submit text))
+         (t
+          (channel-view-interaction--valueless-answer entry ':cancel)))))
+    ((:escape :interrupt :end-of-input)
+     (channel-view-interaction--valueless-answer entry ':cancel))))
+
 (-> channel-view-interactions-dispatch (channel-view-interactions t) boolean)
 (defun channel-view-interactions-dispatch (controller event)
   "Handle EVENT if a dialog owns input. Send an answer without the UI lock."
   (let* ((ui       (channel-view-interactions-ui controller))
          (terminal (terminal-ui-terminal ui))
          (entry    nil)
+         (revision nil)
+         (native-p nil)
+         (action   nil)
+         (payload  nil)
          (answer   nil)
          (secret   nil))
     (unwind-protect
@@ -623,21 +695,40 @@
                        (null (setf entry (first (channel-view-interactions-entries controller))))
                        (member event '(:stream-end :resize)))
                (return-from channel-view-interactions-dispatch nil))
-             (setf answer (channel-view-interaction--event entry event
-                                                           :height  (max 1 (- (terminal-rows terminal) 2))
-                                                           :columns (max 1 (terminal-columns terminal))))
+             (when (channel-view-interaction-waiting-p entry)
+               (return-from channel-view-interactions-dispatch t))
+             (setf revision (getf (channel-view-interaction-descriptor entry) :revision)
+                   native-p (channel-view-interaction-composer-p entry))
+             (when native-p (setf (channel-view-interaction-notice entry) nil))
+             (if native-p
+                 (if (member event '(:escape :interrupt :end-of-input))
+                     (setf action event)
+                     (multiple-value-setq (action payload) (terminal-ui--process-locked-event ui event)))
+                 (setf answer (channel-view-interaction--event entry event
+                                                              :height  (max 1 (- (terminal-rows terminal) 2))
+                                                              :columns (max 1 (terminal-columns terminal))))))
+           (when native-p
+             (when-let ((submission (terminal-ui--run-pending-action ui)))
+               (setf action ':submit payload submission)))
+           (with-terminal-ui-locked (ui)
+             (unless (and (eq entry (first (channel-view-interactions-entries controller)))
+                          (eql revision (getf (channel-view-interaction-descriptor entry) :revision))
+                          (not (channel-view-interaction-waiting-p entry)))
+               (return-from channel-view-interactions-dispatch t))
+             (when native-p
+               (setf answer (channel-view-interaction--composer-answer entry action payload)))
              (when answer
-                (when-let ((manager (channel-view-interaction-fact-manager entry)))
-                  (setf (fact-manager-pending-action manager) (third answer)))
+               (when-let ((manager (channel-view-interaction-fact-manager entry)))
+                 (setf (fact-manager-pending-action manager) (third answer)))
                (when-let ((client (channel-view-interaction-onboarding entry)))
                  (setf (onboarding-client-demo-running-p client) (eq (third answer) ':demo)))
                (let ((control (nth (channel-view-interaction-focus entry) (channel-view-interaction-controls entry))))
                  (when (and (getf control :buffer) (eq (third answer) (getf control :action)))
                    (setf secret (fourth answer))))
-               (channel-view-interaction--clear entry)
+               (channel-view-interaction--clear entry :release-p nil)
                (setf (channel-view-interaction-waiting-p entry) t
                      (channel-view-interaction-revising-p entry)
-                    (application-interaction-revises-p (channel-view-interaction-descriptor entry) (third answer))))
+                     (application-interaction-revises-p (channel-view-interaction-descriptor entry) (third answer))))
              (channel-view-interactions-paint controller))
            (when answer
              (multiple-value-bind (notice uncertain-p)
@@ -649,28 +740,28 @@
                      (values "The outcome is unknown. Wait for the interaction to update." t)))
                (when notice
                  (with-terminal-ui-locked (ui)
-                  (when (and (member entry (channel-view-interactions-entries controller))
-                             (eql (second answer) (getf (channel-view-interaction-descriptor entry) :revision)))
-                    (when (and (channel-view-interaction-picker entry)
-                               (channel-view-interaction-revising-p entry) (not uncertain-p))
+                   (when (and (member entry (channel-view-interactions-entries controller))
+                              (eql (second answer) (getf (channel-view-interaction-descriptor entry) :revision)))
+                     (when (and (channel-view-interaction-picker entry)
+                                (channel-view-interaction-revising-p entry) (not uncertain-p))
                        (setf (channel-view-interaction-revising-p entry) nil
                              (channel-view-interaction-picker entry)
                              (channel-view-interaction--picker (channel-view-interaction-descriptor entry))))
-                    (when-let ((manager (channel-view-interaction-fact-manager entry)))
-                      (unless uncertain-p
-                        (fact-manager--update manager (channel-view-interaction-descriptor entry))
-                        (setf (channel-view-interaction-revising-p entry) nil))
-                      (when (and (not uncertain-p) (eq (third answer) ':window))
-                        (setf (fact-manager-window-rejected-size manager)
-                              (list (terminal-columns terminal) (terminal-rows terminal))))
-                      (fact-manager--notice manager ':failure notice))
-                    (when-let ((client (channel-view-interaction-onboarding entry)))
-                      (unless uncertain-p
-                        (setf (onboarding-client-demo-running-p client) nil
-                              (channel-view-interaction-revising-p entry) nil)))
-                    (setf (channel-view-interaction-waiting-p entry) uncertain-p
-                          (channel-view-interaction-notice entry) notice)
-                    (channel-view-interactions-paint controller))))))
+                     (when-let ((manager (channel-view-interaction-fact-manager entry)))
+                       (unless uncertain-p
+                         (fact-manager--update manager (channel-view-interaction-descriptor entry))
+                         (setf (channel-view-interaction-revising-p entry) nil))
+                       (when (and (not uncertain-p) (eq (third answer) ':window))
+                         (setf (fact-manager-window-rejected-size manager)
+                               (list (terminal-columns terminal) (terminal-rows terminal))))
+                       (fact-manager--notice manager ':failure notice))
+                     (when-let ((client (channel-view-interaction-onboarding entry)))
+                       (unless uncertain-p
+                         (setf (onboarding-client-demo-running-p client) nil
+                               (channel-view-interaction-revising-p entry) nil)))
+                     (setf (channel-view-interaction-waiting-p entry) uncertain-p
+                           (channel-view-interaction-notice entry) notice)
+                     (channel-view-interactions-paint controller))))))
            t)
       (when secret
         (fill secret #\Null)))))

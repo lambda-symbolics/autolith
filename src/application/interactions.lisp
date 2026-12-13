@@ -222,6 +222,8 @@ supplied, require that revision number. Return two NIL values if the update fail
                      (not (eq action ':cancel)))
                     (:onboarding
                      (not (member action '(:cancel :refuse))))
+                    (:restart
+                     (member action '(:choose :diagnose :cancel-diagnosis :back)))
                     (:picker
                      (member action '(:remove :search :next :previous))))))))
 

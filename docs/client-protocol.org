@@ -714,6 +714,8 @@ is intermediate in these cases:
 - In a picker, you sent =:search=, =:previous=, =:next= or =:remove=.
 - In the fact manager, you sent any action except =:cancel=.
 - In onboarding, you sent any action except =:cancel= or =:refuse=.
+- In the debugger, you sent =:choose=, =:diagnose=, =:cancel-diagnosis=
+  or =:back=.
 
 In these cases, keep the current view visible and defer input to that view
 until you receive a new revision or a final settlement. Handle nested
@@ -738,6 +740,20 @@ If =:remove= is available, press Delete to request removal of the selected
 channel. Send the choice identifier as the value. Keep the picker open
 while you handle the confirmation. Update the list of channels when you
 receive the next revision.
+
+For =:restart= interactions, show the condition from =:description-spans=
+above the choices. Display it once per interaction. Use =:default-id= for
+the initial selection. Keep the selection by identifier when new recovery
+proposals arrive.
+
+If a row has an =:action=, send that action with =:value :null=. Otherwise,
+send =:choose= with the row identifier. To return to the restart list during
+a diagnosis, send =:cancel-diagnosis=. After the diagnosis, use =:back=.
+
+If the selected restart takes arguments, wait for a revision that offers
+=:submit=. Save the draft and prompt for one Lisp form. Send the source as
+the value of =:submit=. On the server, the values of the form become the
+arguments to the restart. Restore the draft after submission or cancellation.
 
 For example, cancel an interaction that offers =:cancel= as follows:
 
