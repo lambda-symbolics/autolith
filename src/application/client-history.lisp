@@ -85,17 +85,17 @@
 (-> application-transcript--notice (list &key (:fact-ids list)) list)
 (defun application-transcript--notice (spans &key fact-ids)
   "Return the visible text of SPANS, semantic style ranges and any public fact identifiers."
-  (let* ((data    (application-transcript--text ':plain (terminal--spans-text spans)))
-         (limit   (getf data :end))
-         (lookups (and (not (getf data :truncated-p)) fact-ids))
-         (styles  (loop for span in spans
-                        repeat (if lookups 1 128)
-                        sum (length (terminal--spans-text (list span))) into end
-                        collect (list (min end limit) (string-downcase (terminal-span-style span)))
-                        until (>= end limit))))
-    (setf (getf data :details) (cons (list "styles" styles)
-                                    (when lookups (list (list "fact-ids" (copy-list lookups))))))
-    data))
+  (let* ((text   (terminal--spans-text spans))
+         (limit  (length text))
+         (styles (loop for span in spans
+                       for size = (length (terminal--spans-text (list span)))
+                       sum size into end
+                       when (or fact-ids (plusp size))
+                         collect (list end (string-downcase (terminal-span-style span)))
+                       until (or fact-ids (>= end limit)))))
+    (list :format ':plain :text text :start 0 :end limit
+          :details (cons (list "styles" styles)
+                         (when fact-ids (list (list "fact-ids" (copy-list fact-ids))))))))
 
 (-> application-transcript--record (string &key (:order list) (:kind keyword)
                                            (:time (option integer)) (:data list)
@@ -162,14 +162,14 @@
                               (application-transcript--text ':plain text :name "idle-subscription")
                               (application-transcript--text ':markdown text :role ':user))
                           (when (stringp author)
-                            (list :author (subseq author 0 (min 256 (length author)))))
+                            (list :author author))
                           (when (stringp sender)
-                            (list :participant-id (subseq sender 0 (min 256 (length sender))))))))
+                            (list :participant-id sender)))))
         (let ((label (getf request :operation)))
           (values ':notice
                   (application-transcript--text
                    ':plain text :name "operation"
-                   :label             (if (stringp label) (subseq label 0 (min 256 (length label))) "Operation")))))))
+                   :label             (if (stringp label) label "Operation")))))))
 
 (-> application-transcript--detail (t keyword &optional t) t)
 (defun application-transcript--detail (fields key &optional default)
@@ -337,8 +337,7 @@
              (values ':compaction (application-transcript--text ':plain notice)))))
       (when kind
         (when (and (member kind '(:tool-call :tool-result)) (non-empty-string-p (getf fields :tool-label)))
-          (let ((label (getf fields :tool-label)))
-            (setf (getf data :label) (subseq label 0 (min 256 (length label))))))
+          (setf (getf data :label) (getf fields :tool-label)))
         (application-transcript--record scope :order (list sequence 0) :kind kind
                                               :time (getf fields :time) :data data)))))
 
