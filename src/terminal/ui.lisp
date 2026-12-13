@@ -1987,14 +1987,9 @@ A known total adds the completion percentage when it fits."
                                     (+ (text-cell-width label) 5)))
                             (format nil " ~D%" (floor (* 100 fraction)))
                             ""))
-             (text     (concatenate 'string label suffix))
-             (style    (terminal-ui--annealing-fade-style-at now))
-             ;; Blank cells hide the faded label even if the terminal palette remaps the status background.
-             (display  (if (eq style (first *terminal-annealing-fade-names*))
-                           (make-string (text-cell-width text) :initial-element #\Space)
-                           text)))
+             (text     (concatenate 'string label suffix)))
         (termdown:fit-spans
-         (list (terminal-span style display))
+         (list (terminal-span (terminal-ui--annealing-fade-style-at now) text))
          maximum-width)))))
 
 (-> terminal-ui--annealing-fade-style-at (real) terminal-style)

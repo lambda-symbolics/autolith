@@ -132,15 +132,6 @@
         do (let ((*terminal-ui-annealing-fade-curve* curve))
              (test-assert (eq style (terminal-ui--annealing-fade-style-at now))
                           (format nil "the label at ~A seconds with curve ~A uses ~(~A~)" now curve style))))
-  (let ((client (terminal-ui-create :terminal (make-instance 'recording-terminal) :fullscreen-p t)))
-    (terminal-ui-set-annealing-progress
-     client '(:phase "review" :completed 0 :total 0 :status :running))
-    (flet ((label-text (now)
-             "Return the visible text of the annealing label at NOW."
-             (string-trim " " (format nil "~{~A~}" (mapcar #'terminal-span-text
-                                                          (terminal-ui--annealing-spans client now 30))))))
-      (test-assert (and (string= "ANNEALING" (label-text 0)) (string= "" (label-text 1)))
-                   "the label shows its text at full brightness and disappears at the bottom of the fade")))
   (loop for (theme background) in '((:autolith (48 48 48)) (:almighty (22 36 86)))
         for table = (terminal-theme-style-table (terminal-theme-find theme))
         do (flet ((foreground (name)
