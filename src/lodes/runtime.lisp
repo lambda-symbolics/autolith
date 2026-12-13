@@ -18,6 +18,7 @@
   "Return the current activation run of SYSTEM, or NIL."
   (values (gethash (string-downcase (string system)) *lode-runs*)))
 
+(-> lode--ensure-load-hook () t)
 (defun lode--ensure-load-hook ()
   "Reinstall the autolith-asdf component hook when another library took the method.
 
