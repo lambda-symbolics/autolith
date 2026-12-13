@@ -3,8 +3,15 @@
 ;;;; -- Semantic Terminal Styles --
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
+  (defparameter *terminal-annealing-fade-names*
+    '(:annealing-fade-1 :annealing-fade-2 :annealing-fade-3 :annealing-fade-4
+      :annealing-fade-5 :annealing-fade-6 :annealing-fade-7 :annealing-fade-8
+      :annealing-fade-9 :annealing-fade-10 :annealing-fade-11 :annealing-fade-12
+      :annealing-fade-13 :annealing-fade-14 :annealing-fade-15 :annealing-fade-16)
+    "The annealing label styles from fully faded into the status background to full annealing blue.")
+
   (defparameter *terminal-style-names*
-    '(:plain :brand :brand-gradient-1 :brand-gradient-2 :brand-gradient-3
+    `(:plain :brand :brand-gradient-1 :brand-gradient-2 :brand-gradient-3
       :brand-gradient-4 :brand-gradient-5 :brand-gradient-6 :recovery-gradient-1
       :recovery-gradient-2 :recovery-gradient-3 :recovery-gradient-4 :recovery-gradient-5
       :recovery-gradient-6 :lambda-logo-1 :lambda-logo-2 :lambda-logo-3 :lambda-logo-4
@@ -16,8 +23,8 @@
       :command-id :command-tool :status-plain :status-dim :status-accent :legend-plain
       :legend-dim :legend-accent :sidebar-action :sidebar-workspace :status-model
       :status-effort :status-branch :model :effort :compaction-label :progress-track
-      :progress-fill :status-progress-track :status-progress-fill :annealing-progress
-      :annealing-notice :syntax-comment
+      :progress-fill :status-progress-track :status-progress-fill
+      ,@*terminal-annealing-fade-names* :annealing-notice :syntax-comment
       :syntax-keyword :syntax-string :syntax-escape :syntax-number :syntax-type
       :syntax-function :syntax-property :syntax-parenthesis-1 :syntax-parenthesis-2
       :syntax-parenthesis-3 :syntax-parenthesis-4 :syntax-parenthesis-5
@@ -81,6 +88,28 @@ Each specification is (NAME MAKE-STYLE-ARGUMENTS)."
                             :foreground (indexed-color index :fallback ':green)
                             :bold       t))))
 
+(defparameter *terminal-annealing-color* "#0087d7"
+  "The annealing blue, which is xterm color 32, as six hexadecimal digits.")
+
+(-> terminal--annealing-fade-styles (color string) list)
+(defun terminal--annealing-fade-styles (background background-hex)
+  "Return the annealing label ramp on BACKGROUND, whose sRGB value BACKGROUND-HEX gives.
+
+The first style blends fully into BACKGROUND and the last style shows the
+annealing blue. The styles between blend the two colors in equal steps."
+  (let ((from  (color-value (hex-color background-hex)))
+        (to    (color-value (hex-color *terminal-annealing-color*)))
+        (steps (1- (length *terminal-annealing-fade-names*))))
+    (loop for name in *terminal-annealing-fade-names*
+          for step from 0
+          collect (cons name
+                        (make-style :foreground (apply #'rgb-color
+                                                       (mapcar (lambda (start end)
+                                                                 (round (+ start (* (- end start) (/ step steps)))))
+                                                               from to))
+                                    :background background
+                                    :bold       t)))))
+
 (-> terminal-style-table-autolith () list)
 (defun terminal-style-table-autolith ()
   "Return the default style table.
@@ -129,11 +158,8 @@ neutral bright black because basic terminals cannot tint a row."
    (list
     (cons ':child-name (make-style :foreground (indexed-color 78 :fallback ':green)))
     (cons ':annealing-notice
-          (make-style :foreground (indexed-color 32 :fallback ':bright-blue) :bold t))
-    (cons ':annealing-progress
-          (make-style :foreground (indexed-color 32 :fallback ':bright-blue)
-                      :background (indexed-color 236 :fallback ':black)
-                      :bold       t)))
+          (make-style :foreground (indexed-color 32 :fallback ':bright-blue) :bold t)))
+   (terminal--annealing-fade-styles (indexed-color 236 :fallback ':black) "#303030")
    (loop for name in *terminal-brand-gradient-names*
          for index in '(193 157 121 85 84 83)
          collect (cons name
@@ -238,10 +264,8 @@ quiet text uses soft blue."
         (:link (:foreground ,secondary :underline t))
         (:syntax-link (:foreground ,secondary :underline t))))
      (list (cons ':annealing-notice
-                 (make-style :foreground (indexed-color 32 :fallback ':bright-blue) :bold t))
-          (cons ':annealing-progress
-                (make-style :foreground (indexed-color 32 :fallback ':bright-blue)
-                            :background canvas-darker :bold t)))
+                 (make-style :foreground (indexed-color 32 :fallback ':bright-blue) :bold t)))
+     (terminal--annealing-fade-styles canvas-darker (rest (assoc ':canvas-darker *almighty-palette*)))
      (loop for name in *terminal-brand-gradient-names*
            for hex in *almighty-gradient*
            collect (cons name (make-style :foreground (hex-color hex) :bold t)))

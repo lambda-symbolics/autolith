@@ -25,8 +25,13 @@
 (defparameter *terminal-ui-compaction-flash-cycles-per-second* 3
   "The number of complete visible and hidden compaction cycles each second.")
 
-(defparameter *terminal-ui-annealing-flash-cycles-per-second* 1/2
-  "The number of complete visible and hidden annealing cycles each second.")
+(defparameter *terminal-ui-annealing-fade-cycles-per-second* 1/2
+  "The number of complete annealing label fades each second.")
+
+(defparameter *terminal-ui-annealing-fade-curve* 5/2
+  "The exponent of the annealing fade curve.
+
+Higher values keep the label bright longer. A value of one fades along a cosine.")
 
 (defparameter *terminal-ui-minimum-activity-cells* (text-cell-width "REPL ∙ 00:00")
   "The modeline cells kept for the spinner and elapsed clock before activity gives way.")
@@ -1717,9 +1722,7 @@ selects the phase origin."
     (when (terminal-ui--status-row-visible-p ui)
       (list
        (and annealing
-            (list annealing
-                  (terminal-ui--flash-visible-p
-                   now *terminal-ui-annealing-flash-cycles-per-second*)))
+            (list annealing (terminal-ui--annealing-fade-style-at now)))
        (and animated-p
             (list (terminal-ui-status ui)
                   (terminal-ui-local-activity ui)
@@ -1970,7 +1973,7 @@ Total worked time joins the meter when every segment fits."
 
 (-> terminal-ui--annealing-spans (terminal-ui real integer) list)
 (defun terminal-ui--annealing-spans (ui now maximum-width)
-  "Render shared annealing progress as flashing text within MAXIMUM-WIDTH cells.
+  "Render shared annealing progress as fading text within MAXIMUM-WIDTH cells.
 
 A known total adds the completion percentage when it fits."
   (let ((progress (terminal-ui--annealing-progress ui)))
@@ -1984,15 +1987,23 @@ A known total adds the completion percentage when it fits."
                                     (+ (text-cell-width label) 5)))
                             (format nil " ~D%" (floor (* 100 fraction)))
                             ""))
-             (text     (concatenate 'string label suffix))
-             (display  (if (terminal-ui--flash-visible-p
-                            now *terminal-ui-annealing-flash-cycles-per-second*)
-                           text
-                           (make-string (text-cell-width text)
-                                        :initial-element #\Space))))
+             (text     (concatenate 'string label suffix)))
         (termdown:fit-spans
-         (list (terminal-span ':annealing-progress display))
+         (list (terminal-span (terminal-ui--annealing-fade-style-at now) text))
          maximum-width)))))
+
+(-> terminal-ui--annealing-fade-style-at (real) terminal-style)
+(defun terminal-ui--annealing-fade-style-at (now)
+  "Return the annealing label style for the fade at monotonic NOW.
+
+The label starts each cycle at full brightness, fades into the status
+background at the middle of the cycle and returns. The configured curve
+exponent shapes the fade."
+  (let* ((phase (mod (* now *terminal-ui-annealing-fade-cycles-per-second*) 1))
+         (dip   (/ (- 1 (cos (* 2 pi phase))) 2))
+         (alpha (- 1 (expt dip *terminal-ui-annealing-fade-curve*)))
+         (steps (1- (length *terminal-annealing-fade-names*))))
+    (nth (round (* alpha steps)) *terminal-annealing-fade-names*)))
 
 (-> terminal-ui--status-row-at (terminal-ui real integer) list)
 (defun terminal-ui--status-row-at (ui now row-width)

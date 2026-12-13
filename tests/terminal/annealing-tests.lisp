@@ -62,8 +62,7 @@
           (when progress
             (test-assert (equal progress (last row (length progress)))
                          "annealing progress occupies the rightmost modeline cells"))))
-      (test-assert (find ':annealing-progress (terminal-ui--status-row-at client 1 80)
-                         :key #'first)
+      (test-assert (find-if #'annealing-tests--label-span-p (terminal-ui--status-row-at client 1 80))
                     "a running review contributes its progress label to the modeline")
       (let ((before (terminal-ui--animation-signature-at client 1)))
         (annealing-progress-update configuration :phase "verify" :total 0)
@@ -113,12 +112,37 @@
      client '(:phase "review" :completed 0 :total 0 :status :running))
     (test-assert (equal "review" (getf (terminal-ui--annealing-progress client) :phase))
                  "the client renders the progress it receives")
-    (test-assert (find ':annealing-progress
-                       (terminal-ui--status-row-at client 1 80)
-                       :key #'first)
-                 "the received progress contributes the flashing label")
+    (test-assert (find-if #'annealing-tests--label-span-p (terminal-ui--status-row-at client 1 80))
+                 "the received progress contributes the fading label")
     (terminal-ui-set-annealing-progress
      client '(:phase "complete" :completed 8 :total 8 :status :completed))
     (test-assert (null (terminal-ui--annealing-progress client))
                  "a completed snapshot clears the label"))
   nil)
+
+(-> test-annealing-fade () null)
+(defun test-annealing-fade ()
+  "Test that the annealing label fades along the curve between full blue and each theme background."
+  (loop for (now curve style) in '((0 5/2 :annealing-fade-16)
+                                   (1/2 5/2 :annealing-fade-13)
+                                   (1/3 1 :annealing-fade-12)
+                                   (1 5/2 :annealing-fade-1)
+                                   (3/2 5/2 :annealing-fade-13)
+                                   (2 5/2 :annealing-fade-16))
+        do (let ((*terminal-ui-annealing-fade-curve* curve))
+             (test-assert (eq style (terminal-ui--annealing-fade-style-at now))
+                          (format nil "the label at ~A seconds with curve ~A uses ~(~A~)" now curve style))))
+  (loop for (theme background) in '((:autolith (48 48 48)) (:almighty (22 36 86)))
+        for table = (terminal-theme-style-table (terminal-theme-find theme))
+        do (flet ((foreground (name)
+                    "Return the sRGB foreground of style NAME in TABLE."
+                    (color-value (style-foreground (rest (assoc name table))))))
+             (test-assert (and (equal background (foreground (first *terminal-annealing-fade-names*)))
+                               (equal '(0 135 215) (foreground (first (last *terminal-annealing-fade-names*)))))
+                          (format nil "the ~(~A~) fade runs from its status background to annealing blue" theme))))
+  nil)
+
+(-> annealing-tests--label-span-p (cons) boolean)
+(defun annealing-tests--label-span-p (span)
+  "Return true when SPAN renders the annealing label."
+  (and (member (terminal-span-style span) *terminal-annealing-fade-names*) t))

@@ -128,10 +128,13 @@
                 #:clipboard-copy-text)
   (:import-from #:cl-colorist
                 #:color
+                #:color-value
                 #:effective-color-level
                 #:hex-color
                 #:indexed-color
+                #:rgb-color
                 #:make-style
+                #:style-foreground
                 #:reset-sequence
                 #:sgr-sequence)
   (:import-from #:cl-exec-sandbox
