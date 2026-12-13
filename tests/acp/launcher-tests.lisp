@@ -263,27 +263,31 @@
 (-> test-acp-launcher-source-stdio-roundtrip () null)
 (defun test-acp-launcher-source-stdio-roundtrip ()
   "Initialize through the real source launcher and require a clean protocol response."
-  (with-test-configuration (configuration root)
-    (declare (ignore configuration))
-    (acp-launcher-tests--call-with-roots
-     root
-     (lambda ()
-       (let ((result
-               (acp-launcher-tests--initialize
-                (sbcl-command)
-                :arguments (list "--noinform" "--no-sysinit" "--no-userinit" "--script"
-                                 (namestring (asdf:system-relative-pathname
-                                              :autolith "script/launcher.lisp"))
-                                 "--from-source" "acp")
-                :directory root)))
-         (test-assert
-          (equal "autolith" (agentcomms:json-get
-                             (agentcomms:json-get result "agentInfo") "name"))
-          "the source launcher emits JSON-RPC without preceding diagnostics")
-         (test-assert
-          (agentcomms:acp-capability-enabled-p
-           (agentcomms:json-get result "agentCapabilities") "loadSession")
-          "the subprocess advertises durable session loading")))))
+  (test-call-with-temporary-root
+   (lambda (root)
+     (acp-launcher-tests--call-with-roots
+      root
+      (lambda ()
+        (world-server-tests--call-with-server
+         (main--world-configuration)
+         (lambda (server)
+           (declare (ignore server))
+           (let ((result
+                   (acp-launcher-tests--initialize
+                    (sbcl-command)
+                    :arguments (list "--noinform" "--no-sysinit" "--no-userinit" "--script"
+                                     (namestring (asdf:system-relative-pathname
+                                                  :autolith "script/launcher.lisp"))
+                                     "--from-source" "acp")
+                    :directory root)))
+             (test-assert
+              (equal "autolith" (agentcomms:json-get
+                                 (agentcomms:json-get result "agentInfo") "name"))
+              "the source launcher emits JSON-RPC without preceding diagnostics")
+             (test-assert
+              (agentcomms:acp-capability-enabled-p
+               (agentcomms:json-get result "agentCapabilities") "loadSession")
+              "the subprocess advertises durable session loading"))))))))
   nil)
 
 (-> test-acp-pristine-refused () null)
