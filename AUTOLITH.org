@@ -27,12 +27,13 @@ generations, and the original pointer archived as
 
 - Problem: the full procedure catalog exceeded the tool-result limit, and
   collection search did not select individual procedure definitions.
-- Behavior: inspect one saved definition with =workspace-procedure-source=,
-  passing its name to =procedure.run=.
-- Scope and location: a workspace-local saved procedure, using the caller's
-  existing tool context and knowledge store. Only this ledger entry is tracked.
-- Verification: retrieved the complete test-probe and reviewed Git workflow
-  definitions without executing them.
+- Behavior: read =fact:procedures= with =resource.read=. It returns every
+  definition, so select the named one from the result.
+- Scope and location: workspace knowledge resources. Only this ledger entry is
+  tracked.
+- Verification: =procedure.run= reported that no procedure named
+  =workspace-procedure-source= exists, and =resource.read= on
+  =fact:procedures= returned the full definitions.
 - Retirement: replace it when the resource interface supports exact procedure
   lookup.
 
