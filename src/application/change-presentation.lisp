@@ -38,7 +38,7 @@
              :key  #'agenda-item-identifier)))
 
 (-> application--call-with-observation-state
-    (application string string &key (:state-class symbol) (:observation-class symbol)
+    (transcript-presenter string string &key (:state-class symbol) (:observation-class symbol)
                                      (:function function))
     *)
 (defun application--call-with-observation-state
@@ -48,7 +48,7 @@
 Return NIL and NIL when the application's conversation does not own a matching
 observation. Otherwise return FUNCTION's values."
   (block nil
-    (unless (and (slot-boundp application 'conversation)
+    (unless (and (typep application 'application) (slot-boundp application 'conversation)
                  (non-empty-string-p uri)
                  (non-empty-string-p revision))
       (return (values nil nil)))
@@ -69,7 +69,7 @@ observation. Otherwise return FUNCTION's values."
               (values nil nil)))))))
 
 (-> application--agenda-resource-record
-    (application string string)
+    (transcript-presenter string string)
     (values (option workspace-agenda) boolean))
 (defun application--agenda-resource-record (application uri revision)
   "Return the exact observed agenda record for URI and REVISION, when retained."
@@ -157,7 +157,7 @@ observation. Otherwise return FUNCTION's values."
           (or title "") scope tags (or proposition "none") (or content "")))
 
 (-> application--fact-resource-observation
-    (application string string)
+    (transcript-presenter string string)
     (values (option fact-observation) boolean))
 (defun application--fact-resource-observation (application uri revision)
   "Return the exact retained fact observation for URI and REVISION."
@@ -234,10 +234,10 @@ observation. Otherwise return FUNCTION's values."
 
 ;;; Resource edit dispatch
 
-(-> application--file-observation-uri (application string string) string)
+(-> application--file-observation-uri (transcript-presenter string string) string)
 (defun application--file-observation-uri (application uri path)
   "Use a relative URI for files under the working directory without consulting the filesystem."
-  (if (uiop:string-prefix-p "workspace:" uri)
+  (if (and (typep application 'application) (uiop:string-prefix-p "workspace:" uri))
       (handler-case
           (let ((file (uiop:parse-native-namestring path))
                 (root (config :working-directory (application-configuration application))))
@@ -250,7 +250,7 @@ observation. Otherwise return FUNCTION's values."
       uri))
 
 (defmethod application-tool-call-entry
-    ((tool resource-edit-tool) (application application) (call list))
+    ((tool resource-edit-tool) (application transcript-presenter) (call list))
   "Present resource.edit operations through resource-specific change adapters."
   (declare (ignore tool))
   (let* ((arguments  (getf call :arguments))

@@ -1,10 +1,5 @@
 (in-package #:autolith)
 
-(define-condition terminal-channel-records-ui-required (autolith-error)
-  ()
-  (:default-initargs :message "A terminal UI is required to create transcript rendering state.")
-  (:documentation "Construction of transcript rendering state requires a terminal UI."))
-
 (defstruct terminal-channel-block
   "The viewport chunk and local rendering state for the semantic RECORD.
 
@@ -15,22 +10,24 @@ no source has been written. The end of RECORD is the current end of output."
   (script-start nil :type (option (integer 0))))
 
 (defstruct (terminal-channel-records (:constructor terminal-channel-records-create
-                                         (ui &aux (application (make-instance
-                                                                'application :ui ui
-                                                                :tool-registry   (make-default-tool-registry)
-                                                                :conversation    (make-instance 'conversation
-                                                                                                :identifier  "transcript"
-                                                                                                :persisted-p nil))))))
+                                         (ui &optional (registry (make-default-tool-registry))
+                                             &aux (presenter (make-instance 'transcript-presenter
+                                                                            :ui            ui
+                                                                            :tool-registry registry)))))
   "The transcript rendering state for one channel on UI.
 
 Callers hold the lock of UI while they read or update this state."
-  (ui (error 'terminal-channel-records-ui-required) :type terminal-ui :read-only t)
-  (application nil :type application :read-only t)
+  (presenter nil :type transcript-presenter :read-only t)
   (unmatched nil :type list)
   (resident (make-hash-table :test #'equal) :type hash-table :read-only t)
   (streams (make-hash-table :test #'equal) :type hash-table :read-only t)
   (preview nil :type (option terminal-channel-block))
   (older-evicted-p nil :type boolean))
+
+(-> terminal-channel-records-ui (terminal-channel-records) terminal-ui)
+(defun terminal-channel-records-ui (renderer)
+  "Return the terminal UI of RENDERER."
+  (application-ui (terminal-channel-records-presenter renderer)))
 
 (-> terminal-channel-records--earlier-p (list list) boolean)
 (defun terminal-channel-records--earlier-p (left right)
@@ -85,15 +82,15 @@ Callers hold the lock of UI while they read or update this state."
 (-> terminal-channel-records--tool (list) list)
 (defun terminal-channel-records--tool (record)
   "Return a call or result with native arguments and its scoped identifier."
-  (let* ((data   (getf record :data))
-         (name   (getf data :name))
-         (fields (list :seq (first (getf record :order)) :call-id (getf data :call-id))))
+  (let ((data (getf record :data)))
     (if (eq (getf record :kind) ':tool-result)
-        (list* :tool-result :tool name :tool-label (getf data :label) :status (getf data :status)
-               :output (getf data :text) :details (terminal-channel-records--result-details data) fields)
-        (let ((arguments (application-client--command-value (getf data :arguments))))
-          (list* :tool-call :name name :label (getf data :label) :text (getf data :text)
-                 :arguments (and (hash-table-p arguments) (json-normalize arguments)) fields)))))
+        (list :tool-result :tool (getf data :name) :tool-label (getf data :label) :call-id (getf data :call-id)
+              :status (getf data :status) :output (getf data :text)
+              :details (terminal-channel-records--result-details data))
+        (let ((arguments (application-client--command-value (getf data :arguments)))
+              (call      (copy-list data)))
+          (setf (getf call :arguments) (and (hash-table-p arguments) (json-normalize arguments)))
+          (cons ':tool-call call)))))
 
 (-> terminal-channel-records--mention-bindings (t) list)
 (defun terminal-channel-records--mention-bindings (mentions)
@@ -132,7 +129,7 @@ Callers hold the lock of UI while they read or update this state."
         (application-lisp-evaluation-create :status (if (equal name "aborted") ':aborted ':error)
                                             :output "" :condition (when (plusp (length text)) text)))))))
 
-(-> terminal-channel-records--entry (application terminal-channel-block integer) list)
+(-> terminal-channel-records--entry (transcript-presenter terminal-channel-block integer) list)
 (defun terminal-channel-records--entry (application block width)
   "Lay out a message, reasoning summary or notice at WIDTH."
   (let* ((*application-transcript-layout-columns* width)
@@ -146,30 +143,22 @@ Callers hold the lock of UI while they read or update this state."
       (:thought
        (application--reasoning-summary-entry application source))
       (:message
-       (let* ((user-p (eq (getf data :role) ':user))
-              (name   (or (getf data :author) (if user-p "user" *world-agent-name*)))
-              (header (append (application--transcript-entry
-                               application :style (if user-p ':user ':brand)
-                               :header            (format nil "● ~A" (sanitize-text name :single-line-p t))
-                               :timestamp         (getf record :time))
-                              (list (terminal-span ':plain (string #\Newline))))))
-         (multiple-value-bind (committed tail state)
-             (terminal-ui--markdown-render
-              (list :source source :header header :stream-p active :finished-p (not active)
-                    :mentions (terminal-channel-records--mention-bindings (getf data :mentions)))
-              width :state    (terminal-channel-block-markdown block)
-              :base-directory (terminal-ui--completion-root (application-ui application)))
-           (setf (terminal-channel-block-markdown block) state)
-           (append committed (loop for row in tail
-                                   append (append row (list (terminal-span ':plain (string #\Newline)))))))))
+       (multiple-value-bind (entry markdown state)
+           (application--render-message
+            application source
+            (application--message-header application :role      (getf data :role)
+                                                     :author    (getf data :author)
+                                                     :timestamp (getf record :time))
+            :mentions (terminal-channel-records--mention-bindings (getf data :mentions))
+            :active-p active
+            :state    (terminal-channel-block-markdown block))
+         (declare (ignore markdown))
+         (setf (terminal-channel-block-markdown block) state)
+         entry))
       (:compaction
        (terminal-notice-line source))
       (otherwise
-       (or (when (typep (getf data :live-job-count) '(integer 1))
-             (let ((*world-agent-name* (or (getf data :author) *world-agent-name*)))
-               (conversation-record-entry
-                application (list :assistant-yield :job-count (getf data :live-job-count) :time (getf record :time)))))
-           (and (eq (getf data :format) ':lisp)
+       (or (and (eq (getf data :format) ':lisp)
                 (syntax--highlight-spans source :language *application-common-lisp-language*))
            (list (terminal-span (case (getf data :severity)
                                   (:error
@@ -212,18 +201,17 @@ Callers hold the lock of UI while they read or update this state."
   (let* ((data   (getf record :data))
          (name   (getf data :name))
          (text   (getf data :text))
-         (fields (list :time (getf record :time) :seq (first (getf record :order)))))
+         (fields (list :time (getf record :time))))
     (cond
+      ((typep (getf data :live-job-count) '(integer 1))
+       (list* :assistant-yield :job-count (getf data :live-job-count) :author (getf data :author) fields))
       ((equal name "operation")
-       (list* :message :role ':user :operation-request
-              (list :operation (sanitize-text (getf data :label) :single-line-p t)
-                    :summary   (sanitize-text text))
-              fields))
+       (list* :operation-request :operation (sanitize-text (getf data :label) :single-line-p t)
+              :summary (sanitize-text text) fields))
       ((equal name "idle-subscription")
-       (list* :message :role ':user :operation-request
-              (list :message (list :event       ':idle-subscription
-                                   :sender      (getf data :participant-id)
-                                   :sender-name (getf data :author)))
+       (list* :operation-request :message (list :event       ':idle-subscription
+                                               :sender      (getf data :participant-id)
+                                               :sender-name (getf data :author))
               fields))
       ((equal name "job-completion")
        (let* ((outcome (find (getf data :status) *application-transcript-job-outcomes*
@@ -232,11 +220,10 @@ Callers hold the lock of UI while they read or update this state."
                          (list :details
                                (or (terminal-channel-records--result-details data)
                                    (list :output-streams (list (list :stream ':combined :head text))))))))
-         (list* :message :role ':user :automatic-p t :job-completion
-                (list :job-id (getf data :job-id) :outcome outcome :summary text :transcript-shell shell)
-                fields)))
+         (list* :job-completion :job-id (getf data :job-id) :outcome outcome
+                :summary text :transcript-shell shell fields)))
       ((equal name "continuation")
-       (list* :side-status :spans (list (terminal-span ':hint text)) fields))
+       (list* :side-status :spans (application--continuation-entry (sanitize-text text)) fields))
       ((and text (getf data :details))
        (when-let ((spans (terminal-channel-records--notice-spans text (getf data :details))))
          (list* :side-status :spans spans fields))))))
@@ -244,7 +231,7 @@ Callers hold the lock of UI while they read or update this state."
 (-> terminal-channel-records--presentation (terminal-channel-records terminal-channel-block) list)
 (defun terminal-channel-records--presentation (renderer block)
   "Translate one block for the shared transcript presenter."
-  (let* ((application (terminal-channel-records-application renderer))
+  (let* ((application (terminal-channel-records-presenter renderer))
          (record      (terminal-channel-block-record block))
          (id          (getf record :id))
          (source      (case (getf record :kind)
@@ -253,13 +240,12 @@ Callers hold the lock of UI while they read or update this state."
                         (:notice
                          (terminal-channel-records--notice record)))))
     (if source
-        (let ((presentation (application--record-presentation application source)))
-          (when presentation
-            (setf (first presentation) id))
-          presentation)
+        (application--record-presentation application source :identifier id)
         (let ((layout (lambda (width) (terminal-channel-records--entry application block width))))
-          (list id (funcall layout (max 1 (terminal-columns (terminal-ui-terminal (application-ui application)))))
-                (list :entry-layout layout :source-characters (length (terminal-channel-records--text record))))))))
+          (list id (funcall layout (application--transcript-columns application))
+                (list :entry-layout layout :source-characters (length (terminal-channel-records--text record))
+                      :group (when (and (eq (getf record :kind) ':message) (getf (getf record :data) :active-p))
+                               ':stream)))))))
 
 (-> terminal-channel-records--forget (terminal-channel-records list) null)
 (defun terminal-channel-records--forget (renderer identifiers)
@@ -483,7 +469,7 @@ For script output, omit characters that were already printed from a stream."
       (setf (terminal-ui-preview-rows ui)
             (when-let ((block (terminal-channel-records-preview renderer)))
               (application--reasoning-preview-rows
-               (terminal-channel-records-application renderer)
+               (terminal-channel-records-presenter renderer)
                (terminal-channel-records--text (terminal-channel-block-record block)))))
       (when (terminal-ui-started-p ui)
         (terminal-ui--paint-live ui))))
@@ -533,7 +519,7 @@ unknown or the event cannot continue a tracked stream."
 (defun terminal-channel-records--earlier-jobs (renderer prefix)
   "Return the notices in RENDERER whose calls are on the earlier page PREFIX."
   (let ((index       (fullscreen-terminal-ui-presentation-records (terminal-channel-records-ui prefix)))
-        (application (terminal-channel-records-application prefix)))
+        (application (terminal-channel-records-presenter prefix)))
     (loop for block being the hash-values of (terminal-channel-records-resident renderer)
           for record = (terminal-channel-block-record block)
           for data = (getf record :data)
@@ -552,7 +538,8 @@ With INITIAL-P, require the entire page to fit without eviction and preserve fol
         (return nil))
       (let* ((viewport (fullscreen-terminal-ui-viewport ui))
              (page     (terminal-ui-create :terminal (terminal-ui-terminal ui) :fullscreen-p t))
-             (prefix   (terminal-channel-records-create page))
+             (prefix   (terminal-channel-records-create
+                        page (application-tool-registry (terminal-channel-records-presenter renderer))))
              (resident (terminal-channel-records-resident renderer))
              (limit    (clinedi:transcript-viewport-character-limit viewport))
              (follow-p (clinedi:transcript-viewport-following-p viewport))

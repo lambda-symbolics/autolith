@@ -275,13 +275,13 @@ letters in order. Without a TOKEN, offer active participants by name."
       (funcall *application-transcript-world-reader*)
       (application--durable-presentation-world application)))
 
-(-> application-agent-name (application) string)
+(-> application-agent-name (transcript-presenter) string)
 (defun application-agent-name (application)
   "Return the name of the agent residing in APPLICATION's channel, for the transcript's headers.
 
 Outside a channel, without a resident agent, or when the world cannot be read,
 the name is autolith."
-  (let ((channel (application-world--served-channel application)))
+  (let ((channel (and (typep application 'application) (application-world--served-channel application))))
     (or (and channel
              (let ((agent (find ':agent (world-channel-residents
                                          (application--transcript-world application) channel)
@@ -576,7 +576,7 @@ With DELIVER-P NIL, commit the send and leave delivery and admission to the call
         (when (and served deliver-p)
           (application-world-deliver application))))))
 
-(-> application--channel-message-entry (application list (option timestamp)) (values list &optional list))
+(-> application--channel-message-entry (transcript-presenter list (option timestamp)) (values list &optional list))
 (defun application--channel-message-entry (application request timestamp)
   "Return the transcript entry for a message or runtime lifecycle notice."
   (let* ((message        (getf request :message))

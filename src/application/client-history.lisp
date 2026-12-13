@@ -303,7 +303,7 @@
                                  *application-job-completion-continuation-prompt*))))
                   (when prompt
                     (values ':notice (application-transcript--text
-                                      ':plain (terminal--spans-text (application--continuation-entry prompt))
+                                      ':plain (application--continuation-label prompt)
                                       :name "continuation")))))
                ((and (member role '(:user :assistant)) (stringp text))
                 (values ':message (application-transcript--text ':markdown text :role role))))))

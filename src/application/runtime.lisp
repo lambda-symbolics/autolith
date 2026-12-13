@@ -32,7 +32,20 @@ Clicking the rendered call's header inserts it into the composer.")
 (defvar *application-operation-registry-restore* nil
   "The application and tool registry to validate together with a restored command snapshot.")
 
-(defclass application ()
+(defclass transcript-presenter ()
+  ((ui
+    :initarg       :ui
+    :accessor      application-ui
+    :type          (option terminal-ui)
+    :documentation "The terminal that displays the transcript.")
+   (tool-registry
+    :initarg       :tool-registry
+    :accessor      application-tool-registry
+    :type          tool-registry
+    :documentation "The registry for tool-specific presentation methods."))
+  (:documentation "A terminal and the tools whose calls and results it can display."))
+
+(defclass application (transcript-presenter)
   ((configuration
     :initarg       :configuration
     :accessor      application-configuration
@@ -98,11 +111,6 @@ Clicking the rendered call's header inserts it into the composer.")
     :accessor      application-provider
     :type          (option model-provider)
     :documentation "The reconnectable model provider.")
-   (tool-registry
-    :initarg       :tool-registry
-    :accessor      application-tool-registry
-    :type          tool-registry
-    :documentation "The live, checkpointed tool registry.")
    (mcp-pool
     :initarg       :mcp-pool
     :initform      nil
@@ -119,11 +127,6 @@ Clicking the rendered call's header inserts it into the composer.")
     :accessor      application-agent
     :type          (option agent)
     :documentation "The reconnectable provider and tool coordinator.")
-   (ui
-    :initarg       :ui
-    :accessor      application-ui
-    :type          (option terminal-ui)
-    :documentation "The reconnectable primary-screen terminal UI.")
    (world-server
     :initform      nil
     :accessor      application-world-server
@@ -2278,12 +2281,12 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
 
 ;;;; -- Transcript Projection --
 
-(-> application--transcript-width (application) integer)
+(-> application--transcript-width (transcript-presenter) integer)
 (defun application--transcript-width (application)
   "Return APPLICATION's terminal width available to wrapped transcript bodies."
   (max 1 (- (application--transcript-columns application) 3)))
 
-(-> application--indented-body (application string) string)
+(-> application--indented-body (transcript-presenter string) string)
 (defun application--indented-body (application text)
   "Return sanitized TEXT wrapped and indented under its transcript header."
   (format nil "~{  ~A~^~%~}"
@@ -2304,15 +2307,24 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
 (defparameter *application-transcript-world-reader* nil
   "A function supplying one durable world snapshot during a transcript replay.")
 
-(-> application--render-message (application string list &key (:footer list)) (values list list))
-(defun application--render-message (application text header &key footer)
-  "Return a full message's styled entry and its portable reflow source."
-  (let ((markdown (list :source text :header header :footer footer :finished-p t
-                        :mentions (application--message-mentions text (application--mention-resolver application)))))
-    (values (terminal-ui--markdown-render
-             markdown (application--transcript-columns application)
-             :base-directory (terminal-ui--completion-root (application-ui application)))
-            markdown)))
+(-> application--render-message
+    (transcript-presenter string list &key (:footer list) (:mentions list) (:active-p boolean) (:state list))
+    (values list list list))
+(defun application--render-message
+    (application text header &key footer active-p state
+                              (mentions (when (typep application 'application)
+                                          (application--message-mentions
+                                           text (application--mention-resolver application)))))
+  "Return the styled message, its Markdown source and the incremental renderer state."
+  (let ((markdown (list :source text :header header :footer footer :mentions mentions
+                        :stream-p active-p :finished-p (not active-p))))
+    (multiple-value-bind (committed tail next)
+        (terminal-ui--markdown-render markdown (application--transcript-columns application)
+                                      :state          state
+                                      :base-directory (terminal-ui--completion-root (application-ui application)))
+      (values (append committed (loop for row in tail
+                                      append (append row (list (terminal-span ':plain (string #\Newline))))))
+              markdown next))))
 
 (-> application--stream-markdown-update
     (application t &key (:source string) (:timestamp (option timestamp)) (:finished-p boolean))
@@ -2340,28 +2352,32 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
               year month date hour minute))))
 
 (-> application--turn-timestamp-text
-    (application (option timestamp))
+    (transcript-presenter (option timestamp))
     (option string))
 (defun application--turn-timestamp-text (application timestamp)
   "Return TIMESTAMP as a turn-header label when that display is enabled."
-  (and (application-turn-timestamps-p application)
+  (and timestamp
+       (if (typep application 'application)
+           (application-turn-timestamps-p application)
+           (setting-default-value (find-setting ':turn-timestamps-p) nil))
        (application--timestamp-text timestamp)))
 
 (-> application--message-header
-    (application &key (:role (member :user :assistant)) (:timestamp (option timestamp))) list)
-(defun application--message-header (application &key role timestamp)
-  "Return the participant's labeled header and TIMESTAMP separately from its body."
-  (let ((name (if (eq role ':user)
-                  (or (when-let ((person (and (slot-boundp application 'configuration)
-                                             (world-human-participant
-                                              (application--transcript-world application)))))
-                        (participant-name person))
-                      "user")
-                  (application-agent-name application))))
+    (transcript-presenter &key (:role (member :user :assistant)) (:timestamp (option timestamp))
+                             (:author (option string))) list)
+(defun application--message-header (application &key role timestamp author)
+  "Return the participant header for ROLE. Use AUTHOR if the channel supplied a name."
+  (let ((name (or author
+                  (if (eq role ':user)
+                      (or (when (and (typep application 'application) (slot-boundp application 'configuration))
+                            (when-let ((person (world-human-participant (application--transcript-world application))))
+                              (participant-name person)))
+                          "user")
+                      (application-agent-name application)))))
     (append (application--transcript-entry
              application
              :style     (if (eq role ':user) ':user ':brand)
-             :header    (format nil "● ~A" name)
+             :header    (format nil "● ~A" (sanitize-text name :single-line-p t))
              :timestamp timestamp)
             (list (terminal-span ':plain (string #\Newline))))))
 
@@ -2384,7 +2400,7 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
     spans))
 
 (-> application--transcript-entry
-    (application &key (:style terminal-style) (:header string)
+    (transcript-presenter &key (:style terminal-style) (:header string)
                  (:detail (option string)) (:body (option string))
                  (:body-style terminal-style) (:timestamp (option timestamp)))
     list)
@@ -2423,7 +2439,7 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
       (type-error ()
         nil))))
 
-(-> application--find-tool (application string) (option tool))
+(-> application--find-tool (transcript-presenter string) (option tool))
 (defun application--find-tool (application canonical-name)
   "Return APPLICATION's registered tool named CANONICAL-NAME, when available."
   (let ((separator (position #\. canonical-name))
@@ -2434,7 +2450,7 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
                           (subseq canonical-name 0 separator)
                           (subseq canonical-name (1+ separator))))))
 
-(-> application--tool-display-name (application string) string)
+(-> application--tool-display-name (transcript-presenter string) string)
 (defun application--tool-display-name (application canonical-name)
   "Return a readable tool label, falling back to an unavailable dispatch identity."
   (let ((tool (application--find-tool application canonical-name)))
@@ -2468,7 +2484,7 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
   t)
 
 (-> application--compact-tool-result-visible-p
-    (application (option string))
+    (transcript-presenter (option string))
     boolean)
 (defun application--compact-tool-result-visible-p
     (application canonical-name)
@@ -2537,7 +2553,7 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
 (defparameter *application-reasoning-preview-row-limit* 5
   "The maximum rows shown for one unfinished reasoning summary.")
 
-(-> application--reasoning-summary-rows (application string) list)
+(-> application--reasoning-summary-rows (transcript-presenter string) list)
 (defun application--reasoning-summary-rows (application summary)
   "Return styled rows for one provider-visible reasoning SUMMARY."
   (let* ((safe-summary
@@ -2552,7 +2568,7 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
      (loop for row in (termdown:markdown-render-inline safe-summary body-width)
            collect (append (list (terminal-span ':dim "  │ ")) row)))))
 
-(-> application--reasoning-preview-rows (application string) list)
+(-> application--reasoning-preview-rows (transcript-presenter string) list)
 (defun application--reasoning-preview-rows (application summary)
   "Return a tail-biased bounded live preview of reasoning SUMMARY."
   (let ((rows (application--reasoning-summary-rows application summary)))
@@ -2562,7 +2578,7 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
                       (list (terminal-span ':dim "  │ …")))
                 (last rows (- *application-reasoning-preview-row-limit* 2))))))
 
-(-> application--reasoning-summary-entry (application string) list)
+(-> application--reasoning-summary-entry (transcript-presenter string) list)
 (defun application--reasoning-summary-entry (application summary)
   "Return one railed transcript entry for provider-visible reasoning SUMMARY."
   (loop for row in (application--reasoning-summary-rows application summary)
@@ -2650,7 +2666,7 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
   (when (and (non-empty-string-p (getf call :name)) (getf call :arguments))
     (application-operation-tool-call-form (getf call :name) (getf call :arguments))))
 
-(-> application--call-entry (application list (option string)) list)
+(-> application--call-entry (transcript-presenter list (option string)) list)
 (defun application--call-entry (application call label)
   "Present CALL under LABEL and retain its canonical name for clicks."
   (let ((name (getf call :name)))
@@ -2701,7 +2717,7 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
                   (uiop:string-prefix-p "completion:" receipt)))
          t)))
 
-(-> application--operation-request-entry (application list t) (values list (option list)))
+(-> application--operation-request-entry (transcript-presenter list t) (values list (option list)))
 (defun application--operation-request-entry (application request timestamp)
   "Show the operation that generated a model request instead of its text.
 
@@ -2715,11 +2731,10 @@ A channel message shows its sender and channel instead of an operation."
        :timestamp timestamp
        :body      (getf request :summary))))
 
-(-> application--job-completion-entry (application list) list)
-(defun application--job-completion-entry (application properties)
+(-> application--job-completion-entry (transcript-presenter list (option timestamp)) list)
+(defun application--job-completion-entry (application completion timestamp)
   "Show a bounded job notice without the model-facing completion envelope."
-  (let* ((completion (getf properties :job-completion))
-         (outcome    (getf completion :outcome))
+  (let* ((outcome    (getf completion :outcome))
          (identifier (getf completion :job-id))
          (summary    (getf completion :summary))
          (shell      (getf completion :transcript-shell))
@@ -2740,7 +2755,7 @@ A channel message shows its sender and channel instead of an operation."
       :style     (if (eq outcome ':failure) ':failure ':notice)
       :header    (format nil "▸ job ~A" status)
       :detail    (when (stringp identifier) identifier)
-      :timestamp (getf properties :time)
+      :timestamp timestamp
       :body      (when (and (not shell) (eq outcome ':cancellation-pending)
                             (non-empty-string-p summary))
                    (text--bounded-ellipsis summary 500 :ellipsis "…" :prefix-limit 500)))
@@ -2764,25 +2779,29 @@ A channel message shows its sender and channel instead of an operation."
   "Decode SOURCE once per resident publication, or directly outside publication."
   (application--transcript-source-value (list ':json source) (lambda () (json-decode source))))
 
-(-> conversation-record-entry (application list) (values (option list) (option list)))
+(-> conversation-record-entry (transcript-presenter list) (values (option list) (option list)))
 (defun conversation-record-entry (application record)
   "Return RECORD's styled transcript entry and any portable Markdown publication."
   (case (first record)
     (:side-status
      (copy-tree (getf (rest record) :spans)))
+    (:operation-request
+     (application--operation-request-entry application (rest record) (getf (rest record) :time)))
+    (:job-completion
+     (application--job-completion-entry application (rest record) (getf (rest record) :time)))
     (:message
      (let ((properties (rest record)))
        (when (eq (getf properties :role) :user)
          (let ((content (getf properties :content)))
            (cond
              ((application--job-completion-message-p properties)
-              (application--job-completion-entry application properties))
+              (application--job-completion-entry application (getf properties :job-completion) (getf properties :time)))
              ((getf properties :operation-request)
               (application--operation-request-entry
                application (getf properties :operation-request) (getf properties :time)))
              ((or (getf properties :automatic-p)
                   (application--goal-continuation-message-p content))
-              (application--continuation-entry content))
+              (application--continuation-entry (application--continuation-label content)))
              (t
               (application--render-message
                application content
@@ -2800,7 +2819,7 @@ A channel message shows its sender and channel instead of an operation."
          (application--transcript-entry
           application
           :style     ':brand
-          :header    (format nil "● ~A" (application-agent-name application))
+          :header    (format nil "● ~A" (or (getf (rest record) :author) (application-agent-name application)))
           :detail    (format nil "yielded (~D jobs will wake AL soon)" count)
           :timestamp (getf (rest record) :time)))))
     (:tool-call
@@ -2954,7 +2973,7 @@ A channel message shows its sender and channel instead of an operation."
       (t
        nil))))
 
-(-> application--tool-result-visible-p (application list) boolean)
+(-> application--tool-result-visible-p (transcript-presenter list) boolean)
 (defun application--tool-result-visible-p (application record)
   "Return true when tool RECORD has a visible standalone result."
   (or (not (eq (getf (rest record) :status) ':ok))
@@ -3038,7 +3057,7 @@ A channel message shows its sender and channel instead of an operation."
          (setf kind ':job-completion))))
     (list :entry-kind kind :group group)))
 
-(-> application--record-layout (application list &key (:expanded-input-p boolean)) function)
+(-> application--record-layout (transcript-presenter list &key (:expanded-input-p boolean)) function)
 (defun application--record-layout (application record &key expanded-input-p)
   "Retain RECORD's decoded sources and semantic previews across width changes."
   (let ((cache (or *application-transcript-source-cache* (make-hash-table :test #'equal))))
@@ -3088,10 +3107,9 @@ A channel message shows its sender and channel instead of an operation."
         metadata)))
 
 (-> application--record-presentation
-    (application list &key (:outcomes (option hash-table))
-                           (:source-cache (option hash-table)))
+    (transcript-presenter list &key (:outcomes (option hash-table)) (:source-cache (option hash-table)) (:identifier t))
     (option list))
-(defun application--record-presentation (application record &key outcomes source-cache)
+(defun application--record-presentation (application record &key outcomes source-cache identifier)
   "Return RECORD's identity, styled entry and explicit presentation semantics."
   (let ((*application-transcript-source-cache*
           (or source-cache
@@ -3144,7 +3162,7 @@ A channel message shows its sender and channel instead of an operation."
                                    (third (getf metadata :job-key)))
                                (getf metadata :state))))))
         (when (or entry (getf metadata :kind))
-          (list (application--record-presentation-identifier application record)
+          (list (or identifier (application--record-presentation-identifier application record))
                 entry metadata))))))
 
 (-> application--present-conversation-record
@@ -3788,21 +3806,20 @@ A fullscreen transcript evicts its oldest output; those records page in again."
   (string= content *application-goal-continuation-prompt*))
 
 (-> application--continuation-entry (string) list)
-(defun application--continuation-entry (content)
-  "Return the dim notice standing in for automatic continuation CONTENT.
+(defun application--continuation-entry (label)
+  "Return a hint with the public continuation LABEL."
+  (list (terminal-span ':hint label)))
 
-Goal continuations, job completion wakeups and mission wakeups all run as
-continuation turns, so the notice names what woke the model."
-  (list
-   (terminal-span
-    ':hint
-    (cond
-      ((application--goal-continuation-message-p content)
-       "· goal continues")
-      ((string= content *application-job-completion-continuation-prompt*)
-       "· continuing with job results")
-      (t
-       (format nil "· mission wakeup: ~A" content))))))
+(-> application--continuation-label (string) string)
+(defun application--continuation-label (content)
+  "Name the event that caused the automatic continuation CONTENT."
+  (cond
+    ((application--goal-continuation-message-p content)
+     "· goal continues")
+    ((string= content *application-job-completion-continuation-prompt*)
+     "· continuing with job results")
+    (t
+     (format nil "· mission wakeup: ~A" content))))
 
 
 ;;;; -- Agent Presentation --

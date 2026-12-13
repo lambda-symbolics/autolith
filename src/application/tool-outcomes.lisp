@@ -2,12 +2,12 @@
 
 ;;;; -- Fullscreen Tool Outcomes --
 
-(-> application--tool-outcome-key (application keyword t) (option list))
+(-> application--tool-outcome-key (transcript-presenter keyword t) (option list))
 (defun application--tool-outcome-key (application kind identifier)
-  "Scope a provider call or job IDENTIFIER to APPLICATION's conversation."
+  "Scope IDENTIFIER to its conversation. Channel call identifiers already include their scope."
   (when (or (non-empty-string-p identifier) (consp identifier))
-    (list kind
-          (conversation-identifier (application-conversation application))
+    (list kind (when (typep application 'application)
+                 (conversation-identifier (application-conversation application)))
           identifier)))
 
 (-> application--entry-body (list) list)
@@ -15,7 +15,7 @@
   "Return ENTRY from its first body newline, preserving styled widgets."
   (nth-value 1 (termdown:split-first-line entry)))
 
-(-> application--tool-outcome-body (application list) list)
+(-> application--tool-outcome-body (transcript-presenter list) list)
 (defun application--tool-outcome-body (application rows)
   "Indent styled outcome ROWS beneath the original invocation."
   (loop for row in rows
@@ -23,7 +23,7 @@
                      (application--tool-row-spans application row))))
 
 (-> application--tool-result-outcome
-    (application list list &key (:metadata-only-p boolean)) (option list))
+    (transcript-presenter list list &key (:metadata-only-p boolean)) (option list))
 (defun application--tool-result-outcome (application record entry &key metadata-only-p)
   "Describe RECORD's outcome, omitting formatted body work when METADATA-ONLY-P."
   (let* ((properties (rest record))
@@ -63,11 +63,10 @@
                                          (application--entry-body entry))))))))
 
 (-> application--job-completion-outcome
-    (application list list &key (:metadata-only-p boolean)) (option list))
-(defun application--job-completion-outcome (application properties entry &key metadata-only-p)
+    (transcript-presenter list list &key (:metadata-only-p boolean)) (option list))
+(defun application--job-completion-outcome (application completion entry &key metadata-only-p)
   "Associate a job notice with its invocation, optionally omitting formatted body work."
-  (let* ((completion (getf properties :job-completion))
-         (outcome    (getf completion :outcome))
+  (let* ((outcome    (getf completion :outcome))
          (job-key    (application--tool-outcome-key
                       application ':job (getf completion :job-id)))
          (state      (case outcome
@@ -94,7 +93,7 @@
                                   (cons (terminal-span ':plain (string #\Newline)) entry))))))))
 
 (-> application--record-tool-outcome-basic
-    (application list list &key (:item t) (:metadata-only-p boolean)) (option list))
+    (transcript-presenter list list &key (:item t) (:metadata-only-p boolean)) (option list))
 (defun application--record-tool-outcome-basic
     (application record entry &key (item nil item-supplied-p) metadata-only-p)
   "Extract RECORD's identity and lifecycle state, reusing decoded provider ITEM.
@@ -122,10 +121,12 @@ METADATA-ONLY-P suppresses formatted outcome bodies during history selection."
                       (application--lisp-input-description application call (tool-source-argument tool))))))))))
     (:tool-result
      (application--tool-result-outcome application record entry :metadata-only-p metadata-only-p))
-    (:message
-     (when (application--job-completion-message-p (rest record))
-       (application--job-completion-outcome application (rest record) entry
-                                            :metadata-only-p metadata-only-p)))))
+    ((:message :job-completion)
+     (let ((completion (if (eq (first record) ':job-completion)
+                           (rest record)
+                           (getf (rest record) :job-completion))))
+       (when completion
+         (application--job-completion-outcome application completion entry :metadata-only-p metadata-only-p))))))
 
 (-> application--associate-tool-outcomes (list) list)
 (defun application--associate-tool-outcomes (presentations)
@@ -148,7 +149,7 @@ METADATA-ONLY-P suppresses formatted outcome bodies during history selection."
            (setf (getf (third presentation) :origin) (gethash job-key jobs)))))))
   presentations)
 
-(-> application--record-tool-outcome (application list list) (option list))
+(-> application--record-tool-outcome (transcript-presenter list list) (option list))
 (defun application--record-tool-outcome (application record entry)
   "Retain the logical outcome source alongside its current fullscreen metadata."
   (let ((metadata (application--record-tool-outcome-basic application record entry)))

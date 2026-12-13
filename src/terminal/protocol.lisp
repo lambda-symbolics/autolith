@@ -489,10 +489,10 @@ hide its side panel while such frames show, as during the boot screen."))
    (compact-tail-group
     :initform nil
     :accessor terminal-ui-compact-tail-group
-    :type     (or null (member :success :call :lisp-result) string)
+    :type     (or null (member :success :call :stream :lisp-result) string)
     :documentation
     "Pending separator group: :SUCCESS, an exact call tool name, :CALL after a
-multi-row call, :LISP-RESULT for inline getter/value rows, or NIL.")
+multi-row call, :STREAM for unfinished messages, :LISP-RESULT for inline getter/value rows, or NIL.")
    (finalized-identifiers
     :initform      (make-hash-table :test #'equal)
     :reader        terminal-ui-finalized-identifiers

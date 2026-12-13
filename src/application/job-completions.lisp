@@ -212,7 +212,8 @@ snapshot cannot change the meaning of an already finalized transcript entry."
            application
            (append
             (if (application-ui application)
-                (application--job-completion-entry application (rest record))
+                (application--job-completion-entry
+                 application (getf (rest record) :job-completion) (getf (rest record) :time))
                 (terminal-notice-line
                  (format nil "job ~A: ~(~A~)" (getf notice :job-id) (getf notice :outcome))))
             (list (terminal-span ':plain (string #\Newline))
@@ -306,8 +307,7 @@ snapshot cannot change the meaning of an already finalized transcript entry."
                 (lambda (notice)
                   (application-present
                    application
-                   (application--job-completion-entry
-                    application (list :job-completion notice :time (get-universal-time)))
+                   (application--job-completion-entry application notice (get-universal-time))
                    :identifier
                    (application--record-presentation-identifier
                     application (list :message :job-completion notice)))

@@ -3,7 +3,7 @@
 ;;;; -- Tool Transcript Presentation --
 
 
-(-> application--transcript-columns (application) (integer 1))
+(-> application--transcript-columns (transcript-presenter) (integer 1))
 (defun application--transcript-columns (application)
   "Return the effective columns for one source-backed transcript layout."
   (or *application-transcript-layout-columns*
@@ -92,7 +92,7 @@ letters but no lowercase letters."
          (maximum-width (max 1 (1- columns))))
     (text-cell-ellipsize safe-header maximum-width)))
 
-(-> application--tool-row-spans (application list) list)
+(-> application--tool-row-spans (transcript-presenter list) list)
 (defun application--tool-row-spans (application row)
   "Indent tool ROW at APPLICATION's transcript width."
   (application--tool-row-spans-at-columns (application--transcript-columns application) row))
@@ -232,7 +232,7 @@ header without participating in compaction."
                append (application--tool-row-spans-at-columns columns row))))))
 
 (-> application--tool-entry
-    (application &key (:style terminal-style) (:header string)
+    (transcript-presenter &key (:style terminal-style) (:header string)
                   (:detail (option string)) (:rows list))
     list)
 (defun application--tool-entry (application &key (style ':plain) (header "") detail rows)
@@ -264,7 +264,7 @@ Without a bound *APPLICATION-TOOL-CALL-INVOCATION* the spans are unchanged."
                 spans))
       spans))
 
-(-> application--tool-field-rows (application list) list)
+(-> application--tool-field-rows (transcript-presenter list) list)
 (defun application--tool-field-rows (application fields)
   "Return aligned FIELDS at APPLICATION's transcript width."
   (application--tool-field-rows-at-columns (application--transcript-columns application) fields))
@@ -394,7 +394,7 @@ Each field is a plist containing :LABEL, :VALUE, and an optional :STYLE."
        ':code))))
 
 (-> application--structured-value-rows
-    (application string t &key (:depth integer))
+    (transcript-presenter string t &key (:depth integer))
     list)
 (defun application--structured-value-rows
     (application label value &key (depth *application-tool-structure-depth*))
@@ -467,7 +467,7 @@ never fall back to raw JSON argument syntax.  DEPTH bounds untrusted nesting."
         (< left-rank right-rank))))
 
 (-> application--structured-object-rows
-    (application json-object &key (:prefix (option string))
+    (transcript-presenter json-object &key (:prefix (option string))
                                   (:excluded-keys list) (:depth integer))
     list)
 (defun application--structured-object-rows
@@ -562,7 +562,7 @@ structural discriminator as a readable heading instead."
     (expand-object arguments nil *application-tool-structure-depth*)))
 
 (-> application--generic-argument-rows
-    (application (option json-object) &key (:excluded-keys list))
+    (transcript-presenter (option json-object) &key (:excluded-keys list))
     list)
 (defun application--generic-argument-rows (application arguments &key excluded-keys)
   "Return aligned argument fields followed immediately by multiline previews."
@@ -600,7 +600,7 @@ structural discriminator as a readable heading instead."
              :limit                 *application-tool-call-lines*)))))
 
 (-> application--generic-tool-call-entry
-    (application list &key (:name (option string)) (:arguments (option json-object))
+    (transcript-presenter list &key (:name (option string)) (:arguments (option json-object))
                                   (:detail (option string)))
     list)
 (defun application--generic-tool-call-entry
@@ -616,25 +616,25 @@ structural discriminator as a readable heading instead."
    :rows   (application--generic-argument-rows application arguments)))
 
 (defmethod application-tool-call-entry :around
-    ((tool t) (application application) (call list))
+    ((tool t) (application transcript-presenter) (call list))
   "Use Lisp keyword labels for CALL's argument fields, without changing results."
   (declare (ignore tool application))
   (let ((*application-provider-call-presentation* call))
     (call-next-method)))
 
-(defmethod application-tool-call-entry ((tool mcp-provider-tool) (application application) (call list))
+(defmethod application-tool-call-entry ((tool mcp-provider-tool) (application transcript-presenter) (call list))
   "Show the server and operation names without changing the dispatch identity."
   (application--generic-tool-call-entry
    application call :name (or *application-tool-presentation-label* (tool-display-name tool))))
 
 (defmethod application-tool-call-entry
-    ((tool t) (application application) (call list))
+    ((tool t) (application transcript-presenter) (call list))
   "Present CALL using the generic readable argument layout."
   (declare (ignore tool))
   (application--generic-tool-call-entry application call))
 
 (defmethod application-tool-call-entry
-    ((tool papercut-report-tool) (application application) (call list))
+    ((tool papercut-report-tool) (application transcript-presenter) (call list))
   "Present papercut.report's title without duplicating its complete body."
   (declare (ignore tool))
   (let* ((arguments (getf call :arguments))
@@ -650,7 +650,7 @@ structural discriminator as a readable heading instead."
 
 ;;; Tool call specializations
 
-(-> application--procedure-call-entry (application list) (option list))
+(-> application--procedure-call-entry (transcript-presenter list) (option list))
 (defun application--procedure-call-entry (application call)
   "Return the named procedure call, or NIL if CALL has no faithful display form."
   (let* ((arguments (getf call :arguments))
@@ -666,18 +666,18 @@ structural discriminator as a readable heading instead."
            :detail    "procedure"))))))
 
 (defmethod application-tool-call-entry
-    ((tool procedure-run-tool) (application application) (call list))
+    ((tool procedure-run-tool) (application transcript-presenter) (call list))
   "Present CALL as the procedure name and direct keyword arguments."
   (or (application--procedure-call-entry application call) (call-next-method)))
 
 (defmethod application-tool-call-entry
-    ((tool null) (application application) (call list))
+    ((tool null) (application transcript-presenter) (call list))
   "Present recorded procedure calls even if the procedure tool is unavailable."
   (or (and (equal (getf call :name) "procedure.run")
            (application--procedure-call-entry application call))
       (call-next-method)))
 
-(-> application--lisp-input-description (application list string) list)
+(-> application--lisp-input-description (transcript-presenter list string) list)
 (defun application--lisp-input-description (application call argument-name)
   "Retain CALL's decoded display data without rendering its expanded source."
   (application--transcript-source-value
@@ -809,7 +809,7 @@ structural discriminator as a readable heading instead."
              when row
                append (application--tool-row-spans-at-columns columns row))))))
 
-(-> application--lisp-call-entry (application list string) list)
+(-> application--lisp-call-entry (transcript-presenter list string) list)
 (defun application--lisp-call-entry (application call argument-name)
   "Return syntax-highlighted Lisp input that a click expands in the fullscreen transcript."
   (application--source-input-entry
@@ -828,7 +828,7 @@ structural discriminator as a readable heading instead."
       (and (plusp (length text)) text))))
 
 (-> application--plan-update-wrapped-rows
-    (application string
+    (transcript-presenter string
                  &key (:style terminal-style)
                       (:initial-prefix list)
                       (:continuation-prefix list))
@@ -850,7 +850,7 @@ structural discriminator as a readable heading instead."
                   (list (terminal-span style line))))))
 
 (-> application--plan-update-step-rows
-    (application json-object boolean)
+    (transcript-presenter json-object boolean)
     list)
 (defun application--plan-update-step-rows (application step first-content-p)
   "Return wrapped rows for one plan STEP with its visible status marker."
@@ -879,7 +879,7 @@ structural discriminator as a readable heading instead."
      :continuation-prefix continuation-prefix)))
 
 (-> application--plan-update-rows
-    (application (option json-object))
+    (transcript-presenter (option json-object))
     list)
 (defun application--plan-update-rows (application arguments)
   "Return Codex-style explanation and checklist rows from plan ARGUMENTS."
@@ -942,7 +942,7 @@ structural discriminator as a readable heading instead."
             rows)))))
 
 (defmethod application-tool-call-entry
-    ((tool plan-update-tool) (application application) (call list))
+    ((tool plan-update-tool) (application transcript-presenter) (call list))
   "Present plan.update as a wrapped checklist."
   (declare (ignore tool))
   (let ((rows (application--plan-update-rows application (getf call :arguments))))
@@ -970,7 +970,7 @@ structural discriminator as a readable heading instead."
     (termdown:fit-text visible width)))
 
 (-> application--task-run-compact-context-row
-    (application string)
+    (transcript-presenter string)
     list)
 (defun application--task-run-compact-context-row (application context)
   "Return one indented compact preview row for item-specific CONTEXT."
@@ -986,7 +986,7 @@ structural discriminator as a readable heading instead."
        (application--task-run-summary-text context)
        width)))))
 
-(-> application--task-run-rows (application json-object) list)
+(-> application--task-run-rows (transcript-presenter json-object) list)
 (defun application--task-run-rows (application arguments)
   "Show one child name, message, and optional context."
   (handler-case
@@ -1001,7 +1001,7 @@ structural discriminator as a readable heading instead."
              (format nil "invalid task request: ~A" condition))))))
 
 (defmethod application-tool-call-entry
-    ((tool task-run-tool) (application application) (call list))
+    ((tool task-run-tool) (application transcript-presenter) (call list))
   "Present child.spawn children as structured assignment previews."
   (declare (ignore tool))
   (let ((arguments (getf call :arguments)))
@@ -1124,7 +1124,7 @@ structural discriminator as a readable heading instead."
   nil)
 
 (-> application--workspace-resource-observed-text
-    (application string string &key (:start-line integer) (:end-line integer))
+    (transcript-presenter string string &key (:start-line integer) (:end-line integer))
     (option string))
 (defun application--workspace-resource-observed-text
     (application uri revision &key start-line end-line)
@@ -1152,7 +1152,7 @@ Never read the current file as a revision-gated preimage."
                                           (zerop (length (lastcar selected-lines))))))))))))
 
 (-> application--workspace-resource-edit-plan
-    (application vector &key (:uri string) (:revision string))
+    (transcript-presenter vector &key (:uri string) (:revision string))
     (option vector))
 (defun application--workspace-resource-edit-plan (application operations &key uri revision)
   "Return normalized operations in input order for the exact observed workspace file."
@@ -1179,7 +1179,7 @@ Never read the current file as a revision-gated preimage."
                               nil))))))
 
 (-> application--workspace-resource-operation-change-rows
-    (application json-object
+    (transcript-presenter json-object
                  &key (:uri string) (:revision string) (:path string)
                        (:normalized list))
     (option list))
@@ -1253,7 +1253,7 @@ declared operation coordinates."
        nil))))
 
 (-> application--workspace-resource-operation-rows
-    (application t &key (:uri string) (:revision string) (:path string))
+    (transcript-presenter t &key (:uri string) (:revision string) (:path string))
     list)
 (defun application--workspace-resource-operation-rows
     (application operations &key uri revision path)
@@ -1275,7 +1275,7 @@ declared operation coordinates."
         :normalized (and plan (aref plan index)))))))
 
 (-> application--resource-operation-rows
-    (application t &key (:change-rows-function (option function)))
+    (transcript-presenter t &key (:change-rows-function (option function)))
     list)
 (defun application--resource-operation-rows
     (application operations &key change-rows-function)
@@ -1319,7 +1319,7 @@ declared operation coordinates."
                        (format nil "… +~D more operation~:P" omitted))))))))))
 
 (defmethod application-tool-call-entry
-    ((tool shell-run-tool) (application application) (call list))
+    ((tool shell-run-tool) (application transcript-presenter) (call list))
   "Present shell.run arguments immediately above the shell source rail."
   (declare (ignore tool))
   (let* ((arguments (getf call :arguments))
@@ -1336,12 +1336,12 @@ declared operation coordinates."
                                                 :prompt   "$ ")))))
 
 (defmethod application-tool-call-entry
-    ((tool lisp-source-input) (application application) (call list))
+    ((tool lisp-source-input) (application transcript-presenter) (call list))
   "Present the call's Lisp source as bounded, highlighted source and its other arguments above it."
   (application--lisp-call-entry application call (tool-source-argument tool)))
 
 (defmethod application-tool-call-entry
-    ((tool self-set-tool) (application application) (call list))
+    ((tool self-set-tool) (application transcript-presenter) (call list))
   "Present a self.set binding and syntax-highlighted value form."
   (declare (ignore tool))
   (let* ((arguments (getf call :arguments))
@@ -1381,7 +1381,7 @@ declared operation coordinates."
               (/ real 1000000.0d0)))))
 
 (-> application--tool-result-entry
-    (application list &key (:detail (option string)) (:rows list) (:success-p boolean)) list)
+    (transcript-presenter list &key (:detail (option string)) (:rows list) (:success-p boolean)) list)
 (defun application--tool-result-entry
     (application record &key detail rows (success-p (application--tool-result-success-p record)))
   "Return RECORD's status header with optional DETAIL and styled ROWS."
@@ -1500,7 +1500,7 @@ declared operation coordinates."
                         sections))
         sections))))
 
-(-> application--mcp-content-rows (application list) list)
+(-> application--mcp-content-rows (transcript-presenter list) list)
 (defun application--mcp-content-rows (application record)
   "Format validated MCP content sections independently within one row budget."
   (let* ((output    (or (getf (rest record) :output) ""))
@@ -1616,7 +1616,7 @@ lists, independently of the producer's transport limits."
                     (values value t)
                     (values nil nil))))))))))
 
-(-> application--mcp-structured-rows (application list) list)
+(-> application--mcp-structured-rows (transcript-presenter list) list)
 (defun application--mcp-structured-rows (application details)
   "Render an MCP structured section from the native portable value only."
   (multiple-value-bind (value valid-p)
@@ -1633,7 +1633,7 @@ lists, independently of the producer's transport limits."
         (t
          (list (list (terminal-span ':dim "structured content unavailable"))))))))
 
-(-> application--native-job-rows (application json-object) list)
+(-> application--native-job-rows (transcript-presenter json-object) list)
 (defun application--native-job-rows (application object)
   "Show one bounded native task, agent, or job identity and its progress."
   (let* ((result       (json-get object "result"))
@@ -1689,7 +1689,7 @@ lists, independently of the producer's transport limits."
      (when shell-p
          (application--native-shell-result-rows result)))))
 
-(-> application--native-details-rows (application list) list)
+(-> application--native-details-rows (transcript-presenter list) list)
 (defun application--native-details-rows (application record)
   "Render retained portable native details with bounded semantic fields."
   (multiple-value-bind (value valid-p)
@@ -1726,7 +1726,7 @@ lists, independently of the producer's transport limits."
                     (list (list (terminal-span ':dim "… more details"))))
             all-rows)))))
 
-(-> application--native-snapshot-rows (application list) list)
+(-> application--native-snapshot-rows (transcript-presenter list) list)
 (defun application--native-snapshot-rows (application snapshot)
   "Return bounded semantic span rows for one native job or continuity SNAPSHOT.
 
@@ -1747,7 +1747,7 @@ The same projection is used for retained tool details and inspector snapshots."
                                   "job.cancel" "job.send" "job.continuity")
                                 :test #'equal)))))))
 
-(-> application--procedure-result-entry (application list) list)
+(-> application--procedure-result-entry (transcript-presenter list) list)
 (defun application--procedure-result-entry (application record)
   "Show procedure output and values without nested tool metadata."
   (let ((output (or (getf (rest record) :output) "")))
@@ -1758,7 +1758,7 @@ The same projection is used for retained tool details and inspector snapshots."
                    (application--tool-text-rows output)
                    (application--failure-result-rows output))))))
 
-(-> application--generic-tool-result-entry (application list) list)
+(-> application--generic-tool-result-entry (transcript-presenter list) list)
 (defun application--generic-tool-result-entry (application record)
   "Return a readable fallback entry using native details or bounded literal text."
   (let ((output (or (getf (rest record) :output) "")))
@@ -1810,7 +1810,7 @@ The same projection is used for retained tool details and inspector snapshots."
                         (format nil "  ~A" (application--tool-execution-handoff-status handoff))))
    (getf (getf (rest handoff) :job) :id)))
 
-(-> application--tool-execution-handoff-entry (application string list) list)
+(-> application--tool-execution-handoff-entry (transcript-presenter string list) list)
 (defun application--tool-execution-handoff-entry (application tool-name handoff)
   "Present TOOL-NAME's background HANDOFF as job state and identity, not as serialized output.
 
@@ -1828,7 +1828,7 @@ the call itself."
      (getf job :id))))
 
 (defmethod application-tool-result-entry :around
-    (tool (application application) record)
+    (tool (application transcript-presenter) record)
   "Present native background handoffs before any tool-specific output renderer."
   (declare (ignore tool))
   (let ((handoff (application--tool-execution-handoff record))
@@ -1844,7 +1844,7 @@ the call itself."
        (call-next-method)))))
 
 (defmethod application-tool-result-entry
-    ((tool t) (application application) record)
+    ((tool t) (application transcript-presenter) record)
   "Present RECORD using the generic readable result layout."
   (declare (ignore tool))
   (application--generic-tool-result-entry application record))
@@ -1867,7 +1867,7 @@ the call itself."
         (application--display-lines output)))
 
 (defmethod application-tool-result-entry
-    ((tool papercut-report-tool) (application application) record)
+    ((tool papercut-report-tool) (application transcript-presenter) record)
   "Show successful papercut reports as prominent persistent alerts.
 
 Mark reports that repeat an active papercut as already reported."
@@ -1875,7 +1875,7 @@ Mark reports that repeat an active papercut as already reported."
       (let* ((output     (or (getf (rest record) :output) ""))
              (identifier (application--papercut-result-identifier output))
              (papercut
-               (and identifier (slot-boundp application 'configuration)
+               (and identifier (typep application 'application) (slot-boundp application 'configuration)
                     (papercut-find
                      (application-configuration application)
                      identifier)))
@@ -1945,7 +1945,7 @@ Mark reports that repeat an active papercut as already reported."
                                      :head   (json-get section "head")
                                      :tail   (json-get section "tail")))))))))
 
-(-> application--shell-result-entry (application list) list)
+(-> application--shell-result-entry (transcript-presenter list) list)
 (defun application--shell-result-entry (application record)
   "Show shell output, or a refusal or invocation diagnostic."
   (let* ((properties (rest record))
@@ -1974,7 +1974,7 @@ Mark reports that repeat an active papercut as already reported."
   (string-right-trim "." (or (first (application--display-lines output)) "")))
 
 (defmethod application-tool-result-entry
-    ((tool resource-edit-tool) (application application) record)
+    ((tool resource-edit-tool) (application transcript-presenter) record)
   "Present the edit outcome without repeating the model's successor observation."
   (let* ((details  (getf (getf (rest record) :details) :resource-edit))
          (summary  (getf details :summary))
@@ -1995,7 +1995,7 @@ Mark reports that repeat an active papercut as already reported."
        (call-next-method)))))
 
 (defmethod application-tool-result-entry
-    ((tool lisp-paren-check-tool) (application application) record)
+    ((tool lisp-paren-check-tool) (application transcript-presenter) record)
   "Show the number of balanced files on success and the report on failure."
   (if (application--tool-result-success-p record)
       (let* ((properties (rest record))
@@ -2011,7 +2011,7 @@ Mark reports that repeat an active papercut as already reported."
       (call-next-method)))
 
 (defmethod application-tool-result-entry
-    ((tool lisp-source-tool) (application application) record)
+    ((tool lisp-source-tool) (application transcript-presenter) record)
   "Present matching source as a bounded Lisp code area."
   (if (application--tool-result-success-p record)
       (application--tool-result-entry
@@ -2025,7 +2025,7 @@ Mark reports that repeat an active papercut as already reported."
       (call-next-method)))
 
 (defmethod application-tool-result-entry
-    ((tool self-diff-tool) (application application) record)
+    ((tool self-diff-tool) (application transcript-presenter) record)
   "Present pending active-image mutations as bounded Lisp source."
   (if (application--tool-result-success-p record)
       (application--tool-result-entry
@@ -2087,7 +2087,7 @@ Mark reports that repeat an active papercut as already reported."
            (list (list (terminal-span ':dim (format nil "Elided: ~{~A~^; ~}" elisions))))))))))
 
 (defmethod application-tool-result-entry
-    ((tool resource-read-tool) (application application) record)
+    ((tool resource-read-tool) (application transcript-presenter) record)
   "Present the retained source window or a structured failure cause."
   (let* ((details (getf (getf (rest record) :details) :resource-read))
          (rows    (and (application--tool-result-success-p record)
@@ -2152,7 +2152,7 @@ Mark reports that repeat an active papercut as already reported."
                 (list (list (terminal-span ':dim "… more search results"))))))))
 
 (defmethod application-tool-result-entry
-    ((tool search-content-tool) (application application) record)
+    ((tool search-content-tool) (application transcript-presenter) record)
   "Present source matches with path-derived token styles and original annotations."
   (if-let ((rows (and (application--tool-result-success-p record)
                       (application--search-source-rows
