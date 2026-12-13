@@ -601,6 +601,11 @@ style name. Start at offset zero. Display any unstyled suffix as plain text.
 If ="fact-ids"= is present, match the list of IDs to the visible fact calls
 in that suffix. On a click, insert the matching call into the editor.
 
+Each entry in ="code-copies"= contains an exclusive end offset and a source
+string. Match the offset to the end of a nonempty ="code-copy"= range.
+Display the label from the range. If the user clicks the label, copy the
+source string to the local clipboard.
+
 You receive a =:compaction= record if there is a recovery notice.
 
 Completed Markdown messages can include up to 16 entries in =:data=

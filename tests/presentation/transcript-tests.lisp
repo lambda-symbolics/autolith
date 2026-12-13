@@ -73,6 +73,26 @@ Test that cursors cannot be used for a conversation in another storage root."
                             (equal (cons "first" texts)
                                    (append (transcript-tests--texts older) (transcript-tests--texts latest))))
                        "Paging recovers all 160 records in cursor order, including the late settlement."))
+        (let* ((source (format nil "(print \"α界\")~%  (+ 1 2)~%"))
+               (data   (world-frame-decode
+                        (world-frame-encode
+                         (application-transcript--notice
+                          (list (terminal-span ':plain "Example: ")
+                                (termdown:make-widget ':code-copy "copy" (list ':copy source))
+                                (terminal-span ':plain " / ")
+                                (termdown:make-widget ':code-copy "copy again" '(:copy "(+ 3 4)"))
+                                (termdown:make-widget ':code-copy "other" '(:open-url "https://example.test")))))))
+               (spans  (terminal-channel-records--notice-spans (getf data :text) (getf data :details))))
+          (test-assert (equal (mapcar #'termdown:widget-action (remove-if-not #'termdown:widget-p spans))
+                              (list (list ':copy source) '(:copy "(+ 3 4)")))
+                       "The wire notice preserves exact public code copies without other actions.")
+          (dolist (optional '("malformed" ((1 . "malformed")) ((999999 "outside"))))
+            (let* ((details (list (assoc "styles" (getf data :details) :test #'equal)
+                                  (list "code-copies" optional)))
+                   (plain   (terminal-channel-records--notice-spans (getf data :text) details)))
+              (test-assert (and (string= (getf data :text) (terminal--spans-text plain))
+                                (notany #'termdown:widget-p plain))
+                           "Malformed optional copies leave a styled notice without actions."))))
         (application-transcript-reset application)
         (let ((*application-transcript-local-byte-limit* 8192)
               (newest

@@ -84,18 +84,27 @@
 
 (-> application-transcript--notice (list &key (:fact-ids list)) list)
 (defun application-transcript--notice (spans &key fact-ids)
-  "Return the visible text of SPANS, semantic style ranges and any public fact identifiers."
+  "Return visible text, semantic styles, public code copies and fact identifiers from SPANS."
   (let* ((text   (terminal--spans-text spans))
          (limit  (length text))
-         (styles (loop for span in spans
-                       for size = (length (terminal--spans-text (list span)))
-                       sum size into end
-                       when (or fact-ids (plusp size))
-                         collect (list end (string-downcase (terminal-span-style span)))
-                       until (or fact-ids (>= end limit)))))
+         (end    0)
+         (styles nil)
+         (copies nil))
+    (dolist (span spans)
+      (let ((size (length (terminal--spans-text (list span)))))
+        (incf end size)
+        (when (or fact-ids (plusp size))
+          (push (list end (string-downcase (terminal-span-style span))) styles))
+        (when (and (plusp size) (termdown:widget-p span)
+                   (eq (terminal-span-style span) ':code-copy)
+                   (typep (termdown:widget-action span) '(cons (eql :copy) (cons string null))))
+          (push (list end (second (termdown:widget-action span))) copies))
+        (when (or fact-ids (>= end limit))
+          (return))))
     (list :format ':plain :text text :start 0 :end limit
-          :details (cons (list "styles" styles)
-                         (when fact-ids (list (list "fact-ids" (copy-list fact-ids))))))))
+          :details (append (list (list "styles" (nreverse styles)))
+                           (when copies (list (list "code-copies" (nreverse copies))))
+                           (when fact-ids (list (list "fact-ids" (copy-list fact-ids))))))))
 
 (-> application-transcript--record (string &key (:order list) (:kind keyword)
                                            (:time (option integer)) (:data list)

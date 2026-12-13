@@ -205,17 +205,30 @@ Callers hold the lock of UI while they read or update this state."
 
 (-> terminal-channel-records--notice-spans (string list) list)
 (defun terminal-channel-records--notice-spans (text details)
-  "Style TEXT by character offset and rebuild the visible fact lookups locally."
+  "Style TEXT by character offset and rebuild public copy widgets and fact lookups."
   (let ((ranges (second (assoc "styles" details :test #'equal)))
         (ids    (second (assoc "fact-ids" details :test #'equal)))
+        (entry  (assoc "code-copies" details :test #'equal))
+        (copies nil)
         (start  0)
         (spans  nil))
+    (when (and (typep entry '(cons string (cons list null))) (proper-list-p (second entry)))
+      (dolist (copy (second entry))
+        (when (and (typep copy '(cons (integer 1) (cons string null)))
+                   (<= (first copy) (length text)))
+          (unless copies
+            (setf copies (make-hash-table :test #'eql)))
+          (setf (gethash (first copy) copies) (second copy)))))
     (dolist (range ranges)
       (destructuring-bind (end name) range
         (let ((style (and (stringp name) (find name *terminal-style-names* :test #'string-equal))))
           (unless (and style (integerp end) (<= start end (length text)))
             (return-from terminal-channel-records--notice-spans nil))
-          (push (terminal-span style (sanitize-text (subseq text start end))) spans)
+          (let ((label  (sanitize-text (subseq text start end)))
+                (source (and copies (eq style ':code-copy) (< start end) (gethash end copies))))
+            (push (if source
+                      (termdown:make-widget ':code-copy label (list ':copy source))
+                      (terminal-span style label)) spans))
           (setf start end))))
     (when spans
       (let ((links (when (and ids (proper-list-p ids)
