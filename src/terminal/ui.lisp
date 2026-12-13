@@ -1973,24 +1973,23 @@ Total worked time joins the meter when every segment fits."
   "Render shared annealing progress as flashing text within MAXIMUM-WIDTH cells.
 
 A known total adds the completion percentage when it fits."
-  (let* ((progress    (terminal-ui--annealing-progress ui))
-         (label       "ANNEALING")
-         (total       (and progress (getf progress :total)))
-         (fraction    (and (plusp total)
-                           (min 1 (/ (getf progress :completed) total))))
-         (suffix      (if (and fraction
-                              (>= maximum-width
-                                  (+ (text-cell-width label) 5)))
-                          (format nil " ~D%" (floor (* 100 fraction)))
-                          ""))
-         (text        (and progress
-                           (concatenate 'string label suffix))))
-    (when text
-      (let ((display (if (terminal-ui--flash-visible-p
-                          now *terminal-ui-annealing-flash-cycles-per-second*)
-                         text
-                         (make-string (text-cell-width text)
-                                      :initial-element #\Space))))
+  (let ((progress (terminal-ui--annealing-progress ui)))
+    (when progress
+      (let* ((label    "ANNEALING")
+             (total    (getf progress :total))
+             (fraction (and (plusp total)
+                            (min 1 (/ (getf progress :completed) total))))
+             (suffix   (if (and fraction
+                                (>= maximum-width
+                                    (+ (text-cell-width label) 5)))
+                            (format nil " ~D%" (floor (* 100 fraction)))
+                            ""))
+             (text     (concatenate 'string label suffix))
+             (display  (if (terminal-ui--flash-visible-p
+                            now *terminal-ui-annealing-flash-cycles-per-second*)
+                           text
+                           (make-string (text-cell-width text)
+                                        :initial-element #\Space))))
         (termdown:fit-spans
          (list (terminal-span ':annealing-progress display))
          maximum-width)))))
