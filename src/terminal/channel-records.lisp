@@ -207,9 +207,9 @@ Callers hold the lock of UI while they read or update this state."
        (list* :assistant-yield :job-count (getf data :live-job-count) :author (getf data :author) fields))
       ((equal name "operation")
        (list* :operation-request :operation (sanitize-text (getf data :label) :single-line-p t)
-              :summary (sanitize-text text) fields))
+              :summary           (sanitize-text text) fields))
       ((equal name "idle-subscription")
-       (list* :operation-request :message (list :event       ':idle-subscription
+       (list* :operation-request :message (list :event      ':idle-subscription
                                                :sender      (getf data :participant-id)
                                                :sender-name (getf data :author))
               fields))

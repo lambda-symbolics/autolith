@@ -2671,7 +2671,7 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
   "Present CALL under LABEL and retain its canonical name for clicks."
   (let ((name (getf call :name)))
     (if (equal name "web_search")
-        (application--transcript-entry application :style  ':tool
+        (application--transcript-entry application :style ':tool
                                                   :header "▸ (web search)"
                                                   :detail (getf call :text))
         (let ((*application-tool-presentation-label* label)

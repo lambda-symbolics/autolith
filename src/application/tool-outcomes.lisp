@@ -66,17 +66,17 @@
     (transcript-presenter list list &key (:metadata-only-p boolean)) (option list))
 (defun application--job-completion-outcome (application completion entry &key metadata-only-p)
   "Associate a job notice with its invocation, optionally omitting formatted body work."
-  (let* ((outcome    (getf completion :outcome))
-         (job-key    (application--tool-outcome-key
-                      application ':job (getf completion :job-id)))
-         (state      (case outcome
-                       (:success
-                        ':success)
-                       ((:failure :cancelled :aborted)
-                        ':failure)
-                       (otherwise
-                        ':pending)))
-         (summary    (getf completion :summary)))
+  (let* ((outcome (getf completion :outcome))
+         (job-key (application--tool-outcome-key
+                   application ':job (getf completion :job-id)))
+         (state   (case outcome
+                    (:success
+                     ':success)
+                    ((:failure :cancelled :aborted)
+                     ':failure)
+                    (otherwise
+                     ':pending)))
+         (summary (getf completion :summary)))
     (when job-key
       (list :kind ':completion :job-key job-key :state state
             :retain-output-p (or (not (eq state ':success))
@@ -115,7 +115,7 @@ METADATA-ONLY-P suppresses formatted outcome bodies during history selection."
            (append
             (list :kind ':call :call-key call-key :state ':pending :expandable-input-p source-p)
             (when (and source-p (not metadata-only-p))
-              (let* ((call                              (if native-p fields (application--provider-call item)))
+              (let* ((call                               (if native-p fields (application--provider-call item)))
                      (*application-tool-call-invocation* (application--tool-call-invocation call)))
                 (list :source-input
                       (application--lisp-input-description application call (tool-source-argument tool))))))))))
