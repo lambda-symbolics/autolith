@@ -225,14 +225,14 @@ Attached clients report their own channel after releasing their shared screen."
 
 (-> application-call-with-session-quiesced (application function) t)
 (defun application-call-with-session-quiesced (application function)
-  "Pause the local reader and wait for the update check before calling FUNCTION."
+  "Preempt submission pickers and join the update check before calling FUNCTION."
   (let ((controller (application-input-controller application)))
     (flet ((quiesced ()
              "Join the update check before running FUNCTION."
              (application--quiesce-update-check application)
              (funcall function)))
       (if controller
-          (application-input-controller-call-with-reader-paused controller #'quiesced)
+          (application-input-controller-call-with-exclusive-input controller #'quiesced)
           (quiesced)))))
 
 (-> application--fatal-debugger-hook (application) function)
@@ -344,8 +344,7 @@ exit reason of the controller."
                            application
                            :initial-work-items
                             (application--initial-work-items initial-command)
-                           :project-adaptation-offer-p adaptation-offer-p
-                           :start-reader-p             nil))
+                           :project-adaptation-offer-p adaptation-offer-p))
                     (unless resume-p
                       (application-mission-schedules-recover application :startup-p t)
                       (application-recovery-input-vault-present-startup-warning
@@ -369,9 +368,6 @@ exit reason of the controller."
                         (terminal-ui--paint-live ui)))
                     (application-input-controller--open-prompt-if-ready
                      input-controller)
-                     ;; Clients supply input for hosted channels through their routes.
-                    (unless (application-hosted-p application)
-                      (application-input-controller--start-reader input-controller))
                     (application-conversation-maintenance-start application :resume-p resume-p)
                     ;; A channel served for a message, or opened while
                     ;; messages waited, reads them now.

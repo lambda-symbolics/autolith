@@ -145,10 +145,7 @@
                    (application-input-controller-active-work-kind controller)
                    ':message))
            (application-input-controller--enqueue
-            controller ':message "current recalled")
-           (test-assert
-            (application-input-controller--recall-follow-up controller)
-            "restore test holds one newer recalled follow-up")
+            controller ':message "current queued")
            (application-operation-call application 'vault-restore)
            (application-input-controller-submit-primary-prompt controller "typed during restore")
            (multiple-value-bind (form complete-p) (snapshot-read pending-pathname)
@@ -160,10 +157,9 @@
                      (equal (user-message-input-image-pathnames input) (list image-pathname))
                      (equal (user-message-input-submission input) (user-message-input-submission image-input))
                      (equal (user-message-input-pending-input-identifier input) "active-image")
-                     (equal (mapcar #'second (rest work)) '("old follow-up" "(status)" "current recalled"))
-                     (= (application-input-controller-follow-up-edit-index controller) 3)
+                     (equal (mapcar #'second (rest work)) '("old follow-up" "(status)" "current queued"))
                      (zerop (getf state :steering-promotion-prefix-count)))
-                "Restore preserves ordinary FIFO, the recalled position, and the active image receipt.")))
+                "Restore preserves ordinary FIFO and the active image receipt.")))
            (let ((entries (application-input-controller--take-steering controller)))
              (test-assert
               (and (equal (mapcar (lambda (entry) (user-message-input-text (agent-steering-input-content entry))) entries)
@@ -257,7 +253,7 @@
                 (test-assert (eq (catch 'restore-crash (application-input-controller-vault-restore controller)) :crashed)
                              "The restore terminates after publishing pending work and before deleting the capture."))))
            (application-input-controller-stop controller)
-           (setf controller (application-input-controller-create application :start-reader-p nil))
+           (setf controller (application-input-controller-create application))
            (let* ((active   (application-input-controller-take-queued-work controller))
                   (promoted (application-input-controller--take-promoted-steering controller))
                   (steering (application-input-controller--take-steering controller)))
@@ -289,7 +285,7 @@
                       (list (list :id "receipted-capture" :captured-at (get-universal-time)
                                   :steering-in-flight-items steering)))))
            (application-input-controller-stop controller)
-           (setf controller (application-input-controller-create application :start-reader-p nil))
+           (setf controller (application-input-controller-create application))
            (test-assert
             (and (zerop (application-input-controller-vault-restore controller))
                  (null (application-recovery-input-vault-captures application))
@@ -652,70 +648,6 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-recovery-input-vault-disabled-recalled-ingress () null)
-(defun test-recovery-input-vault-disabled-recalled-ingress ()
-  "Test recalled Enter input cannot bypass blocked recovery storage."
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration))
-         (terminal      (make-instance 'waiting-recording-terminal :columns 80))
-         (ui            (terminal-ui-create :terminal terminal))
-         (conversation
-           (conversation-create
-            configuration :identifier "recovery-vault-recalled-ingress"))
-         (application
-           (make-instance 'application
-                          :configuration configuration
-                          :conversation  conversation
-                          :ui            ui))
-         (pending-pathname
-           (configuration-pending-inputs-path
-            configuration (conversation-pathname conversation)))
-         (controller    nil))
-    (unwind-protect
-         (progn
-           (configuration-ensure-directories configuration)
-           (conversation-append-user-message conversation "seed")
-           (terminal-ui-start ui)
-           (setf controller
-                 (application-input-controller-create
-                  application :load-pending-p nil))
-           (with-lock-held ((application-input-controller-lock controller))
-             (setf (application-input-controller-active-p controller) t))
-           (application-input-controller--enqueue
-            controller ':message "held follow-up")
-           (test-assert
-            (application-input-controller--recall-follow-up controller)
-            "the follow-up is recalled before storage becomes blocked")
-           (terminal-ui-set-input ui "edited held follow-up")
-           (setf (application-input-controller-pending-persistence-enabled-p
-                  controller)
-                 nil)
-           (recording-terminal-reset terminal)
-           (application-input-controller--process-event controller ':submit)
-           (test-assert
-            (and (application-input-controller--follow-up-editing-p controller)
-                 (= (application-input-controller-follow-up-edit-index controller) 0)
-                 (equal (application-input-controller-follow-up-edit-work controller)
-                        '(:message "held follow-up"))
-                 (null (application-input-controller--state controller :work-items))
-                 (null (application-input-controller--state
-                        controller :steering-items))
-                 (search "recovered input storage is unavailable"
-                         (recording-terminal-output terminal)))
-            "blocked recalled submission leaves the durable held follow-up selected")
-           (multiple-value-bind (form complete-p)
-               (snapshot-read pending-pathname)
-             (test-assert
-              (and complete-p
-                   (equal (getf (rest form) :work)
-                          '((:message "held follow-up"))))
-              "blocked recalled submission leaves its prior pending snapshot intact")))
-      (when controller
-        (ignore-errors (application-input-controller-stop controller)))
-      (ignore-errors (terminal-ui-stop ui))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  nil)
-
 
 ;;;; -- Startup Integration --
 
@@ -862,7 +794,6 @@
            (symbol-function 'application-input-controller-create))
          (observed-load-pending-p :unset)
          (observed-persistence-p  :unset)
-         (observed-start-reader-p :unset)
          (observed-first-work     :unset)
          (observed-steering       :unset))
     (unwind-protect
@@ -892,10 +823,9 @@
               'application-input-controller-create
                (lambda (run-application &rest options
                         &key (load-pending-p t) (pending-persistence-enabled-p t)
-                             (start-reader-p t) &allow-other-keys)
+                          &allow-other-keys)
                 (setf observed-load-pending-p load-pending-p
-                      observed-persistence-p pending-persistence-enabled-p
-                      observed-start-reader-p start-reader-p)
+                      observed-persistence-p pending-persistence-enabled-p)
                 (apply original-create run-application options)))
              (list
               'application-input-controller--run-work
@@ -918,7 +848,6 @@
            (test-assert
             (and observed-load-pending-p
                  observed-persistence-p
-                 (null observed-start-reader-p)
                  (equal observed-first-work '(:message "ordinary follow-up"))
                  (equal (first observed-steering) '("reserved-id" "reserved steer"))
                  (equal (mapcar #'second (rest observed-steering)) '("ordinary steering")))
@@ -954,8 +883,7 @@
            (setf controller
                  (application-input-controller-create
                   application
-                  :load-pending-p nil
-                  :start-reader-p nil))
+                  :load-pending-p nil))
            (multiple-value-bind (accepted-p delivery)
                (application-input-controller-submit-primary-prompt
                 controller "live follow-up")
@@ -1068,7 +996,7 @@
            (terminal-ui-start ui)
            (setf controller
                  (application-input-controller-create
-                  application :load-pending-p nil :start-reader-p nil))
+                  application :load-pending-p nil))
            (ensure-directories-exist vault-pathname)
            (snapshot-write
             vault-pathname

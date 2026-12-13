@@ -213,21 +213,11 @@
           (dolist (active-p '(nil t))
             (setf (application-input-controller-active-p controller) active-p)
             (application-input-controller--handle-submission controller "? *package*")
-            (application-input-controller--handle-queue-submission controller "? *package*")
-            (setf (application-input-controller-follow-up-edit-index controller) 0
-                  (application-input-controller-follow-up-edit-work controller)
-                  '(:message "recalled draft"))
             (test-assert
-             (application-input-controller--handle-recalled-submission
-              controller "? *package*")
-             "a recalled draft can be changed into an immediate async form")
-            (test-assert
-             (and (null (application-input-controller-follow-up-edit-index controller))
-                  (null (application-input-controller-follow-up-edit-work controller))
-                  (deque-empty-p (application-input-controller-work-items controller))
+             (and (deque-empty-p (application-input-controller-work-items controller))
                   (deque-empty-p (application-input-controller-steering-items controller)))
-             "the recalled slot is consumed once without queuing or steering the form"))
-          (test-assert (= 6 (length submitted)) "every submission starts exactly once"))))))
+             "Async forms execute without queuing or steering."))
+          (test-assert (= 2 (length submitted)) "every submission starts exactly once"))))))
   nil)
 
 (-> test-application-async-lisp-readable-results () null)

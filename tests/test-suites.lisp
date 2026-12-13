@@ -1590,7 +1590,6 @@
   test-automatic-permission-presentation
   test-end-of-input-open-instruction
   test-active-turn-interrupt-events
-  test-detach-control-event-dispatch
   test-active-turn-cancellation-side-effects
   test-cancellation-before-work-handler
   test-active-turn-stop-keys
@@ -1616,7 +1615,7 @@
   test-lsp-result-visibility
   test-tool-execution-handoff-presentation
   test-fatal-boundaries-keep-backtraces
-  test-reader-failure-preserves-pending-during-stop
+  test-controller-failure-preserves-pending-during-stop
   test-explicit-application-reconnect
   test-bounded-transcript-replay
   test-chunked-transcript-replay
@@ -1628,7 +1627,7 @@
   test-turn-cursor-visibility
   test-responsive-model-input
   test-responsive-command-scheduling
-  test-input-reader-quiescence
+  test-input-controller-lifecycle
   test-project-adaptation-offer-lifecycle
   test-primary-prompt-admission
   test-command-turn-steering
@@ -1723,7 +1722,6 @@
   test-application-command-debugger
   test-application-lisp-activity
   test-application-lisp-input-routing
-  test-application-prompt-marker-reader-order
   test-application-prompt-marker-lifecycle
   test-application-program-status-continuation)
 
@@ -1791,7 +1789,6 @@
   test-recovery-input-vault-post-delete-rollback
   test-recovery-input-vault-discard
   test-recovery-input-vault-disabled-ingress
-  test-recovery-input-vault-disabled-recalled-ingress
   test-recovery-input-vault-startup-notice
   test-recovery-input-vault-presentation
   test-recovery-input-vault-ordinary-startup

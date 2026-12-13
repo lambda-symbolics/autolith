@@ -57,9 +57,7 @@ Without a connected wakeup, no completion turn is expected."
 (-> application-job-completions--presentation-admissible-p
     (application-input-controller &key (:session-locked-p boolean)) boolean)
 (defun application-job-completions--presentation-admissible-p (controller &key session-locked-p)
-  "Allow terminal notices only while this controller owns an unpaused session.
-
-Persistence and follow-up editing restrict inference, not terminal presentation."
+  "Allow terminal notices while this controller owns an unpaused session."
   (let ((application (application-input-controller-application controller)))
     (and (slot-boundp application 'agent)
          (typep (application-agent application) 'agent)
@@ -81,7 +79,6 @@ Persistence and follow-up editing restrict inference, not terminal presentation.
          (not (application-input-controller-stopping-p controller))
          (not (application-input-controller-failure controller))
          (not (application-input-controller-queued-work-paused-p controller))
-         (null (application-input-controller-follow-up-edit-index controller))
          (application-input-controller-pending-persistence-enabled-p controller)
          (not (application-world-terminal-paused-p application)))))
 
@@ -241,7 +238,6 @@ completion dispatch. Both tool executions and child tasks use this job registry.
              (flet ((consume ()
                       (when (and (application-job-completions--presentation-admissible-p
                                   controller :session-locked-p t)
-                                 (null (application-input-controller-follow-up-edit-index controller))
                                  (application-input-controller-pending-persistence-enabled-p controller)
                                  (equal (getf ticket :conversation)
                                         (conversation-identifier (application-conversation application)))

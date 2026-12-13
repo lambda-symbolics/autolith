@@ -113,27 +113,21 @@ Durable catalogues and channel writer leases are shared across selections."
 (-> world-terminal--activity-locked (application (option application-input-controller)) list)
 (defun world-terminal--activity-locked (application controller)
   "Return APPLICATION's activity fields. The caller holds CONTROLLER's lock when present."
-  (let ((paused-p        (application-world-terminal-paused-p application))
-        (active-p        nil)
-        (queued-count    0)
-        (steering-count  0)
-        (recalled-p      nil)
-        (stopping-p      t)
-        (cancelling-p    nil)
-        (reader-paused-p nil)
-        (failed-p        nil))
+  (let ((paused-p       (application-world-terminal-paused-p application))
+        (active-p       nil)
+        (queued-count   0)
+        (steering-count 0)
+        (stopping-p     t)
+        (cancelling-p   nil)
+        (failed-p       nil))
     (when controller
         (setf active-p (application-input-controller-active-p controller)
               queued-count
                 (deque-count (application-input-controller-work-items controller))
               steering-count
                 (deque-count (application-input-controller-steering-items controller))
-              recalled-p
-                (not
-                 (null (application-input-controller-follow-up-edit-work controller)))
               stopping-p (application-input-controller-stopping-p controller)
               cancelling-p (application-input-controller-turn-cancellation-p controller)
-              reader-paused-p (application-input-controller-reader-paused-p controller)
               failed-p (not (null (application-input-controller-failure controller)))))
     (let* ((maintenance-p
              (and active-p
@@ -142,8 +136,7 @@ Durable catalogues and channel writer leases are shared across selections."
            (job-live-count (world-terminal--live-job-count application))
            (waiting-for-input-p
              (and controller (not active-p) (zerop queued-count) (zerop steering-count)
-                  (not recalled-p) (not stopping-p) (not cancelling-p)
-                  (not reader-paused-p) (not failed-p)))
+                  (not stopping-p) (not cancelling-p) (not failed-p)))
            (waiting-for-jobs-p
              (or (plusp job-live-count)
                  (and (or waiting-for-input-p maintenance-p) (not paused-p)
@@ -161,7 +154,7 @@ Durable catalogues and channel writer leases are shared across selections."
                    ':cancelling)
                   (active-turn-p
                    ':active)
-                  ((or maintenance-p waiting-for-jobs-p recalled-p
+                  ((or maintenance-p waiting-for-jobs-p
                        (plusp queued-count) (plusp steering-count))
                    ':working)
                   (idle-p
@@ -174,8 +167,7 @@ Durable catalogues and channel writer leases are shared across selections."
             :paused-p            (not (null paused-p))
             :active-turn-p       (not (null active-turn-p))
             :queued-input-count queued-count :steering-input-count steering-count
-            :recalled-input-p (not (null recalled-p)) :turn-cancelling-p (not (null cancelling-p))
-            :reader-paused-p (not (null reader-paused-p)) :job-live-count job-live-count))))
+            :turn-cancelling-p (not (null cancelling-p)) :job-live-count job-live-count))))
 
 (-> world-terminal--client-pids (application) list)
 (defun world-terminal--client-pids (application)
@@ -236,7 +228,7 @@ Durable catalogues and channel writer leases are shared across selections."
 
 Call with the runtime lock held; do not acquire the controller or world server
 lock. Controller callbacks take the runtime lock while holding their own lock.
-Sample its monotonic stopping flag alongside its failure state instead."
+Sample the monotonic stopping flag and failure state instead."
   (let* ((application (channel-endpoint-application session))
          (controller  (application-input-controller application))
          (owner       (channel-endpoint-owner-thread session)))

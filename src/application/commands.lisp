@@ -1577,7 +1577,6 @@ selected."
        (deque-empty-p (application-input-controller-steering-items controller))
        (deque-empty-p (application-input-controller-steering-in-flight-items controller))
        (deque-empty-p (application-input-controller-pending-apply-items controller))
-       (null (application-input-controller-follow-up-edit-index controller))
        (not (application-input-controller-turn-cancellation-p controller))
        (not (application-input-controller-stopping-p controller))
        (not (application-input-controller-failure controller))

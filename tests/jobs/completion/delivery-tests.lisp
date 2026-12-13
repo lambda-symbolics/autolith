@@ -443,23 +443,26 @@
 
 (-> test-job-cancellation-warning-controller () null)
 (defun test-job-cancellation-warning-controller ()
-  "Inference-only restrictions permit real terminal maintenance without an automatic turn."
-  (dolist (slot '(pending-persistence-enabled-p follow-up-edit-index))
-    (job-completion-tests--held-cancellation
-     (lambda (parent controller start)
-       (declare (ignore parent))
-       (let ((job (funcall start)) (presented nil))
-        (session-job-cancel job ':controller)
-        (setf (getf (session-job-cancellation-observation job) :at) (- (get-internal-real-time) internal-time-units-per-second)
-              (slot-value controller slot) (if (eq slot 'follow-up-edit-index) 0 nil))
-        (test-call-with-function-replacements
-          (list (list 'application-present (lambda (owner entry &key identifier) (declare (ignore owner identifier)) (push entry presented))))
-         (lambda ()
-           (let ((ticket (second (application-job-completions--take-maintenance controller))))
-             (test-assert (getf ticket :cancellation-scan-p) "inference guard permits terminal ticket")
-             (application-job-completions-maintain controller ticket)
-             (test-assert (= 1 (length presented)) "inference guard permits presentation")
-             (test-assert (null (application-job-completions--take-work controller)) "inference guard denies turn"))))))))
+  "Test that disabled inference permits terminal maintenance without an automatic turn."
+  (job-completion-tests--held-cancellation
+   (lambda (parent controller start)
+     (declare (ignore parent))
+     (let ((job (funcall start)) (presented nil))
+       (session-job-cancel job ':controller)
+       (setf (getf (session-job-cancellation-observation job) :at)
+             (- (get-internal-real-time) internal-time-units-per-second)
+             (application-input-controller-pending-persistence-enabled-p controller) nil)
+       (test-call-with-function-replacements
+        (list (list 'application-present
+                    (lambda (owner entry &key identifier)
+                      (declare (ignore owner identifier))
+                      (push entry presented))))
+        (lambda ()
+          (let ((ticket (second (application-job-completions--take-maintenance controller))))
+            (test-assert (getf ticket :cancellation-scan-p) "inference guard permits terminal ticket")
+            (application-job-completions-maintain controller ticket)
+            (test-assert (= 1 (length presented)) "inference guard permits presentation")
+            (test-assert (null (application-job-completions--take-work controller)) "inference guard denies turn")))))))
   nil)
 
 (-> test-job-cancellation-presentation-boundaries () null)

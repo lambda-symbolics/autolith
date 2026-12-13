@@ -117,7 +117,7 @@ Neither successful nor failed compaction can rearm this opportunity."
 (-> application-input-controller--idle-compaction-ready-p
     (application-input-controller &key (:claimed-p boolean)) boolean)
 (defun application-input-controller--idle-compaction-ready-p (controller &key claimed-p)
-  "Check idle ownership with CONTROLLER's lock held; drafts are rechecked after reader pause."
+  "Check idle ownership under the controller lock."
   (let* ((application (application-input-controller-application controller))
          (ui          (application-ui application)))
     (and (not (application-input-controller-stopping-p controller))
@@ -128,7 +128,6 @@ Neither successful nor failed compaction can rearm this opportunity."
          (not (application-input-controller-queued-work-paused-p controller))
          (not (application-input-controller-turn-cancellation-p controller))
          (not (application-world-terminal-paused-p application))
-         (null (application-input-controller-follow-up-edit-index controller))
          (every #'deque-empty-p
                 (list (application-input-controller-initial-work-items controller)
                       (application-input-controller-work-items controller)
@@ -154,7 +153,7 @@ Neither successful nor failed compaction can rearm this opportunity."
 (-> application-input-controller--run-idle-compaction
     (application-input-controller prompt-cache-episode) null)
 (defun application-input-controller--run-idle-compaction (controller episode)
-  "Recheck input without a competing reader, then compact on the owning main thread."
+  "Recheck pending input and compact on the owning main thread."
   (let* ((application (application-input-controller-application controller))
          (admit
            (lambda ()
@@ -162,17 +161,13 @@ Neither successful nor failed compaction can rearm this opportunity."
                (let ((accepted-p
                        (and (application-input-controller--idle-compaction-ready-p
                              controller :claimed-p t)
-                            (not (terminal-input-ready-p
-                                  (terminal-ui-terminal (application-ui application))))
                             (application-idle-compaction-consume application episode))))
                  ;; Input arriving during selection ends this idle opportunity.
                  (when (eq episode (application-idle-compaction-episode application))
                    (setf (application-idle-compaction-episode application) nil))
                  accepted-p))))
          (admitted-p
-           (if (application-input-controller-reader-live-p controller)
-               (application-input-controller-call-with-reader-paused controller admit)
-               (funcall admit))))
+           (funcall admit)))
     (when admitted-p
       (application--call-with-model-error-handling
        application

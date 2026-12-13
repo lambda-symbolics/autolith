@@ -1345,7 +1345,7 @@
               (note-original (symbol-function 'agent--note-compaction-request))
               (fit-original  (symbol-function 'agent--validate-compaction-projection))
               (controller    (if controller-p
-                              (application-input-controller-create application :load-pending-p nil :start-reader-p nil)
+                              (application-input-controller-create application :load-pending-p nil)
                               (make-instance 'application-input-controller
                                              :application application :main-thread (current-thread))))
               (events nil) (summaries 0) (failure nil) (result nil)

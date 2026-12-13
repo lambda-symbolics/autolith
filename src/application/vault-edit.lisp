@@ -89,8 +89,6 @@ copy before reconstructing input. No filesystem I/O holds the controller lock."
               (setf (getf publication :form)
                     (input-state->form
                      state (conversation-identifier (application-conversation application)))
-                    (application-input-controller-follow-up-edit-index controller) nil
-                    (application-input-controller-follow-up-edit-work controller) nil
                     (application-input-controller-steering-promotion-prefix-count controller) 0)
               (deque-clear (application-input-controller-work-items controller))
               (deque-clear (application-input-controller-steering-items controller)))))
@@ -108,8 +106,7 @@ copy before reconstructing input. No filesystem I/O holds the controller lock."
               (with-lock-held ((application-input-controller-lock controller))
                 (let* ((work       (getf queued :work-items))
                        (old-prefix (or (getf queued :steering-promotion-prefix-count) 0))
-                       (new-prefix (application-input-controller-steering-promotion-prefix-count controller))
-                       (edit-index (application-input-controller-follow-up-edit-index controller)))
+                       (new-prefix (application-input-controller-steering-promotion-prefix-count controller)))
                   ;; Keep both promoted prefixes ahead of ordinary queued input.
                   (loop for item in (nthcdr old-prefix work)
                         for index from new-prefix
@@ -119,10 +116,7 @@ copy before reconstructing input. No filesystem I/O holds the controller lock."
                   (deque-prepend (application-input-controller-steering-items controller)
                                  (getf queued :steering-items))
                   (setf (application-input-controller-steering-promotion-prefix-count controller)
-                        (+ old-prefix new-prefix))
-                  (when edit-index
-                    (incf (application-input-controller-follow-up-edit-index controller)
-                          (if (< edit-index new-prefix) old-prefix (length work))))))
+                        (+ old-prefix new-prefix))))
               (handler-case
                   (progn
                     (application-vault--publish controller (application-vault--publication controller identifier))

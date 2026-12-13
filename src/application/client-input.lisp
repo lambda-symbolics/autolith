@@ -349,15 +349,12 @@ pending Lisp execution for IDENTIFIER."
 
 (-> application-client--remove-queued (application-input-controller list) null)
 (defun application-client--remove-queued (controller entry)
-  "Remove ENTRY and adjust the virtual FIFO indices."
-  (let ((index      (getf entry :index))
-        (edit-index (application-input-controller-follow-up-edit-index controller)))
+  "Remove ENTRY and adjust the promoted queue prefix."
+  (let ((index (getf entry :index)))
     (deque-remove-at (getf entry :queue) index)
-    (when (eq (getf entry :lane) ':queued)
-      (application-input-controller--remove-recalled-prefix-slot-locked
-       controller (if (and edit-index (<= edit-index index)) (1+ index) index))
-      (when (and edit-index (< index edit-index))
-        (decf (application-input-controller-follow-up-edit-index controller)))))
+    (when (and (eq (getf entry :lane) ':queued)
+               (< index (application-input-controller-steering-promotion-prefix-count controller)))
+      (decf (application-input-controller-steering-promotion-prefix-count controller))))
   nil)
 
 (-> application-client--persist-queue-locked (application-input-controller) boolean)
@@ -373,8 +370,7 @@ pending Lisp execution for IDENTIFIER."
   "Remove ENTRY from the queue. Persist the removal if the entry is not being applied.
 
 If the removal fails, restore the original queue position."
-  (let ((edit-index  (application-input-controller-follow-up-edit-index controller))
-        (prefix      (application-input-controller-steering-promotion-prefix-count controller))
+  (let ((prefix      (application-input-controller-steering-promotion-prefix-count controller))
         (snapshot    (application-input-controller-pending-snapshot-identifier controller))
         (captures    (application-input-controller-vault-capture-identifiers controller))
         (committed-p nil))
@@ -389,8 +385,7 @@ If the removal fails, restore the original queue position."
            (sb-thread:condition-broadcast (application-input-controller-condition-variable controller)))
       (unless committed-p
         (deque-insert (getf entry :queue) (getf entry :index) (getf entry :item))
-        (setf (application-input-controller-follow-up-edit-index controller)           edit-index
-              (application-input-controller-steering-promotion-prefix-count controller) prefix
+        (setf (application-input-controller-steering-promotion-prefix-count controller) prefix
               (application-input-controller-pending-snapshot-identifier controller)     snapshot
               (application-input-controller-vault-capture-identifiers controller)       captures)
         ;; A vault failure can follow a successful pending snapshot write.

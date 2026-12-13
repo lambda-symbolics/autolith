@@ -1,6 +1,6 @@
 (in-package #:autolith)
 
-;;;; -- Responsive Terminal Input --
+;;;; -- Application Input Queues --
 
 (defparameter *application-interrupted-queue-notice-seconds* 8
   "Seconds to show a turn cancellation or queued-work pause notice.")
@@ -25,12 +25,12 @@
     :initarg       :application
     :reader        application-input-controller-application
     :type          application
-    :documentation "The application receiving terminal events and submitted work.")
+    :documentation "The application that receives submitted work.")
    (lock
     :initform      (make-lock "Autolith input controller")
     :reader        application-input-controller-lock
     :type          t
-    :documentation "The lock protecting work, reader, and exit state.")
+    :documentation "The lock that protects work and exit state.")
    (publication-lock
     :initform      (make-lock "Autolith input publication")
     :reader        application-input-controller-publication-lock
@@ -60,7 +60,7 @@
     :initform      (make-condition-variable :name "Autolith input controller")
     :reader        application-input-controller-condition-variable
     :type          t
-    :documentation "The main and reader thread wakeup condition.")
+    :documentation "The wakeup condition for pending application work.")
    (idle-wakeup-armed-p
     :initform      nil
     :accessor      application-input-controller-idle-wakeup-armed-p
@@ -70,7 +70,7 @@
     :initform      (make-deque)
     :reader        application-input-controller-work-items
     :type          deque
-    :documentation "FIFO message and command work submitted by the reader.")
+    :documentation "FIFO message and command work submitted by clients.")
    (initial-work-items
     :initarg       :initial-work-items
     :initform      (make-deque)
@@ -100,17 +100,6 @@
     :type     deque
     :documentation
     "FIFO command inputs applying at the active turn's next safe boundary.")
-   (follow-up-edit-index
-    :initform nil
-    :accessor application-input-controller-follow-up-edit-index
-    :type     (option (integer 0))
-    :documentation
-    "The recalled draft's position in the virtual queue that still includes it.")
-   (follow-up-edit-work
-    :initform      nil
-    :accessor      application-input-controller-follow-up-edit-work
-    :type          (option list)
-    :documentation "The queued work item currently recalled into the draft.")
    (primary-steering-p
     :initform nil
     :accessor application-input-controller-primary-steering-p
@@ -249,10 +238,6 @@
     :accessor      application-input-controller-exit-reason
     :type          (option keyword)
     :documentation "The user-facing reason input processing stopped.")
-   (input-pump
-    :reader        application-input-controller-input-pump
-    :type          input-pump
-    :documentation "The restartable terminal reader thread and its pauses.")
    (main-thread
     :initarg       :main-thread
     :reader        application-input-controller-main-thread
@@ -262,41 +247,20 @@
     :initform      nil
     :accessor      application-input-controller-failure
     :type          (option serious-condition)
-    :documentation "A fatal terminal-reader condition awaiting main-thread handling.")
+    :documentation "An asynchronous controller failure awaiting main-thread handling.")
    (failure-backtrace
     :initform      nil
     :accessor      application-input-controller-failure-backtrace
     :type          list
-    :documentation "The bounded reader backtrace frames captured with FAILURE."))
-  (:documentation
-   "Ephemeral terminal input and FIFO submission state for one application run."))
-
-(defmethod initialize-instance :after
-    ((controller application-input-controller) &key)
-  "Give CONTROLLER its stopped terminal input pump."
-  (setf (slot-value controller 'input-pump)
-        (make-input-pump
-         :name                 "Autolith terminal input"
-         :ready-function       (lambda ()
-                                 (application-input-controller--input-ready-p controller))
-         :step-function        (lambda ()
-                                 (application-input-controller--reader-step controller))
-         :startable-p-function (lambda ()
-                                 (and (not (application-hosted-p
-                                            (application-input-controller-application controller)))
-                                      (not (application-input-controller-exit-requested-p controller))))
-         :failure-function     (lambda (condition backtrace)
-                                 (application-input-controller--record-failure
-                                  controller condition backtrace))
-         :backtrace-function   #'application-safe-backtrace)))
+    :documentation "The backtrace frames captured with FAILURE."))
+  (:documentation "Ephemeral queues and submission state for one application run."))
 
 (defmethod application-input-controller-wake
     ((controller application-input-controller))
-  "Wake CONTROLLER's terminal reader for pending presentation work."
+  "Wake the owner of CONTROLLER for pending application work."
   (with-lock-held ((application-input-controller-lock controller))
     (sb-thread:condition-broadcast
      (application-input-controller-condition-variable controller)))
-  (input-pump-wake (application-input-controller-input-pump controller))
   nil)
 
 (-> channel-open-command (string) string)
@@ -374,9 +338,7 @@ With INTERRUPT-P, schedule that delivery even if shutdown preparation fails."
                      (application-input-controller-active-work-identifier controller) nil
                      (application-input-controller-pending-snapshot-identifier controller) nil
                      (application-input-controller-vault-capture-identifiers controller) nil
-                     (application-input-controller-steering-promotion-prefix-count controller) 0
-                     (application-input-controller-follow-up-edit-index controller) nil
-                     (application-input-controller-follow-up-edit-work controller) nil)
+                     (application-input-controller-steering-promotion-prefix-count controller) 0)
                (sb-thread:condition-broadcast
                 (application-input-controller-condition-variable controller))))
            (when prepared-p
@@ -414,23 +376,13 @@ With INTERRUPT-P, schedule that delivery even if shutdown preparation fails."
             (getf recovered :steering-items)
             (remove-if #'reserved-p steering))))
 
-(-> application-input-controller--virtual-work-items (application-input-controller) (values list (integer 0)))
-(defun application-input-controller--virtual-work-items (controller)
-  "Return queued work and its promotion prefix count, including staged and recalled work.
-
-The caller must hold CONTROLLER's lock."
-  (let ((work-items
-          (deque-copy (application-input-controller-work-items controller)))
-        (index
-          (application-input-controller-follow-up-edit-index controller))
-        (work
-          (application-input-controller-follow-up-edit-work controller)))
-    (when (and index work)
-      (deque-insert work-items (min index (deque-count work-items)) work))
-    (application-input-controller--merge-recovered-work
-     (deque->list work-items)
-     (application-input-controller-steering-promotion-prefix-count controller)
-     (application-input-controller-vault-restore-state controller))))
+(-> application-input-controller--pending-work-items (application-input-controller) (values list (integer 0)))
+(defun application-input-controller--pending-work-items (controller)
+  "Return queued and staged work with the promotion prefix count."
+  (application-input-controller--merge-recovered-work
+   (deque->list (application-input-controller-work-items controller))
+   (application-input-controller-steering-promotion-prefix-count controller)
+   (application-input-controller-vault-restore-state controller)))
 
 (-> application-input-controller--state
     (application-input-controller &optional keyword)
@@ -453,10 +405,6 @@ lock."
             :work-items               (first queues)
             :steering-items           (second queues)
             :steering-in-flight-items (third queues)
-            :follow-up-edit-index
-            (application-input-controller-follow-up-edit-index controller)
-            :follow-up-edit-work
-            (application-input-controller-follow-up-edit-work controller)
             :snapshot-identifier
             (application-input-controller-pending-snapshot-identifier controller)
             :vault-capture-identifiers
@@ -508,7 +456,7 @@ The caller must hold CONTROLLER's lock."
              (restore-state           (application-input-controller-vault-restore-state controller))
              (state                   (application-input-controller--state controller)))
         (multiple-value-bind (work prefix-count)
-            (application-input-controller--virtual-work-items controller)
+            (application-input-controller--pending-work-items controller)
           (setf (getf state :work-items) work
                 (getf state :steering-promotion-prefix-count) prefix-count
                 (getf state :vault-capture-identifiers)
@@ -560,7 +508,7 @@ The caller must hold CONTROLLER's lock."
     (controller publication)
   "Clear pending metadata after an empty PUBLICATION succeeds under both locks."
   (let* ((state (application-input-controller--state controller))
-         (work  (application-input-controller--virtual-work-items controller))
+         (work  (application-input-controller--pending-work-items controller))
          (pending-p
            (or (getf state :active-work)
                (getf state :steering-in-flight-items)
@@ -842,13 +790,9 @@ Return :IDLE and NIL if there is no observed turn, including during job completi
 
 (-> application-input-controller-turn-state (application-input-controller) list)
 (defun application-input-controller-turn-state (controller)
-  "Return whether CONTROLLER works, cancels its turn, or holds a recalled follow-up, as :TURN fields.
-
-The slots are read without the controller's lock, so presenting a change
-never waits for work that holds it."
+  "Return :TURN fields for active work and turn cancellation."
   (list :active-p     (not (null (application-input-controller-active-p controller)))
-        :cancelling-p (not (null (application-input-controller-turn-cancellation-p controller)))
-        :editing-p    (not (null (application-input-controller-follow-up-edit-index controller)))))
+        :cancelling-p (not (null (application-input-controller-turn-cancellation-p controller)))))
 
 (-> application-input-controller-turn-active-p
     (application-input-controller)
@@ -872,60 +816,7 @@ never waits for work that holds it."
 (defun application-input-controller--busy-locked-p (controller)
   "Return whether CONTROLLER has active or pending work under the held controller lock."
   (not (null (or (application-input-controller-active-p controller)
-                 (find-if-not #'deque-empty-p (application-input-controller--queues controller))
-                 (application-input-controller-follow-up-edit-work controller)))))
-
-(-> application-input-controller--follow-up-editing-p
-    (application-input-controller)
-    boolean)
-(defun application-input-controller--follow-up-editing-p (controller)
-  "Return true when CONTROLLER has recalled one queued follow-up into the draft."
-  (not
-   (null
-    (with-lock-held ((application-input-controller-lock controller))
-      (application-input-controller-follow-up-edit-index controller)))))
-
-(-> application-input-controller--remove-recalled-prefix-slot-locked
-    (application-input-controller (integer 0))
-    null)
-(defun application-input-controller--remove-recalled-prefix-slot-locked
-    (controller index)
-  "Remove recalled virtual INDEX from CONTROLLER's promoted FIFO prefix."
-  (when (< index
-           (application-input-controller-steering-promotion-prefix-count
-            controller))
-    (decf
-     (application-input-controller-steering-promotion-prefix-count controller)))
-  nil)
-
-(-> application-input-controller--clear-follow-up-edit
-    (application-input-controller)
-    null)
-(defun application-input-controller--clear-follow-up-edit (controller)
-  "Discard CONTROLLER's recalled follow-up without changing its draft."
-  (with-lock-held ((application-input-controller-lock controller))
-    (let ((index
-            (application-input-controller-follow-up-edit-index controller)))
-      (when index
-        (application-input-controller--remove-recalled-prefix-slot-locked
-         controller index))
-      (setf (application-input-controller-follow-up-edit-index controller) nil
-            (application-input-controller-follow-up-edit-work controller) nil)
-      (sb-thread:condition-broadcast
-       (application-input-controller-condition-variable controller))))
-  (application-input-controller--publish-counts controller)
-  nil)
-
-(-> application-input-controller--interrupt-main
-    (application-input-controller condition)
-    null)
-(defun application-input-controller--interrupt-main (controller condition)
-  "Signal CONDITION on CONTROLLER's main thread unless already running there."
-  (let ((thread (application-input-controller-main-thread controller)))
-    (unless (eq thread (current-thread))
-      (when (thread-alive-p thread)
-        (interrupt-thread thread (lambda () (error condition))))))
-  nil)
+                 (find-if-not #'deque-empty-p (application-input-controller--queues controller))))))
 
 (-> application-input-controller--mark-turn-cancellation-locked (application-input-controller) cons)
 (defun application-input-controller--mark-turn-cancellation-locked (controller)
@@ -984,12 +875,22 @@ Return NIL without scheduling if the main thread is absent, dead, or the current
           nil))))
   nil)
 
+(-> application-input-controller--interrupt-main
+    (application-input-controller condition)
+    null)
+(defun application-input-controller--interrupt-main (controller condition)
+  "Signal CONDITION on the main thread of CONTROLLER unless already running there."
+  (let ((thread (application-input-controller-main-thread controller)))
+    (unless (eq thread (current-thread))
+      (when (thread-alive-p thread)
+        (interrupt-thread thread (lambda () (error condition))))))
+  nil)
+
 (-> application-input-controller--record-failure
     (application-input-controller serious-condition list)
     null)
-(defun application-input-controller--record-failure
-    (controller condition backtrace)
-  "Record reader CONDITION, preserve pending input, and wake the main thread."
+(defun application-input-controller--record-failure (controller condition backtrace)
+  "Record asynchronous CONDITION, preserve pending input and wake the main thread."
   (let ((active-p            nil)
         (pending-publication nil))
     (with-lock-held ((application-input-controller-lock controller))
@@ -1008,8 +909,7 @@ Return NIL without scheduling if the main thread is absent, dead, or the current
       (sb-thread:condition-broadcast
        (application-input-controller-condition-variable controller)))
     (when pending-publication
-      ;; Teardown may clear the queues as soon as it sees the failure. Publish
-      ;; the detached state captured before waking it, never a later empty queue.
+      ;; Preserve the detached state if teardown clears the queues meanwhile.
       (handler-case
           (application-input-controller--publish-pending-publication
            controller pending-publication nil)
@@ -1101,39 +1001,6 @@ WORK is excluded from pending input storage, input history, and recovery."
   (application-input-controller--publish-counts controller)
   t)
 
-(-> application-input-controller--queue-input
-    (application-input-controller (or string user-message-input))
-    boolean)
-(defun application-input-controller--queue-input (controller input)
-  "Queue INPUT, restoring a recalled follow-up to its virtual FIFO position."
-  (let ((work      (input-work-from-input input))
-        (queued-p  nil)
-        (resumed-p nil))
-    (when work
-      (with-lock-held ((application-input-controller-lock controller))
-          (unless (application-input-controller-stopping-p controller)
-           (let ((index
-                   (application-input-controller-follow-up-edit-index controller))
-                 (items (application-input-controller-work-items controller)))
-             (setf resumed-p
-                   (application-input-controller-queued-work-paused-p controller)
-                   (application-input-controller-queued-work-paused-p controller) nil
-                   (application-input-controller-follow-up-edit-index controller) nil
-                   (application-input-controller-follow-up-edit-work controller) nil
-                   queued-p t
-                   (application-input-controller-live-vault-sync-p controller) t)
-             (if index
-                 (deque-insert items (min index (deque-count items)) work)
-                 (deque-push-back items work)))
-           (sb-thread:condition-broadcast
-            (application-input-controller-condition-variable controller))))
-      (when resumed-p
-        (terminal-ui-set-notice
-         (application-ui (application-input-controller-application controller))
-         nil))
-      (application-input-controller--publish-counts controller))
-    queued-p))
-
 (-> application-input-controller--prompt-storage-ready-p
     (application-input-controller)
     boolean)
@@ -1149,15 +1016,11 @@ WORK is excluded from pending input storage, input history, and recovery."
 
 (-> application-input-controller--admit-primary-prompt-locked
     (application-input-controller (or string user-message-input)
-     &key (:prefer-steering-p boolean)
-          (:queue-index (option (integer 0))))
+     &key (:prefer-steering-p boolean))
     (option (member :queued :steering)))
 (defun application-input-controller--admit-primary-prompt-locked
-    (controller input &key (prefer-steering-p t) queue-index)
-  "Admit INPUT while CONTROLLER's lock is held and return its delivery mode.
-
-QUEUE-INDEX restores recalled work to its virtual FIFO position when INPUT does
-not steer the active primary message."
+    (controller input &key (prefer-steering-p t))
+  "Admit INPUT under the controller lock and return the delivery mode."
     (when (application-input-controller-stopping-p controller)
       (return-from application-input-controller--admit-primary-prompt-locked nil))
   (let* ((copied-input (user-message-input-copy input))
@@ -1172,11 +1035,6 @@ not steer the active primary message."
         (application-input-controller-steering-items controller)
         copied-input)
        ':steering)
-      (queue-index
-       (deque-insert work
-                     (min queue-index (deque-count work))
-                     queued-work)
-       ':queued)
       ((and prefer-steering-p
             (not (application-input-controller-active-p controller)))
        (let ((index
@@ -1187,9 +1045,7 @@ not steer the active primary message."
          (deque-insert work index queued-work)
          (setf (application-input-controller-steering-promotion-prefix-count
                 controller)
-               (1+ index))
-         (when (application-input-controller-follow-up-edit-index controller)
-           (incf (application-input-controller-follow-up-edit-index controller))))
+               (1+ index)))
        ':queued)
       (t
        (deque-push-back work queued-work)
@@ -1220,7 +1076,7 @@ not steer the active primary message."
                         (agent-steering-input-identifier input))
                        ((or string user-message-input)
                         (user-message-input-pending-input-identifier input)))))
-            (append (mapcar #'second (application-input-controller--virtual-work-items controller))
+            (append (mapcar #'second (application-input-controller--pending-work-items controller))
                     (deque->list (application-input-controller-steering-items controller))
                     (deque->list (application-input-controller-steering-in-flight-items controller))))))
 
@@ -1336,7 +1192,6 @@ cannot be restored from a stale inbox delivery. PENDING-P rejects settled delive
               (in-flight  (application-input-controller-steering-in-flight-items controller)))
           (sb-sys:without-interrupts
             (loop while (and (plusp (application-input-controller-steering-promotion-prefix-count controller))
-                             (not (eql (application-input-controller-follow-up-edit-index controller) 0))
                              (not (deque-empty-p work-items)))
                   do (let ((work (deque-ref work-items 0)))
                        (unless (eq (first work) ':message)
@@ -1345,8 +1200,6 @@ cannot be restored from a stale inbox delivery. PENDING-P rejects settled delive
                          (deque-push-back in-flight entry)
                          (deque-pop-front work-items)
                          (decf (application-input-controller-steering-promotion-prefix-count controller))
-                         (when (application-input-controller-follow-up-edit-index controller)
-                           (decf (application-input-controller-follow-up-edit-index controller)))
                          (push entry entries))))))))
     (when entries
       (application-input-controller--persist-pending controller)
@@ -2103,111 +1956,6 @@ Call FUNCTION and return the values."
                 (application-lisp-evaluation-create :status ':aborted)
                 evaluation)))))))
 
-(-> application-input-controller--handle-recalled-submission
-    (application-input-controller (or string user-message-input)
-     &key (:prefer-steering-p boolean))
-    boolean)
-(defun application-input-controller--handle-recalled-submission
-    (controller input &key (prefer-steering-p t))
-  "Atomically route recalled INPUT and report whether recalled work handled it.
-
-Blank input keeps the recalled work selected. Recalled Enter may steer an active
-message, while recalled Tab retains its virtual FIFO position. Both decisions are
-atomic across active-turn completion races. Registered nonconflicting operations
-may execute immediately; other Lisp waits for the idle boundary."
-  (let* ((application
-           (application-input-controller-application controller))
-         (message      (input-message input))
-         (text         (user-message-input-text input))
-         (lisp-input-p (input-lisp-p text))
-         (async-p      (input-async-lisp-p text))
-         (work         (input-work-from-input input))
-         (picker       (and prefer-steering-p lisp-input-p
-                            (application-input-controller--picker-command controller text)))
-         (busy-action  (cond (async-p
-                              ':execute)
-                             (lisp-input-p
-                              (application-input-controller--lisp-active-turn-action controller text))))
-         (handled-p    nil)
-         (changed-p    nil)
-         (post-action  nil))
-    (when (and work
-               (application-input-controller--follow-up-editing-p controller)
-               (not
-                (application-input-controller--submission-storage-ready-p
-                 controller input)))
-      (return-from application-input-controller--handle-recalled-submission t))
-    (with-lock-held ((application-input-controller-lock controller))
-      (let ((index
-              (application-input-controller-follow-up-edit-index controller))
-            (held-work
-              (application-input-controller-follow-up-edit-work controller))
-            (accepted-p nil)
-            (restored-p nil))
-        (when (and index held-work)
-          (setf handled-p t)
-          (when work
-            (cond
-              (async-p
-               (setf post-action ':execute
-                     accepted-p t))
-              (message
-               (let ((delivery
-                        (application-input-controller--admit-primary-prompt-locked
-                         controller
-                         message
-                         :prefer-steering-p prefer-steering-p
-                         :queue-index       index)))
-                 (setf accepted-p (not (null delivery))
-                       restored-p (eq delivery ':queued))))
-              (picker
-               (setf post-action ':picker
-                     accepted-p t))
-              ((application-input-controller-active-p controller)
-               (cond
-                ((eq busy-action ':defer)
-                 (deque-push-back
-                  (application-input-controller-work-items controller)
-                  work)
-                 (setf post-action ':defer))
-                (t
-                 (setf post-action busy-action)))
-               (setf accepted-p t))
-              (t
-               (let ((work-items
-                       (application-input-controller-work-items controller)))
-                 (deque-insert work-items
-                               (min index (deque-count work-items))
-                               work))
-               (setf accepted-p t
-                     restored-p t)))
-            (when accepted-p
-              (unless restored-p
-                (application-input-controller--remove-recalled-prefix-slot-locked
-                 controller index))
-              (setf (application-input-controller-follow-up-edit-index controller) nil
-                    (application-input-controller-follow-up-edit-work controller) nil
-                    changed-p t)
-              (sb-thread:condition-broadcast
-               (application-input-controller-condition-variable controller)))))))
-    (when changed-p
-      (application-input-controller--publish-counts controller))
-    (case post-action
-      (:picker
-       (application-input-controller--call-submitted-input
-        controller input (lambda () (application-input-controller--select-picker controller input picker))))
-      (:execute
-       (if async-p
-           (application-run-async-lisp-input application text)
-           (application-input-controller--run-responsive-lisp controller text)))
-      (:apply-interactive
-       (application-input-controller--schedule-interactive-apply controller input))
-      (:apply
-       (application-input-controller--schedule-apply controller text))
-      (:defer
-       (application-input-controller--present-scheduled-lisp controller text)))
-    handled-p))
-
 (-> application-input-controller--vault-input-p
     ((or string user-message-input))
     boolean)
@@ -2355,292 +2103,26 @@ on success, even if that value is NIL."
         (t
          ':done)))))
 
-(-> application-input-controller--handle-queue-submission
-    (application-input-controller (or string user-message-input))
-    null)
-(defun application-input-controller--handle-queue-submission (controller input)
-  "Queue terminal INPUT as post-turn work through canonical prompt when prose."
-  (let* ((application (application-input-controller-application controller))
-         (text        (user-message-input-text input))
-         (message     (input-message input)))
-    (cond
-      ((input-async-lisp-p text)
-       (when (application-input-controller--submission-storage-ready-p controller input)
-         (application-run-async-lisp-input application text)))
-      (message
-       (application-input-controller--prompt controller message :prefer-steering-p nil))
-      ((application-input-controller--submission-storage-ready-p controller input)
-       (application-input-controller--queue-input controller input))))
-  nil)
-
-(-> application-input-controller--recall-follow-up
-    (application-input-controller)
-    boolean)
-(defun application-input-controller--recall-follow-up (controller)
-  "Recall CONTROLLER's newest follow-up into the editor for revision."
-  (let ((work            nil)
-        (steering-inputs nil)
-        (queued-inputs   nil))
-    (with-lock-held ((application-input-controller-lock controller))
-      (when (and (application-input-controller-active-p controller)
-                 (null
-                  (application-input-controller-follow-up-edit-index controller)))
-        (let* ((work-items
-                 (application-input-controller-work-items controller))
-               (index
-                 (deque-position-if
-                  #'input-work-editable-p
-                  work-items
-                  :from-end t)))
-          (when index
-            (setf work (deque-remove-at work-items index)
-                  (application-input-controller-follow-up-edit-index controller)
-                  index
-                  (application-input-controller-follow-up-edit-work controller)
-                  work
-                  steering-inputs
-                  (mapcar (lambda (entry) (user-message-input-text (input-steering-content entry)))
-                          (deque->list (application-input-controller-steering-items controller)))
-                  queued-inputs
-                  (loop for queued-work across (deque->vector work-items)
-                        for input = (second queued-work)
-                        when (typep input '(or string user-message-input))
-                          collect (user-message-input-text input)))))))
-    (when work
-      (terminal-ui-recall-follow-up
-       (application-ui (application-input-controller-application controller))
-       (second work)
-       :steering-inputs steering-inputs
-       :queued-inputs   queued-inputs))
-    (not (null work))))
-
-(-> application-input-controller--cycle-follow-up
-    (application-input-controller (or string user-message-input))
-    boolean)
-(defun application-input-controller--cycle-follow-up (controller input)
-  "Move CONTROLLER's recalled draft to the previous queued follow-up, wrapping."
-  (let ((current-work    (input-work-from-input input))
-        (selected-work   nil)
-        (steering-inputs nil)
-        (queued-inputs   nil))
-    (when current-work
-      (with-lock-held ((application-input-controller-lock controller))
-        (let ((index
-                (application-input-controller-follow-up-edit-index controller)))
-          (when (and index
-                     (application-input-controller-follow-up-edit-work controller))
-            (let* ((work-items
-                     (application-input-controller-work-items controller))
-                   (current-position (min index (deque-count work-items)))
-                   (selected-index
-                     (or
-                      (deque-position-if
-                       #'input-work-editable-p
-                       work-items
-                       :end      current-position
-                       :from-end t)
-                      (deque-position-if
-                       #'input-work-editable-p
-                       work-items
-                       :start    current-position
-                       :from-end t))))
-              (if selected-index
-                  (let ((selected-position
-                          (if (< selected-index current-position)
-                              selected-index
-                              (1+ selected-index))))
-                    (setf selected-work
-                          (deque-remove-at work-items selected-index))
-                    (deque-insert
-                     work-items
-                     (if (< selected-index current-position)
-                         (1- current-position)
-                         current-position)
-                     current-work)
-                    (setf
-                     (application-input-controller-follow-up-edit-index controller)
-                     selected-position
-                     (application-input-controller-follow-up-edit-work controller)
-                     selected-work
-                     steering-inputs
-                     (mapcar (lambda (entry) (user-message-input-text (input-steering-content entry)))
-                             (deque->list (application-input-controller-steering-items controller)))
-                     queued-inputs
-                     (loop for queued-work across (deque->vector work-items)
-                           for queued-input = (second queued-work)
-                           when (typep queued-input
-                                       '(or string user-message-input))
-                             collect (user-message-input-text queued-input))))
-                  (setf (application-input-controller-follow-up-edit-work controller)
-                        current-work))
-              (sb-thread:condition-broadcast
-               (application-input-controller-condition-variable controller))))))
-     (when selected-work
-       (terminal-ui-recall-follow-up
-        (application-ui (application-input-controller-application controller))
-        (second selected-work)
-        :steering-inputs steering-inputs
-        :queued-inputs   queued-inputs))
-     (when current-work
-       (application-input-controller--publish-counts controller))
-     (not (null selected-work)))))
-
-(defmethod input-port-turn-active-p ((controller application-input-controller))
-  "Return true while CONTROLLER's main thread is processing one work item."
-  (application-input-controller-turn-active-p controller))
-
-(defmethod input-port-follow-up-editing-p ((controller application-input-controller))
-  "Return true while CONTROLLER has recalled one queued follow-up into the draft."
-  (application-input-controller--follow-up-editing-p controller))
-
-(defmethod input-port-apply
-    ((controller application-input-controller) action &optional payload)
-  "Act on input ACTION in CONTROLLER's session, whether its own reader or a client asked."
-  (case action
-    (:submit
-     (unless (application-input-controller--handle-recalled-submission controller payload)
-       (application-input-controller--handle-submission
-        controller payload :steer-p (application-input-controller-turn-active-p controller)))
-     t)
-    (:queue
-     (unless (application-input-controller--handle-recalled-submission
-              controller payload :prefer-steering-p nil)
-       (application-input-controller--handle-queue-submission controller payload))
-     t)
-    (:command
-     (application-input-controller--handle-submission controller payload :steer-p nil)
-     t)
-    (:detach
-     (application-input-controller--handle-submission controller "(exit)" :steer-p nil)
-     t)
-    (:escape
-     (not (null (or (application-input-controller--turn-cancellation-active-p controller)
-                    (application-input-controller--request-active-turn-cancellation
-                     controller)))))
-    (:cleared
-     (application-input-controller--clear-follow-up-edit controller)
-     t)
-    (:edit-queue
-     (application-input-controller--recall-follow-up controller)
-     t)
-    (:cycle-queue
-     (application-input-controller--cycle-follow-up controller payload)
-     t)
-    (:end-of-input
-     (application-input-controller--request-exit controller ':end-of-input)
-     t)))
-
-(-> application-input-controller--process-event
-    (application-input-controller t)
-    null)
-(defun application-input-controller--process-event (controller event)
-  "Apply terminal EVENT and publish any resulting work or exit request."
-  (terminal-ui-dispatch-event
-   (application-ui (application-input-controller-application controller)) controller event))
-
-(-> application-input-controller--input-ready-p
-    (application-input-controller)
-    boolean)
-(defun application-input-controller--input-ready-p (controller)
-  "Apply pending resizes and report whether CONTROLLER's terminal has input."
-  (let ((ui (application-ui (application-input-controller-application controller))))
-    (when (application-input-controller-exit-requested-p controller)
-      (return-from application-input-controller--input-ready-p nil))
-    (terminal-ui-refresh-size ui #'application-pending-terminal-size)
-    (terminal-ui-refresh-status ui)
-    (when (typep ui 'fullscreen-terminal-ui)
-      (terminal-ui-fullscreen--autoscroll-tick ui))
-    (terminal-input-ready-p (terminal-ui-terminal ui))))
-
-(-> application-input-controller--reader-step
-    (application-input-controller)
-    (option keyword))
-(defun application-input-controller--reader-step (controller)
-  "Read and handle one terminal event, ending the reader during shutdown."
-  (if (application-input-controller-exit-requested-p controller)
-      ':stop
-      (progn
-        (application-input-controller--process-event
-         controller (application-read-terminal-event
-                     (application-ui (application-input-controller-application controller))))
-        nil)))
-
-(-> application-input-controller-reader-live-p (application-input-controller) boolean)
-(defun application-input-controller-reader-live-p (controller)
-  "Return true while CONTROLLER's reader thread is running."
-  (input-pump-live-p (application-input-controller-input-pump controller)))
-
-(-> application-input-controller-reader-paused-p (application-input-controller) boolean)
-(defun application-input-controller-reader-paused-p (controller)
-  "Return true while CONTROLLER's reader is held stopped for main-thread input."
-  (input-pump-paused-p (application-input-controller-input-pump controller)))
-
 (-> application-input-controller-exit-requested-p (application-input-controller) boolean)
 (defun application-input-controller-exit-requested-p (controller)
   "Return true once CONTROLLER has been asked to stop."
   (with-lock-held ((application-input-controller-lock controller))
     (not (null (application-input-controller-stopping-p controller)))))
 
-(-> application-input-controller--start-reader
-    (application-input-controller)
-    null)
-(defun application-input-controller--start-reader (controller)
-  "Start CONTROLLER's reader unless it is paused, stopping, or already live."
-  (input-pump-start (application-input-controller-input-pump controller))
-  nil)
-
-(-> application-input-controller-reader-thread-p
-    (application-input-controller)
-    boolean)
-(defun application-input-controller-reader-thread-p (controller)
-  "Return true when the current thread is CONTROLLER's terminal reader."
-  (input-pump-reader-thread-p (application-input-controller-input-pump controller)))
-
 (-> application-input-controller-call-with-exclusive-input
     (application-input-controller function)
     t)
 (defun application-input-controller-call-with-exclusive-input
     (controller function)
-  "Call modal FUNCTION as the only reader of CONTROLLER's terminal.
-
-Work already running on the reader thread proceeds in place. Other threads
-pause a live reader for the call's dynamic extent. Without a live reader, call
-FUNCTION directly instead of starting one on exit. This is the owner installed
-as the terminal UI's exclusive-input function."
-  (application-input-controller--call-with-picker-preempted
-   controller
-   (lambda ()
-     (let ((hub (application-client-hub (application-input-controller-application controller))))
-       (if (application-input-controller-reader-live-p controller)
-           (unwind-protect
-                (input-pump-call-with-exclusive-input
-                 (application-input-controller-input-pump controller)
-                 (lambda ()
-                   (client-hub-note-change hub)
-                   (funcall function)))
-             (client-hub-note-change hub))
-           (funcall function))))))
-
-(-> application-input-controller-call-with-reader-paused
-    (application-input-controller function)
-    t)
-(defun application-input-controller-call-with-reader-paused
-    (controller function)
-  "Call FUNCTION while CONTROLLER has no competing terminal reader."
-  (when (application-input-controller-reader-thread-p controller)
-    (error 'configuration-error
-           :message
-           "Terminal-owning work cannot pause the current input reader. Submit it without EVAL-NOW so it can run after the active turn."))
+  "Preempt submission pickers for modal FUNCTION and return the values."
   (application-input-controller--call-with-picker-preempted
    controller
    (lambda ()
      (let ((hub (application-client-hub (application-input-controller-application controller))))
        (unwind-protect
-            (input-pump-call-with-input-paused
-             (application-input-controller-input-pump controller)
-             (lambda ()
-               (client-hub-note-change hub)
-               (funcall function)))
+            (progn
+              (client-hub-note-change hub)
+              (funcall function))
          (client-hub-note-change hub))))))
 
 (-> application--command-authorization-items
@@ -2928,12 +2410,10 @@ user messages."
                "Command approval is required, but no terminal or client can answer it. Attach a controlling terminal or a client, or choose an explicit permission mode; the command was not run."
                :command   command
                :directory directory))
-      ;; Authorization always pauses the reader explicitly: immediate work on
-      ;; the reader thread is refused a modal instead of blocking input there.
       (let* ((sandbox-available-p
                (application--command-sandbox-available-p))
              (choice
-               (application-input-controller-call-with-reader-paused
+               (application-input-controller-call-with-exclusive-input
                 controller
                 (lambda ()
                   (application-select-approval
@@ -3100,7 +2580,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
          (directory  (config :working-directory (application-configuration application)))
          (key        (application--tool-permission-key tool arguments))
          (choice
-           (application-input-controller-call-with-reader-paused
+           (application-input-controller-call-with-exclusive-input
             controller
             (lambda ()
               (application-present
@@ -3140,14 +2620,13 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
      &key (:initial-work-items list)
           (:project-adaptation-offer-p boolean)
           (:load-pending-p boolean)
-          (:pending-persistence-enabled-p boolean)
-          (:start-reader-p boolean))
+          (:pending-persistence-enabled-p boolean))
     application-input-controller)
 (defun application-input-controller-create
     (application
      &key initial-work-items project-adaptation-offer-p (load-pending-p t)
-          (pending-persistence-enabled-p t) (start-reader-p t))
-  "Create CONTROLLER for APPLICATION and optionally start its terminal reader."
+          (pending-persistence-enabled-p t))
+  "Create input queues for APPLICATION and restore pending work if requested."
   (let* ((controller
            (make-instance 'application-input-controller
                           :application                application
@@ -3168,9 +2647,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
       (application-input-controller--load-pending controller))
     (application-job-completions-connect application)
     (application-input-controller--publish-counts controller)
-    (when start-reader-p
-      (application-input-controller--open-prompt-if-ready controller)
-      (application-input-controller--start-reader controller))
     controller))
 
 (-> application-input-controller--queued-work-ready-locked-p (application-input-controller) boolean)
@@ -3182,7 +2658,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
          (not (application-input-controller-stopping-p controller))
          (not (application-input-controller-queued-work-paused-p controller))
          (not (application-world-held-p application))
-         (not (eql (application-input-controller-follow-up-edit-index controller) 0))
          (not (deque-empty-p queue))
          (let* ((work       (deque-ref queue 0))
                 (identifier (when (eq (first work) ':message)
@@ -3213,8 +2688,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
                   (or (user-message-input-pending-input-identifier (second work)) (make-identifier)))
             (setf (application-input-controller-active-work controller) nil
                   (application-input-controller-active-work-identifier controller) nil))
-        (when (application-input-controller-follow-up-edit-index controller)
-          (decf (application-input-controller-follow-up-edit-index controller)))
         (when (plusp (application-input-controller-steering-promotion-prefix-count controller))
           (decf (application-input-controller-steering-promotion-prefix-count controller))))
       work)))
@@ -3234,7 +2707,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
   (with-lock-held ((application-input-controller-lock controller))
     (and (not (application-input-controller-stopping-p controller))
          (not (application-input-controller-queued-work-paused-p controller))
-         (not (eql (application-input-controller-follow-up-edit-index controller) 0))
          (or (not (deque-empty-p
                    (application-input-controller-work-items controller)))
              (not (deque-empty-p
@@ -3250,8 +2722,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
   (let ((work nil))
     (with-lock-held ((application-input-controller-publication-lock controller))
       (with-lock-held ((application-input-controller-lock controller))
-        (let ((prefix     (application-input-controller-steering-promotion-prefix-count controller))
-              (edit-index (application-input-controller-follow-up-edit-index controller)))
+        (let ((prefix (application-input-controller-steering-promotion-prefix-count controller)))
           (setf work (application-input-controller--take-queued-work-locked controller))
           (when work
             ;; Neither cancellation nor another consumer can see a dequeue that may roll back.
@@ -3264,7 +2735,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
               (error (condition)
                 (deque-push-front (application-input-controller-work-items controller) work)
                 (setf (application-input-controller-steering-promotion-prefix-count controller) prefix
-                      (application-input-controller-follow-up-edit-index controller) edit-index
                       (application-input-controller-active-p controller) nil
                       (application-input-controller-active-work-kind controller) nil
                       (application-input-controller-active-promoted-steering-p controller) nil
@@ -3318,9 +2788,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
              (deque-push-front
               (application-input-controller-work-items controller)
               (application-input-controller-active-work controller))
-             (incf (application-input-controller-steering-promotion-prefix-count controller))
-             (when (application-input-controller-follow-up-edit-index controller)
-               (incf (application-input-controller-follow-up-edit-index controller)))))
+             (incf (application-input-controller-steering-promotion-prefix-count controller))))
          (application-input-controller--finish-work controller)
          (application-input-controller--persist-pending controller :error-p t))
     (with-lock-held ((application-input-controller-lock controller))
@@ -3368,8 +2836,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
         ;; job completions and maintenance would start.
         (when (and (not (application-world-held-p application))
                    (setf work
-                         (or (and (null (application-input-controller-follow-up-edit-index controller))
-                                  (application-job-completions--take-work controller))
+                         (or (application-job-completions--take-work controller)
                              (application-job-completions--take-maintenance controller))))
           (setf (application-input-controller-active-p controller) t)
           (return))
@@ -3405,10 +2872,9 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
           (application-input-controller--observe-activation-locked controller)
           (setf turn-observed-p t)))
       (when (application-input-controller-failure controller)
-        (error
-         'application-input-failed
-         :original-condition (application-input-controller-failure controller)
-         :backtrace          (application-input-controller-failure-backtrace controller))))
+        (error 'application-input-failed
+               :original-condition (application-input-controller-failure controller)
+               :backtrace          (application-input-controller-failure-backtrace controller))))
     (when persist-p
       (application-input-controller--persist-pending controller))
     (when turn-observed-p
@@ -3453,15 +2919,10 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
                    (application-input-controller-steering-in-flight-items controller))
                  (steering
                    (application-input-controller-steering-items controller))
-                 (edit-index
-                   (application-input-controller-follow-up-edit-index controller))
                  (prefix-count
                    (application-input-controller-steering-promotion-prefix-count controller))
-                 (recalled-promoted-p
-                   (and edit-index (< edit-index prefix-count)))
                  (queued-prefix-count
-                   (min (- prefix-count (if recalled-promoted-p 1 0))
-                        (deque-count work-items)))
+                   (min prefix-count (deque-count work-items)))
                  (promoted-count
                    (+ (deque-count in-flight) (deque-count steering)))
                  (suffix
@@ -3469,10 +2930,8 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
             (deque-move-all in-flight work-items :key #'application-input-controller--steering-work)
             (deque-move-all steering work-items :key #'application-input-controller--steering-work)
             (deque-move-all suffix work-items)
-            (when (and edit-index (not recalled-promoted-p))
-              (incf (application-input-controller-follow-up-edit-index controller) promoted-count))
             (setf (application-input-controller-steering-promotion-prefix-count controller)
-                  (+ queued-prefix-count (if recalled-promoted-p 1 0) promoted-count))))
+                  (+ queued-prefix-count promoted-count))))
         (when (application-input-controller-turn-cancellation-p controller)
           (setf (application-input-controller-prompt-marker-status controller) 130))
         (setf clear-notice-p
@@ -3549,7 +3008,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
 
 (-> application-input-controller-stop (application-input-controller) null)
 (defun application-input-controller-stop (controller)
-  "Retire CONTROLLER after shutdown work is complete and join its reader."
+  "Retire CONTROLLER and cancel pending interactions and client jobs."
   (when (eq controller
             (application-input-controller
              (application-input-controller-application controller)))
@@ -3576,8 +3035,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
            (application-input-controller-vault-capture-identifiers controller) nil
            (application-input-controller-steering-promotion-prefix-count controller) 0
            (application-input-controller-queued-work-paused-p controller) nil
-           (application-input-controller-follow-up-edit-index controller) nil
-           (application-input-controller-follow-up-edit-work controller) nil
            (application-input-controller-turn-cancellation-p controller) nil
             (application-input-controller-exact-turn-cancellation-p controller) nil
             (application-input-controller--turn-cancellation-delivery controller) nil
@@ -3589,7 +3046,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
     (dolist (work cancelled)
       (job-cancel work :reason ':shutdown))
     (application-input-controller--discard-pending-interactions controller discarded))
-  (input-pump-stop (application-input-controller-input-pump controller))
   (let ((application (application-input-controller-application controller)))
     (when (eq controller (application-input-controller application))
       (setf (application-input-controller application) nil)

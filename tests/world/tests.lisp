@@ -1092,7 +1092,7 @@
                    "the first submit registers the channel and durably fans out one message with its image")
       (test-assert (null (application-world-steering-take application))
                    "a direct human post is not consumed by world steering")
-      (let ((controller (application-input-controller-create application :start-reader-p nil)))
+      (let ((controller (application-input-controller-create application)))
         (unwind-protect
              (progn
                (test-call-with-function-replacements
@@ -1107,7 +1107,7 @@
                    "failed pending publication leaves the human delivery in the inbox")))
                (application-world-deliver application)
                (application-input-controller-stop controller)
-               (setf controller (application-input-controller-create application :start-reader-p nil))
+               (setf controller (application-input-controller-create application))
                (let* ((work    (application-input-controller--next-work controller))
                       (input   (second work))
                       (receipt (world-delivery-pending-identifier post)))
@@ -1128,7 +1128,7 @@
                                      (equal (getf (rest record) :submission) submission))
                                 "direct human input records ordinary provenance"))
                  (application-input-controller-stop controller)
-                 (setf controller (application-input-controller-create application :start-reader-p nil))
+                 (setf controller (application-input-controller-create application))
                  (application-input-controller-admit-world-message
                   controller decoded receipt :pending-p (constantly nil))
                  (test-assert (null (application-input-controller--state controller :work-items))
@@ -2309,8 +2309,7 @@ A parent that writes @parent to its own child reaches nobody but the child."
              (controller  nil))
         (with-terminal-ui (active-ui ui)
           (setf controller (application-input-controller-create application
-                                                                :load-pending-p nil
-                                                                :start-reader-p nil))
+                                                                :load-pending-p nil))
           (unwind-protect
                (progn
                  (world-message-send configuration

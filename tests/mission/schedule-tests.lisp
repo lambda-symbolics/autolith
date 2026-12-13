@@ -264,8 +264,8 @@
   (with-test-configuration (configuration)
     (let* ((application (mission-test--application configuration
                                                    :results (list (mission-test--result "Hosted wakeup observed."))))
-           (controller  (application-input-controller-create application :load-pending-p nil
-                                                                          :pending-persistence-enabled-p t :start-reader-p nil)))
+           (controller  (application-input-controller-create application :load-pending-p                 nil
+                                                                          :pending-persistence-enabled-p t)))
       (unwind-protect
            (with-mission-schedule-test-host (application)
              (application-mission-start application (mission-test--specification :turns 1))
@@ -312,8 +312,8 @@
     (let* ((idle        "Idle until the next native hourly occurrence.")
            (application (mission-test--application configuration
                                                    :results (loop repeat 5 collect (mission-test--result idle))))
-           (controller  (application-input-controller-create application :load-pending-p nil
-                                                                          :pending-persistence-enabled-p t :start-reader-p nil)))
+           (controller  (application-input-controller-create application :load-pending-p                 nil
+                                                                          :pending-persistence-enabled-p t)))
       (unwind-protect
            (with-mission-schedule-test-host (application)
              (application-mission-start application (mission-test--specification :turns 5))
@@ -412,8 +412,8 @@
   (with-test-configuration (configuration)
     (let* ((application (mission-test--application configuration))
            (controller  (application-input-controller-create
-                         application :load-pending-p nil
-                         :pending-persistence-enabled-p t :start-reader-p nil))
+                         application :load-pending-p    nil
+                         :pending-persistence-enabled-p t))
            (count       0))
       (unwind-protect
            (with-mission-schedule-test-host (application)
@@ -479,7 +479,7 @@
           (declare (ignore root))
           (let* ((application (mission-test--application configuration))
                  (controller  (application-input-controller-create
-                               application :load-pending-p nil :start-reader-p nil))
+                               application :load-pending-p nil))
                  (count       0))
             (unwind-protect
                  (progn
@@ -506,8 +506,8 @@
     (declare (ignore root))
     (let* ((application          (mission-test--application configuration))
            (controller           (application-input-controller-create
-                                  application :load-pending-p nil
-                                  :pending-persistence-enabled-p t :start-reader-p nil))
+                                  application :load-pending-p    nil
+                                  :pending-persistence-enabled-p t))
            (*active-application* application)
            (entries              '((:native-lisp "(mission-wakeup '(:bogus 1))")))
            (accepted             nil)
@@ -749,7 +749,7 @@
                                                       :code      "fixture_private_schedule_failure"))
            (application (mission-test--application configuration :results (list failure)))
            (controller  (application-input-controller-create
-                         application :load-pending-p nil :pending-persistence-enabled-p t :start-reader-p nil))
+                         application :load-pending-p nil :pending-persistence-enabled-p t))
            (escaped     nil)
            (runner      (symbol-function 'mission-schedule--run)))
       (labels ((wakeups ()
@@ -1155,7 +1155,7 @@
             (timer-thread nil)
             (publisher    (symbol-function 'mission-schedule--publish-notices))
             (controller   (application-input-controller-create
-                           application :load-pending-p nil :start-reader-p nil)))
+                           application :load-pending-p nil)))
        (unwind-protect
             (progn
               (funcall clock now)

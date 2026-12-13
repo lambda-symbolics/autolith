@@ -368,16 +368,7 @@
       (unwind-protect
            (progn
              (terminal-ui-start ui)
-             (terminal-ui-set-input ui "(list 1")
-             (application-input-controller--process-event controller ':submit)
-             (test-assert
-              (and (string= (line-editor-text (terminal-ui-editor ui))
-                            (format nil "(list 1~%"))
-                   (null
-                    (application-input-controller--state controller :work-items)))
-              "Enter continues an incomplete Lisp form without submitting work")
-             (terminal-ui-set-input ui "(values 3 4)")
-             (application-input-controller--process-event controller ':submit)
+             (application-input-controller--enqueue controller ':lisp "(values 3 4)")
              (test-assert
               (equal (application-input-controller--state controller :work-items)
                      '((:lisp "(values 3 4)")))
@@ -440,28 +431,9 @@
                      (search "local evaluation scheduled"
                              (recording-terminal-output terminal)
                              :test #'char-equal))
-                "approval-requiring tools wait instead of joining the reader"))
+                "Approval-requiring tools are queued for foreground evaluation."))
              (deque-clear work-items)
              (recording-terminal-reset terminal)
-             ;; Simulate an attached approver and a submission on the input reader.
-             (test-call-with-function-replacements
-              (list (list 'application-approval-possible-p
-                          (lambda (candidate) (eq candidate application)))
-                    (list 'application-input-controller-reader-thread-p
-                          (lambda (candidate) (eq candidate controller))))
-              (lambda ()
-                (application-input-controller--handle-submission
-                 controller
-                 "(eval-now (shell.run :command \"true\"))")))
-             (let ((output
-                     (clinedi:ansi-strip
-                      (recording-terminal-output terminal))))
-               (test-assert
-                (and (null
-                      (application-input-controller--state controller :work-items))
-                     (search "Terminal-owning work cannot pause" output)
-                     (search "aborted" output :test #'char-equal))
-                "eval-now rejects modal authorization instead of self-joining"))
              (dolist (source '("(values :later)" "(close nil)"))
                (deque-clear work-items)
                (recording-terminal-reset terminal)
@@ -495,64 +467,6 @@
                               (conversation-input-items
                                (application-conversation application))))
                   "local work shows exact source and values outside ordinary provider history"))))
-        (ignore-errors (terminal-ui-stop ui))
-        (ignore-errors
-          (tool-registry-close-runtime-state
-           (application-tool-registry application)))
-        (platform-delete-directory-tree *platform* root
-                                        :validate          t
-                                        :if-does-not-exist ':ignore))))
-  nil)
-
-(-> test-application-prompt-marker-reader-order () null)
-(defun test-application-prompt-marker-reader-order ()
-  "Test that an idle prompt is marked before its terminal reader can accept input."
-  (multiple-value-bind (application root)
-      (lisp-machine-tests--application)
-    (let* ((ui            (application-ui application))
-           (terminal      (terminal-ui-terminal ui))
-           (controller    nil)
-           (reader-state  nil)
-           (reader-output nil)
-           (prompt-start
-             (terminal--prompt-marker-sequence ':prompt-start 0))
-           (input-start
-             (semantic-prompt-marker-sequence ':input-start)))
-      (unwind-protect
-           (progn
-             (terminal-ui-start ui)
-             (recording-terminal-reset terminal)
-             (test-call-with-function-replacements
-              (list
-               (list 'application-input-controller--start-reader
-                     (lambda (observed-controller)
-                       (declare (ignore observed-controller))
-                       (setf reader-state
-                             (terminal-ui-prompt-marker-state ui)
-                             reader-output
-                             (recording-terminal-output terminal))
-                       nil)))
-              (lambda ()
-                (setf controller
-                      (application-input-controller-create
-                       application
-                       :initial-work-items
-                       '((:lisp "(values)"))
-                       :load-pending-p nil))))
-             (test-assert
-              (and (eq reader-state ':input)
-                   (= (test-substring-count
-                       prompt-start reader-output)
-                      1)
-                   (= (test-substring-count
-                       input-start reader-output)
-                      1)
-                   (< (search prompt-start reader-output)
-                      (search input-start reader-output))
-                   (not (application-input-controller-reader-live-p controller)))
-              "initial work still emits A/B before starting its reader"))
-        (when controller
-          (ignore-errors (application-input-controller-stop controller)))
         (ignore-errors (terminal-ui-stop ui))
         (ignore-errors
           (tool-registry-close-runtime-state

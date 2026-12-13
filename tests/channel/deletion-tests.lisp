@@ -116,8 +116,7 @@
                                                          application "delete")
                                                         (let ((controller
                                                                (application-input-controller-create
-                                                                application
-                                                                :start-reader-p nil)))
+                                                                application)))
                                                           (unwind-protect
                                                               (progn
                                                                (application-input-controller-enqueue-work
@@ -401,7 +400,7 @@
        (let* ((conversation (application-conversation application))
               (lease        (application-conversation-lease application))
               (registry     (application-tool-registry application))
-              (controller   (application-input-controller-create application :start-reader-p nil)))
+              (controller   (application-input-controller-create application)))
          (unwind-protect
               (progn
                 (if (eq mode ':active)

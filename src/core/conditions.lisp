@@ -148,16 +148,15 @@
     :initarg       :original-condition
     :reader        application-input-failed-original-condition
     :type          serious-condition
-    :documentation "The terminal reader failure that ended responsive input.")
+    :documentation "The asynchronous failure that stopped input admission.")
    (backtrace
     :initarg       :backtrace
     :reader        application-input-failed-backtrace
     :type          list
-    :documentation "The bounded backtrace frames captured on the terminal reader thread."))
-  (:documentation
-   "An internal control condition transferring reader failure to the main thread.")
+    :documentation "The backtrace frames captured at the failure."))
+  (:documentation "A control condition that transfers controller failure to the main thread.")
   (:report (lambda (condition stream)
-             (format stream "Terminal input failed: ~A"
+             (format stream "Application input failed: ~A"
                      (application-input-failed-original-condition condition)))))
 
 

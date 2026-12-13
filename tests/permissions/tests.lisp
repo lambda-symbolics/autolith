@@ -257,7 +257,7 @@
        (list
         (list 'application-approval-possible-p
               (lambda (application) (declare (ignore application)) t))
-        (list 'application-input-controller-call-with-reader-paused
+        (list 'application-input-controller-call-with-exclusive-input
               (lambda (controller function)
                 (declare (ignore controller)) (funcall function)))
         (list 'application-present

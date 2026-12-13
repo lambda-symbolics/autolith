@@ -17,7 +17,7 @@
            (configuration-ensure-directories configuration)
            (conversation-append-user-message conversation "seed")
            (terminal-ui-start ui)
-           (setf controller (application-input-controller-create application :load-pending-p nil :start-reader-p nil))
+           (setf controller (application-input-controller-create application :load-pending-p nil))
            (setf (application-input-controller-active-p controller) t)
            (funcall function application controller))
       (when controller (application-input-controller-stop controller))

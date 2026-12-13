@@ -69,7 +69,7 @@
     :accessor      gated-provider-released-p
     :type          boolean
     :documentation "Whether the first provider request may continue."))
-  (:documentation "A scripted provider whose first request waits for terminal input."))
+  (:documentation "A scripted provider that waits for submitted input on the first request."))
 
 (defmethod provider-stream-turn :around
     ((provider gated-provider)
@@ -91,12 +91,15 @@
                   (gated-provider-lock provider)))))
     (call-next-method)))
 
-(-> gated-provider-state (gated-provider) (values boolean boolean))
-(defun gated-provider-state (provider)
-  "Return PROVIDER's first-request entered and released state."
+(-> gated-provider-wait-for-entry (gated-provider) boolean)
+(defun gated-provider-wait-for-entry (provider)
+  "Wait for the first request and return false if the gate was released before entry."
   (with-lock-held ((gated-provider-lock provider))
-    (values (gated-provider-entered-p provider)
-            (gated-provider-released-p provider))))
+    (loop until (or (gated-provider-entered-p provider)
+                    (gated-provider-released-p provider))
+          do (condition-wait (gated-provider-condition-variable provider)
+                             (gated-provider-lock provider)))
+    (gated-provider-entered-p provider)))
 
 (-> gated-provider-release (gated-provider) null)
 (defun gated-provider-release (provider)
@@ -125,37 +128,6 @@
   (funcall (application-test-interrupted-tool-on-execute tool))
   (tool-success "tool completed"))
 
-(defclass responsive-scripted-terminal (scripted-terminal)
-  ((provider
-    :initarg       :provider
-    :reader        responsive-scripted-terminal-provider
-    :type          gated-provider
-    :documentation "The provider whose first request paces later input.")
-   (conversation
-    :initarg       :conversation
-    :reader        responsive-scripted-terminal-conversation
-    :type          conversation
-    :documentation "The conversation whose durable answers permit final EOF.")
-   (pre-provider-event-count
-    :initarg       :pre-provider-event-count
-    :initform      2
-    :reader        responsive-scripted-terminal-pre-provider-event-count
-    :type          (integer 0)
-    :documentation "The number of initial events admitted before the provider gate opens.")
-   (events-read
-    :initform      0
-    :accessor      responsive-scripted-terminal-events-read
-    :type          (integer 0)
-    :documentation "The number of scripted events already returned.")
-   (final-provider-item-count
-    :initarg       :final-provider-item-count
-    :initform      2
-    :reader        responsive-scripted-terminal-final-provider-item-count
-    :type          (integer 0)
-    :documentation "The durable provider item count required before physical EOF."))
-  (:documentation
-   "A terminal that types more input only while its provider request is active."))
-
 (-> application-tests--conversation-records (conversation) list)
 (defun application-tests--conversation-records (conversation)
   "Return every durable non-header record in CONVERSATION."
@@ -165,46 +137,6 @@
      (lambda (record)
        (push record records)))
     (nreverse records)))
-
-(-> responsive-scripted-terminal--answer-count
-    (responsive-scripted-terminal)
-    (integer 0))
-(defun responsive-scripted-terminal--answer-count (terminal)
-  "Return the number of durable provider items visible to TERMINAL."
-  (count ':provider-item
-         (application-tests--conversation-records
-          (responsive-scripted-terminal-conversation terminal))
-         :key #'first))
-
-(defmethod terminal-input-ready-p ((terminal responsive-scripted-terminal))
-  "Pace TERMINAL input around its first active request and durable answers."
-  (let* ((events    (scripted-terminal-events terminal))
-         (remaining (length events))
-         (provider  (responsive-scripted-terminal-provider terminal)))
-    (multiple-value-bind (entered-p released-p)
-        (gated-provider-state provider)
-      (cond
-        ((< (responsive-scripted-terminal-events-read terminal)
-            (responsive-scripted-terminal-pre-provider-event-count terminal))
-         t)
-        ((not entered-p)
-         nil)
-        ((plusp remaining)
-         t)
-        ((not released-p)
-         (gated-provider-release provider)
-         nil)
-        (t
-         (>= (responsive-scripted-terminal--answer-count terminal)
-             (responsive-scripted-terminal-final-provider-item-count
-              terminal)))))))
-
-(defmethod terminal-read-event ((terminal responsive-scripted-terminal))
-  "Return TERMINAL's next paced event, then physical EOF after durable answers."
-  (if (scripted-terminal-events terminal)
-      (prog1 (pop (scripted-terminal-events terminal))
-        (incf (responsive-scripted-terminal-events-read terminal)))
-      ':stream-end))
 
 (defclass waiting-recording-terminal (recording-terminal)
   ()
@@ -225,7 +157,7 @@
     :initform      nil
     :accessor      queued-recording-terminal-events
     :type          list
-    :documentation "FIFO semantic events awaiting the responsive reader."))
+    :documentation "FIFO semantic events awaiting client input dispatch."))
   (:documentation
    "A recording terminal accepting deterministic events from other threads."))
 
@@ -612,7 +544,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   (test-assert
                    (application--command-sandbox-available-p)
                    "optional sandbox capabilities do not disable auto containment")))
-               (let ((controller (application-input-controller-create application :start-reader-p nil)))
+               (let ((controller (application-input-controller-create application)))
                  (unwind-protect
                       (test-call-with-function-replacements
                        (list (list 'sandbox-supported-p
@@ -773,36 +705,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
                  "EOF before attaching reports no reopen command"))
   nil)
 
-(-> test-detach-control-event-dispatch () null)
-(defun test-detach-control-event-dispatch ()
-  "Dispatch Ctrl-Z's semantic detach event through the normal command path."
-  (dolist (active-p '(nil t))
-    (let* ((terminal    (make-instance 'recording-terminal :columns 80))
-           (ui          (terminal-ui-create :terminal terminal))
-           (application (make-instance 'application :ui ui))
-           (controller  (make-instance 'application-input-controller
-                                       :application application
-                                       :main-thread (current-thread)))
-           (called      nil))
-      (setf (application-input-controller application) controller
-            (application-input-controller-active-p controller) active-p)
-      (test-call-with-function-replacements
-       (list
-        (list 'application-input-controller--handle-submission
-              (lambda (received input &key steer-p)
-                (declare (ignore steer-p))
-                (setf called (list received input))
-                nil)))
-       (lambda ()
-         (application-input-controller--process-event controller ':detach)))
-      (test-assert (equal called (list controller "(exit)"))
-                   "Ctrl-Z submits exit while idle and active")
-      (terminal-ui-stop ui)))
-  nil)
-
 (-> test-active-turn-interrupt-events () null)
 (defun test-active-turn-interrupt-events ()
-  "Test Escape preserves FIFO steering and finishes cancellation."
+  "Test that turn cancellation preserves FIFO steering."
   (let* ((now         10)
          (terminal    (make-instance 'recording-terminal :columns 80))
          (ui          (terminal-ui-create
@@ -832,15 +737,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
         (deque-push-back
          (application-input-controller-steering-items controller)
          steering))
-      (terminal-ui-set-input ui "draft survives")
-    (application-input-controller--process-event controller ':escape)
+    (application-input-controller--request-active-turn-cancellation controller)
     (test-assert (not (application-input-controller-stopping-p controller))
                  "an active-turn stop keeps the application running")
     (test-assert (null (application-input-controller-exit-reason controller))
                  "an active-turn stop does not set an application exit reason")
-    (test-assert
-     (string= (line-editor-text (terminal-ui-editor ui)) "draft survives")
-     "active-turn stop keys preserve the current draft")
     (test-assert
      (equal (application-input-controller--state controller :work-items)
             (list (list ':message "queued")))
@@ -918,67 +819,34 @@ For each interaction, call SELECT with the offered choices and answer by label."
     (test-assert
      (application-input-controller--consume-turn-cancellation-delivery-p controller)
      "notice failure preserves pending cancellation delivery"))
-  (let* ((terminal        (make-instance 'recording-terminal :columns 80))
-         (ui
-           (terminal-ui-create
-            :terminal terminal
-            :completions
-            '((:name "(help)" :argument nil :description "show help" :primary "(help"))))
-         (application     (make-instance 'application :ui ui))
-         (controller
-           (make-instance
-            'application-input-controller
-            :application application
-            :main-thread (current-thread)))
-         (interrupt-count 0))
-    (setf (application-input-controller application) controller
-          (application-input-controller-active-p controller) t)
-    (terminal-ui-start ui)
-    (unwind-protect
-         (progn
-           (terminal-ui-process-event ui '(:insert "(h"))
-           (test-assert (terminal-ui-completion-menu-present-p ui)
-                        "typed command input presents a passive completion menu")
-           (test-call-with-function-replacements
-            (list
-             (list
-              'application-input-controller--interrupt-main-for-turn-cancellation
-              (lambda (observed-controller delivery)
-                (declare (ignore delivery))
-                (test-assert (eq observed-controller controller)
-                             "Escape interrupts the active controller")
-                (incf interrupt-count))))
-            (lambda ()
-              (application-input-controller--process-event controller ':escape)
-              (test-assert
-               (and
-                (zerop interrupt-count)
-                (not
-                 (application-input-controller-turn-cancellation-p controller))
-                (not (terminal-ui-completion-menu-present-p ui)))
-               "the first Escape dismisses the passive completion menu only")
-              (application-input-controller--process-event controller ':escape)))
-           (test-assert
-            (and (= interrupt-count 1)
-                 (application-input-controller-turn-cancellation-p controller))
-            "the second Escape interrupts the active request"))
-      (terminal-ui-stop ui)))
   nil)
 
-(-> application-tests--serve-host (application) null)
-(defun application-tests--serve-host (application)
-  "Serve APPLICATION on the test thread with input from the local recording terminal."
-  (world-server-tests--call-with-server
-   (application-configuration application)
-   (lambda (server)
-     (let ((host (make-instance 'world-host :application application)))
-       ;; Register the host for cleanup. Assigning a server to APPLICATION disables local input.
-       (setf (world-host-thread host) (current-thread))
-       (with-lock-held ((world-server-lock server))
-         (push host (world-server-hosts server)))
-       (world-server--host server host :resume-p t)
-       (when (world-host-failure host)
-         (error (world-host-failure host))))))
+(-> application-tests--serve-host
+    (application &key (:initial-command (option string)) (:after-work (option function))) null)
+(defun application-tests--serve-host (application &key initial-command after-work)
+  "Serve APPLICATION with initial work and report completed work through AFTER-WORK."
+  (let ((finish-work (symbol-function 'application-input-controller--finish-work)))
+    (test-call-with-function-replacements
+     (list
+      (list 'application-input-controller--finish-work
+            (lambda (controller)
+              (let ((kind   (application-input-controller-active-work-kind controller))
+                    (status (application-input-controller-prompt-marker-status controller)))
+                (prog1 (funcall finish-work controller)
+                  (when (and after-work
+                             (eq application (application-input-controller-application controller)))
+                    (funcall after-work controller kind status)))))))
+     (lambda ()
+       (world-server-tests--call-with-server
+        (application-configuration application)
+        (lambda (server)
+          (let ((host (make-instance 'world-host :application application)))
+            (setf (world-host-thread host) (current-thread))
+            (with-lock-held ((world-server-lock server))
+              (push host (world-server-hosts server)))
+            (world-server--host server host :initial-command initial-command :resume-p t)
+            (when (world-host-failure host)
+              (error (world-host-failure host)))))))))
   nil)
 
 (-> test-cancellation-before-work-handler () null)
@@ -1023,114 +891,61 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> test-active-turn-stop-keys () null)
 (defun test-active-turn-stop-keys ()
-  "Test Escape cancels one provider turn and returns to the prompt."
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration)))
-    (unwind-protect
-         (let ((event ':escape))
-           (let* ((conversation
-                    (conversation-create
-                     configuration
-                     :identifier (format nil "active-stop-~(~A~)" event)))
-                  (provider
-                    (make-instance
-                     'gated-provider
-                     :results
-                     (list
-                      (agent-test-result
-                       "unexpected completion"
-                       (list (agent-test-message "not cancelled"))
-                       :turn-completion ':end))))
-                  (terminal
-                    (make-instance 'queued-recording-terminal :columns 80))
-                  (ui                               (terminal-ui-create :terminal terminal))
-                  (registry                         (agent-test-registry))
-                  (agent                            (agent-create :configuration configuration
-                                                                  :provider      provider
-                                                                  :conversation  conversation
-                                                                  :tool-registry registry
-                                                                  :worker        nil))
-                  (application
-                    (make-instance 'application
-                                   :configuration configuration
-                                   :conversation  conversation
-                                   :provider      provider
-                                   :tool-registry registry
-                                   :worker        nil
-                                   :agent         agent
-                                   :ui            ui))
-                  (provider-entered-observed-p      nil)
-                  (cancellation-finished-observed-p nil)
-                  (draft-preserved-observed-p       nil)
-                  (producer                         nil))
-             (queued-recording-terminal-enqueue
-              terminal '(:insert "cancel this turn"))
-             (queued-recording-terminal-enqueue terminal ':submit)
-             (setf producer
-                   (make-thread
-                    (lambda ()
-                      (setf provider-entered-observed-p
-                            (task-tests--wait-until
-                             (lambda ()
-                               (gated-provider-entered-p provider))
-                             2))
-                      (when provider-entered-observed-p
-                        (queued-recording-terminal-enqueue
-                         terminal '(:insert "draft survives"))
-                        (queued-recording-terminal-enqueue terminal event)
-                        (setf cancellation-finished-observed-p
-                              (task-tests--wait-until
-                               (lambda ()
-                                 (let ((controller
-                                         (application-input-controller
-                                          application)))
-                                   (and controller
-                                        (not
-                                         (application-input-controller-turn-active-p
-                                          controller))
-                                        (not
-                                         (application-input-controller--turn-cancellation-active-p
-                                           controller)))))
-                               2)))
-                      (unless cancellation-finished-observed-p
-                        (gated-provider-release provider)
-                        (task-tests--wait-until
-                         (lambda ()
-                           (let ((controller
-                                   (application-input-controller application)))
-                             (and controller
-                                  (not
-                                   (application-input-controller-turn-active-p
-                                    controller)))))
-                         2))
-                      (setf draft-preserved-observed-p
-                            (string=
-                             (line-editor-text (terminal-ui-editor ui))
-                             "draft survives"))
-                      (queued-recording-terminal-enqueue terminal ':stream-end))
-                    :name "Autolith active-turn stop-key test"))
-             (unwind-protect
-                 (application-tests--serve-host application)
-               (gated-provider-release provider)
-               (when producer
-                 (join-thread producer)
-                 (setf producer nil)))
-             (test-assert provider-entered-observed-p
-                          "the provider turn reaches its cancellation gate")
-             (test-assert cancellation-finished-observed-p
-                          "the cancelled turn finishes and returns to input")
-             (test-assert
-              (not (search "not cancelled"
-                           (recording-terminal-output terminal)))
-              "the stop key cancels the active provider turn")
-             (test-assert draft-preserved-observed-p
-                         "the active reader preserves draft text while cancelling")))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
+  "Test that cancellation interrupts a provider turn and returns to input."
+  (with-test-configuration (configuration)
+    (let* ((conversation (conversation-create configuration :identifier "active-stop"))
+           (provider     (make-instance 'gated-provider
+                                        :results (list (agent-test-result
+                                                        "unexpected completion"
+                                                        (list (agent-test-message "not cancelled"))
+                                                        :turn-completion ':end))))
+           (terminal     (make-instance 'recording-terminal :columns 80))
+           (ui           (terminal-ui-create :terminal terminal))
+           (registry     (agent-test-registry))
+           (agent        (agent-create :configuration configuration
+                                       :provider      provider
+                                       :conversation  conversation
+                                       :tool-registry registry
+                                       :worker        nil))
+           (application  (make-instance 'application
+                                        :configuration configuration
+                                        :conversation  conversation
+                                        :provider      provider
+                                        :tool-registry registry
+                                        :worker        nil
+                                        :agent         agent
+                                        :ui            ui))
+           (entered-p    nil)
+           (finished-p   nil)
+           (producer     (make-thread
+                          (lambda ()
+                            (when (gated-provider-wait-for-entry provider)
+                              (setf entered-p t)
+                              (application-input-controller--request-active-turn-cancellation
+                               (application-input-controller application))))
+                          :name "Autolith active-turn cancellation test")))
+      (unwind-protect
+           (application-tests--serve-host
+            application :initial-command "cancel this turn"
+            :after-work
+            (lambda (controller kind status)
+              (when (eq kind ':message)
+                (setf finished-p
+                      (and (= status 130)
+                           (not (application-input-controller-turn-active-p controller))
+                           (not (application-input-controller--turn-cancellation-active-p controller))))
+                (application-input-controller--request-exit controller ':end-of-input))))
+        (gated-provider-release provider)
+        (join-thread producer))
+      (test-assert entered-p "The provider reaches the cancellation gate.")
+      (test-assert finished-p "The cancelled turn finishes and returns to input.")
+      (test-assert (not (search "not cancelled" (recording-terminal-output terminal)))
+                   "The provider is interrupted before it returns an answer.")))
   nil)
 
 (-> test-escape-submits-steering-together () null)
 (defun test-escape-submits-steering-together ()
-  "Test that Escape submits both steers in one request and leaves a follow-up queued."
+  "Test that cancellation promotes both steers before the separately queued follow-up."
   (let ((*conversation-title-refresh-turn-count* most-positive-fixnum))
     (with-test-configuration (configuration)
       (let* ((conversation (conversation-create configuration :identifier "escape-steering"))
@@ -1138,7 +953,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                           :results (list (agent-test-result "steered" (list (agent-test-message "steered answer")))
                                                          (agent-test-result "follow-up" (list (agent-test-message "follow-up answer")))
                                                          (agent-test-result "extra" (list (agent-test-message "extra answer"))))))
-             (terminal     (make-instance 'queued-recording-terminal :columns 80))
+             (terminal     (make-instance 'recording-terminal :columns 80))
              (ui           (terminal-ui-create :terminal terminal))
              (registry     (agent-test-registry))
              (agent        (agent-create :configuration configuration
@@ -1154,26 +969,26 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                           :worker        nil
                                           :agent         agent
                                           :ui            ui))
-             (producer     nil))
-        (queued-recording-terminal-enqueue terminal '(:insert "original request"))
-        (queued-recording-terminal-enqueue terminal ':submit)
-        (setf producer
-              (make-thread
-               (lambda ()
-                 (unwind-protect
-                      (when (task-tests--wait-until (lambda () (gated-provider-entered-p provider)) 5)
-                        (dolist (event '((:insert "first steer") :submit
-                                         (:insert "second steer") :submit
-                                         (:insert "ordinary follow-up") :complete :escape))
-                          (queued-recording-terminal-enqueue terminal event))
-                        (task-tests--wait-until
-                         (lambda ()
-                           (and (>= (gated-provider-request-count provider) 3)
-                                (not (application-input-controller-turn-active-p
-                                      (application-input-controller application))))) 5))
-                   (gated-provider-release provider)
-                   (queued-recording-terminal-enqueue terminal ':stream-end)))))
-        (unwind-protect (application-tests--serve-host application)
+             (finished     0)
+             (producer     (make-thread
+                            (lambda ()
+                              (when (gated-provider-wait-for-entry provider)
+                                (let ((controller (application-input-controller application)))
+                                  (dolist (input '("first steer" "second steer"))
+                                    (application-input-controller-submit-primary-prompt controller input))
+                                  (application-input-controller-submit-primary-prompt
+                                   controller "ordinary follow-up" :prefer-steering-p nil)
+                                  (application-input-controller--request-active-turn-cancellation controller))))
+                            :name "Autolith steering cancellation test")))
+        (unwind-protect
+             (application-tests--serve-host
+              application :initial-command "original request"
+              :after-work
+              (lambda (controller kind status)
+                (declare (ignore status))
+                (when (eq kind ':message)
+                  (when (= (incf finished) 3)
+                    (application-input-controller--request-exit controller ':end-of-input)))))
           (gated-provider-release provider)
           (join-thread producer))
         (let ((requests (reverse (scripted-provider-input-snapshots provider))))
@@ -1185,7 +1000,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                   collect (context--message-text item)))
             '(("original request" "first steer" "second steer")
               ("original request" "first steer" "second steer" "ordinary follow-up")))
-           "both steers reach the first request after Escape, before the separately queued follow-up")))))
+           "Both steers precede the separately queued follow-up in the next provider request.")))))
   nil)
 
 
@@ -1193,12 +1008,12 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> test-active-command-stop-key () null)
 (defun test-active-command-stop-key ()
-  "Test Escape cancels a shared active command without fatal recovery."
+  "Test that cancellation interrupts a shared active command without fatal recovery."
   (let* ((configuration                    (test-configuration))
          (root                             (test-configuration-root configuration))
          (conversation                     (conversation-create configuration
                                                                :identifier "active-command-stop"))
-         (terminal                         (make-instance 'queued-recording-terminal :columns 80))
+         (terminal                         (make-instance 'recording-terminal :columns 80))
          (ui                               (terminal-ui-create :terminal terminal))
          (application                      (make-instance 'application
                                                           :configuration configuration
@@ -1215,7 +1030,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (command-released-p               nil)
          (registrations                    (application-command--registry-snapshot))
          (cancellation-finished-observed-p nil)
-         (draft-preserved-observed-p       nil)
          (producer                         nil))
     (unwind-protect
          (unwind-protect
@@ -1240,50 +1054,30 @@ For each interaction, call SELECT with the offered choices and answer by label."
                             do (condition-wait command-gate command-lock)))
                     ':continue))
                  :source ':test)
-                ;; Build the lazy syntax library before starting bounded input waits.
-                (application-lisp-code-spans "(test-cancel-command)")
-                (queued-recording-terminal-enqueue
-                 terminal '(:insert "(test-cancel-command)"))
-                (queued-recording-terminal-enqueue terminal ':submit)
                 (setf producer
                       (make-thread
                        (lambda ()
-                         (unwind-protect
-                              (when (task-tests--wait-until
-                                     (lambda ()
-                                       (with-lock-held (command-lock)
-                                         command-entered-p))
-                                     2)
-                                (queued-recording-terminal-enqueue
-                                 terminal '(:insert "draft survives"))
-                                (queued-recording-terminal-enqueue terminal ':escape)
-                                (setf cancellation-finished-observed-p
-                                      (task-tests--wait-until
-                                       (lambda ()
-                                         (let ((controller
-                                                 (application-input-controller application)))
-                                           (and controller
-                                                (not
-                                                 (application-input-controller-turn-active-p
-                                                  controller))
-                                                (not
-                                                 (application-input-controller--turn-cancellation-active-p
-                                                  controller)))))
-                                       2)
-                                      draft-preserved-observed-p
-                                      (string= (line-editor-text (terminal-ui-editor ui))
-                                               "draft survives")))
-                           (unless cancellation-finished-observed-p
-                             (with-lock-held (command-lock)
-                               (setf command-released-p t)
-                               (condition-notify command-gate)))
-                           (queued-recording-terminal-enqueue terminal ':stream-end)))
-                       :name "Autolith active command stop-key test"))
-                (application-tests--serve-host application)
+                         (let ((entered-p
+                                 (with-lock-held (command-lock)
+                                   (loop until (or command-entered-p command-released-p)
+                                         do (condition-wait command-gate command-lock))
+                                   command-entered-p)))
+                           (when entered-p
+                             (application-input-controller--request-active-turn-cancellation
+                              (application-input-controller application)))))
+                       :name "Autolith active command cancellation test"))
+                (application-tests--serve-host
+                 application :initial-command "(test-cancel-command)"
+                 :after-work
+                 (lambda (controller kind status)
+                   (when (eq kind ':lisp)
+                     (setf cancellation-finished-observed-p
+                           (and (= status 130)
+                                (not (application-input-controller-turn-active-p controller))
+                                (not (application-input-controller--turn-cancellation-active-p controller))))
+                     (application-input-controller--request-exit controller ':end-of-input))))
                 (test-assert cancellation-finished-observed-p
-                             "Escape cancels a shared active command and returns to input")
-                (test-assert draft-preserved-observed-p
-                             "command cancellation preserves the draft"))
+                             "Cancellation interrupts a shared active command and returns to input."))
            (with-lock-held (command-lock)
              (setf command-released-p t)
              (condition-notify command-gate))
@@ -1315,7 +1109,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                   (list (agent-test-message "the next turn ran"))
                                   :turn-completion ':end))))
            (registry    (agent-test-registry))
-           (terminal    (make-instance 'queued-recording-terminal :columns 80))
+           (terminal    (make-instance 'recording-terminal :columns 80))
            (ui          (terminal-ui-create :terminal terminal))
            (agent       (agent-create :configuration configuration
                                       :provider      provider
@@ -1339,20 +1133,17 @@ For each interaction, call SELECT with the offered choices and answer by label."
               'application-test-interrupted-tool
               :namespace   "test"
               :name        "gate"
-              :description "Dispatch Escape before reporting completion."
+              :description "Request cancellation before reporting completion."
               :parameters  (tool-object-schema (json-object) '())
               :on-execute  (lambda ()
                              (let ((controller (application-input-controller application)))
                                (setf tool-state ':entered)
-                               ;; Dispatch Escape on the host thread, then deliver the
-                               ;; cancellation requested by the controller on that thread.
-                               (application-input-controller--process-event controller ':escape)
+                               ;; Request cancellation on the host thread.
+                               (application-input-controller--request-active-turn-cancellation controller)
                                (application-input-controller--deliver-turn-cancellation controller)
                                (setf tool-state ':completed))))))
       (application-tool-call-entry tool application '(:name "gate"))
       (tool-registry-register registry tool)
-      (queued-recording-terminal-enqueue terminal '(:insert "run the gated tool"))
-      (queued-recording-terminal-enqueue terminal ':submit)
       (test-call-with-function-replacements
        (list
         (list 'application-input-controller--finish-work
@@ -1368,10 +1159,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
                     (unless (and (equal statuses '(130))
                                  (eq tool-state ':entered)
                                  (application-input-controller-submit-primary-prompt controller follow-up))
-                      (application-input-controller--process-event controller ':stream-end)))))))
-       (lambda () (application-tests--serve-host application)))
+                      (application-input-controller--request-exit controller ':end-of-input)))))))
+       (lambda ()
+         (application-tests--serve-host application :initial-command "run the gated tool")))
       (test-assert (eq tool-state ':entered)
-                   "Escape cancels the tool before it can return a result")
+                   "Cancellation interrupts the tool before it can return a result.")
       (test-assert (equal statuses '(0 130))
                    "the first turn is cancelled and the follow-up completes")
       (let* ((snapshots    (reverse (scripted-provider-input-snapshots provider)))
@@ -2442,14 +2234,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
   "Test each fatal boundary hands recovery the frames of the failure it ends."
   (with-test-configuration (configuration)
     (let* ((application (mission-test--application configuration))
-           (controller  (make-instance 'application-input-controller
-                                       :application application
-                                       :main-thread (current-thread)))
            (reported    nil)
            (origin      nil)
            (failure     (lambda ()
                           (error "Injected fatal failure."))))
-      (setf (application-input-controller application) controller)
       (unwind-protect
            (test-call-with-function-replacements
             (list (list 'application-raise-fatal
@@ -2484,26 +2272,12 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   (application-lisp-call-with-debugger failure :application application)
                 (declare (ignore values))
                 (test-assert (and (eq status ':aborted) (non-empty-string-p report))
-                             "ordinary native Lisp failures return through their local debugger"))
-              (application-input-controller--record-failure
-               controller
-               (make-condition 'simple-error :format-control "Injected reader failure.")
-               (list "READER-FRAME"))
-              (test-assert
-               (equal (handler-case
-                          (progn
-                            (application-input-controller--next-work controller)
-                            nil)
-                        (application-input-failed (condition)
-                          (application-input-failed-backtrace condition)))
-                      '("READER-FRAME"))
-               "a terminal reader failure reaches the main thread with its frames")))
-        (setf (application-input-controller application) nil)
+                             "ordinary native Lisp failures return through their local debugger"))))
         (terminal-ui-stop (application-ui application)))))
   nil)
 
-(-> test-reader-failure-preserves-pending-during-stop () null)
-(defun test-reader-failure-preserves-pending-during-stop ()
+(-> test-controller-failure-preserves-pending-during-stop () null)
+(defun test-controller-failure-preserves-pending-during-stop ()
   "Retain accepted input when teardown overtakes fatal pending publication."
   (with-test-configuration (configuration)
     (let* ((application (mission-test--application configuration))
@@ -2536,11 +2310,18 @@ For each interaction, call SELECT with the offered choices and answer by label."
                          (funcall publish target publication error-p))))
                 (lambda ()
                   (application-input-controller--record-failure
-                   controller (make-condition 'simple-error :format-control "Injected reader failure.")
-                   (list "READER-FRAME")))))
+                   controller (make-condition 'simple-error :format-control "Injected controller failure.")
+                   (list "CONTROLLER-FRAME")))))
              (test-assert (and stopped-p
                                (null (application-input-controller--state controller :work-items)))
                           "teardown clears the live queue before fatal publication completes")
+             (test-assert
+              (equal (handler-case
+                         (application-input-controller--next-work controller)
+                       (application-input-failed (condition)
+                         (application-input-failed-backtrace condition)))
+                     '("CONTROLLER-FRAME"))
+              "Controller failure reaches the main thread with the captured frames.")
              (let ((restored (make-instance 'application-input-controller
                                             :application application :main-thread (current-thread))))
                (application-input-controller--load-pending restored)
@@ -3836,7 +3617,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> test-responsive-model-input () null)
 (defun test-responsive-model-input ()
-  "Test steering, follow-up queueing, and cursor stability during model turns."
+  "Test that model turns apply steering before follow-ups and preserve cursor visibility."
   (let* ((*conversation-title-refresh-turn-count* most-positive-fixnum)
          (configuration                           (test-configuration))
          (root                                    (test-configuration-root configuration)))
@@ -3863,21 +3644,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      "responsive-queued"
                      (list (agent-test-message "queued answer"))
                      :turn-completion ':end))))
-                (terminal
-                  (make-instance
-                   'responsive-scripted-terminal
-                   :columns                   60
-                   :provider                  provider
-                   :conversation              conversation
-                   :final-provider-item-count 3
-                   :events
-                   (list '(:insert "first message")
-                         :submit
-                         '(:insert "steer this turn")
-                         :submit
-                         '(:insert "queued follow-up")
-                         :complete
-                         '(:insert "draft survives"))))
+                (terminal    (make-instance 'recording-terminal :columns 60))
                 (ui          (terminal-ui-create :terminal terminal))
                 (registry    (agent-test-registry))
                 (agent       (agent-create :configuration configuration
@@ -3892,12 +3659,30 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                             :tool-registry registry
                                             :worker        nil
                                             :agent         agent
-                                            :ui            ui)))
-           (application-tests--serve-host application)
-           (test-assert
-            (string= (line-editor-text (terminal-ui-editor ui))
-                     "draft survives")
-            "draft input survives steering and a queued follow-up turn")
+                                            :ui            ui))
+                (finished    0)
+                (producer
+                  (make-thread
+                   (lambda ()
+                     (unwind-protect
+                          (when (gated-provider-wait-for-entry provider)
+                            (let ((controller (application-input-controller application)))
+                              (application-input-controller-submit-primary-prompt controller "steer this turn")
+                              (application-input-controller-submit-primary-prompt
+                               controller "queued follow-up" :prefer-steering-p nil)))
+                       (gated-provider-release provider)))
+                   :name "Autolith responsive model submission test")))
+           (unwind-protect
+                (application-tests--serve-host
+                 application :initial-command "first message"
+                 :after-work
+                 (lambda (controller kind status)
+                   (declare (ignore status))
+                   (when (eq kind ':message)
+                     (when (= (incf finished) 2)
+                       (application-input-controller--request-exit controller ':end-of-input)))))
+             (gated-provider-release provider)
+             (join-thread producer))
            (let* ((records
                     (application-tests--conversation-records conversation))
                   (user-messages
@@ -3914,11 +3699,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (test-assert
              (equal (nreverse (scripted-provider-input-counts provider))
                     '(1 4 6))
-             "Enter reaches the current tool loop and Tab starts a later turn")
+             "Steering is applied in the tool loop and the queued message starts a later turn.")
             (test-assert (search "steered answer" output)
                          "the steered response reaches scrollback")
             (test-assert (search "queued answer" output)
-                         "the Tab-queued response reaches scrollback")
+                         "the queued response reaches scrollback")
             (test-assert (search "steering 1/1  steer this turn" output)
                          "the live region previews pending steering")
             (test-assert (search "follow-up 1/1  queued follow-up" output)
@@ -3978,7 +3763,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           "a boundary application does not return source to the editor")
              (application-input-controller--handle-submission
                controller "(mission :status)")
-             (application-input-controller--handle-queue-submission controller "(+ 1 2)")
+             (application-input-controller--enqueue controller ':lisp "(+ 1 2)")
              (test-assert
               (equal (application-input-controller--state controller :work-items)
                      (list (list ':lisp "(+ 1 2)")))
@@ -4122,7 +3907,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                       (setf *default-pathname-defaults* root)
                       (with-terminal-ui (active-ui ui)
                         (setf controller
-                              (application-input-controller-create application :start-reader-p nil))
+                              (application-input-controller-create application))
                         (application-input-controller--enqueue controller ':message "active turn")
                         (application-input-controller--next-work controller)
                         (funcall function :application application :controller controller
@@ -4173,9 +3958,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
                       "a new goal applies without starting a nested turn")))))
   nil)
 
-(-> test-input-reader-quiescence () null)
-(defun test-input-reader-quiescence ()
-  "Test modal and checkpoint work can temporarily restore a single Lisp thread."
+(-> test-input-controller-lifecycle () null)
+(defun test-input-controller-lifecycle ()
+  "Test that startup work and registered terminal ownership follow command policy."
   (labels ((terminal-owner-p (name &rest arguments)
              "Return the registered terminal policy with native ARGUMENTS."
              (let ((command (application-command-find name)))
@@ -4198,7 +3983,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
              :initial-work-items
              (list (list ':project-adaptation-offer))))
       (unwind-protect
-           (progn
              (let ((work
                      (application-input-controller--next-work controller)))
                (test-assert
@@ -4206,52 +3990,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      (application-input-controller-active-p controller))
                 "startup adaptation work enters the interruptible active path")
                (application-input-controller--finish-work controller))
-             (test-assert
-              (application-input-controller-reader-live-p controller)
-              "the responsive terminal reader starts independently")
-             (test-assert
-              (application-input-controller-call-with-reader-paused
-               controller
-               (lambda ()
-                 (and (not (application-input-controller-reader-live-p controller))
-                      (application-input-controller-reader-paused-p controller))))
-              "pausing input joins the competing terminal reader")
-             (test-assert
-              (application-input-controller-reader-live-p controller)
-              "the terminal reader restarts after single-threaded work"))
         (application-input-controller-stop controller))))
-  (dolist (start-reader-p '(nil t))
-    (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
-           (ui          (terminal-ui-create :terminal terminal))
-           (application (make-instance 'application :ui ui)))
-      (with-terminal-ui (active-ui ui)
-        (let ((controller (application-input-controller-create
-                           application :start-reader-p start-reader-p :load-pending-p nil)))
-          (unwind-protect
-               (dolist (exit-kind '(:normal :nonlocal))
-                 (test-assert
-                  (eq exit-kind
-                      (catch 'modal-result
-                        (terminal-ui-call-with-exclusive-input
-                         ui
-                         (lambda ()
-                           (test-assert
-                            (not (application-input-controller-reader-live-p controller))
-                            "modal input has no competing reader")
-                           (terminal-ui-call-with-exclusive-input
-                            ui
-                            (lambda ()
-                              (test-assert
-                               (not (application-input-controller-reader-live-p controller))
-                               "nested modal input has no competing reader")))
-                           (if (eq exit-kind ':nonlocal)
-                               (throw 'modal-result exit-kind)
-                               exit-kind)))))
-                  "exclusive input preserves normal and nonlocal return values")
-                 (test-assert
-                  (eq start-reader-p (application-input-controller-reader-live-p controller))
-                  "exclusive input restores the reader's initial lifecycle"))
-            (application-input-controller-stop controller))))))
   (test-assert
    (equal (application--initial-work-items nil)
           nil)
@@ -4275,8 +4014,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
       (setf controller
             (application-input-controller-create
              application
-             :load-pending-p nil
-             :start-reader-p nil))
+             :load-pending-p nil))
       (unwind-protect
            (progn
              (application-input-controller--enqueue
@@ -4336,7 +4074,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                            application
                             :initial-work-items        (application--initial-work-items (and picker-p "(open)"))
                            :project-adaptation-offer-p t
-                           :load-pending-p nil :start-reader-p nil))
+                           :load-pending-p             nil))
              (queue       (application-input-controller-work-items controller))
              (attached-p  t)
              (awaited-p   nil)
@@ -4408,7 +4146,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                                   :conversation (conversation-create configuration))))
                  (with-terminal-ui (active-ui ui)
                    (let ((controller (application-input-controller-create
-                                      application :load-pending-p nil :start-reader-p nil)))
+                                      application :load-pending-p nil)))
                      (unwind-protect (funcall function controller)
                        (application-input-controller-stop controller))))))))
     (call-with-controller
@@ -4477,10 +4215,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
         (equal (application-input-controller--next-work controller)
                '(:lisp "(+ 1 2)"))
         "local Lisp becomes active work")
-       (let* ((ui
-                (application-ui
-                 (application-input-controller-application controller)))
-              (observed nil)
+       (let* ((observed nil)
               (original-submit-prompt
                 (symbol-function 'application-input-controller-submit-primary-prompt)))
          (test-call-with-function-replacements
@@ -4490,8 +4225,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                     (setf observed arguments)
                     (apply original-submit-prompt arguments))))
           (lambda ()
-            (terminal-ui-set-input ui "ordinary during local Lisp")
-            (application-input-controller--process-event controller ':complete)))
+            (application-input-controller--handle-submission
+             controller "ordinary during local Lisp" :steer-p nil)))
          (test-assert
           (and (equal (second observed) "ordinary during local Lisp")
                (null (getf (nthcdr 2 observed) :prefer-steering-p))
@@ -4519,29 +4254,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
         (= (application-input-controller-steering-promotion-prefix-count controller)
            2)
         "promoted steering records its durable FIFO prefix")))
-    (call-with-controller
-     (lambda (controller)
-       (application-input-controller--enqueue controller ':lisp "(+ 3 4)")
-       (application-input-controller--next-work controller)
-       (deque-append (application-input-controller-work-items controller)
-                     '((:message "older queued") (:message "newer queued")))
-       (setf (application-input-controller-follow-up-edit-index controller) 1
-             (application-input-controller-follow-up-edit-work controller)
-             '(:message "recalled original"))
-       (test-assert
-        (application-input-controller--handle-recalled-submission
-         controller "edited recalled")
-        "recalled prose is handled during local Lisp")
-       (test-assert
-        (and (null (application-input-controller--state
-                    controller :steering-items))
-             (equal (application-input-controller--state controller :work-items)
-                    '((:message "older queued")
-                      (:message "edited recalled")
-                      (:message "newer queued")))
-             (null (application-input-controller-follow-up-edit-index controller))
-             (null (application-input-controller-follow-up-edit-work controller)))
-        "recalled prose preserves its FIFO slot instead of entering steering")))
     (call-with-controller
      (lambda (controller)
        (application-input-controller--enqueue
@@ -4609,10 +4321,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
                  (test-assert
                   (equal (application-input-controller--next-work controller) '(:message "tab follow-up"))
                   "Tab input remains queued after promoted steering.")
-                 (application-input-controller-submit-primary-prompt controller "recalled companion")
+                 (application-input-controller-submit-primary-prompt controller "promoted companion")
                  (application-input-controller--finish-work controller)
                  (application-input-controller-begin-external-work controller)
-                 (application-input-controller--recall-follow-up controller)
                  (application-input-controller--enqueue controller ':message "last follow-up")
                  (application-input-controller-submit-primary-prompt controller "new steer")
                  (application-input-controller-finish-external-work controller)
@@ -4623,204 +4334,15 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    (test-assert
                     (and (= (getf state :steering-promotion-prefix-count) 2)
                          (equal (mapcar (lambda (item) (user-message-input-text (second item))) (getf state :work-items))
-                                '("recalled companion" "new steer" "last follow-up")))
-                    "The durable queue places recalled promotions before new promotions and ordinary follow-ups.")))
+                                '("promoted companion" "new steer" "last follow-up")))
+                    "The durable queue places accepted promotions before new promotions and ordinary follow-ups.")))
             (application-input-controller-stop controller))))))
-  (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
-         (ui          (terminal-ui-create :terminal terminal))
-         (application (make-instance 'application :ui ui))
-         (image       (merge-pathnames "follow-up-cycle.png"
-                                       (uiop:temporary-directory)))
-         (controller  nil))
-    (with-terminal-ui (active-ui ui)
-      (setf controller (application-input-controller-create application))
-      (unwind-protect
-           (progn
-             (application-input-controller--enqueue
-              controller ':message "active turn")
-             (application-input-controller--next-work controller)
-             (application-input-controller--enqueue
-              controller ':message "first queued thought")
-             (application-input-controller--enqueue
-              controller ':message "middle queued thought")
-             (application-input-controller--enqueue
-              controller ':message "newest queued thought")
-             (application-input-controller--process-event
-              controller ':complete-previous)
-             (application-input-controller--process-event controller ':complete)
-             (test-assert
-              (string= (line-editor-text (terminal-ui-editor ui))
-                       "newest queued thought")
-              "empty Tab recalls the newest queued follow-up")
-             (application-input-controller--enqueue
-              controller ':message "arrived while editing")
-             (terminal-ui-set-input ui "edited newest thought")
-             (application-input-controller--process-event
-              controller ':complete-previous)
-             (test-assert
-              (string= (line-editor-text (terminal-ui-editor ui))
-                       "middle queued thought")
-              "shift-tab moves to the immediately older follow-up")
-             (terminal-ui-set-input ui "(status)")
-             (application-input-controller--process-event
-              controller ':complete-previous)
-             (test-assert
-              (string= (line-editor-text (terminal-ui-editor ui))
-                       "first queued thought")
-              "repeated shift-tab continues toward older follow-ups")
-             (terminal-ui-set-input ui "edited first thought")
-             (application-input-controller--process-event
-              controller ':complete-previous)
-             (test-assert
-              (string= (line-editor-text (terminal-ui-editor ui))
-                       "arrived while editing")
-              "shift-tab wraps from the oldest follow-up to the newest")
-             (application-input-controller--process-event
-              controller ':complete-previous)
-             (test-assert
-              (string= (line-editor-text (terminal-ui-editor ui))
-                       "edited newest thought")
-              "shift-tab continues backward after wrapping")
-             (terminal-ui-set-input
-              ui
-              (user-message-input-create
-               :text            "[Image #1] edited newest thought"
-               :image-pathnames (list image)))
-             (application-input-controller--process-event
-              controller ':complete-previous)
-             (let ((queued
-                     (application-input-controller--state controller :work-items)))
-               (test-assert
-                (and (equal (first queued)
-                            '(:message "edited first thought"))
-                     (typep (second (second queued)) 'user-message-input)
-                     (equal
-                      (user-message-input-image-pathnames
-                       (second (second queued)))
-                      (list image))
-                     (equal (third queued)
-                            '(:message "arrived while editing")))
-                "cycling preserves image follow-ups at their FIFO position"))
-             (terminal-ui-set-input ui "edited command")
-             (application-input-controller--process-event
-              controller ':complete-previous)
-             (terminal-ui-set-input ui "edited first again")
-             (application-input-controller--process-event controller ':complete)
-             (test-assert
-              (and
-               (equal (first (application-input-controller--state
-                              controller :work-items))
-                      '(:message "edited first again"))
-               (not
-                (application-input-controller--follow-up-editing-p controller)))
-              "Tab returns the edited follow-up to its original FIFO position")
-             (application-input-controller--process-event controller ':complete)
-             (line-editor-clear (terminal-ui-editor ui))
-             (let ((before
-                     (application-input-controller--state controller :work-items)))
-               (application-input-controller--process-event controller ':complete)
-               (test-assert
-                (and
-                 (equal (application-input-controller--state controller :work-items)
-                        before)
-                 (equal
-                  (application-input-controller-follow-up-edit-work controller)
-                  '(:message "arrived while editing")))
-                "empty Tab keeps a blank recalled follow-up selected")
-               (application-input-controller--process-event
-                controller ':complete-previous)
-               (test-assert
-                (and
-                 (equal (application-input-controller--state controller :work-items)
-                        before)
-                 (equal
-                  (application-input-controller-follow-up-edit-work controller)
-                  '(:message "arrived while editing")))
-                "blank recalled drafts do not remove another follow-up"))
-             (application-input-controller--finish-work controller)
-             (test-assert
-              (application-input-controller--follow-up-editing-p controller)
-              "finishing the active turn preserves recalled follow-up selection"))
-        (when controller
-          (application-input-controller-stop controller)))))
-  (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
-         (ui          (terminal-ui-create :terminal terminal))
-         (application (make-instance 'application :ui ui))
-         (controller  nil))
-    (with-terminal-ui (active-ui ui)
-      (setf controller (application-input-controller-create application))
-      (unwind-protect
-           (progn
-             (application-input-controller--enqueue
-              controller ':message "active turn")
-             (application-input-controller--next-work controller)
-             (application-input-controller--enqueue
-              controller ':message "older follow-up")
-             (application-input-controller--enqueue
-              controller ':message "newer follow-up")
-             (application-input-controller--process-event controller ':complete)
-             (terminal-ui-set-input ui "edited newer follow-up")
-             (application-input-controller--finish-work controller)
-             (application-input-controller--process-event controller ':complete)
-             (test-assert
-              (and
-               (equal (application-input-controller--state controller :work-items)
-                      '((:message "older follow-up")
-                        (:message "edited newer follow-up")))
-               (not
-                (application-input-controller--follow-up-editing-p controller)))
-              "Tab after turn completion restores the recalled FIFO position"))
-        (when controller
-          (application-input-controller-stop controller)))))
-  (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
-         (ui          (terminal-ui-create :terminal terminal))
-         (application (make-instance 'application :ui ui))
-         (controller  nil))
-    (with-terminal-ui (active-ui ui)
-      (setf controller (application-input-controller-create application))
-      (unwind-protect
-           (progn
-             (application-input-controller--enqueue
-              controller ':message "active turn")
-             (application-input-controller--next-work controller)
-             (application-input-controller--enqueue
-              controller ':message "older follow-up")
-             (application-input-controller--enqueue
-              controller ':message "selected message")
-             (application-input-controller--process-event controller ':complete)
-             (terminal-ui-set-input ui "edited selected message")
-             (application-input-controller--process-event controller ':submit)
-             (test-assert
-              (and
-               (equal (application-input-controller--state controller :steering-items)
-                      '("edited selected message"))
-               (equal (application-input-controller--state controller :work-items)
-                      '((:message "older follow-up")))
-               (not
-                (application-input-controller--follow-up-editing-p controller)))
-              "recalled Enter messages use active-turn steering policy")
-             (application-input-controller--enqueue
-              controller ':lisp "(goal :pause)")
-             (application-input-controller--process-event controller ':complete)
-             (terminal-ui-set-input ui "(goal :pause)")
-             (application-input-controller--process-event controller ':submit)
-             (test-assert
-              (and
-                (equal (application-input-controller--state controller :work-items)
-                       '((:message "older follow-up")))
-                (equal (deque->list (application-input-controller-pending-apply-items controller))
-                       '((:native-lisp "(goal :pause)")))
-               (not
-                (application-input-controller--follow-up-editing-p controller)))
-              "recalled Enter commands use active-turn busy policy"))
-        (when controller
-          (application-input-controller-stop controller)))))
   (with-test-configuration (configuration)
     (let* ((terminal     (make-instance 'waiting-recording-terminal :columns 60))
            (ui           (terminal-ui-create :terminal terminal))
            (conversation (conversation-create configuration))
            (application  (make-instance 'application :configuration configuration :conversation conversation :ui ui))
-           (controller   (application-input-controller-create application :start-reader-p nil))
+           (controller   (application-input-controller-create application))
            (calls        0))
       (unwind-protect
            (application-tests--call-with-choices
@@ -4834,19 +4356,14 @@ For each interaction, call SELECT with the offered choices and answer by label."
               (application-input-controller--enqueue controller ':message "active turn")
               (application-input-controller--next-work controller)
               (application-input-controller--handle-submission controller "(model \"gpt-5.6-luna\")")
-              (terminal-ui-set-input ui "(effort)")
-              (application-input-controller--process-event controller ':submit)
-              (application-input-controller--enqueue controller ':message "recalled draft")
-              (application-input-controller--process-event controller ':complete)
-              (terminal-ui-set-input ui "(effort)")
-              (application-input-controller--process-event controller ':submit)
+              (application-input-controller--handle-submission controller "(effort)")
+              (application-input-controller--handle-submission controller "(effort)")
               (test-assert
                (and (= calls 2)
                     (equal (loop for item in (deque->list (application-input-controller-pending-apply-items controller))
                                  when (eq (first item) ':picker) collect (third item))
-                           '(((:effort "low")) ((:effort "high"))))
-                    (not (application-input-controller--follow-up-editing-p controller)))
-               "fresh and recalled Enter select while busy and stage their typed choices in order")
+                           '(((:effort "low")) ((:effort "high")))))
+               "Busy pickers stage their typed choices in order.")
               (application-input-controller-stop controller)
               (test-assert
                (equal (mapcar (lambda (record) (getf (rest record) :status))
@@ -4854,88 +4371,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                       '(:aborted :aborted))
                "stopping records one cancellation per unapplied pick")))
         (application-input-controller-stop controller))))
-  (let* ((terminal         (make-instance 'waiting-recording-terminal :columns 60))
-         (ui               (terminal-ui-create :terminal terminal))
-         (application      (make-instance 'application :ui ui))
-         (controller       nil)
-         (waiter           nil)
-         (waiter-started-p nil)
-         (waited-work      ':waiting))
-    (with-terminal-ui (active-ui ui)
-      (setf controller (application-input-controller-create application))
-      (unwind-protect
-           (progn
-             (application-input-controller--enqueue
-              controller ':message "active turn")
-             (application-input-controller--next-work controller)
-             (application-input-controller--enqueue
-              controller ':message "older follow-up")
-             (application-input-controller--enqueue
-              controller ':message "held follow-up")
-             (application-input-controller--process-event controller ':complete)
-             (line-editor-clear (terminal-ui-editor ui))
-             (application-input-controller--process-event controller ':complete)
-             (test-assert
-              (equal
-               (application-input-controller-follow-up-edit-work controller)
-               '(:message "held follow-up"))
-              "blank Tab does not replace the held follow-up")
-             (application-input-controller--finish-work controller)
-             (test-assert
-              (= (application-input-controller-follow-up-edit-index controller) 1)
-              "turn completion preserves the held virtual FIFO index")
-             (test-assert
-              (equal (application-input-controller--next-work controller)
-                     '(:message "older follow-up"))
-              "work older than the held follow-up remains runnable")
-             (test-assert
-              (zerop
-               (application-input-controller-follow-up-edit-index controller))
-              "consuming older work advances the held follow-up to the FIFO head")
-             (application-input-controller--finish-work controller)
-             (application-input-controller--enqueue
-              controller ':message "later follow-up")
-             (setf waiter
-                   (make-thread
-                    (lambda ()
-                      (setf waiter-started-p t)
-                      (setf waited-work
-                            (application-input-controller--next-work controller)))
-                    :name "Autolith held follow-up FIFO test"))
-             (test-assert
-              (task-tests--wait-until (lambda () waiter-started-p) 2)
-              "the FIFO waiter starts before the blocking assertion")
-             (test-assert
-              (eq waited-work ':waiting)
-              "a held FIFO head blocks newer queued work")
-             (terminal-ui-set-input ui "held follow-up")
-             (application-input-controller--process-event controller ':complete)
-             (test-assert
-              (task-tests--wait-until
-               (lambda () (not (thread-alive-p waiter)))
-               2)
-              "submitting the recalled draft wakes the blocked FIFO consumer")
-             (join-thread waiter)
-             (setf waiter nil)
-             (test-assert
-              (and
-               (equal waited-work '(:message "held follow-up"))
-               (not
-                (application-input-controller--follow-up-editing-p controller)))
-              "submission restores the held follow-up ahead of newer work"))
-        (when (and waiter (thread-alive-p waiter))
-          (when controller
-            (application-input-controller-stop controller)
-            (setf controller nil))
-          (unless
-              (task-tests--wait-until
-               (lambda () (not (thread-alive-p waiter)))
-               2)
-            (destroy-thread waiter)))
-        (when waiter
-          (join-thread waiter))
-        (when controller
-          (application-input-controller-stop controller)))))
   nil)
 
 (-> test-application-conversation-title-refresh () null)
@@ -7761,7 +7196,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> test-pending-input-persistence () null)
 (defun test-pending-input-persistence ()
-  "Test active, steering, recalled, and legacy pending input survives safely."
+  "Test that active, steering, queued and legacy pending input survives safely."
   (let* ((configuration           (test-configuration))
          (root                    (test-configuration-root configuration))
          (terminal                (make-instance 'waiting-recording-terminal :columns 60))
@@ -7826,15 +7261,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (application-input-controller-submit-primary-prompt
             controller "second steering")
            (application-input-controller--enqueue
-            controller ':message "follow later")
-           (test-assert
-            (application-input-controller--recall-follow-up controller)
-            "pending persistence can hold one recalled follow-up")
-           (test-assert
-            (not
-             (application-input-controller--cycle-follow-up
-              controller "edited follow later"))
-            "editing a lone recall preserves its virtual FIFO position")
+            controller ':message "edited follow later")
            (let* ((entries
                     (application-input-controller--take-steering controller))
                   (first-entry (first entries)))
@@ -7869,7 +7296,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (test-assert
               (equal (mapcar (lambda (item) (user-message-input-text (second item))) work)
                      '("active turn" "edited follow later"))
-              "Active and recalled work restore in their original FIFO order."))
+              "Active and queued work restore in their original FIFO order."))
            (let ((steering (application-input-controller--state restored :steering-items)))
              (test-assert
               (and (= (length steering) 1)
@@ -7881,7 +7308,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
               (and (eq (first work) ':message)
                    (string= (user-message-input-text (second work)) "active turn")
                    (string= (application-input-controller-active-work-identifier restored) active-receipt))
-              "The active message dispatches before recalled work with the original receipt."))
+              "The active message dispatches before queued work with the original receipt."))
            (let ((active-identifier
                    (application-input-controller-active-work-identifier restored)))
              (conversation-append-user-message
@@ -7908,7 +7335,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (let ((work (application-input-controller--next-work restored-after-shutdown)))
              (test-assert
               (equal work '(:message "edited follow later"))
-              "The recalled follow-up dispatches after maintenance and shutdown."))
+              "The queued follow-up dispatches after maintenance and shutdown."))
            (let ((entries (application-input-controller--take-steering restored-after-shutdown)))
              (test-assert
               (and (= (length entries) 1)
@@ -8195,7 +7622,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (terminal-ui-start ui)
            (setf controller
                  (application-input-controller-create
-                  application :load-pending-p nil :start-reader-p nil))
+                  application :load-pending-p nil))
            (application-tests--pending-publication-durability controller)
            (with-lock-held ((application-input-controller-lock controller))
              (deque-append

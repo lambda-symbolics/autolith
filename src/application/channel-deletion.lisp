@@ -92,7 +92,6 @@ turn, external work on another thread, pending input, and live asynchronous jobs
          (or (null controller)
              (with-lock-held ((application-input-controller-lock controller))
                (and (every #'deque-empty-p (application-input-controller--queues controller))
-                    (null (application-input-controller-follow-up-edit-work controller))
                     (or (not (application-input-controller-active-p controller))
                         (and (eq (current-thread) (application-input-controller-main-thread controller))
                              (member (application-input-controller-active-work-kind controller)

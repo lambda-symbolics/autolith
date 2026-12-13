@@ -272,7 +272,7 @@
            (parent                               (application-agent application))
            (registry                             (task-augment-tool-registry (application-tool-registry application)))
            (runtime                              (task-completion--runtime parent))
-           (controller                           (application-input-controller-create application :start-reader-p nil :load-pending-p nil)))
+           (controller                           (application-input-controller-create application :load-pending-p nil)))
       (declare (ignore registry))
       (unwind-protect
            (progn
@@ -322,7 +322,7 @@
              (parent                               (application-agent application))
              (registry                             (task-augment-tool-registry (application-tool-registry application)))
              (runtime                              (task-completion--runtime parent))
-             (controller                           (application-input-controller-create application :start-reader-p nil :load-pending-p nil)))
+             (controller                           (application-input-controller-create application :load-pending-p nil)))
         (declare (ignore registry))
         (unwind-protect
              (progn
@@ -368,7 +368,7 @@
            (parent                               (application-agent application))
            (registry                             (task-augment-tool-registry (application-tool-registry application)))
            (runtime                              (task-completion--runtime parent))
-           (controller                           (application-input-controller-create application :start-reader-p nil :load-pending-p nil)))
+           (controller                           (application-input-controller-create application :load-pending-p nil)))
       (declare (ignore registry))
       (unwind-protect
            (progn
@@ -459,8 +459,7 @@
             (task-augment-tool-registry (application-tool-registry application)))
            (runtime   (task-completion--runtime parent))
            (controller
-            (application-input-controller-create application :start-reader-p nil
-                                                 :load-pending-p             nil))
+            (application-input-controller-create application :load-pending-p nil))
            (terminal  (terminal-ui-terminal (application-ui application)))
            (release   (sb-thread:make-semaphore))
            (held-jobs nil))
@@ -626,7 +625,7 @@
            (parent                               (application-agent application))
            (registry                             (task-augment-tool-registry (application-tool-registry application)))
            (runtime                              (task-completion--runtime parent))
-           (controller                           (application-input-controller-create application :start-reader-p nil :load-pending-p nil)))
+           (controller                           (application-input-controller-create application :load-pending-p nil)))
       (declare (ignore registry))
       (setf (application-channel-endpoint application) (make-instance 'channel-endpoint :application application))
       (unwind-protect
@@ -643,7 +642,6 @@
                (funcall function application controller parent job)))
           (setf (application-input-controller-stopping-p controller) nil
                 (application-input-controller-failure controller) nil
-                (application-input-controller-follow-up-edit-index controller) nil
                 (application-input-controller-queued-work-paused-p controller) nil)
         (application-world-terminal-resume application)
         (application-input-controller-stop controller)
@@ -724,8 +722,8 @@
 
 (-> test-job-completion-terminal-boundaries () null)
 (defun test-job-completion-terminal-boundaries ()
-  "Defer queued and post-selection delivery across edit, pause, stop and ownership changes."
-  (dolist (boundary '(follow-up-edit-index queued-work-paused-p stopping-p failure session-pause owner))
+  "Test that pause, stop and ownership changes defer terminal delivery."
+  (dolist (boundary '(queued-work-paused-p stopping-p failure session-pause owner))
     (job-completion-controller-tests--terminal-fixture
      (lambda (application controller parent job)
        (declare (ignore job))
@@ -743,12 +741,11 @@
                       (otherwise
                        (setf (slot-value controller boundary)
                              (when closed-p
-                               (case boundary (follow-up-edit-index
-                                               0)
-                                              (failure
-                                               (make-condition 'simple-error))
-                                              (otherwise
-                                               t))))))))
+                               (case boundary
+                                 (failure
+                                  (make-condition 'simple-error))
+                                 (otherwise
+                                  t))))))))
            (test-assert (eq (first work) ':job-completion-maintenance) "a safe controller selects the real outcome")
            (close-boundary t)
            (unless (eq boundary 'owner)
