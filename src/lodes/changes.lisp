@@ -419,6 +419,7 @@ previous definitions and signals LODE-CHANGE-ERROR."
       (handler-case
           (progn
               (let ((autolith-asdf::*current-lode* lode))
+                (lode--ensure-load-hook)
                 (asdf:load-system name :force t))
             (when configuration
               (lode-changes-apply configuration name))
@@ -505,7 +506,11 @@ previous definitions and signals LODE-CHANGE-ERROR."
     (unless (non-empty-string-p system)
       (lode-operation-fail "usage: (lode.diff :system \"name\")."
                            :code ':invalid-arguments))
-    (lode-change-report (lode-operation-context-configuration context) system)))
+    (handler-case
+        (lode-change-report (lode-operation-context-configuration context) system)
+      (lode-change-error (condition)
+        (lode-operation-fail (autolith-error-message condition)
+                             :code ':lode-change-failed)))))
 
 (define-lode-operation discard
     (:group            :change

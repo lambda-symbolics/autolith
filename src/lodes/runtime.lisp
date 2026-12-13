@@ -18,6 +18,20 @@
   "Return the current activation run of SYSTEM, or NIL."
   (values (gethash (string-downcase (string system)) *lode-runs*)))
 
+(defun lode--ensure-load-hook ()
+  "Reinstall the autolith-asdf component hook when another library took the method.
+
+ASDF dispatches PERFORM through CLOS. A library loaded after autolith-asdf
+can replace the (LOAD-OP, CL-SOURCE-FILE) around method, so lode records
+lose their component paths and a reload cannot prune them."
+  (eval '(defmethod asdf:perform :around ((op asdf:load-op)
+                                          (file asdf:cl-source-file))
+           "Bind *current-lode* to the lode that owns FILE while it loads."
+           (let ((lode (autolith-asdf::component-lode file)))
+             (if lode
+                 (autolith-asdf::call-with-lode-file lode file #'call-next-method)
+                 (call-next-method))))))
+
 (-> lode-register-declared-system
     (string &key (:configuration (option configuration)))
     (option asdf:system))
@@ -72,6 +86,7 @@ run and installs no definitions."
     ;; Bind it here as well, so every ASDF configuration attributes the
     ;; fixture's definition forms to LODE.
       (unless (asdf:component-loaded-p lode)
+        (lode--ensure-load-hook)
         (let ((autolith-asdf::*current-lode* lode))
           (asdf:load-system name)))
     (when configuration
