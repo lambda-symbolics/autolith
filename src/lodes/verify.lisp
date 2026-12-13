@@ -97,6 +97,58 @@
                               name)))
     root))
 
+(-> lode-verification--dependency-name (t) (option string))
+(defun lode-verification--dependency-name (entry)
+  "Return the system name an ASD dependency ENTRY names, or NIL."
+  (typecase entry
+    (string entry)
+    (symbol (symbol-name entry))
+    (cons (let ((first (first entry)))
+            (cond ((stringp first) first)
+                  ((eq first ':version) (second entry))
+                  (t nil))))))
+
+(-> lode-verification--manifest-dependency-names (pathname) list)
+(defun lode-verification--manifest-dependency-names (manifest-path)
+  "Return the dependency names a lode manifest declares, without loading it."
+  (let ((*read-eval* nil))
+    (with-open-file (stream manifest-path)
+      (loop for form = (read stream nil nil)
+            while form
+            when (and (consp form)
+                      (symbolp (first form))
+                      (string= (symbol-name (first form)) "DEFSYSTEM"))
+              return (loop for key in '(:depends-on :defsystem-depends-on)
+                           append (let ((tail (member key (cddr form) :test #'eq)))
+                                    (when (rest tail)
+                                      (remove nil
+                                              (mapcar #'lode-verification--dependency-name
+                                                      (second tail))))))))))
+
+(-> lode-verification--dependency-roots (pathname) list)
+(defun lode-verification--dependency-roots (manifest-path)
+  "Return the source directories of the dependencies the runtime resolves."
+  (let ((names (lode-verification--manifest-dependency-names manifest-path))
+        (roots nil)
+        (seen  (make-hash-table :test #'equal)))
+    (loop while names
+          for name = (pop names)
+          do (unless (gethash name seen)
+               (setf (gethash name seen) t)
+               (let ((system (handler-case (asdf:find-system name nil)
+                               (error () nil))))
+                 (when system
+                   (let ((root (handler-case (asdf:system-source-directory system)
+                                 (error () nil))))
+                     (when root
+                       (pushnew (namestring root) roots :test #'string=)))
+                   (dolist (entry (append (asdf:system-depends-on system)
+                                          (asdf:system-defsystem-depends-on system)))
+                     (let ((dependency (lode-verification--dependency-name entry)))
+                       (when dependency
+                         (push dependency names))))))))
+    (nreverse roots)))
+
 (-> lode-verification--runner-source-form (list) list)
 (defun lode-verification--runner-source-form (roots)
   "Return the worker form that finds systems only below ROOTS."
@@ -186,12 +238,12 @@
 (defun lode-verification--write-runner (&rest arguments)
   "Write the standalone verification worker script to SCRIPT-PATH."
   (destructuring-bind (script-path manifest-path result-path fasl-root
-                       autolith-asdf-root autolith-manager-root checkout-root system-name)
+                         autolith-asdf-root autolith-manager-root checkout-root dependency-roots system-name)
       arguments
    (let ((forms
            (list '(require :asdf)
                   (lode-verification--runner-source-form
-                   (list autolith-asdf-root autolith-manager-root checkout-root))
+                     (append (list autolith-asdf-root autolith-manager-root checkout-root) dependency-roots))
                   '(asdf:load-system "autolith-asdf")
                    '(asdf:load-system "autolith-manager")
                    ;; The libraries load from the shared FASL cache. The lode
@@ -272,6 +324,7 @@
          (asdf-root     (lode-verification--library-root "autolith-asdf" system-name))
          (manager-root  (lode-verification--library-root "autolith-manager" system-name))
          (checkout-root (uiop:pathname-directory-pathname manifest-path))
+           (dependency-roots (lode-verification--dependency-roots manifest-path))
          (verify-root   (merge-pathnames "verify/" (lode-store-root configuration))))
     (ensure-directories-exist verify-root)
     (let ((private-directory
@@ -282,8 +335,9 @@
                   (result-path (merge-pathnames "result.sexp" private-directory))
                   (fasl-root   (merge-pathnames "fasl/" private-directory)))
              (ensure-directories-exist fasl-root)
-             (lode-verification--write-runner script-path manifest-path result-path fasl-root
-                                              asdf-root manager-root checkout-root system-name)
+               (lode-verification--write-runner script-path manifest-path result-path fasl-root
+                                                asdf-root manager-root checkout-root
+                                                dependency-roots system-name)
              (multiple-value-bind (exit-code output error-output status)
                  (lode-preflight--run-worker configuration private-directory script-path)
                (declare (ignore output status))
