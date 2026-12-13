@@ -42,6 +42,58 @@
       (lode--source-spec-error
        "A source specification is cyclic or exceeds its structural bounds."))))
 
+(-> lode--source-spec-check-list (t) list)
+(defun lode--source-spec-check-list (specification)
+  "Return SPECIFICATION after checking that it is a proper list with a kind and
+a location."
+  (unless (and (proper-list-p specification)
+               (>= (length specification) 2))
+    (lode--source-spec-error
+     "A source specification must be a proper list with a kind and a location."))
+  specification)
+
+(-> lode--source-spec-check-kind (t) keyword)
+(defun lode--source-spec-check-kind (kind)
+  "Return KIND after checking that it is a keyword."
+  (unless (keywordp kind)
+    (lode--source-spec-error
+     "A source specification kind must be a keyword, not ~S." kind))
+  kind)
+
+(-> lode--source-spec-check-location (t) non-empty-string)
+(defun lode--source-spec-check-location (location)
+  "Return LOCATION after checking that it is a nonempty string."
+  (unless (non-empty-string-p location)
+    (lode--source-spec-error
+     "A source specification location must be a nonempty string, not ~S."
+     location))
+  location)
+
+(-> lode--source-spec-check-option-plist (t) list)
+(defun lode--source-spec-check-option-plist (options)
+  "Return OPTIONS after checking that it is a proper list with an even length."
+  (unless (and (proper-list-p options)
+               (evenp (length options)))
+    (lode--source-spec-error
+     "A source specification needs a proper option plist, not ~S." options))
+  options)
+
+(-> lode--source-spec-check-option-keys (list) list)
+(defun lode--source-spec-check-option-keys (options)
+  "Return OPTIONS after checking that every key is a distinct keyword."
+  (let ((keys nil))
+    (loop for tail on options by #'cddr
+          for key = (first tail)
+          do (unless (keywordp key)
+               (lode--source-spec-error
+                "A source specification option key must be a keyword, not ~S."
+                key))
+             (when (member key keys :test #'eq)
+               (lode--source-spec-error
+                "A source specification option ~S appears more than once." key))
+             (push key keys)))
+  options)
+
 (-> lode-source-spec-check (t) list)
 (defun lode-source-spec-check (specification)
   "Return SPECIFICATION after validating its generic source shape.
@@ -50,37 +102,13 @@ A valid specification is a proper list containing a source-kind keyword, a
 nonempty location string, and a keyword option plist. The options must form a
 proper list of distinct keywords with portable data values. Fetchers and
 kind-specific rules belong to a later phase."
-  (unless (and (proper-list-p specification)
-               (>= (length specification) 2))
-    (lode--source-spec-error
-     "A source specification must be a proper list with a kind and a location."))
-  (let ((kind     (first specification))
-        (location (second specification))
-        (options  (rest (rest specification))))
-    (unless (keywordp kind)
-      (lode--source-spec-error
-       "A source specification kind must be a keyword, not ~S." kind))
-    (unless (non-empty-string-p location)
-      (lode--source-spec-error
-       "A source specification location must be a nonempty string, not ~S."
-       location))
-    (unless (and (proper-list-p options)
-                 (evenp (length options)))
-      (lode--source-spec-error
-       "A source specification needs a proper option plist, not ~S." options))
-    (let ((keys nil))
-      (loop for index from 0 below (length options) by 2
-            for key = (nth index options)
-            do (unless (keywordp key)
-                 (lode--source-spec-error
-                  "A source specification option key must be a keyword, not ~S."
-                  key))
-               (when (member key keys :test #'eq)
-                 (lode--source-spec-error
-                  "A source specification option ~S appears more than once." key))
-               (push key keys)))
-    (lode--source-spec-copy specification)
-    specification))
+  (lode--source-spec-check-list specification)
+  (lode--source-spec-check-kind (first specification))
+  (lode--source-spec-check-location (second specification))
+  (lode--source-spec-check-option-keys
+   (lode--source-spec-check-option-plist (rest (rest specification))))
+  (lode--source-spec-copy specification)
+  specification)
 
 (-> lode-source-spec-p (t) boolean)
 (defun lode-source-spec-p (value)
