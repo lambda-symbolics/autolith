@@ -566,7 +566,9 @@
                                     :record-sequence record-sequence
                                     :judgments       (client-hub--route-judgments-locked hub route))
                               (when resumed-p
-                                (list :state state :interactions (getf state :interactions))))))
+                                (let ((resume-state (copy-list state)))
+                                  (remf resume-state :interactions)
+                                  (list :state resume-state :interactions (getf state :interactions)))))))
           (unless (funcall commit-function
                            (lambda ()
                              (world-mux-route-commit

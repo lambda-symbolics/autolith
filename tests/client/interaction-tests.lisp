@@ -211,38 +211,71 @@ Test that losing the last approver denies an unanswered approval."
 
 (-> test-semantic-picker-revisions () null)
 (defun test-semantic-picker-revisions ()
-  "Test that search revises a bounded picker and that a current choice returns a native value.
-Test that preemption returns without a choice."
+  "Test that complete catalogues use local search and oversized catalogues use revisioned pages.
+Test that a current choice returns a native value and preemption returns without a choice."
   (interaction-tests--run
    (lambda (application event admit)
      (declare (ignore admit))
      (let ((items (loop for index below 40 collect (list :name  (format nil "Entry ~D" index)
                                                          :value (format nil "value-~D" index)))))
-       (flet ((produce ()
-                "Select one entry from the test catalogue."
-                (application--pick-identifier application :items items :search-p t)))
+       (setf (getf (nth 29 items) :description) (make-string 2000 :initial-element #\x))
+       (flet ((produce (&optional budget initial-value)
+                "Select one entry under the chosen framing budget."
+                (let ((*world-frame-octet-limit* (if (eq budget ':octets) 4096 *world-frame-octet-limit*))
+                      (*world-frame-value-limit* (if (eq budget ':values) 256 *world-frame-value-limit*)))
+                  (application--pick-identifier application :items items :search-p t :initial-value initial-value))))
          (test-assert
           (equal '("value-39" :accepted)
                  (interaction-tests--produce
                   application #'produce
                   (lambda ()
+                    (let* ((opened  (world-frame-decode (world-frame-encode (funcall event ':interaction-opened))))
+                           (content (getf opened :content))
+                           (choices (getf content :choices)))
+                      (test-assert (and (= 40 (length choices)) (getf content :search-p)
+                                        (null (channel-view-interaction--action-schema opened ':search)))
+                                   "The complete catalogue is searchable without a server search action.")
+                      (interaction-tests--answer application opened ':choose :value (getf (first (last choices)) :id))))))
+          "The complete catalogue returns the native selected value.")
+         (funcall event ':interaction-settled)
+         (dolist (budget '(:octets :values))
+           (test-assert
+            (equal '("value-39" :accepted)
+                   (interaction-tests--produce
+                    application (lambda () (produce budget))
+                    (lambda ()
+                      (let ((opened (funcall event ':interaction-opened)))
+                        (test-assert (< (length (getf (getf opened :content) :choices)) 40)
+                                     "An actual framing budget requires a page.")
+                        (test-assert (eq ':accepted (interaction-tests--answer application opened ':search :value "39"))
+                                     "The search answer is accepted.")
+                        (funcall event ':interaction-settled)
+                        (let* ((updated (funcall event ':interaction-updated))
+                               (choices (getf (getf updated :content) :choices)))
+                          (test-assert (and (equal (getf opened :id) (getf updated :id))
+                                            (= 2 (getf updated :revision)) (= 1 (length choices)))
+                                       "Search opens the filtered page under the same identity.")
+                          (test-assert (eq ':conflict (interaction-tests--answer application opened ':cancel))
+                                       "A stale revision cannot dismiss the current picker.")
+                          (test-assert (eq ':accepted (interaction-tests--answer application updated ':choose
+                                                                                :value (getf (first choices) :id)))
+                                       "An opaque choice identifies the selected entry."))))))
+            "The paged picker returns the native value.")
+           (funcall event ':interaction-settled))
+         (test-assert
+          (equal '("value-29" :accepted)
+                 (interaction-tests--produce
+                  application (lambda () (produce ':octets "value-30"))
+                  (lambda ()
                     (let ((opened (funcall event ':interaction-opened)))
-                      (test-assert (= 32 (length (getf (getf opened :content) :choices)))
-                                   "the first page is bounded")
-                      (test-assert (eq ':accepted (interaction-tests--answer application opened ':search :value "39"))
-                                   "the search answer is accepted")
+                      (interaction-tests--answer application opened ':previous)
                       (funcall event ':interaction-settled)
                       (let* ((updated (funcall event ':interaction-updated))
                              (choices (getf (getf updated :content) :choices)))
-                        (test-assert (and (equal (getf opened :id) (getf updated :id))
-                                          (= 2 (getf updated :revision)) (= 1 (length choices)))
-                                     "search opens the filtered page under the same identity")
-                        (test-assert (eq ':conflict (interaction-tests--answer application opened ':cancel))
-                                     "a stale revision cannot dismiss the current picker")
-                        (test-assert (eq ':accepted (interaction-tests--answer application updated ':choose
-                                                                              :value (getf (first choices) :id)))
-                                     "an opaque choice identifies the selected entry"))))))
-          "the picker returns the native value")
+                        (test-assert (equal "Entry 29" (getf (first (last choices)) :label))
+                                     "A smaller previous page ends immediately before the current page.")
+                        (interaction-tests--answer application updated ':choose :value (getf (first (last choices)) :id)))))))
+          "Paging backwards does not skip the adjacent choice.")
          (funcall event ':interaction-settled)
          (test-assert (equal '(nil :preempted)
                              (interaction-tests--produce
@@ -250,7 +283,7 @@ Test that preemption returns without a choice."
                               (lambda ()
                                 (funcall event ':interaction-opened)
                                 (application-interactions-cancel application :owner "owner" :reason ':preempted))))
-                      "preemption wakes the picker without applying a choice")
+                      "Preemption wakes the picker without applying a choice.")
          (funcall event ':interaction-settled)))))
   nil)
 

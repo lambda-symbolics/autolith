@@ -1961,7 +1961,7 @@ Total worked time joins the meter when every segment fits."
         (meter-width
           (cond
             ((terminal-ui-compacting-p ui)
-               (text-cell-width *terminal-ui-compaction-label*))
+             (text-cell-width *terminal-ui-compaction-label*))
             ((terminal-ui-context-window ui)
              (text-cell-width (terminal-ui--context-compact-text ui)))
             (t
@@ -1985,8 +1985,8 @@ A known total adds the completion percentage when it fits."
              (suffix   (if (and fraction
                                 (>= maximum-width
                                     (+ (text-cell-width label) 5)))
-                            (format nil " ~D%" (floor (* 100 fraction)))
-                            ""))
+                           (format nil " ~D%" (floor (* 100 fraction)))
+                           ""))
              (text     (concatenate 'string label suffix)))
         (termdown:fit-spans
          (list (terminal-span (terminal-ui--annealing-fade-style-at now) text))
@@ -2708,6 +2708,14 @@ indicator with a completion marker."
    :visible-count visible-count
    :initial-id    initial-value))
 
+(-> terminal-ui--picker-query (string t) string)
+(defun terminal-ui--picker-query (query event)
+  "Apply EVENT to QUERY through Clinedi without filtering remote candidates."
+  (let ((session (terminal-ui--picker-session nil :search-p t)))
+    (setf (clinedi:selection-session-query session) query)
+    (clinedi:selection-session-handle-event session event)
+    (clinedi:selection-session-query session)))
+
 (defparameter *terminal-ui-picker-search-hint* "type searches, backspace edits, enter selects, esc cancels"
   "Default hint for a searchable picker.")
 
@@ -3340,6 +3348,7 @@ seen can offer the notice again."
                (terminal-ui-compaction-started-at ui) nil)
          (terminal-ui--paint-live ui)))))
   ui)
+
 (defgeneric terminal-ui-set-annealing-progress (ui progress)
   (:documentation
    "Replace UI's shared annealing progress and request a modeline repaint."))

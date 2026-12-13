@@ -9,7 +9,7 @@
   '(:interaction-opened :interaction-updated :interaction-settled
     :interaction-id :id :revision :kind :title :content :actions :answer-schema :protected-p
     :picker :approval :restart :choices :default-id :label :description :group :entry :message
-    :detail :visible-count :query
+    :tally :detail :argument :description-spans :hint :hint-spans :search-p :visible-count :query
     :argument-schema :action :status :type :enum :properties :required :items
     :string :integer :boolean :object :array :null :max-length :max-items :minimum :maximum
     :choose :cancel :submit :remove :search :next :previous :diagnose :cancel-diagnosis

@@ -1173,11 +1173,37 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
 (-> application--picker-choice (string list) list)
 (defun application--picker-choice (id item)
   "Return the public choice for ITEM, identified by ID."
-  (list* :id id :label (bounded-string (getf item :name) :limit 256)
-         :description (bounded-string (or (getf item :description) "") :limit 384)
-         :detail      (when (stringp (getf item :detail)) (bounded-string (getf item :detail) :limit 256))
-         (if (stringp (getf item :group))
-             (list :group (bounded-string (getf item :group) :limit 128)))))
+  (append (list :id id :label (getf item :name) :description (or (getf item :description) ""))
+          (loop for key in '(:tally :detail :argument :group)
+                for value = (getf item key)
+                when (stringp value)
+                  append (list key value))
+          (when-let ((spans (getf item :description-spans)))
+            (list :description-spans (application-transcript--notice spans)))))
+
+(-> application--picker-check-size
+    (&key (:id string) (:title string) (:content list) (:actions list) (:schemas list)) (integer 0))
+(defun application--picker-check-size (&key id title content actions schemas)
+  "Check the picker event and subscription envelopes against the framing budgets."
+  (let* ((descriptor (list :id id :revision #xffffffffffffffff :kind ':picker :title title
+                           :content content :actions actions :answer-schema schemas))
+         (route      *application-client-route*)
+         (event      (if route
+                         (world-mux--route-event route ':interaction-updated
+                                                :cursor #xffffffffffffffff :data descriptor
+                                                :operation-id *application-interaction-operation-id*)
+                         descriptor)))
+    (flet ((reply-size (status fields)
+             "Return the framed size of one subscription cut with the picker."
+             (world-frame-size
+              (list :reply  :id #xffffffffffffffff
+                    :result (append (list :status status :epoch (when route (world-mux-route-epoch route))
+                                          :cursor #xffffffffffffffff :record-sequence #xffffffffffffffff
+                                          :judgments nil)
+                                    fields)))))
+      (max (world-frame-size event)
+           (reply-size ':reset-required (list :snapshot (list :state (list :interactions (list descriptor)))))
+           (reply-size ':resumed (list :snapshot nil :state nil :interactions (list descriptor)))))))
 
 (-> application--pick-identifier
     (application &key (:title string) (:items list) (:usage string)
@@ -1196,53 +1222,67 @@ closing status if there is no selection."
   (unless items
     (if empty-notice (application-present application (application-hint-line empty-notice)))
     (return-from application--pick-identifier (values nil ':unavailable)))
-  (let* ((identifiers (loop for item in items collect (make-identifier)))
-         (entries     (mapcar #'cons identifiers items))
-         (default     (find-if (lambda (item)
-                                 (or (and initial-value (equal initial-value (getf item :value)))
-                                     (and initial-name (equal initial-name (getf item :name)))))
-                               items))
-         (default-id  (and default (nth (position default items) identifiers)))
-         (choices     (mapcar #'application--picker-choice identifiers items))
-         (matches     choices)
-         (page-size   32)
-         (query       (when (> (length choices) page-size) ""))
-         (offset      (* page-size (floor (or (position default-id identifiers :test #'equal) 0)
-                                          page-size)))
-         (interaction nil))
+  (let* ((identifiers  (loop for item in items collect (make-identifier)))
+         (entries      (mapcar #'cons identifiers items))
+         (default      (find-if (lambda (item)
+                                  (or (and initial-value (equal initial-value (getf item :value)))
+                                      (and initial-name (equal initial-name (getf item :name)))))
+                                items))
+         (default-id   (and default (nth (position default items) identifiers)))
+         (choices      (mapcar #'application--picker-choice identifiers items))
+         (matches      choices)
+         (page-size    (length choices))
+         (paged-p      nil)
+         (query        nil)
+         (offset       0)
+         (previous-end nil)
+         (interaction  nil))
     (labels ((page ()
-               "Return the content, actions and answer schemas for the current page."
-               (let* ((items   (subseq matches offset (min (length matches) (+ offset page-size))))
-                      (ids     (mapcar (lambda (item) (getf item :id)) items))
-                      (actions (list (list :id ':cancel :label cancel-label)))
-                      (schemas (list '(:action :cancel :schema (:type :null)))))
-                 (if ids
-                     (progn
-                       (push '(:id :choose :label "Choose") actions)
-                       (push (list :action ':choose :schema (list :type ':string :enum ids)) schemas)
-                       (if remove-function
-                           (progn
-                             (push '(:id :remove :label "Remove") actions)
-                             (push (list :action ':remove :schema (list :type ':string :enum ids)) schemas)))))
-                 (if (or search-p (> (length entries) page-size))
-                     (progn
-                       (push '(:id :search :label "Search") actions)
-                       (push '(:action :search :schema (:type :string :max-length 256)) schemas)))
-                 (if (> (length matches) (+ offset page-size))
-                     (progn
-                       (push '(:id :next :label "Next page") actions)
-                       (push '(:action :next :schema (:type :null)) schemas)))
-                 (if (plusp offset)
-                     (progn
-                       (push '(:id :previous :label "Previous page") actions)
-                       (push '(:action :previous :schema (:type :null)) schemas)))
-                 (values (list :choices       items
-                               :hint          (if (consp hint) (terminal--spans-text hint) hint)
-                               :visible-count visible-count
-                               :query         query
-                               :count         (length matches)
-                               :default-id    (and (member default-id ids :test #'equal) default-id))
-                         (nreverse actions) (nreverse schemas)))))
+               "Return the content, actions and answer schemas within the wire budgets."
+               (loop
+                 (when previous-end
+                   (setf offset (max 0 (- previous-end page-size))))
+                 (let* ((items   (subseq matches offset (min (length matches) (or previous-end (+ offset page-size)))))
+                        (ids     (mapcar (lambda (item) (getf item :id)) items))
+                        (actions (list (list :id ':cancel :label cancel-label)))
+                        (schemas (list '(:action :cancel :schema (:type :null)))))
+                   (when ids
+                     (push '(:id :choose :label "Choose") actions)
+                     (push (list :action ':choose :schema (list :type ':string :enum ids)) schemas)
+                     (when remove-function
+                       (push '(:id :remove :label "Remove") actions)
+                       (push (list :action ':remove :schema (list :type ':string :enum ids)) schemas)))
+                   (when (and paged-p search-p)
+                     (push '(:id :search :label "Search") actions)
+                     (push '(:action :search :schema (:type :string)) schemas))
+                   (when (> (length matches) (or previous-end (+ offset page-size)))
+                     (push '(:id :next :label "Next page") actions)
+                     (push '(:action :next :schema (:type :null)) schemas))
+                   (when (plusp offset)
+                     (push '(:id :previous :label "Previous page") actions)
+                     (push '(:action :previous :schema (:type :null)) schemas))
+                   (let ((content (list :choices       items
+                                        :hint          (if (consp hint) (terminal--spans-text hint) hint)
+                                        :hint-spans    (when (consp hint) (application-transcript--notice hint))
+                                        :visible-count visible-count
+                                        :search-p      search-p
+                                        :query         query
+                                        :count         (length matches)
+                                        :default-id    (and (member default-id ids :test #'equal) default-id))))
+                     (handler-case
+                         (progn
+                           (application--picker-check-size :id (first identifiers) :title title :content content
+                                                           :actions actions :schemas schemas)
+                           (return (values content (nreverse actions) (nreverse schemas))))
+                       (world-frame-error (condition)
+                         (unless (and (member (world-frame-error-reason condition) '(:size :structure))
+                                      (> page-size 1))
+                           (error condition))
+                         (unless paged-p
+                           (setf paged-p t
+                                 query (when search-p "")
+                                 offset (or (position default-id identifiers :test #'equal) 0)))
+                         (setf page-size (max 1 (floor page-size 2))))))))))
       (unwind-protect
            (loop
              (multiple-value-bind (content actions schemas) (page)
@@ -1280,12 +1320,14 @@ closing status if there is no selection."
                                                  (list* :name (getf choice :label) choice))))))
                     (clinedi:selection-session-handle-event session (list ':insert value))
                     (setf offset 0
+                          previous-end nil
                           query (clinedi:selection-session-query session)
                           matches (selector-items (clinedi:selection-session-selector session)))))
                  (:next
-                  (incf offset page-size))
+                  (setf offset (or previous-end (+ offset page-size))
+                        previous-end nil))
                  (:previous
-                  (decf offset page-size)))))
+                  (setf previous-end offset)))))
         (if interaction (application-interaction-close interaction))))))
 
 (-> application--channel-remove-confirm-items (list) list)
