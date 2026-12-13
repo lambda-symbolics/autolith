@@ -4311,7 +4311,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 command (application-operation--command-invocation command arguments)))))
     (test-assert (terminal-owner-p "model") "argument-free pickers take terminal ownership")
     (test-assert (terminal-owner-p "permissions") "the permission picker takes terminal ownership")
-    (test-assert (terminal-owner-p "model" "gpt-5.6-luna") "explicit model changes own the effort picker")
+    (test-assert (not (terminal-owner-p "model" "gpt-5.6-luna")) "explicit model changes do not require exclusive input")
     (test-assert (terminal-owner-p "open") "the channel selector owns its terminal")
     (test-assert (not (terminal-owner-p "compact")) "nonmodal commands retain responsive input")
     (test-assert (terminal-owner-p "auth") "authentication owns terminal mode"))
