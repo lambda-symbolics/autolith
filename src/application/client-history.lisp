@@ -420,25 +420,31 @@
     (when-let ((catalogue (world-server-catalogue server)))
       (world-catalogue-mention-world catalogue))))
 
-(-> application-transcript--mentions (world string) list)
-(defun application-transcript--mentions (world text)
+(-> application-transcript--mention-resolver (world) function)
+(defun application-transcript--mention-resolver (world)
+  "Return a name-first participant resolver with a lazy active-name index."
+  (let ((name-index nil))
+    (lambda (name)
+      (world-message-participant
+       world name :name-first-p t
+       :name-index              (or name-index (setf name-index (world--participant-name-index world)))))))
+
+(-> application-transcript--mentions (world string &key (:resolve function)) list)
+(defun application-transcript--mentions (world text &key (resolve (application-transcript--mention-resolver world)))
   "Bind distinct labels in TEXT to current participants. Renderers locate prose occurrences."
   (let ((seen     (make-hash-table :test #'equal))
         (bindings nil))
     (loop for at = (position #\@ text) then (position #\@ text :start end)
           while at
           for end = (world-mention-end text at)
-          while (and (< (hash-table-count seen) 64) (< (length bindings) 16))
-          when (and (world-mention-boundary-p text at) (<= 1 (- end at 1) *world-handle-limit*))
+          when (and (world-mention-boundary-p text at) (> end (1+ at)))
             do (let ((label (subseq text at end)))
                  (unless (gethash label seen)
                    (setf (gethash label seen) t)
-                   (when-let ((participant (handler-case
-                                               (world-message-participant world (subseq label 1) :name-first-p t)
-                                             (world-error () nil))))
-                     (let ((identifier (participant-identifier participant)))
-                       (when (<= 1 (length identifier) 128)
-                         (push (list :label label :participant-id (copy-seq identifier)) bindings)))))))
+                   (when-let ((participant (handler-case (funcall resolve (subseq label 1))
+                                            (world-error () nil))))
+                     (push (list :label label :participant-id (copy-seq (participant-identifier participant)))
+                           bindings)))))
     (nreverse bindings)))
 
 (-> application-transcript--mention-text (list) (option string))
@@ -457,11 +463,12 @@
     (let ((changed nil)
           (person  (world-human-participant world))
           (agent   (find ':agent (world-channel-residents world channel) :key #'participant-kind))
+          (resolve (application-transcript--mention-resolver world))
           (copy    (copy-list packet)))
       (setf (getf copy :records)
             (loop for record in (getf packet :records)
                   for text = (application-transcript--mention-text record)
-                  for mentions = (and text (application-transcript--mentions world text))
+                  for mentions = (and text (application-transcript--mentions world text :resolve resolve))
                   for data = (getf record :data)
                   for author = (when (and (not (getf data :author))
                                           (or (eq (getf record :kind) ':message)

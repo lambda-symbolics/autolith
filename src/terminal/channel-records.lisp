@@ -472,8 +472,7 @@ Commit parser offsets after successful replacement."
                    (if (and (eq (getf record :kind) ':tool-result)
                             (not (gethash key (fullscreen-terminal-ui-presentation-records ui))))
                        ;; Defer a result at a page boundary until its call arrives.
-                       (when (< (length (terminal-channel-records-unmatched renderer)) 128)
-                         (push record (terminal-channel-records-unmatched renderer)))
+                       (push record (terminal-channel-records-unmatched renderer))
                        (progn
                          (setf (gethash id resident) block)
                          (terminal-ui-fullscreen--apply-presentations ui (list presentation)))))))

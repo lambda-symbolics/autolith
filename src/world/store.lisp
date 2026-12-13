@@ -783,13 +783,26 @@ The inbox is :/inbox. Its children start directly at :/."
        (error 'world-error :message (format nil "No channel has the exact path ~S." path)
               :pathname nil :operation ':resolve :identifier path)))))
 
-(-> world--participant-name-target (world string) (option participant))
-(defun world--participant-name-target (world name)
-  "Resolve an active participant NAME exactly, reporting ambiguous channel addresses."
-  (let ((matches (world--participants-where world
-                                           (lambda (participant)
-                                             (and (participant-residence participant)
-                                                  (string-equal name (participant-name participant)))))))
+(-> world--participant-name-index (world) hash-table)
+(defun world--participant-name-index (world)
+  "Return active participants indexed by case-insensitive name."
+  (let ((index (make-hash-table :test #'equalp)))
+    (loop for participant being the hash-values of (world--participant-table world)
+          when (participant-residence participant)
+            do (push participant (gethash (participant-name participant) index)))
+    index))
+
+(-> world--participant-name-target (world string &key (:name-index (option hash-table))) (option participant))
+(defun world--participant-name-target (world name &key name-index)
+  "Resolve an active participant NAME exactly.
+Signal WORLD-ERROR for ambiguous names.
+NAME-INDEX optionally contains active participants grouped by case-insensitive name."
+  (let ((matches (if name-index
+                     (gethash name name-index)
+                     (world--participants-where world
+                                                (lambda (participant)
+                                                  (and (participant-residence participant)
+                                                       (string-equal name (participant-name participant))))))))
     (when (rest matches)
       (error 'world-error :pathname nil :operation ':resolve :identifier name
              :message (format nil "Agent name ~S is ambiguous. Candidates:~%~{  ~A~^~%~}" name

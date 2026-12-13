@@ -546,24 +546,26 @@ With NOTIFY-P, notify their hosts except LOCAL-CHANNEL, which the caller serves.
 ;;;; -- Mentions --
 
 (-> world-message-participant
-    (world string &key (:sender (option participant)) (:name-first-p boolean)) (option participant))
-(defun world-message-participant (world designator &key sender name-first-p)
+    (world string &key (:sender (option participant)) (:name-first-p boolean) (:name-index (option hash-table)))
+    (option participant))
+(defun world-message-participant (world designator &key sender name-first-p name-index)
   "Return the participant DESIGNATOR names by identifier, display identifier or unique name.
 
 With NAME-FIRST-P, an explicit @name takes precedence over a matching ID.
 With SENDER, @parent names the participant its message to its parent
-reaches; see `world-message-parent-recipient'."
+reaches; see `world-message-parent-recipient'.
+NAME-INDEX optionally contains active participants grouped by case-insensitive name."
   (let ((canonical (handler-case (identifier-normalize designator)
                      (identifier-error ()
                        nil))))
     (or (and sender
              (world-handle-reserved-p designator)
              (world-message-parent-recipient world sender))
-        (and name-first-p (world--participant-name-target world designator))
+        (and name-first-p (world--participant-name-target world designator :name-index name-index))
         (let ((participant (or (world-participant-find world designator)
                                (and canonical (world-participant-find world canonical)))))
           (and participant (participant-residence participant) participant))
-        (and (not name-first-p) (world--participant-name-target world designator)))))
+        (and (not name-first-p) (world--participant-name-target world designator :name-index name-index)))))
 
 (-> world-message-parent-recipient (world participant) (option participant))
 (defun world-message-parent-recipient (world sender)

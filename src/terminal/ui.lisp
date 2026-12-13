@@ -2336,10 +2336,14 @@ Each entry in MENTIONS contains a name, a style, and optionally a participant ID
                        (resolve
                         (terminal-ui--mention-decorator resolve))
                        (mentions
-                        (terminal-ui--mention-decorator
-                          (lambda (name)
-                            (let ((mention (assoc name mentions :test #'string=)))
-                              (values (second mention) (third mention)))))))))
+                        (let ((bindings (make-hash-table :test #'equal)))
+                          (dolist (mention mentions)
+                            (unless (gethash (first mention) bindings)
+                              (setf (gethash (first mention) bindings) mention)))
+                          (terminal-ui--mention-decorator
+                           (lambda (name)
+                             (let ((mention (gethash name bindings)))
+                               (values (second mention) (third mention))))))))))
 
 (-> terminal-ui--markdown-advance
     (list integer &key (:state list) (:base-directory pathname)) (values list list list boolean))
