@@ -37,7 +37,8 @@
                    (declare (ignore cursor operation-id))
                    (test-assert (eq candidate route) "only the originating route receives fact interaction events")
                    (when (member topic '(:interaction-opened :interaction-updated))
-                     (setf descriptor data))
+                      (let ((*world-frame-keywords* (world-mux--wire-table)))
+                        (setf descriptor (world-frame-decode (world-frame-encode data)))))
                    t))
            (list 'application-interaction-await
                  (lambda (interaction)
@@ -62,6 +63,13 @@
 (defun fact-manager-tests--choices (descriptor)
   "Return the choice identities in DESCRIPTOR."
   (mapcar (lambda (choice) (getf choice :id)) (getf (getf descriptor :content) :choices)))
+
+(-> fact-manager-tests--text (list &key (:report-p boolean)) string)
+(defun fact-manager-tests--text (descriptor &key report-p)
+  "Return the semantic explanation or result text in DESCRIPTOR."
+  (let* ((content (getf descriptor :content))
+         (spans   (if report-p (getf content :message) (getf (getf content :detail) :spans))))
+    (format nil "~{~A~}" (mapcar (lambda (span) (getf span :text)) spans))))
 
 (-> fact-manager-tests--draft (list) hash-table)
 (defun fact-manager-tests--draft (descriptor)
@@ -89,12 +97,12 @@
        (list (lambda (descriptor)
                (setf first-page (fact-manager-tests--choices descriptor))
                (test-assert (and first-page (< (length first-page) 18)) "the browse revision contains one page")
-               (values ':next))
+               (values ':window (json-object "index" 16 "top" 8 "limit" 16)))
              (lambda (descriptor)
                (let ((choices (fact-manager-tests--choices descriptor)))
-                 (test-assert (and (= 18 (+ (length first-page) (length choices)))
-                                   (not (intersection first-page choices :test #'equal)))
-                              "the second page completes the inventory"))
+                  (test-assert (and (= 18 (length (union first-page choices :test #'equal)))
+                                    (intersection first-page choices :test #'equal))
+                               "overlapping windows include the next rows without losing the previous anchor"))
                (test-assert (eq ':invalid-arguments
                                 (fact-manager-tests--answer-error
                                  (lambda () (fact-manager-tests--answer application descriptor ':inspect
@@ -115,7 +123,7 @@
                  (test-assert (= 1 (length choices)) "search matches fact content")
                  (values ':inspect (first choices))))
              (lambda (descriptor)
-               (test-assert (search "searchable-body-16" (getf (getf descriptor :content) :message))
+                (test-assert (search "searchable-body-16" (fact-manager-tests--text descriptor))
                             "the selected fact is displayed")
                (values ':back))
              (lambda (descriptor)
@@ -209,7 +217,7 @@ Test that confirming retraction withdraws a dependent fact."
          (lambda () (application-operation-invoke (application-operation-find application 'fact)
                                                   application (list (fact-manager-item-key derived))))
          (list (lambda (descriptor)
-                 (test-assert (and (search "manager-copy" (getf (getf descriptor :content) :message))
+                  (test-assert (and (search "manager-copy" (fact-manager-tests--text descriptor))
                                    (notany (lambda (action) (member (getf action :id) '(:edit :forget)))
                                            (getf descriptor :actions)))
                               "a derived fact exposes its rule and no mutation actions")
@@ -217,7 +225,7 @@ Test that confirming retraction withdraws a dependent fact."
       (fact-manager-tests--drive
        application (lambda () (application-fact-manager application :identifier claim))
        (list (lambda (descriptor)
-               (test-assert (search "direct copies 1" (getf (getf descriptor :content) :message))
+                (test-assert (search "direct copies 1" (fact-manager-tests--text descriptor))
                             "the detail for the direct fact lists the dependent fact")
                (values ':forget))
              (lambda (descriptor)
@@ -228,7 +236,7 @@ Test that confirming retraction withdraws a dependent fact."
              (lambda (descriptor) (declare (ignore descriptor)) (values ':confirm))
              (lambda (descriptor)
                (test-assert (and (not (fact-find configuration claim))
-                                 (search "direct copies 1" (getf (getf descriptor :content) :message)))
+                                 (search "direct copies 1" (fact-manager-tests--text descriptor :report-p t)))
                             "confirmed retraction reports the withdrawn dependent fact")
                (values ':cancel))))))
   nil)

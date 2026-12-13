@@ -132,6 +132,8 @@ optional fields, and whether the method can change state.")
     :string :integer :boolean :command :external-tool :channel-deletion :preempted
     :fact-manager :choice-action :form-action :initial-value :multiline-p :inspect
     :new :refresh :all :workspace :global :personal :edit :forget :back :save :confirm :input :fields
+    :mode :browse :scopes :focus :current :supported :stale :conflicted :expired :unverified
+    :failure :emphasis :link :syntax-keyword :syntax-number :timestamp-time
     :approvals :protected-interactions :callback-failed :resync-required
     :server-version :scope-expired :navigate :remove :stale-incarnation
     :required :properties :channel-exit :transition-mismatch

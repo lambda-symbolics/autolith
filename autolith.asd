@@ -413,6 +413,7 @@
                                           (:file "startup/usage")
                                           (:file "world/transport/subscription")
                                           (:file "terminal/channel-records")
+                                          (:file "world/transport/view-facts")
                                           (:file "world/transport/view-interactions")
                                           (:file "world/transport/view")
                                           (:file "world/transport/view-history")

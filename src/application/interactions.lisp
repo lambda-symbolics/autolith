@@ -213,6 +213,16 @@ supplied, require that revision number. Return two NIL values if the update fail
            (application-interaction--publish-locked interaction ':interaction-updated)
            (values t (getf descriptor :revision))))))))
 
+(-> application-interaction-revises-p (list (option keyword)) boolean)
+(defun application-interaction-revises-p (descriptor action)
+  "Return true if ACTION awaits another revision of DESCRIPTOR."
+  (not (null (and action
+                  (case (getf descriptor :kind)
+                    (:fact-manager
+                     (not (eq action ':cancel)))
+                    (:picker
+                     (member action '(:search :next :previous))))))))
+
 (-> application-interaction--close-locked (application-interaction keyword &key (:preserve-answer-p boolean)) null)
 (defun application-interaction--close-locked (interaction reason &key preserve-answer-p)
   "Close INTERACTION under the hub lock and notify the waiter.
@@ -227,10 +237,9 @@ PRESERVE-ANSWER-P is false, discard the answer. Return NIL."
         (setf (application-interaction-answer-taken-p interaction) t
               (application-interaction-value interaction) nil))
       (remhash (getf descriptor :id) (client-hub-interactions hub))
-      ;; The picker may close before the requested page is available.
+      ;; Close clients that still await the revision after an accepted answer.
       (when (or (null (application-interaction-action interaction))
-                (and (eq (getf descriptor :kind) ':picker)
-                     (member (application-interaction-action interaction) '(:search :next :previous))))
+                (application-interaction-revises-p descriptor (application-interaction-action interaction)))
         (application-interaction--publish-locked interaction ':interaction-settled :status reason))
       (condition-notify (application-interaction-condition-variable interaction))))
   nil)

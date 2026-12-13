@@ -3,16 +3,14 @@
 ;;;; -- Fact Manager Interaction --
 
 (defparameter *fact-manager-page-size* 16
-  "The most facts in one browse descriptor.")
+  "The initial number of rows in a fact manager window.")
 
-(-> fact-manager--message ((option string) list) string)
-(defun fact-manager--message (notice spans)
-  "Return a bounded plain message from NOTICE and the text of SPANS."
-  (bounded-string
-   (with-output-to-string (stream)
-     (when notice (format stream "~A~%~%" notice))
-     (dolist (span spans) (write-string (terminal-span-text span) stream)))
-   :limit 16000))
+(-> fact-manager--spans (list) list)
+(defun fact-manager--spans (spans)
+  "Encode semantic SPANS without changing their text or styles."
+  (mapcar (lambda (span)
+            (append (list :style (terminal-span-style span) :text (terminal-span-text span))
+                    (when (termdown:widget-p span) (list :action (termdown:widget-action span))))) spans))
 
 (-> fact-manager--arguments (string list list) list)
 (defun fact-manager--arguments (title content actions)
@@ -33,43 +31,35 @@
                                  terms)))
                    items)))
 
-(-> fact-manager--browse (list &key (:query string) (:scope keyword) (:offset integer) (:notice (option string))) list)
-(defun fact-manager--browse (items &key query scope offset notice)
-  "Describe a page of ITEMS and the actions available to browse them."
-  (let* ((total   (length items))
-         (end     (min total (+ offset *fact-manager-page-size*)))
-         (page    (subseq items offset end))
+(-> fact-manager--browse
+    (list &key (:query string) (:scope keyword) (:offset integer) (:limit integer)
+     (:selected (option fact-manager-item)) (:detail list) (:notice list) (:total integer) (:scopes list)
+     (:focus keyword)) list)
+(defun fact-manager--browse (items &key query scope offset limit selected detail notice total scopes focus)
+  "Describe a filtered window and the selected semantic preview of ITEMS."
+  (let* ((page    (subseq items offset (min (length items) (+ offset limit))))
          (choices (loop for item in page
-                        collect (list :id          (fact-manager-item-key item)
-                                      :label       (bounded-string (fact-manager-item-title item) :limit 200)
-                                      :description (format nil "~(~A~) · ~(~A~)"
-                                                           (fact-manager-item-scope item)
-                                                           (fact-manager-item-status item)))))
-         (ids     (loop for choice in choices collect (getf choice :id))))
+                        collect (list :id (fact-manager-item-key item) :label (fact-manager-item-title item)
+                                      :scope (fact-manager-item-scope item) :status (fact-manager-item-status item))))
+         (ids     (mapcar (lambda (choice) (getf choice :id)) choices)))
     (fact-manager--arguments
      "Facts"
-     (list :message (format nil "~@[~A~%~%~]Scope: ~(~A~). ~A" notice scope
-                             (if page (format nil "~D to ~D of ~D facts" (1+ offset) end total)
-                                 "No matching facts."))
-           :choices choices :choice-action ':inspect
-           :input   (list :action ':search :initial-value query :label "Search"))
-     (append (when ids (list (list ':inspect "Inspect" (list :type ':string :enum ids))))
-             '((:search "Search" (:type :string :max-length 1024)) (:new "New fact") (:refresh "Refresh"))
-             (when (plusp offset) '((:previous "Previous page")))
-             (when (< end total) '((:next "Next page")))
-             (remove scope '((:all "All scopes") (:workspace "Workspace") (:global "Global")
-                             (:personal "Personal")) :key #'first)
-             '((:cancel "Close"))))))
-
-(-> fact-manager--detail-arguments (application fact-manager-item (option string)) list)
-(defun fact-manager--detail-arguments (application item notice)
-  "Describe the evidence for ITEM and include actions to edit or forget the fact if allowed."
-  (fact-manager--arguments
-   (bounded-string (fact-manager-item-title item) :limit 200)
-   (list :message (fact-manager--message notice (application-fact-manager-detail application item)))
-   (append (when (application-fact-manager-editable-p item) '((:edit "Edit")))
-           (when (application-fact-manager-deletable-p item) '((:forget "Forget")))
-           '((:back "Back to facts") (:cancel "Close")))))
+     (list :mode ':browse :query query :scope scope :scopes scopes :focus focus
+             :count (length items) :total total :offset offset :limit limit
+             :choices choices :default-id (and selected (fact-manager-item-key selected))
+             :detail detail :message notice)
+     (append (when ids
+               (list (list ':inspect "Inspect" (list :type ':string :enum ids))
+                     (list ':window "Window"
+                           (list :type ':object :required '("index" "top" "limit")
+                                 :properties (list (list "index" (list :type ':integer :minimum 0 :maximum (1- (length items))))
+                                                   (list "top" '(:type :integer :minimum 0))
+                                                   (list "limit" '(:type :integer :minimum 1)))))))
+             '((:search "Search" (:type :string)) (:new "New fact") (:refresh "Refresh"))
+             (when (and selected (application-fact-manager-editable-p selected)) '((:edit "Edit")))
+             (when (and selected (application-fact-manager-deletable-p selected)) '((:forget "Forget")))
+             (loop for candidate in scopes unless (eq candidate scope) collect (list candidate (string-capitalize candidate)))
+             '((:back "Back to facts") (:cancel "Close"))))))
 
 (-> fact-manager--initial-draft ((option fact-manager-item)) hash-table)
 (defun fact-manager--initial-draft (item)
@@ -93,15 +83,12 @@
           :properties (loop for field in fields
                             collect (list field (list :type ':string :max-length *fact-content-limit*))))))
 
-(-> fact-manager--editor ((option fact-manager-item) hash-table (option string)) list)
+(-> fact-manager--editor ((option fact-manager-item) hash-table list) list)
 (defun fact-manager--editor (item draft notice)
   "Return the description of the editor for ITEM. Populate the fields from DRAFT."
   (fact-manager--arguments
    (if item "Edit fact" "New fact")
-   (list :message     (or notice
-                          (if (and item (node-proposition (fact-manager-item-data item)))
-                              "Edit the optional title and content."
-                              "Enter content and an optional title."))
+   (list :mode ':edit :message notice :default-id (and item (fact-manager-item-key item))
          :form-action ':save
          :fields      (loop for (id label) in
                             `(("title" "Title") ("tags" "Tags (comma separated)")
@@ -118,8 +105,8 @@
   "Ask for confirmation before forgetting ITEM."
   (fact-manager--arguments
    "Forget fact"
-   (list :message (format nil "Forget ~A? Dependent facts may become stale or stop holding."
-                          (bounded-string (fact-manager-item-title item) :limit 200)))
+   (list :mode ':forget :default-id (fact-manager-item-key item)
+         :label (fact-manager-item-title item))
    '((:confirm "Forget fact") (:back "Back") (:cancel "Close"))))
 
 (-> fact-manager--save-draft (application (option fact-manager-item) hash-table) fact)
@@ -148,77 +135,117 @@
 (-> application-fact-manager (application &key (:query (option string)) (:identifier (option string))) null)
 (defun application-fact-manager (application &key query identifier)
   "Browse, inspect and edit visible facts through a connection-owned interaction."
-  (let ((items (application-fact-manager-items application))
-        (query (bounded-string (or query "") :limit 1024))
-        (scope ':all) (offset 0) (mode ':browse) item draft notice interaction)
-    (when identifier
-      (multiple-value-bind (fact status) (application-fact--resolve (application-configuration application) identifier)
-        (cond
-          ((eq status ':found)
-           (setf item (find (node-identifier fact) items :key #'fact-manager-item-identifier :test #'equal))
-           (when item (setf mode ':detail)))
-          (t
-           (setf query (bounded-string identifier :limit 1024)
-                 notice (if (eq status ':ambiguous) "More than one fact matches this ID."
-                            "No fact matches this ID."))))))
-    (unwind-protect
-         (loop
-           (let* ((matches  (fact-manager--browse-items items query scope))
-                  (page-end (min (length matches) (+ offset *fact-manager-page-size*)))
-                  (arguments
-                    (ecase mode
-                      (:browse
-                       (fact-manager--browse matches :query query :scope scope :offset offset :notice notice))
-                      (:detail
-                       (fact-manager--detail-arguments application item notice))
-                      (:edit
-                       (fact-manager--editor item draft notice))
+  (let* ((items   (application-fact-manager-items application))
+         (query   (or query ""))
+         (scope   ':all)
+         (matches (fact-manager--browse-items items query scope))
+         (offset 0) (limit *fact-manager-page-size*) (index 0) (mode ':browse) (focus ':list)
+         item draft notice interaction preview-item preview)
+    (labels ((reconcile (&optional selected-key)
+               "Retain the selected key and clamp the window after an inventory change."
+               (setf index (or (and selected-key
+                                   (position selected-key matches :key #'fact-manager-item-key :test #'equal))
+                              (min index (max 0 (1- (length matches)))))
+                     item (nth index matches)
+                     offset (min offset (max 0 (- (length matches) limit))))
+               (unless (<= offset index (+ offset (1- limit)))
+                 (setf offset (max 0 (- index (floor limit 2))))))
+
+             (refilter (&optional selected-key)
+               "Apply server filtering once after the query, scope or inventory changes."
+               (setf matches (fact-manager--browse-items items query scope))
+               (reconcile selected-key))
+
+             (reload-items (&optional selected-key)
+               "Capture current facts and retain SELECTED-KEY if it is visible."
+               (setf items (application-fact-manager-items application))
+               (refilter selected-key))
+
+             (selected-preview ()
+               "Compute evidence only for the selected captured fact."
+               (unless (eq item preview-item)
+                 (setf preview-item item
+                       preview (when item (fact-manager--spans (application-fact-manager-detail application item)))))
+               (when item (list :id (fact-manager-item-key item) :spans preview))))
+      (when identifier
+        (multiple-value-bind (fact status) (application-fact--resolve (application-configuration application) identifier)
+          (if (eq status ':found)
+            (progn
+              (reconcile (resource-item-uri "fact" (node-identifier fact)))
+              (setf focus ':detail))
+            (progn
+              (setf query identifier
+                    notice (fact-manager--spans
+                            (list (terminal-span ':notice
+                                                 (if (eq status ':ambiguous) "Ambiguous ID. Use / to enter more characters."
+                                                     "No fact matches this ID.")))))
+              (refilter)))))
+      (reconcile)
+      (unwind-protect
+           (loop
+             (let* ((arguments
+                      (ecase mode
+                        (:browse
+                         (fact-manager--browse
+                          matches :query query :scope scope :offset offset :limit limit :selected item
+                          :detail (selected-preview) :notice notice :total (length items) :focus focus
+                          :scopes (if (find ':personal items :key #'fact-manager-item-scope)
+                                      '(:all :workspace :global :personal) '(:all :workspace :global))))
+                        (:edit
+                         (fact-manager--editor item draft notice))
+                        (:forget
+                         (fact-manager--confirmation item)))))
+               (unless (if interaction
+                           (apply #'application-interaction-revise interaction arguments)
+                           (setf interaction (apply #'application-interaction-open application :kind ':fact-manager arguments)))
+                 (return))
+               (multiple-value-bind (action value reason) (application-interaction-await interaction)
+                 (unless (and (eq reason ':accepted) (not (eq action ':cancel))) (return))
+                (unless (eq action ':window) (setf notice nil))
+                (handler-case
+                    (ecase action
+                      (:inspect
+                       (setf index (position value matches :start offset :end (min (length matches) (+ offset limit))
+                                             :key #'fact-manager-item-key :test #'equal)
+                             item (nth index matches)))
+                      (:window
+                       (setf index (gethash "index" value)
+                             limit (gethash "limit" value)
+                           offset (max 0 (min (gethash "top" value) index)))
+                       (reconcile))
+                      (:search
+                       (let ((key (and item (fact-manager-item-key item))))
+                         (setf query value index 0 offset 0)
+                         (refilter key)))
+                      ((:all :workspace :global :personal)
+                       (let ((key (and item (fact-manager-item-key item))))
+                         (setf scope action offset 0)
+                         (refilter key)))
+                      (:refresh
+                       (reload-items (and item (fact-manager-item-key item)))
+                       (setf notice (fact-manager--spans (list (terminal-span ':success "Facts reloaded.")))))
+                      ((:new :edit)
+                       (when (eq action ':new) (setf item nil))
+                       (setf draft (fact-manager--initial-draft item) mode ':edit))
+                      (:back
+                       (setf mode ':browse draft nil)
+                       (reconcile))
+                      (:save
+                       (setf draft value)
+                       (let* ((fact (fact-manager--save-draft application item draft))
+                              (key  (resource-item-uri "fact" (node-identifier fact))))
+                         (setf scope (fact-scope fact))
+                         (reload-items key)
+                         (setf draft nil mode ':browse
+                               notice (fact-manager--spans (list (terminal-span ':success "Fact saved."))))))
                       (:forget
-                       (fact-manager--confirmation item)))))
-             (unless (if interaction
-                         (apply #'application-interaction-revise interaction arguments)
-                         (setf interaction (apply #'application-interaction-open application :kind ':fact-manager arguments)))
-               (return))
-             (multiple-value-bind (action value reason) (application-interaction-await interaction)
-               (unless (and (eq reason ':accepted) (not (eq action ':cancel))) (return))
-               (setf notice nil)
-               (handler-case
-                   (ecase action
-                     (:inspect
-                      (setf item (find value matches :start offset :end page-end
-                                       :key #'fact-manager-item-key :test #'equal)
-                            mode ':detail))
-                     (:search
-                      (setf query value offset 0))
-                     ((:all :workspace :global :personal)
-                      (setf scope action offset 0))
-                     (:next
-                      (incf offset *fact-manager-page-size*))
-                     (:previous
-                      (decf offset *fact-manager-page-size*))
-                     (:refresh
-                      (setf items (application-fact-manager-items application) offset 0))
-                     ((:new :edit)
-                      (when (eq action ':new) (setf item nil))
-                      (setf draft (fact-manager--initial-draft item) mode ':edit))
-                     (:back
-                      (setf mode (if (and item (member mode '(:edit :forget))) ':detail ':browse)
-                            draft nil))
-                     (:save
-                      (setf draft value)
-                      (let ((fact (fact-manager--save-draft application item draft)))
-                        (setf items  (application-fact-manager-items application)
-                              item   (find (node-identifier fact) items :key #'fact-manager-item-identifier :test #'equal)
-                              offset 0 draft nil mode (if item ':detail ':browse) notice "Fact saved.")))
-                     (:forget
-                      (setf mode ':forget))
-                     (:confirm
-                      (setf mode ':detail)
-                      (let ((report (application-fact-manager-forget application item)))
-                        (setf notice (fact-manager--message nil report)
-                              items  (application-fact-manager-items application)
-                              offset 0 item nil mode ':browse))))
-                 (autolith-error (condition)
-                   (setf notice (bounded-string (princ-to-string condition) :limit 1000)))))))
-      (when interaction (application-interaction-close interaction))))
+                       (setf mode ':forget))
+                      (:confirm
+                       (let ((report (application-fact-manager-forget application item)))
+                         (reload-items)
+                         (setf notice (fact-manager--spans report) mode ':browse))))
+                  (autolith-error (condition)
+                    (when (eq mode ':forget) (setf mode ':browse))
+                    (setf notice (fact-manager--spans (list (terminal-span ':failure (princ-to-string condition))))))))))
+        (when interaction (application-interaction-close interaction)))))
   nil)
