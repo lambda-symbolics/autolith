@@ -3,17 +3,12 @@
 ;;;; -- Fullscreen Viewport --
 
 (defparameter *fullscreen-transcript-character-limit* 4194304
-  "The maximum characters of transcript text, display and rows kept in the viewport.
-
-When output exceeds the limit, older output is evicted and can be loaded with (history).")
+  "The maximum characters of transcript text, display and rows kept in the viewport.")
 
 (defclass fullscreen-terminal-ui (terminal-ui)
   ((viewport :initform      nil
              :accessor      fullscreen-terminal-ui-viewport
              :documentation "The reflowing transcript, its scroll position and its last layout.")
-   (evicted-sequences :initform      (make-hash-table :test #'equal)
-                      :reader        fullscreen-terminal-ui-evicted-sequences
-                      :documentation "The newest evicted durable sequence by conversation identifier.")
    (history-function :initform      nil
                      :accessor      fullscreen-terminal-ui-history-function
                      :type          (option function)
@@ -106,18 +101,6 @@ When output exceeds the limit, older output is evicted and can be loaded with (h
    :evict-function  (lambda (identifiers)
                       (terminal-ui-fullscreen--forget-evicted ui identifiers))))
 
-(-> terminal-ui-fullscreen--forget-sequence (fullscreen-terminal-ui t &key (:older-p boolean)) null)
-(defun terminal-ui-fullscreen--forget-sequence (ui identifier &key (older-p t))
-  "Forget IDENTIFIER, advancing its disk cursor only for eviction at the older edge."
-  (terminal-ui--forget-finalized ui identifier)
-  (when (and older-p (consp identifier) (eq (first identifier) ':conversation)
-             (integerp (third identifier)))
-    (let ((owner (second identifier)))
-      (setf (gethash owner (fullscreen-terminal-ui-evicted-sequences ui))
-            (max (third identifier)
-                 (gethash owner (fullscreen-terminal-ui-evicted-sequences ui) 0)))))
-  nil)
-
 (-> terminal-ui-fullscreen--identifiers (fullscreen-terminal-ui list) list)
 (defun terminal-ui-fullscreen--identifiers (ui identifiers)
   "Return the semantic identities associated with the chunk IDENTIFIERS."
@@ -127,8 +110,8 @@ When output exceeds the limit, older output is evicted and can be loaded with (h
          append (or (getf record :identifiers) (list identifier)))
    :test #'equal))
 
-(-> terminal-ui-fullscreen--forget-evicted (fullscreen-terminal-ui list &key (:older-p boolean)) null)
-(defun terminal-ui-fullscreen--forget-evicted (ui identifiers &key (older-p t))
+(-> terminal-ui-fullscreen--forget-evicted (fullscreen-terminal-ui list) null)
+(defun terminal-ui-fullscreen--forget-evicted (ui identifiers)
   "Forget evicted chunks, their associated outcomes and all resident identity aliases."
   (let ((index (fullscreen-terminal-ui-presentation-records ui)))
     (dolist (identifier identifiers)
@@ -142,8 +125,8 @@ When output exceeds the limit, older output is evicted and can be loaded with (h
             (when (and key (eq record (gethash key index)))
               (remhash key index)))
           (dolist (outcome (getf record :identifiers))
-            (terminal-ui-fullscreen--forget-sequence ui outcome :older-p older-p))))
-      (terminal-ui-fullscreen--forget-sequence ui identifier :older-p older-p)))
+            (terminal-ui--forget-finalized ui outcome))))
+      (terminal-ui--forget-finalized ui identifier)))
   nil)
 
 (defmethod terminal-ui--note-finalized-output ((ui fullscreen-terminal-ui) identifiers)
@@ -152,13 +135,6 @@ When output exceeds the limit, older output is evicted and can be loaded with (h
       (push (list ':tag identifiers) (fullscreen-terminal-ui-deferred-operations ui))
       (terminal-ui-fullscreen--tag-last ui identifiers))
   nil)
-
-(defmethod terminal-ui-take-evicted-sequence ((ui fullscreen-terminal-ui) owner)
-  "Return and clear the newest evicted sequence of conversation OWNER."
-  (with-terminal-ui-locked (ui)
-    (let ((sequence (gethash owner (fullscreen-terminal-ui-evicted-sequences ui))))
-      (remhash owner (fullscreen-terminal-ui-evicted-sequences ui))
-      sequence)))
 
 (-> terminal-ui-fullscreen-invalidate (fullscreen-terminal-ui) null)
 (defun terminal-ui-fullscreen-invalidate (ui)
@@ -187,7 +163,6 @@ When output exceeds the limit, older output is evicted and can be loaded with (h
     (setf (fullscreen-terminal-ui-deferred-operations ui) nil
           (fullscreen-terminal-ui-deferred-base-group ui) nil)
     (terminal-ui--clear-finalized ui)
-    (clrhash (fullscreen-terminal-ui-evicted-sequences ui))
     (terminal-ui-fullscreen-invalidate ui)
     (when (terminal-ui-started-p ui)
       (terminal-ui--paint-live ui)))
@@ -382,16 +357,11 @@ screen after leaving the alternate buffer."
     (fullscreen-terminal-ui &key (:top integer) (:total integer) (:space integer))
     string)
 (defun terminal-ui-fullscreen--position-text (ui &key top total space)
-  "Return LIVE while UI follows its newest output, or its visible rows out of TOTAL.
-
-The first rows of a transcript that evicted output also say how to load it."
+  "Return LIVE while following the newest output, or the visible row range out of TOTAL."
   (let ((viewport (fullscreen-terminal-ui-viewport ui)))
     (if (clinedi:transcript-viewport-following-p viewport)
         "LIVE"
-        (format nil "~:[~;(history) loads earlier · ~]~D-~D / ~D"
-                (and (zerop top)
-                     (plusp (clinedi:transcript-viewport-evicted-count viewport)))
-                (1+ top) (min total (+ top space)) total))))
+        (format nil "~D-~D / ~D" (1+ top) (min total (+ top space)) total))))
 
 (-> terminal-ui-fullscreen--prompt-prefix
     (fullscreen-terminal-ui &key (:width integer) (:limit (integer 0)) (:now (option real)))
@@ -523,7 +493,7 @@ row that still overruns instead of scrolling."
         (terminal-ui--remember-finalized ui (terminal-ui-fullscreen--identifiers ui identifiers)
                                          :note-output-p nil))
       (dolist (identifiers dropped)
-        (terminal-ui-fullscreen--forget-evicted ui identifiers :older-p nil)))
+        (terminal-ui-fullscreen--forget-evicted ui identifiers)))
     (terminal-ui--paint-live ui))
   nil)
 
@@ -531,8 +501,7 @@ row that still overruns instead of scrolling."
 (defun terminal-ui-fullscreen--request-history (ui navigation)
   "Defer NAVIGATION until the UI owner has loaded an earlier durable page."
   (when (and (fullscreen-terminal-ui-history-function ui)
-             (or (fullscreen-terminal-ui-history-more-p ui)
-                 (plusp (hash-table-count (fullscreen-terminal-ui-evicted-sequences ui)))))
+             (fullscreen-terminal-ui-history-more-p ui))
     (setf (terminal-ui-pending-action ui) (cons ':transcript-history navigation))
     t))
 
@@ -844,7 +813,7 @@ drag is a click: the selection ends and the transcript action there runs."
      (let* ((terminal (terminal-ui-terminal ui))
             (pending  (fullscreen-terminal-ui-deferred-operations ui))
             (saved    (when pending
-                        (loop for slot in '(presentation-records evicted-sequences
+                        (loop for slot in '(presentation-records
                                             finalized-identifiers finalized-order finalized-stamp
                                             compact-tail-group welcome-p deferred-operations
                                             stream-tail markdown-stream evicted-markdown-stream

@@ -1620,8 +1620,6 @@
   test-bounded-transcript-replay
   test-chunked-transcript-replay
   test-hidden-reasoning-does-not-crowd-replay
-  test-paged-transcript-history
-  test-paged-history-after-eviction
   test-provider-protocol-failure-is-recoverable
   test-compaction-presentation-lifecycle
   test-streaming-presentation
@@ -1664,7 +1662,6 @@
   test-application-tool-outcomes-inline-compatibility
   test-application-tool-outcomes-transient
   test-application-tool-outcomes-spacing
-  test-application-tool-outcomes-history-replay
   test-application-tool-outcomes-history-bounded
   test-application-tool-outcomes-history-segments
   test-application-tool-outcomes-startup-history

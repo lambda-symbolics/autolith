@@ -653,12 +653,6 @@ Autolith repaints its own prompt, so prompt starts disable terminal redraw."
 A UI that evicts old output forgets these identifiers with it, so the
 evicted records can be presented again."))
 
-(defgeneric terminal-ui-take-evicted-sequence (ui owner)
-  (:documentation
-   "Return and clear the newest durable sequence of conversation OWNER that UI evicted.
-
-Return NIL when UI evicted none of OWNER's records since the last call."))
-
 (defmethod terminal-ui-reset-transcript ((ui terminal-ui))
   "Use native terminal scrollback for inline sessions."
   nil)

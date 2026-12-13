@@ -350,11 +350,6 @@ Clicking the rendered call's header inserts it into the composer.")
     :accessor      application-transcript-synchronized-p
     :type          boolean
     :documentation "Whether bounded startup replay has reached the durable log tail.")
-   (history-floor-sequence
-    :initform      nil
-    :accessor      application-history-floor-sequence
-    :type          (option (integer 0))
-    :documentation "The oldest transcript candidate explicitly shown in this process.")
    (presentation-counter
     :initform      0
     :accessor      application-presentation-counter
@@ -1294,8 +1289,7 @@ AGENT, when supplied, retains its participant state and execution resources."
     (setf (application-rendered-sequence application) 0
           (application-render-position application) 0
           (application-render-generation application) (conversation-log-generation conversation)
-          (application-transcript-synchronized-p application) nil
-          (application-history-floor-sequence application) nil)
+          (application-transcript-synchronized-p application) nil)
     (application--load-conversation-input-history (application-ui application) conversation)
     (application-clients--follow-conversation application)
     (application-refresh-context-meter application))
@@ -2142,8 +2136,6 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
          (previous-render-generation  (application-render-generation application))
          (previous-transcript-synchronized-p
           (application-transcript-synchronized-p application))
-         (previous-history-floor-sequence
-          (application-history-floor-sequence application))
          (previous-goal               (copy-list (application-goal application)))
          (provider                    nil)
          (registry                    nil)
@@ -2185,8 +2177,7 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
                 (application-render-position application) 0
                 (application-render-generation application)
                 (conversation-log-generation conversation)
-                (application-transcript-synchronized-p application) nil
-                (application-history-floor-sequence application) nil)
+                (application-transcript-synchronized-p application) nil)
           (application--load-goal application)
           (context-runtime-reset)
           (when ui (application--load-conversation-input-history ui conversation))
@@ -2210,8 +2201,6 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
                 (application-render-generation application) previous-render-generation
                 (application-transcript-synchronized-p application)
                 previous-transcript-synchronized-p
-                (application-history-floor-sequence application)
-                previous-history-floor-sequence
                 (application-goal application) previous-goal)
           (handler-case (application-world-terminal-sync-conversation application)
                         (serious-condition (condition)
@@ -3383,20 +3372,15 @@ If HIGH is absent, also return the byte position after the complete log."
     outcomes))
 
 (-> application--select-history-records
-    (application list (integer 0) &key (:after-sequence integer) (:before-sequence (option integer)))
-    (values list integer hash-table hash-table integer integer))
-(defun application--select-history-records (application pathnames limit &key (after-sequence 0) before-sequence)
-  "Select the newest LIMIT visible records and count one extra candidate if present.
-Return the page in chronological order, the count, the outcomes and the decoded sources.
-For startup, also return the raw sequence and byte position at the end of the active log.
+    (application list (integer 0) &key (:after-sequence integer))
+    (values list hash-table hash-table integer integer))
+(defun application--select-history-records (application pathnames limit &key (after-sequence 0))
+  "Select the newest LIMIT visible records in chronological order.
+Return the page, outcomes, decoded sources, raw sequence and active-log byte position.
 With a zero LIMIT, return the active log cut without selecting records."
   (let* ((identity     (conversation-pathname (application-conversation application)))
          (fullscreen-p (terminal-ui-fullscreen-p (application-ui application)))
-         (later        (and before-sequence
-                            (member-if (lambda (path)
-                                         (>= (or (conversation-chunk-start-sequence path) 1) before-sequence))
-                                       pathnames)))
-         (segments     (and later (list (first later))))
+         (segments     nil)
          (sources      (make-hash-table :test #'eq))
          (calls        nil)
          (records      nil)
@@ -3407,21 +3391,20 @@ With a zero LIMIT, return the active log cut without selecting records."
       (flet ((consider (record)
                (let ((*application-transcript-source-cache* (make-hash-table :test #'equal)))
                  (when (application--record-visible-p application record)
-                   (when (> (incf count) limit)
-                     (return-from page))
                    (push record records)
                    (setf (gethash record sources) *application-transcript-source-cache*)
                    (when (and fullscreen-p (eq (first record) ':provider-item))
                      (let ((metadata (application--record-tool-outcome-basic
                                       application record nil :metadata-only-p t)))
                        (when metadata
-                         (push (cons (application--record-sequence record) metadata) calls))))))))
-        (loop for segment in (nreverse (ldiff pathnames later))
+                        (push (cons (application--record-sequence record) metadata) calls))))
+                  (when (= (incf count) limit)
+                    (return-from page))))))
+        (loop for segment in (reverse pathnames)
               for next = (and segments (conversation-chunk-start-sequence (first segments)))
               for low = (max (1+ after-sequence) (or (conversation-chunk-start-sequence segment) 1))
               do (push segment segments)
-                 (loop with bound = (or before-sequence next)
-                       with high = (and bound (1- bound))
+                 (loop with high = (and next (1- next))
                        do (multiple-value-bind (batch upper end)
                               (let ((*application-history-block-size*
                                       (if (zerop limit) 1 *application-history-block-size*)))
@@ -3434,11 +3417,9 @@ With a zero LIMIT, return the active log cut without selecting records."
                             (mapc #'consider batch)
                             (setf high (- upper (length batch)))
                             (when (< high low)
-                              (return))))
-              ;; Only open another segment at startup if the page is short.
-              until (and (null before-sequence) (= count limit)))))
-    (values records count
-            (application--history-outcomes application segments calls :high (unless before-sequence latest))
+                              (return)))))))
+    (values records
+            (application--history-outcomes application segments calls :high latest)
             sources latest position)))
 
 (-> application--render-startup-history
@@ -3463,48 +3444,18 @@ Skip replay for hosted applications with a zero cursor."
                        :pathname identity
                        :sequence nil)
                 (progn
-                  (setf (application-history-floor-sequence application) nil
-                        (application-rendered-sequence application) 0)
+                  (setf (application-rendered-sequence application) 0)
                   (when (application--finish-render-scan
                          application 0 generation)
                     (return))))
-            (multiple-value-bind (records count outcomes sources latest-sequence position)
+            (multiple-value-bind (records outcomes sources latest-sequence position)
                 (application--select-history-records application window limit :after-sequence after-sequence)
               (if (/= generation (conversation-log-generation conversation))
                   (application--render-position-invalidate application)
-                  (let ((older-history-p (> count limit)))
-                    (when (and records older-history-p)
-                      (application-present
-                       application
-                       (list
-                        (terminal-span
-                         :hint
-                         (format nil
-                                 "· showing ~D newest ~A; use (history) to load an earlier page"
-                                 (length records)
-                                 (if (plusp after-sequence)
-                                     "entries added after recovery"
-                                     (if (= (length records) 1)
-                                         "transcript entry"
-                                         "transcript entries")))))))
+                  (progn
                     (application--present-conversation-records
                      application records :outcomes outcomes :source-caches sources)
-                    (setf (application-history-floor-sequence application)
-                          (cond
-                            ((zerop limit)
-                             nil)
-                            ((or (zerop after-sequence)
-                                 older-history-p
-                                 (null
-                                  (application-history-floor-sequence application)))
-                             (or
-                              (and records
-                                   (application--record-sequence (first records)))
-                              (1+ latest-sequence)))
-                            (t
-                             (application-history-floor-sequence application)))
-                          (application-rendered-sequence application)
-                          latest-sequence)
+                    (setf (application-rendered-sequence application) latest-sequence)
                     (when (application--finish-render-scan
                            application position generation)
                       (return))))))
@@ -3612,97 +3563,6 @@ remain finalized so later conversation replay cannot duplicate streamed rows."
       (t
        (application--render-streamed-records
          application streamed-assistant-text streamed-reasoning-text))))
-  nil)
-
-(-> application--history-page-records
-    (application integer integer)
-    (values list integer hash-table hash-table))
-(defun application--history-page-records (application floor limit)
-  "Return the newest LIMIT candidates before FLOOR, the count, outcomes and sources.
-Count up to one more candidate than LIMIT. Include outcomes from the next segment."
-  (let ((identity (conversation-pathname (application-conversation application))))
-    (multiple-value-bind (records count outcomes sources)
-        (application--select-history-records
-         application (conversation-storage-pathnames identity) limit :before-sequence floor)
-      (values records count outcomes sources))))
-
-(-> application--history-floor-ensure
-    (application (integer 1))
-    integer)
-(defun application--history-floor-ensure (application limit)
-  "Return a paging floor, deriving the newest visible page when necessary."
-  (or (application-history-floor-sequence application)
-      (multiple-value-bind (records candidate-count)
-          (application--history-page-records
-           application
-           (1+ (application-rendered-sequence application))
-           limit)
-        (declare (ignore candidate-count))
-        (setf (application-history-floor-sequence application)
-              (or (and records
-                       (application--record-sequence (first records)))
-                  (1+ (application-rendered-sequence application)))))))
-
-(-> application-reset-history-pagination (application) null)
-(defun application-reset-history-pagination (application)
-  "Restart explicit history paging above the newest durable record."
-  (with-recursive-lock-held ((application-render-lock application))
-    (setf (application-history-floor-sequence application)
-          (1+ (application-rendered-sequence application))))
-  nil)
-
-(-> application--history-floor-after-eviction (application integer) integer)
-(defun application--history-floor-after-eviction (application floor)
-  "Return the paging floor, raised above the records the transcript evicted since FLOOR was set.
-
-A fullscreen transcript evicts its oldest output; those records page in again."
-  (let* ((ui      (application-ui application))
-         (evicted (and ui
-                       (terminal-ui-take-evicted-sequence
-                        ui (conversation-identifier (application-conversation application))))))
-    (if (and evicted (> (1+ evicted) floor))
-        (setf (application-history-floor-sequence application) (1+ evicted))
-        floor)))
-
-(-> application-render-history (application) null)
-(defun application-render-history (application)
-  "Append one bounded page of explicitly requested older transcript history."
-  (with-recursive-lock-held ((application-render-lock application))
-    (let* ((limit (application--history-page-size))
-           (floor (application--history-floor-after-eviction
-                   application (application--history-floor-ensure application limit))))
-        (multiple-value-bind (records candidate-count outcomes sources)
-            (application--history-page-records
-             application floor limit)
-          (if records
-              (let ((presented-count
-                      (application--present-conversation-records
-                       application records :outcomes outcomes :source-caches sources)))
-               (setf (application-history-floor-sequence application)
-                     (application--record-sequence (first records)))
-               (when (plusp presented-count)
-                 (application-present
-                  application
-                  (list
-                   (terminal-span
-                    :hint
-                    (format nil
-                            "· loaded ~D earlier transcript entr~:@P"
-                            presented-count)))))
-               (when (> candidate-count limit)
-                 (application-present
-                  application
-                  (list
-                   (terminal-span
-                    :hint
-                    "· more earlier history remains; run (history) again"))))
-               (when (and (zerop presented-count)
-                          (<= candidate-count limit))
-                 (application-present
-                  application
-                  (application-hint-line "no earlier transcript history remains"))))
-            (application-present application
-                                 (application-hint-line "no earlier transcript history remains"))))))
   nil)
 
 

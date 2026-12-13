@@ -495,10 +495,8 @@ following new output. Otherwise, read the range of rows that are visible.
 - Drag across the transcript to copy selected text on release. Use =Shift=
   and drag to select whole screen rows in the terminal emulator instead.
 
-Transcript history is separate from the scrollback of the terminal emulator. The
-viewport keeps about four million characters of recent output in memory. At the
-oldest retained row, the modeline shows =(history) loads earlier=. Run
-=(history)= to load a page of older output.
+Transcript history is separate from the scrollback of the terminal emulator.
+Scroll up to load older messages automatically.
 
 When relevant facts are offered to the model, a notice appears below your
 message. It shows the count and flags stale or unverified evidence. Select a

@@ -618,7 +618,7 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
       (when (gethash tag affected)
         (dolist (id (terminal-ui-fullscreen--identifiers ui tag))
           (remhash id resident))
-        (terminal-ui-fullscreen--forget-evicted ui tag :older-p nil)))
+        (terminal-ui-fullscreen--forget-evicted ui tag)))
     (setf (terminal-ui-compact-tail-group ui) nil)
     ;; New chunks are before the unprocessed original chunks, even after front eviction.
     (dolist (tag chunks)

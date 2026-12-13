@@ -652,13 +652,9 @@ combination."
 (-> application-set-reasoning-traces (application boolean) null)
 (defun application-set-reasoning-traces (application enabled-p)
   "Persist and apply whether future reasoning summaries are visible."
-  (let ((expanding-visibility-p
-          (and enabled-p (not (application-reasoning-traces-p application)))))
-    (setf (application-reasoning-traces-p application) enabled-p)
-    (when-let ((provider (application-provider application)))
-      (provider-set-reasoning-summaries provider enabled-p))
-    (when expanding-visibility-p
-      (application-reset-history-pagination application)))
+  (setf (application-reasoning-traces-p application) enabled-p)
+  (when-let ((provider (application-provider application)))
+    (provider-set-reasoning-summaries provider enabled-p))
   (unless enabled-p
     (terminal-ui-set-preview-rows (application-ui application) nil))
   nil)
@@ -683,9 +679,7 @@ combination."
 (-> application-set-turn-timestamps (application boolean) null)
 (defun application-set-turn-timestamps (application enabled-p)
   "Persist and apply whether user and assistant headers show timestamps."
-  (unless (eq (application-turn-timestamps-p application) enabled-p)
-    (setf (application-turn-timestamps-p application) enabled-p)
-    (application-reset-history-pagination application))
+  (setf (application-turn-timestamps-p application) enabled-p)
   nil)
 
 (-> application-set-cache-miss-notices (application boolean) null)
@@ -2448,19 +2442,6 @@ show."
         (format nil "sent to ~{~A~^, ~}~@[; waiting for a full inbox: ~{~A~^, ~}~]"
                 (mapcar #'conversation-identifier-display (getf result :channels))
                 (mapcar #'conversation-identifier-display (getf result :pending)))))))
-  ':continue)
-
-(define-application-command application--builtin-history-command
-    (:name              "history"
-     :help-topic        :conversations
-     :help-order        1
-     :argument          nil
-     :description       "load earlier transcript history"
-     :tip               "loads one configured page of earlier transcript entries."
-     :busy-behavior     :apply
-     :terminal-behavior :shared)
-    (application)
-  (application-render-history application)
   ':continue)
 
 (define-application-command application--builtin-working-directory-command

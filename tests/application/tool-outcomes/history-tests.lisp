@@ -53,44 +53,6 @@
              "completed application calls still insert their invocation when clicked")))))
   nil)
 
-(-> test-application-tool-outcomes-history-replay () null)
-(defun test-application-tool-outcomes-history-replay ()
-  "Page an original invocation after its later result or completion was displayed."
-  (dolist (mode '(:success :failure :job-success :job-failure))
-    (with-test-configuration (configuration)
-      (let* ((application  (application-tool-outcome-tests--application configuration))
-             (conversation (application-conversation application))
-             (job-p        (member mode '(:job-success :job-failure)))
-             (success-p    (member mode '(:success :job-success)))
-             (result       (application-tool-outcome-tests--result
-                            0 "old" :status (if (or job-p success-p) ':ok ':error) :output "history body")))
-        (application-tool-outcome-history-tests--append
-         conversation (application-tool-outcome-tests--call 0 "old"))
-        (when job-p
-          (setf (getf (rest result) :details)
-                (list :tool-execution :handed-off-p t :job (list :id "history-job"))))
-        (setf result (application-tool-outcome-history-tests--append conversation result))
-        (let* ((later                           (if job-p
-                                                    (application-tool-outcome-history-tests--append
-                                                     conversation (application-tool-outcome-tests--completion
-                                                                   0 "history-job" :outcome (if success-p ':success ':failure)
-                                                                                   :summary "history body"))
-                                                    result))
-               (*application-history-page-size* (if job-p 2 1)))
-          (application-tool-outcome-tests--present application later)
-          (setf (application-rendered-sequence application) (application--record-sequence later)
-                (application-history-floor-sequence application) (application--record-sequence later))
-          (application-render-history application)
-          (let* ((viewport (fullscreen-terminal-ui-viewport (application-ui application)))
-                 (call     (loop for index below (clinedi:transcript-viewport-chunk-count viewport)
-                                 for text = (clinedi:transcript-viewport-chunk-text viewport index)
-                                 when (search "workspace:x" text) return text)))
-            (test-assert
-             (and call (search (if success-p "✓ (resource.read :uri" "! (resource.read :uri") call)
-                  (eql (not success-p) (not (null (search "history body" call)))))
-             "paging resolves the original call and retains the appropriate body"))))))
-  nil)
-
 (-> test-application-tool-outcomes-history-bounded () null)
 (defun test-application-tool-outcomes-history-bounded ()
   "Keep only selected call outcomes while scanning a long conversation."
@@ -105,13 +67,14 @@
          (application-conversation application)
          (application-tool-outcome-tests--result (1+ (* 2 index))
                                                  (format nil "call-~D" index))))
-      (multiple-value-bind (records count outcomes)
-          (application--history-page-records application most-positive-fixnum 3)
+      (multiple-value-bind (records outcomes)
+          (application--select-history-records
+           application (conversation-storage-pathnames
+                        (conversation-pathname (application-conversation application))) 3)
         (test-assert (equal '(35 37 39) (mapcar #'application--record-sequence records))
                      "the page contains the newest three calls in order")
         (test-assert (= 3 (hash-table-count outcomes))
-                     "only the selected calls have outcomes")
-        (test-assert (= 4 count) "count one earlier visible call beyond the page")))))
+                     "only the selected calls have outcomes")))))
 
 (-> test-application-tool-outcomes-history-segments () null)
 (defun test-application-tool-outcomes-history-segments ()
@@ -154,22 +117,21 @@
                      (push (conversation-chunk-start-sequence segment) starts)
                      (apply reader identity segment function options))))
        (lambda ()
-         (loop for (floor limit sequences segments)
-                 in `((,most-positive-fixnum 2 (22 24) (20))
-                      (,most-positive-fixnum 3 (20 22 24) (13 20))
-                      (20 2 (17 19) (13 20))
-                      (20 100 (1 3 5 6 8 10 12 13 15 17 19) (1 6 13 20)))
+         (loop for (limit sequences segments)
+                 in '((2 (22 24) (20))
+                      (3 (20 22 24) (20))
+                      (100 (1 3 5 6 8 10 12 13 15 17 19 20 22 24) (1 6 13 20)))
                do (setf starts nil)
-                  (multiple-value-bind (records count outcomes)
-                      (application--history-page-records application floor limit)
-                    (declare (ignore count))
+                  (multiple-value-bind (records outcomes)
+                      (application--select-history-records
+                       application (conversation-storage-pathnames (conversation-pathname conversation)) limit)
                     (test-assert (equal sequences (mapcar #'application--record-sequence records))
-                                 "the page contains the newest candidates before the floor")
+                                 "the page contains the newest visible records")
                     (test-assert (loop for outcome being the hash-values of outcomes
                                        always (getf outcome :outcome-record))
                                  "every call of the page has an outcome")
                     (test-assert (equal segments (sort (remove-duplicates starts) #'<))
-                                 "only the segments of the page and the next segment are read")))))))
+                                 "only the segments of the startup page are read")))))))
   nil)
 
 (-> test-application-tool-outcomes-startup-history () null)
@@ -239,7 +201,7 @@
 (-> test-application-tool-outcomes-history-job-alias () null)
 (defun test-application-tool-outcomes-history-job-alias ()
   "Ignore obsolete background-job completions while replaying a retagged call."
-  (dolist (startup-p '(t nil))
+  (dolist (rotate-p '(t nil))
     (with-test-configuration (configuration)
       (let* ((application                     (application-tool-outcome-tests--application configuration))
              (conversation                    (application-conversation application))
@@ -251,20 +213,11 @@
             (setf (getf (rest handoff) :details)
                   (list :tool-execution :handed-off-p t :job (list :id job-id)))
             (application-tool-outcome-history-tests--append conversation handoff)))
-        (when startup-p
+        (when rotate-p
           (conversation-append-summary conversation (make-continuation :intent "rotation checkpoint")))
-        (let ((obsolete (application-tool-outcome-history-tests--append
-                         conversation (application-tool-outcome-tests--completion
-                                       0 "old" :outcome ':failure))))
-          (if startup-p
-              (application-render-records application)
-              (progn
-                (application-tool-outcome-tests--present application obsolete)
-                (setf (application-rendered-sequence application)
-                      (application--record-sequence obsolete)
-                      (application-history-floor-sequence application)
-                      (application--record-sequence obsolete))
-                (application-render-history application))))
+        (application-tool-outcome-history-tests--append
+         conversation (application-tool-outcome-tests--completion 0 "old" :outcome ':failure))
+        (application-render-records application)
         (let* ((viewport (fullscreen-terminal-ui-viewport (application-ui application)))
                (call     (loop for index below (clinedi:transcript-viewport-chunk-count viewport)
                                for text = (clinedi:transcript-viewport-chunk-text viewport index)

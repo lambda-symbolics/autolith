@@ -623,8 +623,6 @@
               (list 'application-present
                     (lambda (candidate entry &key group)
                       (declare (ignore candidate entry group)) t))
-              (list 'application-reset-history-pagination
-                    (lambda (candidate) (declare (ignore candidate)) nil))
               (list 'application--install-configuration
                     (lambda (candidate replacement &key conversation)
                       (declare (ignore conversation))

@@ -3009,11 +3009,6 @@ logical theme installed and the physical frame invalid for the next repaint."
   (declare (ignore identifiers))
   nil)
 
-(defmethod terminal-ui-take-evicted-sequence ((ui terminal-ui) owner)
-  "Native scrollback never evicts records."
-  (declare (ignore owner))
-  nil)
-
 (-> terminal-ui--finalized-p (terminal-ui t) boolean)
 (defun terminal-ui--finalized-p (ui identifier)
   "Return true when UI recently emitted finalized IDENTIFIER."

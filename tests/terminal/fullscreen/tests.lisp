@@ -106,24 +106,13 @@
                           (terminal-ui--finalized-p ui (list :conversation "c" 300))
                           (not (terminal-ui--finalized-p ui (list :conversation "c" 1))))
                      "only recent finalized identifiers stay remembered")
-        (if fullscreen-p
-            (let ((evicted (terminal-ui-take-evicted-sequence ui "c")))
-              (test-assert (and (<= peak 4000)
-                                (plusp (clinedi:transcript-viewport-evicted-count
-                                        (fullscreen-terminal-ui-viewport ui))))
-                           "resident transcript characters plateau at the limit")
-              (test-assert (and (integerp evicted)
-                                (< evicted 300)
-                                (not (terminal-ui--finalized-p
-                                      ui (list :conversation "c" evicted))))
-                           "eviction forgets its records and reports the newest one")
-              (test-assert (null (terminal-ui-take-evicted-sequence ui "c"))
-                           "taking the evicted sequence clears it")
-              (test-assert (terminal-ui-append-finalized ui (list :conversation "c" evicted)
-                                                         "presented again")
-                           "an evicted record can be presented again"))
-            (test-assert (null (terminal-ui-take-evicted-sequence ui "c"))
-                         "native scrollback evicts nothing")))))
+        (when fullscreen-p
+          (test-assert (and (<= peak 4000)
+                            (plusp (clinedi:transcript-viewport-evicted-count
+                                    (fullscreen-terminal-ui-viewport ui))))
+                       "resident transcript characters plateau at the limit")
+          (test-assert (terminal-ui-append-finalized ui '(:conversation "c" 1) "presented again")
+                       "an evicted record can be presented again")))))
   nil)
 
 (-> test-terminal-compact-success-stream-and-retry () null)
@@ -1023,9 +1012,8 @@
                          "Loading older output respects the resident character budget.")
             (test-assert (and (terminal-ui--finalized-p active '(:conversation "prepend" 1))
                               (terminal-ui--finalized-p active '(:conversation "prepend" 3))
-                              (not (terminal-ui--finalized-p active '(:conversation "prepend" 14)))
-                              (null (terminal-ui-take-evicted-sequence active "prepend")))
-                         "Keep loaded and retained identities without advancing the older disk cursor."))))))
+                              (not (terminal-ui--finalized-p active '(:conversation "prepend" 14))))
+                         "Loaded and retained records keep their finalized identities."))))))
   nil)
 
 (-> test-terminal-fullscreen-exit-epilogue () null)
@@ -1614,8 +1602,8 @@
 
 (-> fullscreen-test--lisp-async-input-expansion () null)
 (defun fullscreen-test--lisp-async-input-expansion ()
-  "Click clipped form text and ellipses through live handoff, completion and history."
-  (dolist (mode '(:live :replay :history))
+  "Click clipped form text and ellipses through live handoff, completion and replay."
+  (dolist (mode '(:live :replay))
     (with-test-configuration (configuration)
       (let* ((terminal     (make-instance 'recording-terminal :columns 100 :rows 48))
              (ui           (fullscreen-test--ui terminal))
@@ -1683,13 +1671,7 @@
                 (present call)
                 (progn
                   (setf handoff (application-tool-outcome-history-tests--append conversation handoff))
-                  (if (eq mode ':replay)
-                      (application-render-records application)
-                      (progn
-                        (present handoff)
-                        (setf (application-rendered-sequence application) (application--record-sequence handoff)
-                              (application-history-floor-sequence application) (application--record-sequence handoff))
-                        (application-render-history application)))))
+                  (application-render-records application)))
             (setf chunk-count (fullscreen-test--chunk-count active)
                   call-tag (getf (resident) :tag))
             (click-form 0)

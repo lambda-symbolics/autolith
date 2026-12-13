@@ -2636,8 +2636,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    (conversation-identifier explicit))
                   (application-hurry-up-p application)
                   (agent-hurry-up-p (application-agent application))
-                  (zerop (application-rendered-sequence application))
-                  (null (application-history-floor-sequence application)))
+                  (zerop (application-rendered-sequence application)))
                  "explicit resume restores the selected conversation")
                 (check-history "explicit message")
                 (let ((ui (application-ui application)))
@@ -2699,10 +2698,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   (push (application--record-sequence record) formatted)
                   (funcall format-record application record))))
          (lambda ()
-           (multiple-value-bind (records count outcomes sources latest position)
+           (multiple-value-bind (records outcomes sources latest position)
                (application--select-history-records application (list path) 3)
              (test-assert (null formatted) "selection does not format discarded results or invocations")
-             (test-assert (and (= count 4) (= latest 200) (= position expected)
+             (test-assert (and (= latest 200) (= position expected)
                                (equal (mapcar #'application--record-sequence records) '(198 199 200)))
                           "the page ends at the last complete record before the torn tail")
              (test-assert (and (= (hash-table-count outcomes) 1)
@@ -2719,8 +2718,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                     for sequence = (application--record-sequence record)
                     always (or (not (eq (first record) ':provider-item))
                                (= (gethash (getf (rest record) :wire-json) decode-counts 0)
-                                  (if (>= sequence 197) 1 0))))
-              "only the selected call and one earlier candidate are decoded, each once")))))))
+                                  (if (>= sequence 199) 1 0))))
+              "only the selected call is decoded, once")))))))
   nil)
 
 (-> application-tests--history-outcome-chronology () null)
@@ -2753,14 +2752,19 @@ For each interaction, call SELECT with the offered choices and answer by label."
           (conversation-append-summary conversation (make-continuation :intent "rotate after handoff"))
           (dolist (record active)
             (application-tool-outcome-history-tests--append conversation record)))
-        (destructuring-bind (records count outcomes sources)
+        (destructuring-bind (records outcomes sources latest position)
             (test-call-with-function-replacements
              (list (list 'conversation-record-entry
                          (lambda (&rest arguments)
                            (declare (ignore arguments))
                            (error "Outcome correlation formatted an unselected record."))))
-             (lambda () (multiple-value-list (application--history-page-records application 2 1))))
-          (declare (ignore count))
+             (lambda ()
+               (multiple-value-list
+                (application--select-history-records
+                 application
+                 (conversation-storage-pathnames (conversation-pathname (application-conversation application)))
+                 100))))
+          (declare (ignore latest position))
           (let* ((key          (application--tool-outcome-key application ':call "older"))
                  (raw          (gethash key outcomes))
                  (presentation (application--record-presentation
@@ -2811,9 +2815,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
               (and (not (search "visible-entry-000" output))
                    (search "visible-entry-001" output)
                    (search "visible-entry-003" output))
-              "startup retains exactly the newest page of visible entries")
-             (test-assert (search "(history)" output)
-                          "bounded startup replay offers the history command"))
+              "startup retains exactly the newest page of visible entries"))
            (test-assert
             (= (application-rendered-sequence application) 4)
             "bounded startup replay advances the live cursor through omitted entries")
@@ -2837,8 +2839,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      :conversation  conversation
                      :ui
                      (terminal-ui-create :terminal recovery-terminal))))
-             (setf (application-rendered-sequence recovery-application) 1
-                   (application-history-floor-sequence recovery-application) 1)
+             (setf (application-rendered-sequence recovery-application) 1)
              (application-render-records recovery-application)
              (let ((output
                      (recording-terminal-output recovery-terminal)))
@@ -2859,11 +2860,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (test-assert (and (= (application-rendered-sequence recovery-application) 5)
                                (application-transcript-synchronized-p recovery-application)
                                (plusp (application-render-position recovery-application))
-                               (null (application-history-floor-sequence recovery-application))
                                (zerop (length (recording-terminal-output recovery-terminal))))
                           "hosted startup synchronizes the cursor without replay")
-             (test-assert (= (application--history-floor-ensure recovery-application 3) 3)
-                          "hosted startup defers the visible paging floor")
              (conversation-append-user-message conversation "hosted-live-append")
              (application-render-records recovery-application)
              (application-render-records recovery-application)
@@ -3004,17 +3002,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                          (not (search "oldest-third-chunk" output))
                          (search "middle-chunk-message" output)
                          (search "active-chunk-message" output))
-                    "startup fills a short page from the third segment"))
-                 (recording-terminal-reset terminal)
-                 (application-render-history application)
-                 (let ((output (recording-terminal-output terminal)))
-                   (test-assert
-                    (and (search "oldest-third-chunk" output)
-                         (not (search "third-chunk-message" output))
-                         (= (test-substring-count
-                             "oldest-third-chunk" output)
-                            1))
-                    "explicit history crosses older chunk boundaries without duplicates")))))
+                    "startup fills a short page from the third segment")))))
            (let* ((conversation
                     (conversation-create
                      configuration
@@ -3096,140 +3084,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
               "disabled reasoning summaries remain absent from replay"))
            (test-assert
             (= (application-rendered-sequence application) 12)
-            "hidden trailing records still advance the live render cursor")
-           (recording-terminal-reset terminal)
-           (application-set-reasoning-traces application t)
-           (application-render-history application)
-           (let ((output (recording-terminal-output terminal)))
-             (test-assert
-              (and (search "hidden-reasoning-6" output)
-                   (search "hidden-reasoning-7" output)
-                   (search "hidden-reasoning-8" output))
-              "changing visibility makes the newest newly visible page replayable")))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  nil)
-
-(-> test-paged-history-after-eviction () null)
-(defun test-paged-history-after-eviction ()
-  "Test (history) pages in the records a bounded fullscreen transcript evicted."
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration))
-         (conversation  (conversation-create configuration :identifier "evicted-history"))
-         (terminal      (make-instance 'recording-terminal :columns 80 :rows 24))
-         (application   nil))
-    (unwind-protect
-         (let ((*application-history-page-size*         2)
-               (*fullscreen-transcript-character-limit* 1500))
-           (setf application
-                 (make-instance 'application
-                                :configuration configuration
-                                :conversation  conversation
-                                :ui            (terminal-ui-create :terminal     terminal
-                                                                   :fullscreen-p t)))
-           (flet ((numbers ()
-                    (let ((viewport (fullscreen-terminal-ui-viewport (application-ui application))))
-                      (loop for index below (clinedi:transcript-viewport-chunk-count viewport)
-                            for text = (clinedi:transcript-viewport-chunk-text viewport index)
-                            append (loop for start = (search "message-" text)
-                                           then (search "message-" text :start2 (1+ start))
-                                         while start
-                                         collect (parse-integer text :start        (+ start 8)
-                                                                     :junk-allowed t))))))
-             (loop for index from 1 to 40
-                   do (conversation-append-user-message
-                       conversation (format nil "message-~D ~A" index
-                                            (make-string 30 :initial-element #\x)))
-                      (application-render-records application))
-             (let ((oldest (reduce #'min (numbers))))
-               (test-assert (> oldest 2) "the bounded transcript evicted the oldest messages")
-               (let ((retention (application-retention application)))
-                 (test-assert (and (<= (getf retention :transcript-characters) 1500)
-                                   (plusp (getf retention :transcript-evicted))
-                                   (plusp (getf retention :heap-bytes))
-                                   (search "chunks evicted"
-                                           (application--retention-description application)))
-                              "the retention report shows the bounded transcript"))
-               (application-render-history application)
-               (let ((loaded (last (numbers) 2)))
-                 (test-assert (equal loaded (list (- oldest 2) (- oldest 1)))
-                              "history pages in the newest evicted messages")))))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  nil)
-
-(-> test-paged-transcript-history () null)
-(defun test-paged-transcript-history ()
-  "Test /history appends bounded older pages without replaying live output."
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration))
-         (conversation
-           (conversation-create configuration :identifier "paged-history"))
-         (terminal      (make-instance 'recording-terminal :columns 80))
-         (application
-           (make-instance 'application
-                          :configuration configuration
-                          :conversation  conversation
-                          :ui            (terminal-ui-create :terminal terminal))))
-    (unwind-protect
-         (let ((*application-history-page-size* 2))
-           (loop for index from 1 to 5
-                 do (conversation-append-user-message
-                     conversation
-                     (format nil "history-message-~D" index)))
-           (application-render-records application)
-           (let ((output (recording-terminal-output terminal)))
-             (test-assert
-              (and (not (search "history-message-3" output))
-                   (search "history-message-4" output)
-                   (search "history-message-5" output))
-              "bounded startup replay begins with the newest history page"))
-           (recording-terminal-reset terminal)
-           (conversation-append-user-message conversation "history-live-message")
-           (application-render-records application)
-           (application-render-records application)
-           (test-assert
-            (= (test-substring-count
-                "history-live-message"
-                (recording-terminal-output terminal))
-               1)
-            "live output remains singular before older history is loaded")
-           (recording-terminal-reset terminal)
-           (test-assert
-            (eq (application-run-lisp-input application "(history)") ':continue)
-            "(history) keeps the interactive application running")
-           (let* ((output          (recording-terminal-output terminal))
-                  (second-position (search "history-message-2" output))
-                  (third-position  (search "history-message-3" output)))
-             (test-assert
-              (and (search "2 earlier transcript entries" output)
-                   second-position
-                   third-position
-                   (< second-position third-position))
-              "the first older page is labeled and internally chronological")
-             (test-assert
-              (and (not (search "history-message-4" output))
-                   (not (search "history-message-5" output))
-                   (not (search "history-live-message" output)))
-              "older history does not duplicate the startup or live page")
-             (test-assert
-              (search "more earlier history remains" output)
-              "a full older page advertises the remaining history"))
-           (recording-terminal-reset terminal)
-           (application-run-lisp-input application "(history)")
-           (let ((output (recording-terminal-output terminal)))
-             (test-assert
-              (and (search "1 earlier transcript entry" output)
-                   (search "history-message-1" output)
-                   (not (search "history-message-2" output)))
-              "the final partial page contains only the oldest remaining entry")
-             (test-assert
-              (not (search "more earlier history remains" output))
-              "the final partial page does not claim more history"))
-           (recording-terminal-reset terminal)
-           (application-run-lisp-input application "(history)")
-           (test-assert
-            (search "no earlier transcript history remains"
-                    (recording-terminal-output terminal))
-            "history reports exhaustion after the final page"))
+            "hidden trailing records still advance the live render cursor"))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -3743,8 +3598,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           "streamed reasoning records do not render below the answer"))
            (setf (application-rendered-sequence application) 0
                  (application-render-position application) 0
-                 (application-transcript-synchronized-p application) nil
-                 (application-history-floor-sequence application) nil)
+                 (application-transcript-synchronized-p application) nil)
            (recording-terminal-reset terminal)
            (application-render-records application)
            (test-assert
