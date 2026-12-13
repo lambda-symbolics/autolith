@@ -318,3 +318,121 @@
           (test-assert (eq (tool-result-error-code result) ':unknown-lode)
                        "lode.info reports the unknown-lode code")))))
   nil)
+
+(-> test-lode-tool-operation-error () null)
+(defun test-lode-tool-operation-error ()
+  "Test that an operation failure becomes a tool error with the dotted name and code."
+  (with-test-configuration (configuration)
+    (let ((registry (make-instance 'tool-registry)))
+      (lode-register-tools registry)
+      (let ((tool (tool-registry-find registry "lode" "status")))
+        (test-assert (not (null tool))
+                     "the status tool is registered")
+        (handler-case
+            (progn
+              (tool-execute tool
+                            (lode-tool-tests--context configuration registry)
+                            (json-object "system" "missing-lode"))
+              (test-assert nil "lode.status rejects an undeclared system"))
+          (tool-error (condition)
+            (test-assert (string= (tool-error-tool-name condition) "lode.status")
+                         "the tool error names the dotted tool")
+            (test-assert (eq (tool-error-code condition) ':unknown-lode)
+                         "the tool error carries the operation code")
+            (test-assert (not (typep condition 'lode-operation-error))
+                         "the operation error is translated for the tool layer"))))))
+  nil)
+
+(-> test-lode-commit-tool-without-title () null)
+(defun test-lode-commit-tool-without-title ()
+  "Test that the commit tool accepts a call without the optional title."
+  (with-test-configuration (configuration)
+    (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
+          (*lode-runs*           (make-hash-table :test #'equal))
+          (*lode-installations*  (make-hash-table :test #'eq))
+          (*lode-skill-registry* (make-hash-table :test #'equal)))
+      (lode-activation-tests--register-fixture "lode-basic")
+      (lode-status-tests--call-with-empty-registry
+       (lambda ()
+         (lode-status-tests--call-with-context
+          (lambda ()
+            (lode-tool-tests--declare-fixture "lode-basic")
+            (let ((registry (make-instance 'tool-registry)))
+              (lode-register-tools registry)
+              (lode-change-register-tools registry)
+              (let ((result (lode-tool-tests--call configuration registry
+                                                   :name "activate" :system "lode-basic")))
+                (test-assert (tool-result-success-p result)
+                             (format nil "lode.activate succeeds: ~A"
+                                     (tool-result-content result))))
+              (lode-change-stage configuration
+                                 "lode-basic"
+                                 :source   "(defun lode-basic::echo (arguments) \"changed\")"
+                                 :package  "lode-basic"
+                                 :registry registry)
+              (test-assert (= 1 (length (lode-change-pending configuration "lode-basic")))
+                           "the change is journaled")
+              (let ((result (lode-tool-tests--call configuration registry
+                                                   :name "commit" :system "lode-basic")))
+                (test-assert (tool-result-success-p result)
+                             (format nil "lode.commit without a title succeeds: ~A"
+                                     (tool-result-content result)))
+                (test-assert (null (lode-change-pending configuration "lode-basic"))
+                             "the commit clears the journal")
+                (test-assert (stringp (lode-change-current configuration "lode-basic"))
+                             "the commit selects the change set")))))))))
+  nil)
+
+(-> test-lode-tool-user-callable () null)
+(defun test-lode-tool-user-callable ()
+  "Test that command-backed lode tools are hidden from the user-callable surface."
+  (let ((registry (make-instance 'tool-registry)))
+    (lode-register-tools registry)
+    (lode-change-register-tools registry)
+    (dolist (name '("list" "info" "reload" "define" "diff" "discard" "commit" "rollback"))
+      (let ((tool (tool-registry-find registry "lode" name)))
+        (test-assert (not (null tool))
+                     (format nil "the lode.~A tool is registered" name))
+        (test-assert (not (tool-user-callable-p tool))
+                     (format nil "lode.~A is not user-callable while a command owns it"
+                             name))))
+    (dolist (name '("status" "install" "activate" "deactivate"))
+      (let ((tool (tool-registry-find registry "lode" name)))
+        (test-assert (not (null tool))
+                     (format nil "the lode.~A tool is registered" name))
+        (test-assert (tool-user-callable-p tool)
+                     (format nil "lode.~A is user-callable" name)))))
+  nil)
+
+(-> test-lode-tool-storm-guard-exemption () null)
+(defun test-lode-tool-storm-guard-exemption ()
+  "Test that the read-only diff tool is exempt from the mutating-call guard and reload is not."
+  (let ((registry (make-instance 'tool-registry)))
+    (lode-change-register-tools registry)
+    (let ((diff   (tool-registry-find registry "lode" "diff"))
+          (reload (tool-registry-find registry "lode" "reload")))
+      (test-assert (not (null diff))
+                   "the diff tool is registered")
+      (test-assert (not (null reload))
+                   "the reload tool is registered")
+      (test-assert (tool-storm-guard-exempt-p diff)
+                   "lode.diff is exempt from the mutating-call guard")
+      (test-assert (not (tool-storm-guard-exempt-p reload))
+                   "lode.reload is not exempt from the mutating-call guard")))
+  nil)
+
+(-> test-lode-diff-tool-reports-change-failure () null)
+(defun test-lode-diff-tool-reports-change-failure ()
+  "Test that lode.diff reports a malformed change journal as a lode change failure."
+  (with-test-configuration (configuration)
+    (let ((registry (make-instance 'tool-registry)))
+      (lode-change-register-tools registry)
+      (lode-change--write (lode-change-current-pathname configuration "lode-basic")
+                          '(:not-a-lode-change-current))
+      (let ((result (lode-tool-tests--call configuration registry
+                                           :name "diff" :system "lode-basic")))
+        (test-assert (not (tool-result-success-p result))
+                     "lode.diff rejects a malformed change journal")
+        (test-assert (eq (tool-result-error-code result) ':lode-change-failed)
+                     "the diff reports the lode change failure code"))))
+  nil)

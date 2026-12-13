@@ -163,10 +163,17 @@ checkout carries no ASD for the primary system of SYSTEM-NAME."
 
 (-> lode-preflight--runner-output-form (pathname) list)
 (defun lode-preflight--runner-output-form (fasl-root)
-  "Return the worker form that sends every ASDF output below FASL-ROOT."
+  "Return the worker form that sends every ASDF output below FASL-ROOT.
+
+The source pattern is T, which matches every pathname. An explicit pattern such
+as #P\"/**/*.*\" carries no device, so a source on another device does not
+match it. ASDF then falls through to the user cache it appends after the
+configured translations, and the FASL leaves FASL-ROOT. The destination keeps
+the wildcard directory, so same-named sources in different directories keep
+distinct outputs."
   `(asdf:initialize-output-translations
     (list :output-translations
-          (list #P"/**/*.*" (merge-pathnames "**/*.*" ,fasl-root))
+          (list t (merge-pathnames "**/*.*" ,fasl-root))
           :ignore-inherited-configuration)))
 
 (-> lode-preflight--runner-source-form (pathname) list)

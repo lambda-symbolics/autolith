@@ -251,3 +251,69 @@ DEMO.LISP."
                        (record-with :activation-depends-on '("a" 7)))))
         (destructuring-bind (description value) case
           (test-assert (not (lode-preflight-record-p value)) description))))))
+
+(-> lode-preflight-tests--write-dependency (pathname string) null)
+(defun lode-preflight-tests--write-dependency (directory name)
+  "Write one dependency system NAME under DIRECTORY with its source file below a module.
+
+Every such dependency names its only source file SHARED.LISP, so two of them hold
+same-named source files in different directories."
+  (let ((module (ensure-directories-exist
+                 (merge-pathnames (format nil "~A/" name) directory))))
+    (with-open-file (stream (merge-pathnames (format nil "~A.asd" name) directory)
+                            :direction         ':output
+                            :if-exists         ':supersede
+                            :if-does-not-exist ':create)
+      (with-standard-io-syntax
+        (prin1 (list 'asdf:defsystem name
+                     :components (list (list :module name
+                                             :components '((:file "shared")))))
+               stream)
+        (terpri stream)))
+    (with-open-file (stream (merge-pathnames "shared.lisp" module)
+                            :direction         ':output
+                            :if-exists         ':supersede
+                            :if-does-not-exist ':create)
+      (format stream
+              "(defpackage #:~A (:use #:cl) (:export #:fasl-path))~%(in-package #:~A)~%(defparameter *fasl-path* (or *load-truename* #P\"\"))~%(defun fasl-path () (namestring *fasl-path*))~%"
+              name name))))
+
+(-> lode-preflight-tests--write-twin-lode (pathname) null)
+(defun lode-preflight-tests--write-twin-lode (directory)
+  "Write a lode under DIRECTORY that depends on two same-named source files."
+  (with-open-file (stream (merge-pathnames "twin-lode.asd" directory)
+                          :direction         ':output
+                          :if-exists         ':supersede
+                          :if-does-not-exist ':create)
+    (with-standard-io-syntax
+      (prin1 '(asdf:defsystem "twin-lode"
+                :defsystem-depends-on ("autolith-asdf")
+                :class                autolith-asdf:system
+                :version              "1.0.0"
+                :depends-on           ("dup-a" "dup-b")
+                :components           ((:file "source")))
+             stream)
+      (terpri stream)))
+  (with-open-file (stream (merge-pathnames "source.lisp" directory)
+                          :direction         ':output
+                          :if-exists         ':supersede
+                          :if-does-not-exist ':create)
+    (format stream
+              "(defpackage #:twin-lode (:use #:cl))~%(in-package #:twin-lode)~%(eval-when (:load-toplevel :execute)~%  (let ((first  (dup-a:fasl-path))~%        (second (dup-b:fasl-path)))~%    (unless (string/= first second)~%      (error \"The worker compiled two same-named sources to the FASL ~~A.\" first))))~%")))
+
+(-> test-lode-preflight-distinct-dependency-fasls () null)
+(defun test-lode-preflight-distinct-dependency-fasls ()
+  "Test that same-named dependency sources keep distinct FASL outputs in the worker."
+  (with-test-configuration (configuration root)
+    (let* ((directory (ensure-directories-exist (merge-pathnames "twins/" root)))
+           (checkout  (lode-preflight-tests--checkout directory)))
+      (lode-preflight-tests--write-dependency directory "dup-a")
+      (lode-preflight-tests--write-dependency directory "dup-b")
+      (lode-preflight-tests--write-twin-lode directory)
+      (let* ((report (lode-verify configuration checkout "twin-lode"))
+             (step   (lode-verification-step report :load)))
+        (test-assert (eq (lode-verification-step-status step) ':ok)
+                     (format nil "two same-named dependency sources keep distinct FASLs in the worker~@[: ~A~]"
+                             (lode-verification-step-report step)))
+        (test-assert (lode-verification-passed-p report)
+                     "a lode with same-named dependency sources verifies")))))
