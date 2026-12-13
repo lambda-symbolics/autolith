@@ -35,7 +35,7 @@
 
 (-> test-delete-channel-targets () null)
 (defun test-delete-channel-targets ()
-  "Test canonical invocation, unique prefixes, ambiguity, inbox protection and cancellation."
+  "Test that deletion resolves unique prefixes and protects unresolved targets and the inbox."
   (channel-deletion-tests--call
    (lambda (application configuration)
      (let* ((current         (application-conversation application))
@@ -59,14 +59,24 @@
                            (conversation-lease-busy-p configuration identifier)
                            (world-channel-find (world-load configuration) identifier))
                       "canceling leaves the attachment, lease and channel untouched"))
-       (test-assert
-        (handler-case (progn (application-operation-call application "delete" "delete-other") nil)
-          (world-channel-ambiguous () t))
-        "an ambiguous prefix cannot reach confirmation or removal")
-       (test-assert
-        (handler-case (progn (application-operation-call application "delete" "not-a-channel") nil)
-          (world-error () t))
-        "an unknown prefix cannot remove a channel")
+       (test-call-with-function-replacements
+        (list
+         (list 'application-select-approval
+               (lambda (&rest arguments)
+                 (declare (ignore arguments))
+                 (error "An unresolved target reached deletion approval.")))
+         (list 'channel-remove
+               (lambda (&rest arguments)
+                 (declare (ignore arguments))
+                 (error "An unresolved target reached channel removal."))))
+        (lambda ()
+          (dolist (designator '("delete-other" "not-a-channel"))
+            (application-operation-call application "delete" designator)
+            (let ((world (world-load configuration)))
+              (test-assert (and (world-channel-find world identifier)
+                                (world-channel-find world "delete-other-one")
+                                (world-channel-find world "delete-other-two"))
+                           "All channels are present after an unresolved deletion request.")))))
        (test-assert
         (handler-case (progn (application-operation-call application "delete" "inbox") nil)
           (configuration-error () t))

@@ -5225,43 +5225,67 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                                                                    :key  (lambda (item) (getf item :value)))))
              (with-lock-held ((client-hub-lock hub))
                (push *application-client-route* (client-hub-routes hub)))
-             (flet ((pick (action &optional approval)
-                      "Answer the picker with ACTION and any removal prompt with APPROVAL."
-                      (flet ((answer (interaction)
-                               "Submit the answer for INTERACTION through the client route."
-                               (let* ((descriptor (application-interaction-descriptor interaction))
-                                      (content    (getf descriptor :content))
-                                      (choices    (getf content :choices))
-                                      (status
-                                        (ecase (getf descriptor :kind)
-                                          (:picker
-                                           (interaction-tests--answer
-                                            application descriptor action
-                                            :value (cond
-                                                     ((eq action ':cancel)
-                                                      ':null)
-                                                     ((or approval (eq action ':choose))
-                                                      (getf (nth target choices) :id))
-                                                     (t
-                                                      (getf content :default-id)))))
-                                          (:approval
-                                           (test-assert (and (eq (getf content :kind) ':channel-deletion)
-                                                             (equal "keep" (getf (first choices) :id)))
-                                                        "the default approval keeps the channel")
-                                           (if (eq approval ':cancel)
-                                               (interaction-tests--answer application descriptor ':cancel)
-                                               (interaction-tests--answer application descriptor ':choose
-                                                                          :value approval))))))
-                                 (unless (eq status ':accepted)
-                                   (error "The picker answer failed with ~S." status))
-                                 (funcall await interaction))))
-                        (test-call-with-function-replacements
-                         (list (list 'application-interaction-await #'answer)
-                               (list 'world-mux-route-publish
-                                     (lambda (route topic &key cursor data operation-id)
-                                       (declare (ignore route topic cursor data operation-id))
-                                       t)))
-                         (lambda () (application--pick-channel application))))))
+             (flet ((pick (action &key approval removed-p)
+                      "Script one picker action and cancel the refresh after a removal attempt."
+                      (let ((steps        (append (list ':pick)
+                                                  (when approval (list ':approval))
+                                                  (when (eq action ':remove) (list ':refresh))))
+                            (expected-ids nil))
+                        (flet ((answer (interaction)
+                                 "Answer the next scripted prompt through the client route."
+                                 (let* ((descriptor (application-interaction-descriptor interaction))
+                                        (content    (getf descriptor :content))
+                                        (choices    (getf content :choices))
+                                        (step       (pop steps))
+                                        (status     nil))
+                                   (unless (and step
+                                                (eq (getf descriptor :kind)
+                                                    (if (eq step ':approval) ':approval ':picker)))
+                                     (error "Unexpected picker prompt ~S at script step ~S."
+                                            (getf descriptor :kind) step))
+                                   (setf status
+                                         (ecase step
+                                           (:pick
+                                            (let ((value (cond
+                                                           ((eq action ':cancel)
+                                                            ':null)
+                                                           ((or approval (eq action ':choose))
+                                                            (getf (nth target choices) :id))
+                                                           (t
+                                                            (getf content :default-id)))))
+                                              (setf expected-ids
+                                                    (loop for choice in choices
+                                                          for id = (getf choice :id)
+                                                          unless (and removed-p (equal id value))
+                                                            collect id))
+                                              (interaction-tests--answer application descriptor action :value value)))
+                                           (:approval
+                                            (test-assert (and (eq (getf content :kind) ':channel-deletion)
+                                                              (equal "keep" (getf (first choices) :id)))
+                                                         "the default approval keeps the channel")
+                                            (if (eq approval ':cancel)
+                                                (interaction-tests--answer application descriptor ':cancel)
+                                                (interaction-tests--answer application descriptor ':choose
+                                                                           :value approval)))
+                                           (:refresh
+                                            (test-assert
+                                             (equal (sort (mapcar (lambda (choice) (getf choice :id)) choices) #'string<)
+                                                    (sort (copy-list expected-ids) #'string<))
+                                             "The refreshed picker reflects the removal outcome.")
+                                            (interaction-tests--answer application descriptor ':cancel))))
+                                   (unless (eq status ':accepted)
+                                     (error "The picker answer failed with ~S." status))
+                                   (funcall await interaction))))
+                          (multiple-value-prog1
+                              (test-call-with-function-replacements
+                               (list (list 'application-interaction-await #'answer)
+                                     (list 'world-mux-route-publish
+                                           (lambda (route topic &key cursor data operation-id)
+                                             (declare (ignore route topic cursor data operation-id))
+                                             t)))
+                               (lambda () (application--pick-channel application)))
+                            (when steps
+                              (error "The picker ended before script steps ~S." steps)))))))
                (test-assert (equal "current-older" (pick ':choose))
                             "the picker returns the channel behind the selected choice")
                (test-assert (null (pick ':cancel)) "cancelling selects no channel")
@@ -5269,7 +5293,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                  (conversation-storage-occupied-p (conversation-pathname active)))
                             "the picker rejects a request to remove the current channel")
                (dolist (answer '("keep" :cancel))
-                 (test-assert (and (null (pick ':remove answer))
+                 (test-assert (and (null (pick ':remove :approval answer))
                                    (conversation-storage-occupied-p (conversation-pathname current-older)))
                               "keeping or dismissing the prompt preserves the channel"))
                (test-call-with-function-replacements
@@ -5278,9 +5302,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
                               (declare (ignore arguments))
                               (error 'configuration-error :message "Removal refused."))))
                 (lambda ()
-                  (test-assert (handler-case (progn (pick ':remove "remove") nil)
-                                 (configuration-error () t))
-                               "the command receives a failure if removal is refused")))
+                  (test-assert (and (null (pick ':remove :approval "remove"))
+                                    (conversation-storage-occupied-p (conversation-pathname current-older)))
+                               "A refused removal returns to the picker and preserves the channel.")))
                (let ((remove-function (symbol-function 'channel-remove))
                      (painted-p       nil))
                  (test-call-with-function-replacements
@@ -5299,7 +5323,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                (image-daemon:daemon-stop-thread painter)))
                            (apply remove-function arguments))))
                   (lambda ()
-                    (test-assert (null (pick ':remove "remove"))
+                    (test-assert (null (pick ':remove :approval "remove" :removed-p t))
                                  "removal does not select another channel"))))
                (let ((world (world-load configuration)))
                  (test-assert (and (null (world-channel-find world "current-older"))
