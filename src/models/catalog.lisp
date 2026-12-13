@@ -3,9 +3,11 @@
 ;;;; -- Public Model Catalog --
 
 (defstruct (model-catalog (:constructor model-catalog-create))
-  "Last-good public membership, cache and refresh lifecycle under an owner's lock."
+  "Last-good public membership, cache and refresh lifecycle under an owner's lock.
+IDENTIFIERS holds every public model ID. PROVIDERS holds the compact records of
+only the provider keys listed in RETAINED-PROVIDERS."
   cache-root (lock (bt:make-lock "model catalog"))
-  identifiers providers loaded fetched-at attempt-at thread timer
+  identifiers providers retained-providers loaded fetched-at attempt-at thread timer
   (wakeup (bt:make-condition-variable :name "model catalog timer"))
   retired-threads)
 
@@ -79,45 +81,121 @@
                    :maximum-object-key-characters 4096 :maximum-object-members 100000
                    :maximum-array-elements              100000))
 
-(-> model-catalog-parse (string) (values hash-table hash-table))
-(defun model-catalog-parse (text)
-  "Return the exact native/canonical ID set and validated models.dev provider records.
+(defparameter *model-catalog-record-fields*
+  '("id" "name" "description" "status" "tool_call" "reasoning" "reasoning_options"
+    ("modalities" "output") ("limit" "context"))
+  "The model record fields that a retained provider keeps.
+A list names a JSON object field and the members of that object that it keeps.")
+
+(-> model-catalog-parse (string &key (:providers list)) (values hash-table hash-table))
+(defun model-catalog-parse (text &key providers)
+  "Return the exact native/canonical ID set and the compact records of PROVIDERS.
 Every provider has a models object. Every model record has an ID equal to its key.
-Optional canonical_model_id must be a valid ID. Other public metadata is ignored."
-  (unless (and (<= (length text) *model-catalog-maximum-bytes*)
-               (<= (length (babel:string-to-octets text :encoding :utf-8))
-                   *model-catalog-maximum-bytes*))
+Optional canonical_model_id must be a valid ID. The second value maps each
+provider key in PROVIDERS that the catalog contains to a models object. Those
+model records keep only *MODEL-CATALOG-RECORD-FIELDS*. Other public metadata
+is ignored.
+
+The decoding runs in a separate thread, which ends before this function returns.
+SBCL scans the stacks and registers of live threads conservatively. A
+collection after the parse therefore cannot find stale references to the
+decoded JSON tree."
+  (let* ((maximum *model-catalog-maximum-bytes*)
+         (thread  (bt:make-thread
+                   (lambda ()
+                     (handler-case
+                         (multiple-value-list
+                          (model-catalog--parse-tree text :providers providers :maximum maximum))
+                       (error (condition)
+                         condition)))
+                   :name "model catalog parser"))
+         (result  (bt:join-thread thread)))
+    (if (typep result 'condition)
+        (error result)
+        (values-list result))))
+
+(-> model-catalog--parse-tree (string &key (:providers list) (:maximum (integer 0)))
+    (values hash-table hash-table))
+(defun model-catalog--parse-tree (text &key providers maximum)
+  "Return the values of MODEL-CATALOG-PARSE for TEXT and PROVIDERS.
+MAXIMUM limits the size of TEXT in UTF-8 octets."
+  (unless (and (<= (length text) maximum)
+               (<= (babel:string-size-in-octets text :encoding :utf-8) maximum))
     (model-catalog--reject "size limit"))
-  (let ((root        (json-decode text :limits (model-catalog--limits
-                                                *model-catalog-maximum-bytes*)))
+  (let ((root        (json-decode text :limits (model-catalog--limits maximum)))
         (identifiers (make-hash-table :test #'equal))
+        (retained    (make-hash-table :test #'equal))
         (entries     0))
     (unless (and (hash-table-p root) (plusp (hash-table-count root)))
       (model-catalog--reject "provider object required"))
     (maphash
      (lambda (provider record)
-       (declare (ignore provider))
        (unless (and (hash-table-p record) (hash-table-p (gethash "models" record)))
          (model-catalog--reject "models object required"))
-       (maphash
-        (lambda (key model)
-          (incf entries)
-          (unless (and (<= entries 100000) (model-catalog--id-p key)
-                       (hash-table-p model) (equal key (gethash "id" model)))
-            (model-catalog--reject "invalid model record"))
-          (setf (gethash key identifiers) t)
-          (multiple-value-bind (canonical present) (gethash "canonical_model_id" model)
-            (when present
-              (unless (model-catalog--id-p canonical)
-                (model-catalog--reject "invalid canonical ID"))
-              (setf (gethash canonical identifiers) t)))
-          (when (> (hash-table-count identifiers) 100000)
-            (model-catalog--reject "ID count limit")))
-        (gethash "models" record)))
+       (let ((models (and (member provider providers :test #'equal)
+                          (make-hash-table :test #'equal))))
+         (maphash
+          (lambda (key model)
+            (incf entries)
+            (unless (and (<= entries 100000) (model-catalog--id-p key)
+                         (hash-table-p model) (equal key (gethash "id" model)))
+              (model-catalog--reject "invalid model record"))
+            (setf (gethash (model-catalog--compact key) identifiers) t)
+            (multiple-value-bind (canonical present) (gethash "canonical_model_id" model)
+              (when present
+                (unless (model-catalog--id-p canonical)
+                  (model-catalog--reject "invalid canonical ID"))
+                (setf (gethash (model-catalog--compact canonical) identifiers) t)))
+            (when (> (hash-table-count identifiers) 100000)
+              (model-catalog--reject "ID count limit"))
+            (when models
+              (setf (gethash (model-catalog--compact key) models)
+                    (model-catalog--select model *model-catalog-record-fields*))))
+          (gethash "models" record))
+         (when models
+           (setf (gethash (model-catalog--compact provider) retained)
+                 (let ((object (make-hash-table :test #'equal :size 1)))
+                   (setf (gethash "models" object) models)
+                   object)))))
      root)
     (unless (plusp (hash-table-count identifiers))
       (model-catalog--reject "empty model catalog"))
-    (values identifiers root)))
+    (values identifiers retained)))
+
+(-> model-catalog--select (hash-table list) hash-table)
+(defun model-catalog--select (object fields)
+  "Return a compact copy of the members of OBJECT that FIELDS name.
+A string in FIELDS keeps that member whole. A list keeps the member named by
+its first element and only the nested members named by the rest."
+  (let ((result (make-hash-table :test #'equal :size (length fields))))
+    (dolist (field fields)
+      (let ((name (if (consp field) (first field) field)))
+        (multiple-value-bind (value present) (gethash name object)
+          (when present
+            (setf (gethash name result)
+                  (if (and (consp field) (hash-table-p value))
+                      (model-catalog--select value (rest field))
+                      (model-catalog--compact value)))))))
+    result))
+
+(-> model-catalog--compact (t) t)
+(defun model-catalog--compact (value)
+  "Return VALUE with every string, vector and object copied to its compact form.
+The JSON decoder returns adjustable strings, which carry a separate array header."
+  (typecase value
+    (string
+     (coerce value 'simple-string))
+    (hash-table
+     (let ((result (make-hash-table :test #'equal :size (hash-table-count value))))
+       (maphash (lambda (key member)
+                  (setf (gethash (model-catalog--compact key) result)
+                        (model-catalog--compact member)))
+                value)
+       result))
+    (vector
+     (map 'simple-vector #'model-catalog--compact value))
+    (t
+     value)))
 
 (-> model-catalog--path (model-catalog) pathname)
 (defun model-catalog--path (controller)
@@ -146,25 +224,37 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
   "Load and validate the cache once, only while holding consent and its lock."
   (unless (model-catalog-loaded controller)
     (setf (model-catalog-loaded controller) t)
-    ; mallet:suppress no-ignore-errors -- a missing, unreadable or damaged cache leaves the catalog cold
-    (ignore-errors
-      (let* ((maximum (model-catalog--cache-limit))
-             (cache   (json-decode (model-catalog--read-file
-                                    (model-catalog--path controller) maximum)
-                                  :limits (model-catalog--limits maximum)))
-             (time    (and (hash-table-p cache) (gethash "fetched_at" cache)))
-             (body    (and (hash-table-p cache) (gethash "body" cache))))
-        (unless (and (hash-table-p cache)
-                     (member (gethash "source" cache) *model-catalog-sources* :test #'equal)
-                     (eql (gethash "version" cache) 1)
-                     (typep time '(integer 0)) (<= time (get-universal-time))
-                     (stringp body))
-          (model-catalog--reject "cache metadata mismatch"))
-        (multiple-value-bind (identifiers providers) (model-catalog-parse body)
-          (setf (model-catalog-identifiers controller) identifiers
-                (model-catalog-providers controller) providers
-                (model-catalog-fetched-at controller) time)))))
+    (when (model-catalog--read-cache controller)
+      (model-catalog--collect-garbage)))
   nil)
+
+(-> model-catalog--read-cache (model-catalog) boolean)
+(defun model-catalog--read-cache (controller)
+  "Install the validated contents of the cache file of CONTROLLER.
+Return T if the cache file was parsed, and NIL otherwise. A missing, unreadable
+or damaged cache leaves CONTROLLER unchanged."
+  (and
+   ; mallet:suppress no-ignore-errors -- a missing, unreadable or damaged cache leaves the catalog cold
+   (ignore-errors
+    (let* ((maximum (model-catalog--cache-limit))
+           (cache   (json-decode (model-catalog--read-file
+                                  (model-catalog--path controller) maximum)
+                                :limits (model-catalog--limits maximum)))
+           (time    (and (hash-table-p cache) (gethash "fetched_at" cache)))
+           (body    (and (hash-table-p cache) (gethash "body" cache))))
+      (unless (and (hash-table-p cache)
+                   (member (gethash "source" cache) *model-catalog-sources* :test #'equal)
+                   (eql (gethash "version" cache) 1)
+                   (typep time '(integer 0)) (<= time (get-universal-time))
+                   (stringp body))
+        (model-catalog--reject "cache metadata mismatch"))
+      (multiple-value-bind (identifiers providers)
+          (model-catalog-parse body :providers (model-catalog-retained-providers controller))
+        (setf (model-catalog-identifiers controller) identifiers
+              (model-catalog-providers controller) providers
+              (model-catalog-fetched-at controller) time)
+        t)))
+   t))
 
 (-> model-catalog--publish
     (model-catalog &key (:source string) (:body string) (:time (integer 0)))
@@ -263,7 +353,8 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
                     (model-catalog-context-fetch context source)))))
         (when (stringp body)
           (multiple-value-bind (identifiers providers)
-              (handler-case (model-catalog-parse body)
+              (handler-case (model-catalog-parse
+                             body :providers (model-catalog-retained-providers controller))
                 ((or model-catalog-invalid json-error) ()
                   (values nil nil)))
             (when identifiers
@@ -284,7 +375,18 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
               (ignore-errors (model-catalog--publish controller :source source :body body :time time))
               (setf (model-catalog-identifiers controller) identifiers
                     (model-catalog-providers controller) providers
-                    (model-catalog-fetched-at controller) time)))))))
+                    (model-catalog-fetched-at controller) time))))))
+    (when result
+      (model-catalog--collect-garbage)))
+  nil)
+
+(-> model-catalog--collect-garbage () null)
+(defun model-catalog--collect-garbage ()
+  "Collect every heap generation.
+A catalog parse allocates about 300 MB. Collections during the parse promote the
+decoded JSON tree to older generations, which the nursery collections do not
+reclaim. Without a full collection, that tree stays resident after it is dead."
+  (sb-ext:gc :full t)
   nil)
 
 (-> model-catalog-ensure (model-catalog t) null)

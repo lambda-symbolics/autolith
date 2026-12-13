@@ -13,6 +13,12 @@
   "Built-in transport names, public catalog keys and user-visible model prefixes.
 Account-specific Copilot routing and providers absent from models.dev retain discovery.")
 
+(defvar *provider-catalog-loaded* nil
+  "The last catalog that PROVIDER-CATALOG-LOAD read, as (PATH IDENTITY CATALOG).")
+
+(defvar *provider-catalog-lock* (bt:make-lock "provider catalog")
+  "The lock that guards *PROVIDER-CATALOG-LOADED*.")
+
 (defclass provider-catalog-context ()
   ()
   (:documentation "An explicit model-refresh request, independent of telemetry consent."))
@@ -129,14 +135,41 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
 
 (-> provider-catalog-load (configuration) model-catalog)
 (defun provider-catalog-load (configuration)
-  "Load shared last-good public metadata locally, without starting network work or timers."
-  (let ((catalog (model-catalog-create :cache-root (config :cache-root configuration))))
-    (model-catalog--load catalog)
-    catalog))
+  "Load shared last-good public metadata locally, without starting network work or timers.
+Return the catalog of the previous call while its cache file is unchanged."
+  (let* ((catalog  (model-catalog-create
+                    :cache-root         (config :cache-root configuration)
+                    :retained-providers (mapcar #'second *provider-catalog-sources*)))
+         (path     (namestring (model-catalog--path catalog)))
+         (identity (provider-catalog--file-identity path)))
+    (bt:with-lock-held (*provider-catalog-lock*)
+      (destructuring-bind (&optional loaded-path loaded-identity loaded-catalog)
+          *provider-catalog-loaded*
+        (if (and identity (equal path loaded-path) (equal identity loaded-identity))
+            loaded-catalog
+            (progn
+              (model-catalog--load catalog)
+              (setf *provider-catalog-loaded* (list path identity catalog))
+              catalog))))))
+
+(-> provider-catalog--file-identity (string) list)
+(defun provider-catalog--file-identity (path)
+  "Return the write date and size of the cache file at PATH, or NIL if it is absent."
+  ; mallet:suppress no-ignore-errors -- an absent or unreadable cache has no identity
+  (ignore-errors
+    (with-open-file (stream path :element-type '(unsigned-byte 8))
+      (list (file-write-date path) (file-length stream)))))
 
 (-> provider-catalog-refresh (model-catalog) null)
 (defun provider-catalog-refresh (catalog)
   "Refresh once on explicit model discovery; failures preserve the last-good snapshot."
   (model-catalog--refresh catalog (make-instance 'provider-catalog-context)
                           *model-catalog-fetch-function*)
+  ;; The refresh publishes the cache file from which CATALOG already holds the data.
+  (bt:with-lock-held (*provider-catalog-lock*)
+    (destructuring-bind (&optional path identity loaded) *provider-catalog-loaded*
+      (declare (ignore identity))
+      (when (eq loaded catalog)
+        (setf *provider-catalog-loaded*
+              (list path (provider-catalog--file-identity path) catalog)))))
   nil)
