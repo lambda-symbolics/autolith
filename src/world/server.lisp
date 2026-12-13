@@ -261,6 +261,10 @@ the process could fork, and a new thread serves the application again."))
                          :initform      nil
                          :accessor      world-server-change-registration
                          :documentation "The listener that connects world changes to the catalogue and mux.")
+                        (annealing-registration
+                         :initform      nil
+                         :accessor      world-server-annealing-registration
+                         :documentation "The listener that publishes annealing progress to the channels of its workspace.")
                         (port
                          :initform      nil
                          :accessor      world-server-port
@@ -393,6 +397,9 @@ images use their own endpoint namespace."
            (setf (world-server-change-registration server)
                  (world-change-listen bootstrapped
                                       (lambda (domains) (world-server--publish server domains))))
+           (setf (world-server-annealing-registration server)
+                 (annealing-progress-listen
+                  (lambda (workspace) (world-server--publish-annealing server workspace))))
            (world-compact-when-grown bootstrapped)
            (world-server--reconcile bootstrapped)
            (world-server--register-local server)
@@ -903,6 +910,8 @@ its agent, serves it again. Nothing is unloaded while a checkpoint runs."
       (attempt (lambda () (world-server--runtime-stop server :except connection)))
       (when-let ((registration (shiftf (world-server-change-registration server) nil)))
         (attempt (lambda () (world-change-unlisten registration))))
+      (when-let ((registration (shiftf (world-server-annealing-registration server) nil)))
+        (attempt (lambda () (annealing-progress-unlisten registration))))
       (attempt (lambda () (world-change-feed-close (world-server-change-feed server))))
       (dolist (startup (with-lock-held ((world-server-lock server))
                          (copy-list (world-server-startups server))))
@@ -1223,6 +1232,15 @@ checkpoint publisher to call once after attempting to queue the reply."
   (declare (ignore value))
   (world-change-notify (application-configuration (world-host-application host))
                        :domains '(:catalogue :status) :channel-id (world-host-channel host)))
+
+(-> world-server--publish-annealing (world-server string) null)
+(defun world-server--publish-annealing (server workspace)
+  "Publish client state to every channel of SERVER in WORKSPACE after its annealing progress changed."
+  (dolist (host (world-server--hosts server))
+    (let ((application (world-host-application host)))
+      (when (string= workspace (annealing-progress-workspace-key (application-configuration application)))
+        (application-clients-publish-state application))))
+  nil)
 
 (-> world-server-person-unread-changed (world-server) null)
 (defun world-server-person-unread-changed (server)

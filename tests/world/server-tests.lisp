@@ -1958,6 +1958,50 @@ the version the client says it is, when it says one."
               (world-mux-unsubscribe route))))))))
   nil)
 
+(-> test-world-server-annealing-progress () null)
+(defun test-world-server-annealing-progress ()
+  "Test that annealing progress reaches and then leaves the state of a channel in its workspace."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (world-server-tests--call-with-mux
+      server
+      (lambda (connection)
+        (let* ((*annealing-progress* (make-hash-table :test #'equal))
+               (workspace            (world-tests--workspace root "annealing"))
+               (channel              (world-client-open connection :directory workspace))
+               (reviewing            (configuration-copy configuration :working-directory workspace))
+               (lock                 (make-lock "annealing state"))
+               (progress             ':unset)
+               (route                (world-mux-subscribe
+                                      connection :channel-id channel :topics '(:state)
+                                      :event-function
+                                      (lambda (event)
+                                        (let ((data (getf (rest event) :data)))
+                                          (when (and (eq (getf (rest event) :topic) ':state)
+                                                     (get-properties data '(:annealing-progress)))
+                                            (with-lock-held (lock)
+                                              (setf progress (getf data :annealing-progress)))))))))
+          (flet ((progress-reaches-p (predicate)
+                   "Return true when the published progress satisfies PREDICATE within ten seconds."
+                   (task-tests--wait-until (lambda ()
+                                             (with-lock-held (lock)
+                                               (funcall predicate progress)))
+                                           10)))
+            (unwind-protect
+                 (progn
+                   (annealing-progress-update reviewing :phase "verify" :completed 40 :total 100)
+                   (test-assert (progress-reaches-p (lambda (snapshot)
+                                                      (and (consp snapshot)
+                                                           (equal (getf snapshot :phase) "verify")
+                                                           (eql (getf snapshot :completed) 40))))
+                                "A running review reaches the channel state as soon as its progress changes.")
+                   (annealing-progress-update reviewing :phase "complete" :completed 100 :total 100
+                                                        :status ':published)
+                   (test-assert (progress-reaches-p #'null)
+                                "A completed review removes the progress from the channel state."))
+              (world-mux-unsubscribe route))))))))
+  nil)
+
 (-> test-world-server-closing-reservation () null)
 (defun test-world-server-closing-reservation ()
   "Test that a channel can be reopened only after the lease of the old host is released."
