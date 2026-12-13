@@ -483,7 +483,7 @@ Return true if the request was recorded."
   "Settle IDENTIFIER once and send the outcome to the submitting client scope.
 If RESULT is supplied, include it when it fits the wire limit, or report failure."
   (when (and result-p
-             (not (handler-case (<= (length (world-frame-encode (list :result result))) (* 64 1024))
+             (not (handler-case (<= (world-frame-size (list :result result)) (* 64 1024))
                     (world-frame-error ()
                       nil))))
     (setf outcome ':failed

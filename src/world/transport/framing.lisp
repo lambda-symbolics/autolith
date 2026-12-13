@@ -293,110 +293,141 @@
       (world-frame--fail ':size))
     (world-frame--decode-payload octets :start 4)))
 
-(-> world-frame--render (list) string)
-(defun world-frame--render (message)
-  "Render MESSAGE as one bounded data form."
-  (let ((stream (bounded-output-stream-create (world-frame--octet-limit)))
-        (count  0))
-    (labels ((charge (depth)
+(-> world-frame--emit (list &optional (option stream)) (integer 0))
+(defun world-frame--emit (message &optional stream)
+  "Validate MESSAGE and return the UTF-8 payload size. Write to STREAM if supplied."
+  (unless (consp message)
+    (world-frame--fail ':syntax))
+  (let ((*world-frame-keywords* (or *world-frame-keywords* (world-mux--wire-table :shared-p t)))
+        (limit                  (world-frame--octet-limit))
+        (count                  0)
+        (octets                 0))
+    (labels ((emit-character (character)
+               "Count the UTF-8 bytes of CHARACTER. Write CHARACTER to STREAM if supplied."
+               (let ((code (char-code character)))
+                 (incf octets (cond
+                                ((< code #x80)
+                                 1)
+                                ((< code #x800)
+                                 2)
+                                ((or (<= #xd800 code #xdfff) (> code #x10ffff))
+                                 (world-frame--fail ':encoding))
+                                ((< code #x10000)
+                                 3)
+                                (t
+                                 4))))
+               (when (> octets limit)
+                 (world-frame--fail ':size))
+               (when stream
+                 (write-char character stream)))
+
+             (emit-text (text)
+               "Count TEXT and write to STREAM if supplied."
+               (loop for character across text do (emit-character character)))
+
+             (charge (depth)
                "Charge one emitted list or atom at DEPTH."
                (unless (and (<= depth *world-frame-depth-limit*)
                             (<= (incf count) *world-frame-value-limit*))
                  (world-frame--fail ':structure)))
 
              (emit (value depth &optional structured-p)
-               "Write VALUE at DEPTH with structured scalar spelling if STRUCTURED-P is true."
+               "Emit VALUE at DEPTH with structured scalar spelling if STRUCTURED-P is true."
                (charge depth)
                (when structured-p
-                   (cond
-                     ((null value)
-                      (setf value ':null))
-                     ((json-false-p value)
-                      (setf value nil))
-                     ((or (eq value t) (eq value ':null) (stringp value) (numberp value)
-                          (hash-table-p value) (vectorp value))
-                      nil)
-                     (t
-                      (world-frame--fail ':syntax))))
+                 (cond
+                   ((null value)
+                    (setf value ':null))
+                   ((json-false-p value)
+                    (setf value nil))
+                   ((or (eq value t) (eq value ':null) (stringp value) (numberp value)
+                        (hash-table-p value) (vectorp value))
+                    nil)
+                   (t
+                    (world-frame--fail ':syntax))))
                (typecase value
                  (cons
-                  (write-char #\( stream)
+                  (emit-character #\()
                   (loop for tail = value then (rest tail)
                         while (consp tail)
-                        do (unless (eq tail value) (write-char #\Space stream))
+                        do (unless (eq tail value) (emit-character #\Space))
                            (emit (first tail) (1+ depth))
                         finally (unless (null tail) (world-frame--fail ':syntax)))
-                  (write-char #\) stream))
+                  (emit-character #\)))
                  (string
-                  (when (> (length value) (world-frame--octet-limit))
+                  (when (> (length value) limit)
                     (world-frame--fail ':size))
-                  (write-char #\" stream)
+                  (emit-character #\")
                   (loop for character across value
-                        do (when (find character '(#\" #\\)) (write-char #\\ stream))
-                           (write-char character stream))
-                  (write-char #\" stream))
+                        do (when (find character '(#\" #\\)) (emit-character #\\))
+                           (emit-character character))
+                  (emit-character #\"))
                  (hash-table
                   (when (> (+ count 1 (* 3 (hash-table-count value))) *world-frame-value-limit*)
                     (world-frame--fail ':structure))
                   (let ((keys (sort (loop for key being the hash-keys of value
                                          collect (if (stringp key) key (world-frame--fail ':syntax)))
                                     #'string<)))
-                    (write-char #\( stream)
+                    (emit-character #\()
                     (emit ':object (1+ depth))
                     (loop for tail on keys
                           for key = (first tail)
                           do (when (and (rest tail) (string= key (second tail)))
                                (world-frame--fail ':syntax))
-                             (write-string " (" stream)
+                             (emit-text " (")
                              (charge (1+ depth))
                              (emit key (+ depth 2))
-                             (write-char #\Space stream)
+                             (emit-character #\Space)
                              (emit (gethash key value) (+ depth 2) t)
-                             (write-char #\) stream))
-                    (write-char #\) stream)))
+                             (emit-character #\)))
+                    (emit-character #\))))
                  (vector
-                  (write-char #\( stream)
+                  (emit-character #\()
                   (emit ':array (1+ depth))
                   (loop for member across value
-                        do (write-char #\Space stream)
+                        do (emit-character #\Space)
                            (emit member (1+ depth) t))
-                  (write-char #\) stream))
+                  (emit-character #\)))
                  (keyword
                   (let ((name (symbol-name value)))
-                   (unless (eq (world-frame--keyword name) value)
+                    (unless (eq (world-frame--keyword name) value)
                       (world-frame--fail ':keyword))
-                   (write-char #\: stream)
-                   (write-string (string-downcase name) stream)))
+                    (emit-character #\:)
+                    (loop for character across name do (emit-character (char-downcase character)))))
                  ((member t nil)
-                  (write-string (if value "t" "nil") stream))
+                  (emit-text (if value "t" "nil")))
                  (rational
                   (unless (world-frame-rational-p value)
                     (world-frame--fail ':number))
-                  (princ value stream))
+                  (emit-text (princ-to-string value)))
                  (float
                   (unless (world-frame--finite-float-p value)
                     (world-frame--fail ':number))
-                  (princ value stream))
+                  (emit-text (princ-to-string value)))
                  (otherwise
-                  (world-frame--fail ':syntax)))
-               (when (bounded-output-stream-truncated-p stream)
-                 (world-frame--fail ':size))))
+                  (world-frame--fail ':syntax)))))
       (with-standard-io-syntax
         (let ((*read-default-float-format* 'double-float))
           (emit message 0))))
-    (bounded-output-stream-text stream)))
+    octets))
+
+(-> world-frame-size (list &key (:header-p boolean)) (integer 0))
+(defun world-frame-size (message &key (header-p t))
+  "Return the validated UTF-8 size of MESSAGE. Count the header if HEADER-P is true."
+  (+ (if header-p 4 0) (world-frame--emit message)))
+
+(-> world-frame--render (list) string)
+(defun world-frame--render (message)
+  "Render MESSAGE as one bounded data form."
+  (with-output-to-string (stream)
+    (world-frame--emit message stream)))
 
 (-> world-frame-encode (list) (vector (unsigned-byte 8)))
 (defun world-frame-encode (message)
   "Return the binary header and UTF-8 payload of MESSAGE as one frame."
-  (unless (consp message)
-    (world-frame--fail ':syntax))
-  (let* ((*world-frame-keywords* (or *world-frame-keywords* (world-mux--wire-table :shared-p t)))
-         (payload                (handler-case (utf8-string-to-octets (world-frame--render message))
-                                   (utf8-conversion-failed () (world-frame--fail ':encoding))))
-         (size                   (length payload)))
-    (unless (<= size (world-frame--octet-limit))
-      (world-frame--fail ':size))
+  (let* ((payload (handler-case (utf8-string-to-octets (world-frame--render message))
+                    (utf8-conversion-failed () (world-frame--fail ':encoding))))
+         (size    (length payload)))
     (let ((frame (make-array (+ 4 size) :element-type '(unsigned-byte 8))))
       (dotimes (index 4)
         (setf (aref frame index) (ldb (byte 8 (* 8 (- 3 index))) size)))

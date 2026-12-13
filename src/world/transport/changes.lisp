@@ -23,7 +23,7 @@
              (row     (append (list :topic topic :cursor cursor :data data)
                               (when operation-id (list :operation-id operation-id))))
              (journal (world-change-feed-journal feed))
-             (size    (handler-case (length (world-frame-encode row))
+             (size    (handler-case (world-frame-size row)
                         (world-frame-error () nil))))
         (if (and size (<= size (* 256 1024)))
             (loop until (world-mux--queue-add journal (list (make-world-mux-item :size size :payload row))

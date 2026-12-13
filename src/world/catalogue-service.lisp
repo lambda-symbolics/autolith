@@ -374,7 +374,7 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
 (defun world-catalogue--record-bytes (record)
   "Return the UTF-8 byte length of RECORD in the native wire format."
   (let ((*world-frame-keywords* (or *world-frame-keywords* (world-mux--wire-table))))
-    (length (utf8-string-to-octets (world-frame--render record)))))
+    (world-frame-size record :header-p nil)))
 
 (-> world-catalogue--copy-wire-value (t) t)
 (defun world-catalogue--copy-wire-value (value)

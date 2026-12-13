@@ -257,7 +257,7 @@ Reread only overlapping blocks. Stop at the first span rejected by COLLECTOR."
   "Return a conservative byte charge for RECORD or NIL if the record exceeds the budget."
   (when (> remaining 4)
     (let ((*world-frame-octet-limit* (- remaining 4)))
-      (handler-case (length (world-frame-encode (list record)))
+      (handler-case (world-frame-size (list record))
         (world-frame-error (condition)
           (unless (eq (world-frame-error-reason condition) ':size)
             (error condition)))))))

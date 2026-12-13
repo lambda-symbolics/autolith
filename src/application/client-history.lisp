@@ -352,7 +352,7 @@
 (-> application-client-history--frame-size (list) (option integer))
 (defun application-client-history--frame-size (packet)
   "Return the encoded frame size, or NIL when PACKET exceeds the framing bounds."
-  (handler-case (length (world-frame-encode packet))
+  (handler-case (world-frame-size packet)
     (world-frame-error (condition)
       (unless (member (world-frame-error-reason condition) '(:size :structure :number))
         (error condition))

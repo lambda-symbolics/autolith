@@ -156,7 +156,7 @@
 (defun client-hub--retain-event (hub row audience &key attribution)
   "Retain ROW if it fits. An oversized or unencodable row clears replay through its cursor."
   (let* ((journal (client-hub-journal hub))
-         (size    (handler-case (length (world-frame-encode (append row (rest attribution))))
+         (size    (handler-case (world-frame-size (append row (rest attribution)))
                     (world-frame-error ()
                       nil))))
     (if (and size (<= size *application-client-replay-bytes*))
