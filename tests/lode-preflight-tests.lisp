@@ -266,7 +266,7 @@ same-named source files in different directories."
                             :if-does-not-exist ':create)
       (with-standard-io-syntax
         (prin1 (list 'asdf:defsystem name
-                     :components (list (list :module name
+                     :components (list (list :module     name
                                              :components '((:file "shared")))))
                stream)
         (terpri stream)))
