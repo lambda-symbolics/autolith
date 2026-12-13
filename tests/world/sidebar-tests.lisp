@@ -134,15 +134,17 @@
         (loop for height from 0 to 5
               do (test-assert (= height (length (world-sidebar-tests--lines sidebar :height height)))
                               "a short sidebar still fills exactly its height")))
-      (dolist (case '((:working t :notice "● ")
-                      (:working nil :agent-spinner "● ")
-                      (:active nil :agent-spinner "● ")
-                      (:idle nil :success "○ ")
-                      (:absent nil :dim "· ")))
-        (destructuring-bind (state waiting-p style glyph) case
-          (test-assert (equal (world-sidebar--state-span state waiting-p) (terminal-span style glyph))
-                       (format nil "state ~S, waiting for jobs ~S, has the right indicator"
-                               state waiting-p))))))
+      (dolist (case '((:working t nil :notice "● ")
+                      (:working nil t :agent-spinner "● ")
+                      (:active nil t :agent-spinner "● ")
+                      (:idle nil nil :success "○ ")
+                      (:idle nil t :notice "● ")
+                      (:paused nil t :notice "○ ")
+                      (:absent nil t :dim "· ")))
+        (destructuring-bind (state jobs-p agents-p style glyph) case
+          (test-assert (equal (world-sidebar--state-span state jobs-p agents-p) (terminal-span style glyph))
+                       (format nil "state ~S with jobs ~S and agents ~S has the expected indicator"
+                               state jobs-p agents-p))))))
   nil)
 
 (-> test-world-sidebar-home () null)

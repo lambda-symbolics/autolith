@@ -367,7 +367,7 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
     :full :status :home :workspace :channel :participant :channel-id :channel-path :path
     :display-id :parent :rank :depth :updated-at :key :name :title :participant-id :participant-kind
     :agent :human :state :message-count :mention-count :terminal-attached-p :waiting-for-input-p
-    :waiting-for-jobs-p :pending :preview :user-turn-count :live-p :model :created-at :last-activity-at)
+    :waiting-for-jobs-p :waiting-for-agents-p :pending :preview :user-turn-count :live-p :model :created-at :last-activity-at)
   "Vocabulary for catalogue page records and resolved channel addresses.")
 
 (-> world-catalogue--record-bytes (list) (integer 0))
@@ -430,11 +430,31 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
                     (world-catalogue--note-change identifier (world-catalogue-inbox-changes catalogue)))))
           (error condition))))))
 
+(-> world-catalogue--resident-agents (world) hash-table)
+(defun world-catalogue--resident-agents (world)
+  "Index resident agents by channel."
+  (let ((agents (make-hash-table :test #'equal)))
+    (loop for participant being the hash-values of (world--participant-table world)
+          for residence = (participant-residence participant)
+          when (and residence (eq (participant-kind participant) ':agent))
+            do (setf (gethash residence agents) participant))
+    agents))
+
+(-> world-catalogue--awaited-agent-count (participant hash-table hash-table) (integer 0))
+(defun world-catalogue--awaited-agent-count (participant agents statuses)
+  "Count direct subscriptions from PARTICIPANT to active or working resident agents."
+  (count-if (lambda (target)
+              (and (not (equal target (participant-residence participant)))
+                   (member (getf (gethash target statuses) :state) '(:active :working))
+                   (gethash target agents)))
+            (participant-subscriptions participant)))
+
 (-> world-catalogue--statuses (world-catalogue world list &key (:activity (option hash-table)) (:inboxes list)) vector)
 (defun world-catalogue--statuses (catalogue world hosted &key activity inboxes)
   "Return the current status, pending deliveries and activity since the server started for each channel."
   (let ((pending (world-catalogue-pending catalogue))
         (by-id   (make-hash-table :test #'equal))
+        (agents  (world-catalogue--resident-agents world))
         (records nil))
     (world-catalogue--refresh-pending catalogue inboxes)
     (dolist (status hosted)
@@ -446,16 +466,20 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
                              (gethash identifier activity '(0 0))
                              (list (getf status :message-count 0) (getf status :mention-count 0)))))
         (push (list :kind ':status :channel-id identifier :state (getf status :state)
-                    :terminal-attached-p (not (null (getf status :terminal-attached-p)))
-                    :waiting-for-input-p (not (null (getf status :waiting-for-input-p)))
-                    :waiting-for-jobs-p  (not (null (getf status :waiting-for-jobs-p)))
-                    :message-count       (world-catalogue--count (first counts))
-                    :mention-count       (world-catalogue--count (second counts))
-                    :pending             (gethash identifier pending 0))
-              records)
-        (remhash identifier by-id)))
+                    :terminal-attached-p  (not (null (getf status :terminal-attached-p)))
+                    :waiting-for-input-p  (not (null (getf status :waiting-for-input-p)))
+                    :waiting-for-jobs-p   (not (null (getf status :waiting-for-jobs-p)))
+                    :waiting-for-agents-p (and (eq (getf status :state) ':idle)
+                                               (getf status :waiting-for-input-p)
+                                               (gethash identifier agents)
+                                               (plusp (world-catalogue--awaited-agent-count
+                                                       (gethash identifier agents) agents by-id)))
+                    :message-count        (world-catalogue--count (first counts))
+                    :mention-count        (world-catalogue--count (second counts))
+                    :pending              (gethash identifier pending 0))
+              records)))
     (maphash (lambda (identifier status)
-               (when (stringp identifier)
+               (when (and (stringp identifier) (not (world-channel-find world identifier)))
                  (push (list :kind ':status :channel-id identifier :state (getf status :state)
                              :pending (gethash identifier pending 0))
                        records)))

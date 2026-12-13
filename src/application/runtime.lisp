@@ -2814,13 +2814,20 @@ A channel message shows its sender and channel instead of an operation."
                                  :timestamp  (getf (rest record) :time)
                                  :tool-label (getf (rest record) :tool-label)))))
     (:assistant-yield
-     (let ((count (getf (rest record) :job-count)))
-       (when (typep count '(integer 1))
+     (let ((jobs   (getf (rest record) :job-count))
+           (agents (getf (rest record) :agent-count)))
+       (when (or (typep jobs '(integer 1)) (typep agents '(integer 1)))
          (application--transcript-entry
           application
           :style     ':brand
           :header    (format nil "● ~A" (or (getf (rest record) :author) (application-agent-name application)))
-          :detail    (format nil "yielded (~D jobs will wake AL soon)" count)
+          :detail    (cond
+                       ((and (typep jobs '(integer 1)) (typep agents '(integer 1)))
+                        (format nil "yielded (waiting for ~D agent~:P and ~D job~:P)" agents jobs))
+                       ((typep agents '(integer 1))
+                        (format nil "yielded (waiting for ~D agent~:P)" agents))
+                       (t
+                        (format nil "yielded (~D jobs will wake AL soon)" jobs)))
           :timestamp (getf (rest record) :time)))))
     (:tool-call
      (application--call-entry application (rest record) (getf (rest record) :label)))
@@ -2997,7 +3004,8 @@ A channel message shows its sender and channel instead of an operation."
     (:tool-result
      (application--tool-result-visible-p application record))
     (:assistant-yield
-     (typep (getf (rest record) :job-count) '(integer 1)))
+     (or (typep (getf (rest record) :job-count) '(integer 1))
+         (typep (getf (rest record) :agent-count) '(integer 1))))
     (:summary
      (not (null (getf (rest record) :recovery))))
     (:side-status

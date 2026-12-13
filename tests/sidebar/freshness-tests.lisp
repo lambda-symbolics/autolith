@@ -227,6 +227,81 @@ Test that the sidebar recovers when shown again."
            (world-catalogue-invalidate (world-server-catalogue server) '(:history) :channel-id identifier)
            (test-assert (equal '(2 1 t) (activity)) "After another message the counts are two messages and one mention.")))))))
 
+(-> test-world-catalogue-agent-waits () null)
+(defun test-world-catalogue-agent-waits ()
+  "Test that direct working peers produce an idle wait indicator and subscription changes refresh it."
+  (with-test-configuration (configuration root)
+    (let* ((workspace (workspace-directory-name root))
+           (waiter    (world-participant-create configuration :kind ':agent :name "waiter"
+                                                              :home (list :workspace workspace)))
+           (peer      (world-participant-create configuration :kind ':agent :name "peer"
+                                                              :home (list :workspace workspace)))
+           (indirect  (world-participant-create configuration :kind ':agent :name "indirect"
+                                                              :home (list :workspace workspace)))
+           (home      (world-ensure-inbox configuration))
+           (channel   (participant-residence waiter))
+           (target    (participant-residence peer))
+           (statuses  (list (list :session-id channel :state ':idle :waiting-for-input-p t)
+                            (list :session-id target :state ':active)
+                            (list :session-id (participant-residence indirect) :state ':active)
+                            (list :session-id (channel-identifier home) :state ':active)))
+           (catalogue (world-catalogue-create configuration :statuses-function (lambda () statuses)))
+           (listener  (world-change-listen configuration
+                                           (lambda (domains) (world-catalogue-invalidate catalogue domains)))))
+      (unwind-protect
+           (progn
+             (world-participant-subscribe configuration (participant-identifier waiter) target)
+             (world-participant-subscribe configuration (participant-identifier waiter) channel)
+             (world-participant-subscribe configuration (participant-identifier waiter) (channel-identifier home))
+             (world-participant-subscribe configuration (participant-identifier indirect) channel)
+             (world-participant-subscribe configuration (participant-identifier peer) (participant-residence indirect))
+             (dolist (case '((:active t) (:working t) (:idle nil) (:paused nil) (:failed nil) (:cancelling nil)))
+               (destructuring-bind (state expected) case
+                 (setf (getf (second statuses) :state) state)
+                 (world-catalogue-invalidate catalogue '(:status) :channel-id target)
+                 (let* ((page    (world-catalogue-page catalogue))
+                        (status  (world-sidebar-tests--catalogue-status page channel))
+                        (sidebar (world-sidebar-create (constantly nil))))
+                   (test-assert (and (eq (getf status :state) ':idle)
+                                     (eql (getf status :waiting-for-agents-p) expected))
+                                "Only direct active or working peers imply an agent wait.")
+                   (world-sidebar--take
+                    sidebar (list :topology (remove ':status (getf page :records) :key (lambda (row) (getf row :kind)))
+                                  :statuses (remove-if-not (lambda (row) (eq (getf row :kind) ':status))
+                                                           (getf page :records))))
+                   (test-assert (eql expected (sidebar-channel-waiting-for-agents-p
+                                               (world-sidebar-tests--entry sidebar channel)))
+                                "The projected idle sidebar entry includes the separate agent-wait flag."))))
+             (setf (getf (second statuses) :state) ':active)
+             (world-participant-unsubscribe configuration (participant-identifier waiter) target)
+             (test-assert (not (getf (world-sidebar-tests--catalogue-status (world-catalogue-page catalogue) channel)
+                                     :waiting-for-agents-p))
+                          "Unsubscription invalidates the cached topology and removes the wait.")
+             (world-participant-subscribe configuration (participant-identifier waiter) target)
+             (test-assert (getf (world-sidebar-tests--catalogue-status (world-catalogue-page catalogue) channel)
+                               :waiting-for-agents-p)
+                          "Subscription invalidates the cached topology and restores the wait.")
+             (let* ((server (make-instance 'world-server :configuration configuration))
+                    (hosts  (loop for identifier in (list channel target (participant-residence indirect))
+                                  collect (make-instance 'world-host :application
+                                                         (make-instance 'application :configuration configuration
+                                                                        :conversation
+                                                                        (world-tests--persisted-conversation
+                                                                         configuration identifier 1000 :register-p nil))))))
+               (setf (world-server-catalogue server) catalogue
+                     (world-server-hosts server) hosts)
+               (test-call-with-function-replacements
+                (list (list 'world-server--channel-snapshots
+                            (lambda (queried-server selected)
+                              (test-assert (and (eq queried-server server) (equal selected (list (second hosts))))
+                                           "The yield snapshot samples only subscribed peers outside the current channel.")
+                              (list (second statuses)))))
+                (lambda ()
+                  (test-assert (= 1 (world-server-awaited-agent-count server channel))
+                               "The historical count excludes self, humans, indirect peers and unrelated hosts.")))))
+        (world-change-unlisten listener))))
+  nil)
+
 (-> test-world-catalogue-pages () null)
 (defun test-world-catalogue-pages ()
   "Test that bounded pages retain one revision across live status changes."

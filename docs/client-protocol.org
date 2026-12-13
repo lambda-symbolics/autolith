@@ -156,6 +156,12 @@ counts since the server started. For each channel, save the first counts
 as the baseline for unread activity. Update the baseline when you read
 the channel. Reset it if you reconnect to a different server process.
 
+If =:waiting-for-input-p= is true, use the orange dot for either wait:
+
+- =:waiting-for-jobs-p= is true if the agent has pending jobs.
+- =:waiting-for-agents-p= is true if the agent is idle and has a direct
+  subscription to another agent whose state is =:active= or =:working=.
+
 For channel previews, add =:details-p t= to every request for a full page.
 If you already have a catalogue without details, omit =:revision= on the
 first request. Read the following fields on channel records:
@@ -577,7 +583,9 @@ For =:notice= records, check =:name= in =:data=:
   Update the invocation from =:status= and the available output. If the
   invocation is outside the visible history, display a separate notice.
 - For ="continuation"=, display the hint in =:text=.
-- For ="yield"=, display the number of pending jobs in =:live-job-count=.
+- For ="yield"=, display the name in =:author= above the wait counts.
+  Use =:live-agent-count= for subscribed agents and =:live-job-count= for
+  pending jobs. Omit counts that are absent or =nil=.
 - For ="operation"=, display =:label= above the summary in =:text=.
 - For ="idle-subscription"=, link =:author= to =:participant-id=.
 

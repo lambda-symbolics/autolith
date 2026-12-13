@@ -5,7 +5,7 @@
 (defparameter *client-history-wire-keywords*
   '(:active-p :actions :append :arguments :array :assistant :author :backtrace :call-id
     :combined :compaction :cursor :data :delimiter-warning-p :details :durable :end :error :evaluation
-    :format :head :history :id :info :input :insert :job-id :kind :label :lisp :live-job-count
+    :format :head :history :id :info :input :insert :job-id :kind :label :lisp :live-job-count :live-agent-count
     :markdown :mentions :message :more-p :name :next-cursor :none :notice :null :object :offset :ok
     :omitted-bytes :op :order :output :output-streams :participant-id :plain :records :remove-ids
     :replace :resource-edit :retain-from :role :severity :start :status :stderr :stdout :stream
@@ -323,9 +323,15 @@
                (setf (getf data :severity) ':warning))
              (values ':notice data)))
           (:assistant-yield
-           (let ((count (getf fields :job-count)))
-             (when (typep count '(integer 1))
-               (values ':notice (application-transcript--text ':plain "" :name "yield" :live-job-count count)))))
+           (let ((jobs   (getf fields :job-count))
+                 (agents (getf fields :agent-count)))
+             (when (or (typep jobs '(integer 1)) (typep agents '(integer 1)))
+               (values ':notice
+                       (apply #'application-transcript--text
+                              ':plain "" :name "yield"
+                              (append (when (getf fields :author) (list :author (getf fields :author)))
+                                      (when (typep jobs '(integer 1)) (list :live-job-count jobs))
+                                      (when (typep agents '(integer 1)) (list :live-agent-count agents))))))))
           (:summary
            (when-let ((notice (compaction-recovery-notice (getf fields :recovery))))
              (values ':compaction (application-transcript--text ':plain notice)))))

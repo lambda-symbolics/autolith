@@ -246,8 +246,10 @@ Callers hold the lock of UI while they read or update this state."
          (text   (getf data :text))
          (fields (list :time (getf record :time))))
     (cond
-      ((typep (getf data :live-job-count) '(integer 1))
-       (list* :assistant-yield :job-count (getf data :live-job-count) :author (getf data :author) fields))
+      ((or (typep (getf data :live-job-count) '(integer 1))
+           (typep (getf data :live-agent-count) '(integer 1)))
+       (list* :assistant-yield :job-count (getf data :live-job-count)
+              :agent-count (getf data :live-agent-count) :author (getf data :author) fields))
       ((equal name "operation")
        (list* :operation-request :operation (sanitize-text (getf data :label) :single-line-p t)
               :summary           (sanitize-text text) fields))

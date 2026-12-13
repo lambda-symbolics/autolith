@@ -108,18 +108,28 @@ completion dispatch. Both tool executions and child tasks use this job registry.
          (task-completion-awaited-jobs agent))
         0)))
 
+(-> application-job-completions-awaited-agent-count (application) (integer 0))
+(defun application-job-completions-awaited-agent-count (application)
+  "Count subscribed working peers with authority to wake the primary conversation."
+  (let ((controller (application-input-controller application))
+        (server     (application-world-server application)))
+    (if (and controller server
+             (application-job-completions--controller-admissible-p controller)
+             (world-server-catalogue server))
+        (world-server-awaited-agent-count
+         server (conversation-identifier (application-conversation application)))
+        0)))
+
 (-> application-job-completions-present-yield (application list) null)
 (defun application-job-completions-present-yield (application details)
-  "Record and present an empty terminal response's historical wakeup snapshot.
-
-This is presentation metadata, not an assistant message or provider item. Replay
-uses the recorded count rather than today's jobs. A job completing after this
-snapshot cannot change the meaning of an already finalized transcript entry."
-  (let ((count (application-job-completions-awaited-count application)))
-    (when (plusp count)
+  "Record and present the historical wakeup counts for an empty terminal response."
+  (let ((jobs   (application-job-completions-awaited-count application))
+        (agents (application-job-completions-awaited-agent-count application)))
+    (when (or (plusp jobs) (plusp agents))
       (conversation-append-record
        (application-conversation application)
-       (list :assistant-yield :job-count count :response-id (getf details :response-id)))
+       (list :assistant-yield :job-count jobs :agent-count agents
+             :author (application-agent-name application) :response-id (getf details :response-id)))
       (application-render-records application)))
   nil)
 

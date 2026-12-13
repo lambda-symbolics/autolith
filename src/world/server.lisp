@@ -1010,7 +1010,7 @@ its agent, serves it again. Nothing is unloaded while a checkpoint runs."
     :offset :next-offset :records :unchanged-p :stale-p :path :display-id :parent
     :rank :depth :updated-at :participant-id :participant-kind :name :agent :person
     :message-count :mention-count :terminal-attached-p :waiting-for-input-p
-    :waiting-for-jobs-p :pending :starting :ready :paused :retired :leased :stale
+    :waiting-for-jobs-p :waiting-for-agents-p :pending :starting :ready :paused :retired :leased :stale
     :failed :unavailable :status-only-p :domains :channels)
   "World service methods and fields used on the native wire.")
 
@@ -1174,6 +1174,25 @@ checkpoint publisher to call once after attempting to queue the reply."
                     (append (world-terminal-status-snapshot session) (list :host-health health))
                     (list :session-id (world-host-channel host) :cwd (world-host-workspace host)
                           :state health :host-health health :terminal-attached-p nil))))
+
+(-> world-server-awaited-agent-count (world-server string) (integer 0))
+(defun world-server-awaited-agent-count (server channel)
+  "Count working agents directly subscribed to by the resident in CHANNEL."
+  (let* ((world  (world-catalogue-mention-world (world-server-catalogue server)))
+         (agents (and world (world-catalogue--resident-agents world)))
+         (agent  (and agents (gethash channel agents)))
+         (by-id  (make-hash-table :test #'equal))
+         (hosts  (and agent
+                      (with-lock-held ((world-server-lock server))
+                        (remove-if-not (lambda (host)
+                                         (and (not (equal (world-host-channel host) channel))
+                                              (member (world-host-channel host) (participant-subscriptions agent)
+                                                      :test #'equal)))
+                                       (world-server-hosts server))))))
+    ;; Only subscribed hosts are sampled, after releasing the server lock.
+    (dolist (status (world-server--channel-snapshots server hosts))
+      (setf (gethash (getf status :session-id) by-id) status))
+    (if agent (world-catalogue--awaited-agent-count agent agents by-id) 0)))
 
 (-> world-host--activity (world-host) list)
 (defun world-host--activity (host)

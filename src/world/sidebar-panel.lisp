@@ -128,10 +128,12 @@
     (t
      (terminal-span ':dim "▸"))))
 
-(-> world-sidebar--state-span (keyword boolean) cons)
-(defun world-sidebar--state-span (state waiting-for-jobs-p)
-  "Return STATE's glyph, with a yellow orb when working while waiting for jobs."
+(-> world-sidebar--state-span (keyword boolean &optional boolean) cons)
+(defun world-sidebar--state-span (state waiting-for-jobs-p &optional waiting-for-agents-p)
+  "Return the status glyph, with an orange dot for idle agents awaiting work."
   (cond
+    ((and (eq state ':idle) waiting-for-agents-p)
+     (terminal-span ':notice "● "))
     ((world-terminal-working-state-p state)
      (terminal-span (if (and waiting-for-jobs-p (eq state ':working)) ':notice ':agent-spinner) "● "))
     ((eq state ':idle)
@@ -219,7 +221,8 @@ the title beside the name and the identifier and workspace on the second row."
      (world-sidebar--justify
       (append (world-sidebar--lead entry level)
               (list (world-sidebar--state-span (sidebar-channel-state entry)
-                                               (sidebar-channel-waiting-for-jobs-p entry))
+                                               (sidebar-channel-waiting-for-jobs-p entry)
+                                               (sidebar-channel-waiting-for-agents-p entry))
                     label)
               (when (and filter-p name title)
                 (list (terminal-span ':dim (format nil " ~A" title)))))

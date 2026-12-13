@@ -304,6 +304,12 @@
     :reader        sidebar-channel-waiting-for-jobs-p
     :type          boolean
     :documentation "Whether an idle agent still has jobs running.")
+   (waiting-for-agents-p
+    :initarg       :waiting-for-agents-p
+    :initform      nil
+    :reader        sidebar-channel-waiting-for-agents-p
+    :type          boolean
+    :documentation "Whether an idle agent awaits subscribed working peers.")
    (attached-p
     :initarg       :attached-p
     :reader        sidebar-channel-attached-p
@@ -794,23 +800,25 @@
                       (current-p  (equal identifier current)))
                  (setf (sidebar-node-arguments node)
                        (append (sidebar-node-arguments source)
-                               (list :state              (cond (unknown-p
-                                                                ':unknown)
-                                                               ((keywordp (getf status :state))
-                                                                (getf status :state))
-                                                               (t
-                                                                ':absent))
-                                     :waiting-for-jobs-p (and (not unknown-p) (getf status :waiting-for-input-p)
-                                                              (getf status :waiting-for-jobs-p) t)
-                                     :attached-p         (and (not unknown-p) (getf status :terminal-attached-p) t)
-                                     :current-p          current-p
-                                      :unread            (world-sidebar--unread (sidebar-projection-seen view) identifier
-                                                                               :count       (getf status :message-count)
-                                                                               :caught-up-p current-p)
-                                      :mentions          (world-sidebar--unread (sidebar-projection-mentions-seen view) identifier
-                                                                               :count       (getf status :mention-count)
-                                                                               :caught-up-p current-p)
-                                     :pending            (gethash identifier pending-by-id 0))))
+                               (list :state                (cond (unknown-p
+                                                                  ':unknown)
+                                                                 ((keywordp (getf status :state))
+                                                                  (getf status :state))
+                                                                 (t
+                                                                  ':absent))
+                                     :waiting-for-jobs-p   (and (not unknown-p) (getf status :waiting-for-input-p)
+                                                                (getf status :waiting-for-jobs-p) t)
+                                     :waiting-for-agents-p (and (not unknown-p) (getf status :waiting-for-input-p)
+                                                                 (getf status :waiting-for-agents-p) t)
+                                     :attached-p           (and (not unknown-p) (getf status :terminal-attached-p) t)
+                                     :current-p            current-p
+                                      :unread              (world-sidebar--unread (sidebar-projection-seen view) identifier
+                                                                                 :count       (getf status :message-count)
+                                                                                 :caught-up-p current-p)
+                                      :mentions            (world-sidebar--unread (sidebar-projection-mentions-seen view) identifier
+                                                                                 :count       (getf status :mention-count)
+                                                                                 :caught-up-p current-p)
+                                     :pending              (gethash identifier pending-by-id 0))))
                  (setf (gethash source projected) node)))
 
              (nest (node children)

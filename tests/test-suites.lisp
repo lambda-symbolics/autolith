@@ -829,6 +829,7 @@
   test-world-sidebar-visibility
   test-world-sidebar-freshness test-world-sidebar-first-failure
   test-world-catalogue-pages
+  test-world-catalogue-agent-waits
   test-world-catalogue-resolve-context
   test-world-sidebar-unread)
 

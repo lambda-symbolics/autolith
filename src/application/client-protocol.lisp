@@ -24,7 +24,7 @@
      :inbox-unread :fast-mode-p :git-branch :session-id :worked-seconds :compaction-limit :preview
      :ask :auto :sandboxed :full-access :sandbox :full :turn-state :idle :cancelling
      :running :usage :input :output :cached :context-used :context-limit :context-measured-p
-     :live-job-count :goal :objective :mission :created-at :continuations :active :paused
+     :live-job-count :live-agent-count :goal :objective :mission :created-at :continuations :active :paused
      :verified :blocked :exhausted :failed :complete :cancelled :plan :explanation :updated-at
      :steps :text :pending :doing :done :pending-input :queued :steering :applying
      :activities :interactions :child :working :job :items :name :label :documentation
