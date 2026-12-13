@@ -93,10 +93,16 @@ Callers hold the lock of UI while they read or update this state."
   "Return the source text of RECORD."
   (getf (getf record :data) :text ""))
 
+(-> terminal-channel-records--shell-fallback-details (string) list)
+(defun terminal-channel-records--shell-fallback-details (text)
+  "Return a combined shell output stream containing the canonical TEXT."
+  (list :output-streams
+        (list (list :stream ':combined :head text :tail "" :omitted-bytes 0))))
+
 (-> terminal-channel-records--result-details (list) list)
 (defun terminal-channel-records--result-details (data)
   "Return the projected display plist with locally derived presentation fields."
-  (let* ((details (getf data :details))
+  (let* ((details (application-transcript--result-details data (getf data :details)))
          (edit    (getf details :resource-edit))
          (job     (and (getf data :call-id) (getf data :job-id))))
     (cond
@@ -104,8 +110,11 @@ Callers hold the lock of UI while they read or update this state."
        (list :tool-execution :handed-off-p t :job (list :id job :state ':running)))
       (edit
        (list :resource-edit (list* :summary (application--first-line-summary (getf data :text)) edit)))
-      ((and (equal (getf data :name) "shell.run") (eq (getf data :status) ':error) (null details))
-       (list :shell-invocation-diagnostic-p t))
+      ((equal (getf data :name) "shell.run")
+       (or details
+           (if (eq (getf data :status) ':error)
+               (list :shell-invocation-diagnostic-p t)
+               (terminal-channel-records--shell-fallback-details (getf data :text)))))
       (t
        details))))
 
@@ -246,8 +255,10 @@ Callers hold the lock of UI while they read or update this state."
                              :key #'string-downcase :test #'equal))
               (shell   (when (equal (getf data :label) "shell.run")
                          (list :details
-                               (or (terminal-channel-records--result-details data)
-                                   (list :output-streams (list (list :stream ':combined :head text))))))))
+                               (or (and (not (getf data :truncated-p))
+                                        (application-transcript--shell-streams
+                                         (application-transcript--detail (getf data :details) ':output-streams) text))
+                                   (terminal-channel-records--shell-fallback-details text))))))
          (list* :job-completion :job-id (getf data :job-id) :outcome outcome
                 :summary text :transcript-shell shell fields)))
       ((equal name "continuation")
