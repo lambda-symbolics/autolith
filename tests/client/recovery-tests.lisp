@@ -279,10 +279,12 @@
 
 (-> client-recovery-tests--completions (channel-view application) null)
 (defun client-recovery-tests--completions (view application)
-  "Exercise the attached composer's operation and token menus before its first frame."
-  (let* ((ui     (channel-view-ui view))
-         (editor (terminal-ui-editor ui))
-         (calls  nil))
+  "Exercise operation menus and token previews in an attached composer."
+  (let* ((ui      (channel-view-ui view))
+         (editor  (terminal-ui-editor ui))
+         (calls   nil)
+         (preview nil)
+         (fresh-p nil))
     (flet ((matches (text)
              (with-terminal-ui-locked (ui)
                (line-editor-set-text editor text :cursor (1- (length text)))
@@ -290,11 +292,17 @@
            (complete (subscription method &rest fields)
              (declare (ignore subscription method))
              (push (getf fields :kind) calls)
+             (when (and preview (eq (getf fields :kind) ':mention))
+               (with-terminal-ui-locked (ui)
+                 (test-assert (equal preview
+                                     (mapcar #'terminal--spans-text
+                                             (terminal-ui--completion-rows ui (terminal-columns (terminal-ui-terminal ui)))))
+                              "The suggestion rows are visible while the next token lookup is pending.")))
              (case (getf fields :kind)
                (:mention
-                '(:items ((:name "@peer"))))
+                (list :items (list (list :name (if fresh-p "@peer-new" "@peer")))))
                (:path
-                '(:items ((:name "peer.lisp")))))))
+                (list :items (list (list :name (if fresh-p "peer-new.lisp" "peer.lisp"))))))))
       (test-call-with-function-replacements
        (list (list 'channel-subscription-call #'complete))
        (lambda ()
@@ -315,7 +323,22 @@
            (test-assert (and (equal calls '(:path :mention))
                              (equal (mapcar (lambda (item) (getf item :name)) (terminal-ui--reconcile-completions ui))
                                     '("@peer" "@peer.lisp")))
-                        "Only the token needs remote lookups, with mentions before files."))))
+                        "Only the token needs remote lookups, with mentions before files."))
+         (setf preview (with-terminal-ui-locked (ui)
+                         (mapcar #'terminal--spans-text
+                                 (terminal-ui--completion-rows ui (terminal-columns (terminal-ui-terminal ui))))))
+         (dolist (text '("try @pee" "try @pe"))
+           (terminal-ui-set-input ui text)
+           (channel-view--complete view))
+         (setf preview nil fresh-p t)
+         (terminal-ui-set-input ui "")
+         (channel-view--complete view)
+         (terminal-ui-set-input ui "try @pe")
+         (channel-view--complete view)
+         (with-terminal-ui-locked (ui)
+           (test-assert (equal (mapcar (lambda (item) (getf item :name)) (terminal-ui--reconcile-completions ui))
+                               '("@peer-new" "@peer-new.lisp"))
+                        "Retyping the same token after clearing the composer fetches fresh suggestions."))))
       (matches "(late.echo)")
       (tool-registry-register (application-tool-registry application)
                               (make-instance 'application-operation-test-tool

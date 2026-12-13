@@ -113,14 +113,26 @@ modal reader so the view can act on it."
        event))))
 
 (defmethod terminal-completion-matches ((terminal pane-terminal) ui)
-  "Return completion matches if the current draft and cursor match the snapshot.
+  "Return authoritative matches and a display-only preview for the same token.
 The caller must hold the presentation lock of UI."
   (destructuring-bind (&optional text cursor entries) (pane-terminal-completion-snapshot terminal)
-    (let ((editor (terminal-ui-editor ui)))
-      (values (when (and (equal text (line-editor-text editor))
-                         (eql cursor (line-editor-cursor editor)))
-                entries)
-              t))))
+    (let* ((editor         (terminal-ui-editor ui))
+           (current-text   (line-editor-text editor))
+           (current-cursor (line-editor-cursor editor)))
+      (if (and (equal text current-text) (eql cursor current-cursor))
+          (values entries t)
+          (let ((preview
+                  (when (and text entries)
+                    (multiple-value-bind (start end token) (terminal-path-token text cursor)
+                      (multiple-value-bind (current-start current-end current-token)
+                          (terminal-path-token current-text current-cursor)
+                        (when (and token current-token (= start current-start)
+                                   (string= text current-text :end1 start :end2 current-start)
+                                   (string= text current-text :start1 end :start2 current-end))
+                          entries))))))
+            (unless preview
+              (setf (pane-terminal-completion-snapshot terminal) nil))
+            (values nil t preview))))))
 
 (defmethod terminal-screen-enter ((terminal pane-terminal))
   "Take nothing: the screen takes its terminal with the first frame."
@@ -678,8 +690,15 @@ The caller must hold the presentation lock of UI."
                                                 entry)
                                               item))))))))
 
-(-> channel-view--complete (channel-view &key (:refresh-p boolean)) null)
-(defun channel-view--complete (view &key refresh-p)
+(-> channel-view--completion-display-data (list) list)
+(defun channel-view--completion-display-data (items)
+  "Return the names, argument hints and descriptions displayed for remote ITEMS."
+  (mapcar (lambda (item)
+            (list (getf item :name) (getf item :argument) (getf item :description)))
+          items))
+
+(-> channel-view--complete (channel-view &key (:refresh-p boolean) (:paint-p boolean)) null)
+(defun channel-view--complete (view &key refresh-p (paint-p t))
   "Fetch matches outside the UI lock and install them only for the same draft."
   (let* ((ui       (channel-view-ui view))
          (terminal (terminal-ui-terminal ui)))
@@ -689,11 +708,12 @@ The caller must hold the presentation lock of UI."
                  (text     (line-editor-text editor))
                  (cursor   (line-editor-cursor editor))
                  (snapshot (pane-terminal-completion-snapshot terminal)))
+            (unless (terminal-path-token text cursor)
+              (setf (pane-terminal-completion-snapshot terminal) nil))
             (unless (or (channel-view-exit view) (channel-view-read-only-p view)
                         (terminal-ui-completion-active-p ui)
                         (channel-view-interactions-open-p (channel-view-interactions view))
                         (and (not refresh-p) (equal text (first snapshot)) (eql cursor (second snapshot))))
-              (setf (pane-terminal-completion-snapshot terminal) nil)
               (values text cursor (channel-view-history-generation view)))))
       (when (and text (terminal-path-token text cursor))
         (let ((items (handler-case
@@ -707,9 +727,14 @@ The caller must hold the presentation lock of UI."
                          (not (terminal-ui-completion-active-p ui))
                          (not (channel-view-interactions-open-p (channel-view-interactions view)))
                          (equal text (line-editor-text editor)) (= cursor (line-editor-cursor editor)))
-                (setf (pane-terminal-completion-snapshot terminal) (list text cursor items))
-                (terminal-ui--clear-completions ui)
-                (terminal-ui--paint-live ui))))))))
+                (multiple-value-bind (before supplied-p preview) (terminal-completion-matches terminal ui)
+                  (declare (ignore supplied-p))
+                  (setf (pane-terminal-completion-snapshot terminal) (list text cursor items))
+                  (terminal-ui--clear-completions ui)
+                  (when (and paint-p (terminal-ui--completion-offered-p ui)
+                             (not (equal (channel-view--completion-display-data (or before preview))
+                                         (channel-view--completion-display-data items))))
+                    (terminal-ui--paint-live ui))))))))))
   nil)
 
 (defparameter *channel-view-upload-chunk-bytes* (* 2 1024 1024)
@@ -1012,7 +1037,7 @@ During submission, leave composer input queued and never start a nested submissi
          (channel-view--finish view (list ':detached)))
         ((not dialog-only-p)
          (when (member event '(:complete :complete-previous))
-           (channel-view--complete view :refresh-p t))
+           (channel-view--complete view :refresh-p t :paint-p nil))
          (terminal-ui-dispatch-event ui view event)
          (channel-view--complete view))))
     t))

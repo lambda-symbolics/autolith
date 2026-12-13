@@ -703,7 +703,8 @@ count."
         text)))
 
 (defgeneric terminal-completion-matches (terminal ui)
-  (:documentation "Return cached token matches for UI and whether TERMINAL supplied them."))
+  (:documentation "Return cached token matches and whether TERMINAL supplied them.
+The optional third value contains display-only entries for a pending refresh."))
 
 (defmethod terminal-completion-matches ((terminal terminal) ui)
   "Use local matching unless the terminal supplies a completion snapshot."
@@ -868,7 +869,15 @@ recalled drafts. An @ path token still offers file completion."
       (terminal-ui--clear-completions ui)
       (return nil))
     (terminal-ui--reconcile-completions ui)
-    (terminal-ui--choice-rows (terminal-ui-completion-selector ui) row-width)))
+    (let ((selector (terminal-ui-completion-selector ui)))
+      (if (selector-items selector)
+          (terminal-ui--choice-rows selector row-width)
+          (let ((preview (nth-value 2 (terminal-completion-matches (terminal-ui-terminal ui) ui))))
+            (when preview
+              (let ((display (make-selector :visible-count (selector-visible-count selector)
+                                            :arrangement   ':vertical)))
+                (selector-set-items display preview)
+                (terminal-ui--choice-rows display row-width))))))))
 
 (-> terminal-ui--accept-token-completion (terminal-ui list) null)
 (defun terminal-ui--accept-token-completion (ui entry)
