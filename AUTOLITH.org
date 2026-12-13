@@ -37,19 +37,17 @@ generations, and the original pointer archived as
 
 ** Focused collection inspection
 
-- Problem: full procedure and papercut collections exceeded the tool-result
-  limit, and collection search did not select individual procedure definitions.
-- Behavior: inspect one saved definition with =workspace-procedure-source=,
-  or find names and signatures with =workspace-procedure-find=.
-  Search current-workspace papercut summaries with =papercut-find-active=,
-  then read the exact report before assessing it. Run these with =procedure.run=.
-- Scope and location: workspace-local saved procedures using the caller's
-  existing tool context. Only this ledger entry is tracked.
-- Verification: retrieved complete test-probe and reviewed Git definitions,
-  found bounded procedure signatures, selected the known =D74f2XS= report,
-  and returned a bounded no-match result.
-- Retirement: replace them when the resource interface supports exact
-  procedure lookup and scoped papercut search.
+- Problem: the full procedure catalog exceeded the tool-result limit, and
+  collection search did not select individual procedure definitions.
+- Behavior: read =fact:procedures= with =resource.read=. It returns every
+  definition, so select the named one from the result.
+- Scope and location: workspace knowledge resources. Only this ledger entry is
+  tracked.
+- Verification: =procedure.run= reported that no procedure named
+  =workspace-procedure-source= exists, and =resource.read= on
+  =fact:procedures= returned the full definitions.
+- Retirement: replace it when the resource interface supports exact procedure
+  lookup.
 
 ** Reviewed live probes
 
