@@ -702,10 +702,24 @@ subscription identifiers. Read =:status= in the reply. If it is =:started=,
 follow the interaction events. Otherwise the status is =:unavailable=.
 
 Display the descriptor from =:interaction-opened=. Replace it on
-=:interaction-updated= and remove it on =:interaction-settled=. Descriptors
-contain =:id=, =:revision=, =:kind=, =:title=, =:content=, =:actions= and
-=:answer-schema=. Use action identifiers from the descriptor. For choices,
-use the choice identifier rather than the index in the local list.
+=:interaction-updated=. Match =:interaction-settled= by =:id= and
+=:revision=. Ignore settlements for older revisions. Remove the descriptor
+on the final settlement.
+
+Descriptors contain =:id=, =:revision=, =:kind=, =:title=, =:content=,
+=:actions= and =:answer-schema=. Use action identifiers from the descriptor.
+For choices, use the choice identifier rather than the index in the local list.
+
+Keep track of the action you sent. A settlement with =:status :accepted=
+is intermediate in these cases:
+
+- In a picker, you sent =:search=, =:previous= or =:next=.
+- In the fact manager, you sent any action except =:cancel=.
+- In onboarding, you sent any action except =:cancel= or =:refuse=.
+
+In these cases, keep the current view visible and defer input to that view
+until you receive a new revision or a final settlement. Handle nested
+interactions above it. All other settlements are final.
 
 Process interactions while you wait for a =:submit= reply. Commands such as
 =(settings)= can require a choice before you receive the reply.
@@ -741,6 +755,23 @@ approval.
 Handle key bindings, editing and layout locally. To display more history,
 request older pages until the transcript fills the pane or you reach the
 first record. Lay out the same records again after a resize.
+
+** Onboarding
+
+For =:kind :onboarding=, use the one-based =:index= and the page count
+=:count= in =:content= to show progress. Render =:spans= with the supplied
+styles and links. If =:exercise= is present, check the input locally and
+send the advertised action. For =:help=, send the topic as a string. Use
+the empty string for the overview.
+
+After you send =:demo=, show progress locally. The server sends the result
+in =:interaction-updated= without a separate revision for the pending demo.
+
+After you send =:next= on the last page, expect two =:interaction-settled=
+events for the same revision. Keep the card on =:accepted= and dismiss it
+on =:closed=. If you send =:refuse=, dismiss it on =:accepted=. If you
+send =:cancel=, dismiss it on =:cancelled=. A =:disconnected= settlement
+also ends the tour.
 
 ** Fact manager
 
