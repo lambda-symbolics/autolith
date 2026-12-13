@@ -2,6 +2,14 @@
 
 ;;;; -- Onboarding Interactions --
 
+(define-condition application-onboarding-error (error)
+  ((result :initarg :result :reader application-onboarding-error-result
+           :documentation "The unexpected value returned by the fixed demo."))
+  (:documentation "The fixed onboarding demo returned an unexpected value.")
+  (:report (lambda (condition stream)
+             (format stream "The fixed onboarding demo returned ~S instead of 3."
+                     (application-onboarding-error-result condition)))))
+
 (defvar *application-onboarding-lock* (make-lock "Autolith onboarding")
   "The lock used to admit one tour per application.")
 
@@ -89,7 +97,7 @@
           :answer-schema (loop for action in actions
                                for id = (getf action :id)
                                collect (list :action id :schema (if (eq id ':help)
-                                                                    '(:type :string :max-length 256)
+                                                                    '(:type :string)
                                                                     '(:type :null)))))))
 
 (-> application-onboarding--authenticate (application) keyword)
@@ -125,7 +133,10 @@ for :HELP, :DEMO and :SETTINGS. For :AUTHENTICATE, return the sign-in stage."
     (:demo
      (let ((thread (bordeaux-threads:make-thread (lambda () (+ 1 2))
                                                 :name "Autolith onboarding Lisp demo")))
-       (values ':result (format nil "=> ~A" (bordeaux-threads:join-thread thread)))))
+       (let ((result (bordeaux-threads:join-thread thread)))
+         (unless (eql result 3)
+           (error 'application-onboarding-error :result result)))
+       (values ':result (onboarding-source-text "async-result"))))
     (:settings
      (application--settings-page application)
      (values ':result nil))

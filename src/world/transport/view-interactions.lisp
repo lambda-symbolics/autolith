@@ -2,7 +2,7 @@
 
 (defstruct (channel-view-interaction (:constructor channel-view-interaction--make))
   "The client state for one semantic interaction across revisions."
-  descriptor controls (focus 0) (top 0) anchor notice waiting-p discard-action picker revising-p fact-manager)
+  descriptor controls (focus 0) (top 0) anchor notice waiting-p discard-action picker revising-p fact-manager onboarding)
 
 (defstruct (channel-view-interactions (:constructor channel-view-interactions-create (ui answer-function)))
   "The terminal dialogs for one channel view. ANSWER-FUNCTION takes ID, REVISION, ACTION and VALUE."
@@ -49,6 +49,9 @@
   (when (eq (getf descriptor :kind) ':fact-manager)
     (return-from channel-view-interaction--create
       (channel-view-interaction--make :descriptor descriptor :fact-manager (fact-manager-create ui descriptor))))
+  (when (eq (getf descriptor :kind) ':onboarding)
+    (return-from channel-view-interaction--create
+      (channel-view-interaction--make :descriptor descriptor :onboarding (onboarding-client-create ui descriptor))))
   (when (eq (getf descriptor :kind) ':picker)
     (return-from channel-view-interaction--create
       (channel-view-interaction--make :descriptor descriptor :picker (channel-view-interaction--picker descriptor))))
@@ -57,12 +60,9 @@
          (choices       (getf content :choices))
          (choice-action (or (getf content :choice-action) ':choose))
          (form-action   (getf content :form-action))
-         (exercise      (getf content :exercise))
          (submit-schema (channel-view-interaction--action-schema descriptor ':submit))
          (input         (or (getf content :input)
                             (cond
-                              (exercise
-                               (list ':action (getf exercise :action) :label "Try it"))
                               ((and (member kind '(:form :restart)) (eq (getf submit-schema :type) ':string))
                                (list ':action ':submit :label (or (getf content :label) "Answer")
                                      :max-length              (getf submit-schema :max-length)
@@ -75,24 +75,34 @@
                   collect (list* ':kind ':choice :action choice-action choice))
             (when input
               (list (channel-view-interaction--text-control
-                     (list* ':kind (if exercise ':exercise ':input) input))))
+                     (list* ':kind ':input input))))
             (loop for field in (getf content :fields)
                   collect (channel-view-interaction--text-control (list* ':kind ':field field)))
             (loop for action in (getf descriptor :actions)
                   for id = (getf action :id)
                   unless (or (eq id (getf input :action))
-                             (and choices (member id (list choice-action ':remove)))
-                             (and exercise (eq id (getf (getf exercise :skip) :action)))
-                             (and exercise (eq id ':next)))
+                             (and choices (member id (list choice-action ':remove))))
                     collect (list ':kind ':action :action id :label (getf action :label)))))
-         (default       (or (getf content :default-id) (and (not exercise) ':next))))
+         (default       (or (getf content :default-id) ':next)))
     (channel-view-interaction--make
      :descriptor descriptor :controls controls
-     :focus (or (and exercise (position ':exercise controls :key (lambda (item) (getf item :kind))))
-                (and default (position default controls :test #'equal
+     :focus (or (and default (position default controls :test #'equal
                                        :key                   (lambda (item) (or (getf item :id) (getf item :action)))))
                 (and form-action (position ':field controls :key (lambda (item) (getf item :kind))))
                 0))))
+
+(-> channel-view-interaction--update (channel-view-interaction list) null)
+(defun channel-view-interaction--update (entry descriptor)
+  "Update the specialized client state of ENTRY from DESCRIPTOR."
+  (when-let ((manager (channel-view-interaction-fact-manager entry)))
+    (fact-manager--update manager descriptor))
+  (when-let ((client (channel-view-interaction-onboarding entry)))
+    (onboarding-client--update client descriptor))
+  (setf (channel-view-interaction-descriptor entry) descriptor
+        (channel-view-interaction-waiting-p entry) nil
+        (channel-view-interaction-revising-p entry) nil
+        (channel-view-interaction-notice entry) nil)
+  nil)
 
 (-> channel-view-interaction--clear-buffer (string) null)
 (defun channel-view-interaction--clear-buffer (buffer)
@@ -125,14 +135,12 @@
                 when (channel-view-interaction--supported-p descriptor)
                   collect (let ((entry (find (getf descriptor :id) previous :test #'equal
                                             :key                                  (lambda (item) (getf (channel-view-interaction-descriptor item) :id)))))
-                            (if (and entry (channel-view-interaction-fact-manager entry))
+                            (if (and entry (or (channel-view-interaction-fact-manager entry)
+                                               (channel-view-interaction-onboarding entry)))
                                 (progn
                                   (when (> (getf descriptor :revision)
                                            (getf (channel-view-interaction-descriptor entry) :revision))
-                                    (fact-manager--update (channel-view-interaction-fact-manager entry) descriptor)
-                                    (setf (channel-view-interaction-descriptor entry) descriptor
-                                          (channel-view-interaction-waiting-p entry) nil
-                                          (channel-view-interaction-revising-p entry) nil))
+                                    (channel-view-interaction--update entry descriptor))
                                   entry)
                                 (channel-view-interaction--create descriptor (channel-view-interactions-ui controller))))))
     (dolist (entry previous)
@@ -158,13 +166,9 @@
     (case topic
       ((:interaction-opened :interaction-updated)
        (when (and (channel-view-interaction--supported-p data) (or (null previous) (> revision previous)))
-        (if (and entry (channel-view-interaction-fact-manager entry) (eq (getf data :kind) ':fact-manager))
-            (progn
-              (fact-manager--update (channel-view-interaction-fact-manager entry) data)
-              (setf (channel-view-interaction-descriptor entry) data
-                    (channel-view-interaction-waiting-p entry) nil
-                    (channel-view-interaction-revising-p entry) nil
-                    (channel-view-interaction-notice entry) nil))
+         (if (and entry (or (and (channel-view-interaction-fact-manager entry) (eq (getf data :kind) ':fact-manager))
+                            (and (channel-view-interaction-onboarding entry) (eq (getf data :kind) ':onboarding))))
+             (channel-view-interaction--update entry data)
             (progn
               (when entry (channel-view-interaction--clear entry))
               (let ((next (channel-view-interaction--create data (channel-view-interactions-ui controller))))
@@ -218,13 +222,14 @@
   "Lay out ENTRY at COLUMNS by HEIGHT. Return rows, cursor row and column, and cursor visibility."
   (when (channel-view-interaction-fact-manager entry)
     (return-from channel-view-interaction--frame (fact-manager--frame (channel-view-interaction-fact-manager entry))))
+  (when (channel-view-interaction-onboarding entry)
+    (return-from channel-view-interaction--frame
+      (onboarding-client--frame (channel-view-interaction-onboarding entry)
+                                :notice    (channel-view-interaction-notice entry)
+                                :waiting-p (channel-view-interaction-waiting-p entry))))
   (let* ((descriptor (channel-view-interaction-descriptor entry))
          (content    (getf descriptor :content))
-         (title      (if (getf content :index)
-                         (format nil "~A (~D/~D)" (getf descriptor :title)
-                                 (getf content :index) (getf content :count))
-                         (getf descriptor :title)))
-         (heading    (first (channel-view-interaction--wrap title columns)))
+         (heading    (first (channel-view-interaction--wrap (getf descriptor :title) columns)))
          (footer     (first (channel-view-interaction--wrap
                              (cond
                                ((channel-view-interaction-discard-action entry)
@@ -232,8 +237,6 @@
                                ((channel-view-interaction-notice entry))
                                ((channel-view-interaction-waiting-p entry)
                                 "Waiting for the interaction to update.")
-                               ((eq (getf descriptor :kind) ':onboarding)
-                                "Tab: skip page   Shift-Tab: back   Esc: end tour")
                                ((channel-view-interaction--action-schema descriptor ':remove)
                                 "Enter: select   Delete: remove   Tab: move")
                                (t
@@ -363,46 +366,6 @@
                    (channel-view-interaction-descriptor entry) action) :type) ':null)
     (channel-view-interaction--answer entry action ':null)))
 
-(-> channel-view-interaction--help-topic (string) (option string))
-(defun channel-view-interaction--help-topic (text)
-  "Return the topic in a literal onboarding help command, or NIL if invalid."
-  (let* ((length (length text))
-         (topic  (cond
-                   ((or (string= text "(help)") (string= text "/help"))
-                    "")
-                   ((and (> length 6) (string= text "(help " :end1 6) (char= (char text (1- length)) #\)))
-                    (serapeum:trim-whitespace (subseq text 6 (1- length))))
-                   ((and (> length 6) (string= text "/help " :end1 6))
-                    (serapeum:trim-whitespace (subseq text 6))))))
-    (when topic
-      (let ((end (length topic)))
-        (cond
-          ((and (>= end 2) (char= (char topic 0) #\") (char= (char topic (1- end)) #\")
-                (not (find #\" topic :start 1 :end (1- end))))
-           (subseq topic 1 (1- end)))
-          ((notany (lambda (character) (find character '(#\Space #\Tab #\Newline #\( #\) #\" #\# #\\))) topic)
-           (if (and (plusp end) (find (char topic 0) '(#\: #\')))
-               (subseq topic 1)
-               topic)))))))
-
-(-> channel-view-interaction--exercise-answer (channel-view-interaction string) list)
-(defun channel-view-interaction--exercise-answer (entry text)
-  "Check the exercise locally. Return the named answer without the typed command."
-  (let* ((content  (getf (channel-view-interaction-descriptor entry) :content))
-         (exercise (getf content :exercise))
-         (skip     (getf exercise :skip))
-         (action   (getf exercise :action))
-         (input    (serapeum:trim-whitespace text)))
-    (or (cond
-          ((equal input (getf skip :text))
-           (channel-view-interaction--valueless-answer entry (getf skip :action)))
-          ((eq (getf exercise :kind) ':help)
-           (when-let ((topic (channel-view-interaction--help-topic input)))
-             (channel-view-interaction--answer entry action topic)))
-          ((or (equal input (getf exercise :text)) (equal input (getf exercise :alternate)))
-           (channel-view-interaction--valueless-answer entry action)))
-        (progn (setf (channel-view-interaction-notice entry) "Try the example shown above.") nil))))
-
 (-> channel-view-interaction--form-values (channel-view-interaction) hash-table)
 (defun channel-view-interaction--form-values (entry)
   "Return the native object for the edited fields of ENTRY."
@@ -443,8 +406,6 @@
              (schema (channel-view-interaction--action-schema (channel-view-interaction-descriptor entry) action)))
          (when schema
            (channel-view-interaction--answer entry action (copy-seq text)))))
-      (:exercise
-       (channel-view-interaction--exercise-answer entry (line-editor-text (getf control :editor))))
       (:field
        (channel-view-interaction--answer entry form (channel-view-interaction--form-values entry)))
       (:action
@@ -533,15 +494,16 @@
 (-> channel-view-interaction--event (channel-view-interaction t &key (:height (integer 1)) (:columns (integer 1))) list)
 (defun channel-view-interaction--event (entry event &key height columns)
   "Handle EVENT locally. Return an identified answer if one was chosen."
-  (let* ((descriptor   (channel-view-interaction-descriptor entry))
-         (onboarding-p (eq (getf descriptor :kind) ':onboarding))
-         (control      (nth (channel-view-interaction-focus entry) (channel-view-interaction-controls entry))))
+  (let* ((descriptor (channel-view-interaction-descriptor entry))
+         (control    (nth (channel-view-interaction-focus entry) (channel-view-interaction-controls entry))))
     (when (channel-view-interaction-waiting-p entry)
       (return-from channel-view-interaction--event nil))
     (setf (channel-view-interaction-notice entry) nil)
     (cond
       ((channel-view-interaction-fact-manager entry)
        (fact-manager--event (channel-view-interaction-fact-manager entry) event))
+      ((channel-view-interaction-onboarding entry)
+       (onboarding-client--event (channel-view-interaction-onboarding entry) event))
       ((channel-view-interaction-picker entry)
        (channel-view-interaction--picker-event entry event))
       ((channel-view-interaction-discard-action entry)
@@ -553,9 +515,6 @@
           (setf (channel-view-interaction-discard-action entry) nil))))
       ((eq event ':submit)
        (channel-view-interaction--activate entry control))
-      ((and onboarding-p (equal event '(:insert " "))
-            (not (getf (getf descriptor :content) :exercise)))
-       (channel-view-interaction--valueless-answer entry ':next))
       ((eq event ':escape)
        (or (channel-view-interaction--valueless-answer entry ':refuse)
            (if (getf (getf descriptor :content) :fields)
@@ -567,10 +526,7 @@
            (channel-view-interaction--leave entry ':cancel)
            (channel-view-interaction--leave entry ':back)))
       ((member event '(:complete :complete-previous))
-       (if onboarding-p
-           (channel-view-interaction--valueless-answer
-            entry (if (eq event ':complete) ':skip-page ':back))
-           (channel-view-interaction--move entry (if (eq event ':complete) 1 -1))))
+       (channel-view-interaction--move entry (if (eq event ':complete) 1 -1)))
       ((member event '(:up :down))
        (let ((delta (if (eq event ':up) -1 1)))
          (unless (and (getf control :multiline-p)
@@ -618,6 +574,8 @@
              (when answer
                 (when-let ((manager (channel-view-interaction-fact-manager entry)))
                   (setf (fact-manager-pending-action manager) (third answer)))
+               (when-let ((client (channel-view-interaction-onboarding entry)))
+                 (setf (onboarding-client-demo-running-p client) (eq (third answer) ':demo)))
                (let ((control (nth (channel-view-interaction-focus entry) (channel-view-interaction-controls entry))))
                  (when (and (getf control :buffer) (eq (third answer) (getf control :action)))
                    (setf secret (fourth answer))))
@@ -651,6 +609,10 @@
                         (setf (fact-manager-window-rejected-size manager)
                               (list (terminal-columns terminal) (terminal-rows terminal))))
                       (fact-manager--notice manager ':failure notice))
+                    (when-let ((client (channel-view-interaction-onboarding entry)))
+                      (unless uncertain-p
+                        (setf (onboarding-client-demo-running-p client) nil
+                              (channel-view-interaction-revising-p entry) nil)))
                     (setf (channel-view-interaction-waiting-p entry) uncertain-p
                           (channel-view-interaction-notice entry) notice)
                     (channel-view-interactions-paint controller))))))

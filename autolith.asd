@@ -332,6 +332,7 @@
                                           (:file "terminal/boot-screen")
                                           (:file "state/onboarding")
                                           (:file "application/onboarding-source")
+                                          (:file "terminal/onboarding")
                                           (:file "application/prompt-cache")
                                           (:file "application/clients")
                                           (:file "application/transcript-lines")

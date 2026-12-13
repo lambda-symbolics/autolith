@@ -220,6 +220,8 @@ supplied, require that revision number. Return two NIL values if the update fail
                   (case (getf descriptor :kind)
                     (:fact-manager
                      (not (eq action ':cancel)))
+                    (:onboarding
+                     (not (member action '(:cancel :refuse))))
                     (:picker
                      (member action '(:search :next :previous))))))))
 
