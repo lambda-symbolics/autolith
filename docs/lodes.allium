@@ -495,11 +495,12 @@ actor Person {
 
 actor Model {
     @guidance
-        -- Calls the lode tools. lode.list, lode.status and
-        -- lode.info are read-only; lode.install, lode.activate,
-        -- lode.reload and lode.deactivate change lode state. The
-        -- lode.info tool is model-only: the prompt's lode.info
-        -- command serves the person.
+        -- Calls the lode tools. A read-only tool lists or
+        -- reports lode state; a mutating tool installs,
+        -- activates, reloads, changes or deactivates a lode.
+        -- A tool whose operation also has a prompt command is
+        -- model-only, because the prompt command serves the
+        -- person.
 }
 
 -- The Autolith application: the host that loads the executable

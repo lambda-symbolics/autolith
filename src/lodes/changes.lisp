@@ -374,7 +374,6 @@ recorded tool handler also replaces the handler in the definition record."
         (lode-reload name :registry registry :configuration configuration)
         parent))))
 
-
 (-> lode-change-report (configuration (or string symbol)) string)
 (defun lode-change-report (configuration system)
   "Return the selected change set and the pending changes of SYSTEM as text."
@@ -389,6 +388,7 @@ recorded tool handler also replaces the handler in the definition record."
                 (getf change ':id)
                 (getf change ':package)
                 (getf change ':form))))))
+
 
 ;;;; -- Reload --
 
@@ -418,11 +418,8 @@ previous definitions and signals LODE-CHANGE-ERROR."
                :system    name))
       (handler-case
           (progn
-            (let ((autolith-asdf::*current-lode* lode))
-              (autolith-asdf::begin-lode-load lode)
-              (unwind-protect
-                   (asdf:load-system name :force t)
-                (autolith-asdf::end-lode-load lode)))
+              (let ((autolith-asdf::*current-lode* lode))
+                (asdf:load-system name :force t))
             (when configuration
               (lode-changes-apply configuration name))
             (lode-change-reinstall name registry)
@@ -442,180 +439,126 @@ previous definitions and signals LODE-CHANGE-ERROR."
 
 ;;;; -- Change Tools --
 
-(defclass lode-reload-tool (tool)
-  ()
-  (:documentation "A mutating tool that reloads one active lode."))
-
-(defclass lode-define-tool (tool)
-  ()
-  (:documentation "A mutating tool that applies one change to an active lode."))
-
-(defclass lode-diff-tool (tool)
-  ()
-  (:documentation "A read-only tool that lists the pending changes of one lode."))
-
-(defclass lode-discard-tool (tool)
-  ()
-  (:documentation "A mutating tool that discards the newest pending change of one lode."))
-
-(defclass lode-commit-tool (tool)
-  ()
-  (:documentation "A mutating tool that commits the pending changes of one lode."))
-
-(defclass lode-rollback-tool (tool)
-  ()
-  (:documentation "A mutating tool that selects the parent change set of one lode."))
-
-(-> lode-change--tool-error (string lode-change-error) tool-error)
-(defun lode-change--tool-error (tool-name condition)
-  "Return the TOOL-ERROR that reports the lode change CONDITION."
-  (error 'tool-error
-         :message   (autolith-error-message condition)
-         :tool-name tool-name
-         :code      ':lode-change-failed))
-
-(defmethod tool-execute ((tool lode-reload-tool)
-                         (context tool-context)
-                         (arguments hash-table))
-  "Reload the active lode that ARGUMENTS names."
-  (declare (ignore tool))
-  (let ((system (tool-argument arguments "system" :required t)))
-    (handler-case
-        (progn
-          (lode-reload system
-                       :registry      (tool-context-registry context)
-                       :configuration (tool-context-configuration context))
-          (tool-success (format nil "Reloaded ~A." system)))
-      (lode-change-error (condition)
-        (lode-change--tool-error "lode.reload" condition)))))
-
-(defmethod tool-execute ((tool lode-define-tool)
-                         (context tool-context)
-                         (arguments hash-table))
-  "Apply one change that ARGUMENTS describes to an active lode."
-  (declare (ignore tool))
-  (let* ((system        (tool-argument arguments "system" :required t))
-         (package       (tool-argument arguments "package" :required t))
-         (form          (tool-argument arguments "form" :required t))
-         (configuration (tool-context-configuration context)))
-    (handler-case
-        (progn
-           (lode-change-stage configuration system
-                              :source   form
-                              :package  package
-                              :registry (tool-context-registry context))
-          (tool-success
-           (format nil "Applied one change to ~A. Pending changes: ~D."
-                   system
-                   (length (lode-change-pending configuration
-                                                (string-downcase (string system)))))))
-      (lode-change-error (condition)
-        (lode-change--tool-error "lode.define" condition)))))
-
-(defmethod tool-execute ((tool lode-diff-tool)
-                         (context tool-context)
-                         (arguments hash-table))
-  "List the current change set and the pending changes of one lode."
-  (declare (ignore tool))
-  (let ((system (tool-argument arguments "system" :required t)))
-    (tool-success (lode-change-report (tool-context-configuration context)
-                                      system))))
-
-(defmethod tool-execute ((tool lode-discard-tool)
-                         (context tool-context)
-                         (arguments hash-table))
-  "Discard the newest pending change of one lode."
-  (declare (ignore tool))
-  (let ((system (tool-argument arguments "system" :required t)))
-    (handler-case
-        (let ((removed (lode-change-discard (tool-context-configuration context)
-                                            system
-                                            :registry (tool-context-registry context))))
-          (tool-success
-           (format nil "Discarded the pending change ~A."
-                   (getf removed ':id))))
-      (lode-change-error (condition)
-        (lode-change--tool-error "lode.discard" condition)))))
-
-(defmethod tool-execute ((tool lode-commit-tool)
-                         (context tool-context)
-                         (arguments hash-table))
-  "Commit the pending changes of one lode."
-  (declare (ignore tool))
-  (let ((system (tool-argument arguments "system" :required t)))
-    (handler-case
-        (let ((identifier (lode-change-commit (tool-context-configuration context)
-                                              system
-                                              :title (gethash "title" arguments))))
-          (tool-success
-           (format nil "Committed the changes of ~A as ~A." system identifier)))
-      (lode-change-error (condition)
-        (lode-change--tool-error "lode.commit" condition)))))
-
-(defmethod tool-execute ((tool lode-rollback-tool)
-                         (context tool-context)
-                         (arguments hash-table))
-  "Select the parent change set of one lode."
-  (declare (ignore tool))
-  (let ((system (tool-argument arguments "system" :required t)))
-    (handler-case
-        (let ((parent (lode-change-rollback (tool-context-configuration context)
-                                            system
-                                            :registry (tool-context-registry context))))
-          (tool-success
-           (format nil "Rolled ~A back to ~:[the pristine source~;change set ~A~]."
-                   system parent parent)))
-      (lode-change-error (condition)
-        (lode-change--tool-error "lode.rollback" condition)))))
-
 (-> lode-change-register-tools (tool-registry) tool-registry)
 (defun lode-change-register-tools (registry)
   "Register the lode change tools in REGISTRY."
-  (flet ((register (class name description properties required)
-           (tool-registry-register
-            registry
-            (make-instance class
-                           :namespace   "lode"
-                           :name        name
-                           :description description
-                           :parameters  (tool-object-schema properties required)))))
-    (register 'lode-reload-tool
-              "reload"
-              "Reload one active lode from its pristine source, then apply its change set."
-              (json-object
-               "system" (tool-string-property "The ASDF system name of an active lode."))
-              '("system"))
-    (register 'lode-define-tool
-              "define"
-              "Apply one defun, defvar, or defparameter change to an active lode."
-              (json-object
-               "system"  (tool-string-property "The ASDF system name of an active lode.")
-               "package" (tool-string-property "The package that reads the change form.")
-               "form"    (tool-string-property "One complete defun, defvar, or defparameter form."))
-              '("system" "package" "form"))
-    (register 'lode-diff-tool
-              "diff"
-              "List the selected change set and the pending changes of one lode."
-              (json-object
-               "system" (tool-string-property "The ASDF system name of an active lode."))
-              '("system"))
-    (register 'lode-discard-tool
-              "discard"
-              "Discard the newest pending change of one lode, then reload it."
-              (json-object
-               "system" (tool-string-property "The ASDF system name of an active lode."))
-              '("system"))
-    (register 'lode-commit-tool
-              "commit"
-              "Commit the pending changes of one lode as one change set."
-              (json-object
-               "system" (tool-string-property "The ASDF system name of an active lode.")
-               "title"  (tool-string-property "An optional title for the change set."))
-              '("system"))
-    (register 'lode-rollback-tool
-              "rollback"
-              "Select the parent change set of one lode, then reload it."
-              (json-object
-               "system" (tool-string-property "The ASDF system name of an active lode."))
-              '("system")))
-  registry)
+  (lode--register-operation-tools registry :change))
+
+
+;;;; -- Change Operations --
+
+(define-lode-operation reload
+    (:group            :change
+     :tool-description "Reload one active lode from its pristine source, then apply its change set."
+     :parameters       (("system" "The ASDF system name of an active lode." t)))
+  (let ((system (getf arguments :system)))
+    (unless (non-empty-string-p system)
+      (lode-operation-fail "usage: (lode.reload :system \"name\")."
+                           :code ':invalid-arguments))
+    (handler-case
+        (progn
+          (lode-reload system
+                       :registry      (lode-operation-context-registry context)
+                       :configuration (lode-operation-context-configuration context))
+          (format nil "Reloaded ~A." system))
+      (lode-change-error (condition)
+        (lode-operation-fail (autolith-error-message condition)
+                             :code ':lode-change-failed)))))
+
+(define-lode-operation define
+    (:group            :change
+     :tool-description "Apply one defun, defvar, or defparameter change to an active lode."
+     :parameters       (("system"  "The ASDF system name of an active lode." t)
+                        ("package" "The package that reads the change form." t)
+                        ("form"    "One complete defun, defvar, or defparameter form." t)))
+  (let ((system  (getf arguments :system))
+        (package (getf arguments :package))
+        (form    (getf arguments :form)))
+    (if (and (non-empty-string-p system)
+             (non-empty-string-p package)
+             (non-empty-string-p form))
+        (let ((configuration (lode-operation-context-configuration context)))
+          (handler-case
+              (progn
+                (lode-change-stage configuration system
+                                   :source   form
+                                   :package  package
+                                   :registry (lode-operation-context-registry context))
+                (format nil "Applied one change to ~A. Pending changes: ~D."
+                        system
+                        (length (lode-change-pending
+                                 configuration
+                                 (string-downcase (string system))))))
+            (lode-change-error (condition)
+              (lode-operation-fail (autolith-error-message condition)
+                                   :code ':lode-change-failed))))
+        (lode-operation-fail
+         "usage: (lode.define :system \"name\" :package \"package\" :form \"(defun ...)\")."
+         :code ':invalid-arguments))))
+
+(define-lode-operation diff
+    (:group            :change
+     :read-only-p      t
+     :tool-description "List the selected change set and the pending changes of one lode."
+     :parameters       (("system" "The ASDF system name of an active lode." t)))
+  (let ((system (getf arguments :system)))
+    (unless (non-empty-string-p system)
+      (lode-operation-fail "usage: (lode.diff :system \"name\")."
+                           :code ':invalid-arguments))
+    (lode-change-report (lode-operation-context-configuration context) system)))
+
+(define-lode-operation discard
+    (:group            :change
+     :tool-description "Discard the newest pending change of one lode, then reload it."
+     :parameters       (("system" "The ASDF system name of an active lode." t)))
+  (let ((system (getf arguments :system)))
+    (unless (non-empty-string-p system)
+      (lode-operation-fail "usage: (lode.discard :system \"name\")."
+                           :code ':invalid-arguments))
+    (handler-case
+        (let ((removed (lode-change-discard
+                        (lode-operation-context-configuration context)
+                        system
+                        :registry (lode-operation-context-registry context))))
+          (format nil "Discarded the pending change ~A." (getf removed ':id)))
+      (lode-change-error (condition)
+        (lode-operation-fail (autolith-error-message condition)
+                             :code ':lode-change-failed)))))
+
+(define-lode-operation commit
+    (:group            :change
+     :tool-description "Commit the pending changes of one lode as one change set."
+     :parameters       (("system" "The ASDF system name of an active lode." t)
+                        ("title"  "An optional title for the change set." nil)))
+  (let ((system (getf arguments :system)))
+    (unless (non-empty-string-p system)
+      (lode-operation-fail "usage: (lode.commit :system \"name\" :title \"title\")."
+                           :code ':invalid-arguments))
+    (handler-case
+        (let ((identifier (lode-change-commit
+                           (lode-operation-context-configuration context)
+                           system
+                           :title (getf arguments :title))))
+          (format nil "Committed the changes of ~A as ~A." system identifier))
+      (lode-change-error (condition)
+        (lode-operation-fail (autolith-error-message condition)
+                             :code ':lode-change-failed)))))
+
+(define-lode-operation rollback
+    (:group            :change
+     :tool-description "Select the parent change set of one lode, then reload it."
+     :parameters       (("system" "The ASDF system name of an active lode." t)))
+  (let ((system (getf arguments :system)))
+    (unless (non-empty-string-p system)
+      (lode-operation-fail "usage: (lode.rollback :system \"name\")."
+                           :code ':invalid-arguments))
+    (handler-case
+        (let ((parent (lode-change-rollback
+                       (lode-operation-context-configuration context)
+                       system
+                       :registry (lode-operation-context-registry context))))
+          (format nil "Rolled ~A back to ~:[the pristine source~;change set ~A~]."
+                  system parent parent))
+      (lode-change-error (condition)
+        (lode-operation-fail (autolith-error-message condition)
+                             :code ':lode-change-failed)))))
