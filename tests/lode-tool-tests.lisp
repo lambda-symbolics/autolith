@@ -385,17 +385,21 @@
 
 (-> test-lode-tool-user-callable () null)
 (defun test-lode-tool-user-callable ()
-  "Test that command-backed lode tools are hidden from the user-callable surface."
+  "Test that the lode tools are user-callable, except the info tool."
   (let ((registry (make-instance 'tool-registry)))
     (lode-register-tools registry)
     (lode-change-register-tools registry)
-    (dolist (name '("list" "info" "reload" "define" "diff" "discard" "commit" "rollback"))
+    (dolist (name '("list" "reload" "define" "diff" "discard" "commit" "rollback"))
       (let ((tool (tool-registry-find registry "lode" name)))
         (test-assert (not (null tool))
                      (format nil "the lode.~A tool is registered" name))
-        (test-assert (not (tool-user-callable-p tool))
-                     (format nil "lode.~A is not user-callable while a command owns it"
-                             name))))
+        (test-assert (tool-user-callable-p tool)
+                     (format nil "lode.~A is user-callable" name))))
+    (let ((info (tool-registry-find registry "lode" "info")))
+      (test-assert (not (null info))
+                   "the lode.info tool is registered")
+      (test-assert (not (tool-user-callable-p info))
+                   "lode.info stays model-only"))
     (dolist (name '("status" "install" "activate" "deactivate"))
       (let ((tool (tool-registry-find registry "lode" name)))
         (test-assert (not (null tool))
