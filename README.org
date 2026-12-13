@@ -51,12 +51,11 @@ and report bugs in the[[https://fossil.lambda-symbolics.com][Fossil bug tracker]
 Support us using Ko-Fi at [[https://ko-fi.com/lambdasymbolics]].
 
 *Paid setup and support for teams.* Lambda Symbolics OÜ can set up and
-customize Autolith for your team. We also offer ongoing support on retainer.
+customize Autolith for your usecase. We also offer ongoing support on retainer.
 Email Lukáš at [[mailto:lukas@lambda-symbolics.com][lukas@lambda-symbolics.com]].
 
 * Sections
 
-- [[file:docs/clanker-guide.org][Clanker guide]]
 - [[file:docs/architecture.org][Architecture]]
 - [[file:docs/skills.org][Skills]]
 - [[file:docs/mcp.org][MCP]]
