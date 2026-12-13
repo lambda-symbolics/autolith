@@ -395,7 +395,11 @@
   "Test that incremental Markdown matches replay across retention, unsafe text and resizing."
   (dolist (pieces (list (list "# Heading" (format nil "~%~%a **bold") (format nil " phrase**~%") "@reader")
                        (list (format nil "```lisp~%(+ 1") (format nil " 2)~%```~%") "tail")
-                       (list "wide 猫" (format nil "~Ctab~Cline" #\Tab #\Return) (format nil "~%next~C" (code-char 27)))))
+                       (list "wide 猫" (format nil "~Ctab~Cline" #\Tab #\Return) (format nil "~%next~C" (code-char 27)))
+                       (list (format nil "four~C" #\Return) "" (format nil "~%**after")
+                             (format nil " split**~C~C" #\Return #\Return)
+                             (format nil "~%end~C[" (code-char 27)) "31m"
+                             (format nil "~C~C~C" (code-char 7) (code-char 127) (code-char 155)))))
     (let* ((terminal (make-instance 'recording-terminal :columns 50 :rows 20 :styled-p t))
            (ui       (terminal-ui-create :terminal terminal :fullscreen-p t))
            (fresh    (terminal-ui-create :terminal terminal :fullscreen-p t))

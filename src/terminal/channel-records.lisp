@@ -6,15 +6,14 @@
   (layout nil :type list)
   (buffer nil :type (option string))
   (head 0 :type (integer 0))
-  (safe-p t :type boolean)
+  (sanitized-buffer nil :type (option string))
   (script-start nil :type (option (integer 0))))
 
-(-> terminal-channel-records--text-buffer (string) string)
-(defun terminal-channel-records--text-buffer (source)
-  "Return an adjustable character buffer containing SOURCE."
-  (let* ((size   (length source))
-         (buffer (make-array (max 64 size) :element-type 'character :adjustable t :fill-pointer size)))
-    (replace buffer source)
+(-> terminal-channel-records--text-buffer (string &key (:end (integer 0))) string)
+(defun terminal-channel-records--text-buffer (source &key (end (length source)))
+  "Return an adjustable character buffer containing SOURCE before END."
+  (let ((buffer (make-array (max 64 end) :element-type 'character :adjustable t :fill-pointer end)))
+    (replace buffer source :end2 end)
     buffer))
 
 (-> terminal-channel-records--text-view (string &key (:start (integer 0))) string)
@@ -34,17 +33,59 @@
     (replace buffer text :start1 position :start2 start)
     buffer))
 
+(-> terminal-channel-records--reset-display-source (terminal-channel-block) null)
+(defun terminal-channel-records--reset-display-source (block)
+  "Reset the sanitized buffer from the retained raw source in BLOCK."
+  (let* ((source (terminal-channel-records--text (terminal-channel-block-record block)))
+         (safe   (sanitize-text source)))
+    (setf (terminal-channel-block-sanitized-buffer block)
+          (unless (string= source safe)
+            (terminal-channel-records--text-buffer safe))))
+  nil)
+
+(-> terminal-channel-records--append-display-source (terminal-channel-block string &key (:previous-return-p boolean)) null)
+(defun terminal-channel-records--append-display-source (block text &key previous-return-p)
+  "Sanitize raw TEXT and append the display text to BLOCK.
+Collapse LF after a previous raw CR."
+  (let* ((safe   (sanitize-text text))
+         (buffer (terminal-channel-block-sanitized-buffer block))
+         (start  (if (and previous-return-p (plusp (length text)) (char= (char text 0) #\Newline)) 1 0)))
+    (cond
+      (buffer
+       (terminal-channel-records--extend-text buffer safe :start start))
+      ((not (string= text safe))
+       (let* ((source (terminal-channel-records--text (terminal-channel-block-record block)))
+              (prefix (- (length source) (length text)))
+              (buffer (terminal-channel-records--text-buffer source :end prefix)))
+         (terminal-channel-records--extend-text buffer safe)
+         (setf (terminal-channel-block-sanitized-buffer block) buffer)))))
+  nil)
+
+(-> terminal-channel-records--display-source (terminal-channel-block) string)
+(defun terminal-channel-records--display-source (block)
+  "Return terminal-safe text from BLOCK."
+  (let ((source (terminal-channel-records--text (terminal-channel-block-record block))))
+    (cond
+      ((terminal-channel-block-sanitized-buffer block)
+       (terminal-channel-records--text-view (terminal-channel-block-sanitized-buffer block)))
+      ((terminal-channel-block-buffer block)
+       source)
+      (t
+       (sanitize-text source)))))
+
 (-> terminal-channel-records--append-source (terminal-channel-block list) null)
 (defun terminal-channel-records--append-source (block delta)
   "Extend the owned source in BLOCK and trim amortized storage by source offset."
-  (let* ((record (terminal-channel-block-record block))
-         (data   (getf record :data))
-         (buffer (terminal-channel-block-buffer block))
-         (text   (getf delta :text))
-         (offset (getf delta :offset))
-         (retain (getf delta :retain-from))
-         (start  (getf data :start))
-         (head   (+ (terminal-channel-block-head block) (min (- retain start) (- offset start)))))
+  (let* ((record            (terminal-channel-block-record block))
+         (data              (getf record :data))
+         (buffer            (terminal-channel-block-buffer block))
+         (text              (getf delta :text))
+         (offset            (getf delta :offset))
+         (retain            (getf delta :retain-from))
+         (start             (getf data :start))
+         (previous-return-p (and (> (length buffer) (terminal-channel-block-head block))
+                                 (char= (char buffer (1- (length buffer))) #\Return)))
+         (head              (+ (terminal-channel-block-head block) (min (- retain start) (- offset start)))))
     (unless (= start retain)
       (setf (terminal-channel-block-layout block) nil))
     (when (>= head (max 1024 (- (length buffer) head)))
@@ -53,11 +94,12 @@
       (setf head 0))
     (terminal-channel-records--extend-text buffer text :start (max 0 (- retain offset)))
     (setf (terminal-channel-block-head block) head
-          (terminal-channel-block-safe-p block)
-          (and (terminal-channel-block-safe-p block) (string= text (sanitize-text text)))
           (getf data :text) (terminal-channel-records--text-view buffer :start head)
           (getf data :start) retain
-          (getf data :end) (+ offset (length text))))
+          (getf data :end) (+ offset (length text)))
+    (if (= start retain)
+        (terminal-channel-records--append-display-source block text :previous-return-p previous-return-p)
+        (terminal-channel-records--reset-display-source block)))
   nil)
 
 (defstruct (terminal-channel-records (:constructor terminal-channel-records-create
@@ -174,9 +216,7 @@ Callers hold the lock of UI while they read or update this state."
   (let* ((*application-transcript-layout-columns* width)
          (record                                  (terminal-channel-block-record block))
          (data                                    (getf record :data))
-         (source                                  (if (terminal-channel-block-safe-p block)
-                                                      (terminal-channel-records--text record)
-                                                      (sanitize-text (terminal-channel-records--text record)))))
+         (source                                  (terminal-channel-records--display-source block)))
     (case (getf record :kind)
       ((:input :output)
        (or (terminal-channel-records-lisp-entry record source) (list (terminal-span ':plain source))))
@@ -283,11 +323,9 @@ Callers hold the lock of UI while they read or update this state."
 (-> terminal-channel-records--source-characters (terminal-channel-block &key (:cache list)) (integer 0))
 (defun terminal-channel-records--source-characters (block &key (cache (terminal-channel-block-layout block)))
   "Return the charge for sources and parser storage separate from viewport output."
-  (let* ((source          (terminal-channel-records--text (terminal-channel-block-record block)))
-         (rendered-source (getf (getf cache :state) :source "")))
-    (+ (length source)
-       (if (eq source rendered-source) 0 (length rendered-source))
-       (length (getf (getf cache :state) :pending "")))))
+  (+ (length (terminal-channel-records--text (terminal-channel-block-record block)))
+     (length (or (terminal-channel-block-sanitized-buffer block) ""))
+     (length (getf (getf cache :state) :pending ""))))
 
 (-> terminal-channel-records--stream-render
     (terminal-channel-records terminal-channel-block integer &key (:prefix string) (:cache list))
@@ -299,12 +337,10 @@ Callers hold the lock of UI while they read or update this state."
          (ui                                      (terminal-channel-records-ui renderer))
          (record                                  (terminal-channel-block-record block))
          (data                                    (getf record :data))
-         (source                                  (terminal-channel-records--text record))
-         (publication                             (list :source        (if (terminal-channel-block-safe-p block)
-                                                                          source (sanitize-text source))
+         (publication                             (list :source        (terminal-channel-records--display-source block)
                                                         :stream-p      t
                                                         :finished-p    nil
-                                                        :append-only-p (terminal-channel-block-safe-p block)
+                                                        :append-only-p t
                                                         :mentions      (terminal-channel-records--mention-bindings
                                                                         (getf data :mentions)))))
     (multiple-value-bind (rows tail state reuse-p)
@@ -433,12 +469,12 @@ Commit parser offsets after successful replacement."
          (owned  (if active (copy-list record) record))
          (source (terminal-channel-records--text record))
          (buffer (when active (terminal-channel-records--text-buffer source)))
-         (block  (make-terminal-channel-block :record owned :buffer buffer
-                                             :safe-p (and active (string= source (sanitize-text source))))))
+         (block  (make-terminal-channel-block :record owned :buffer buffer)))
     (when active
       (setf (getf owned :data) (copy-list (getf record :data))
             (getf (getf owned :data) :text) (terminal-channel-records--text-view buffer)
-            (gethash (getf owned :id) (terminal-channel-records-streams renderer)) block))
+            (gethash (getf owned :id) (terminal-channel-records-streams renderer)) block)
+      (terminal-channel-records--reset-display-source block))
     block))
 
 (-> terminal-channel-records--flush-preview (terminal-channel-records) null)
