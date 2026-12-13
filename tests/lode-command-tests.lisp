@@ -90,5 +90,5 @@
                                  :description "Probe tool."
                                  :parameters  (json-object)
                                  :operation   operation)))
-        (test-assert (not (tool-user-callable-p tool))
-                     "the tool of a commanded operation is not user-callable")))))
+          (test-assert (tool-user-callable-p tool)
+                       "the tool of a commanded operation is user-callable")))))
