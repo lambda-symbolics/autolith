@@ -1174,7 +1174,7 @@
        "starting compaction repaints")
       (let ((rows (terminal-ui--prompt-prefix-rows active-ui 0)))
         (test-assert (and (= 2 (length rows))
-                          (search "COMPACTING  ━━━━━" (terminal--spans-text (second rows))))
+                           (search "COMPACTING" (terminal--spans-text (second rows))))
                      "compaction uses the modeline without adding a prompt row"))
       (test-assert (string= "COMPACT"
                             (terminal--spans-text (terminal-ui--status-row-at active-ui 0 7)))
@@ -1188,12 +1188,12 @@
         (test-assert
          (string= (recording-terminal-output terminal) "")
          "repeating active compaction does not repaint"))
-      (setf clock 0.24)
-      (test-assert (not (terminal-ui-refresh-status active-ui))
-                   "time within one compaction frame does not repaint")
-      (setf clock 0.25)
-      (test-assert (terminal-ui-refresh-status active-ui)
-                   "a new compaction frame repaints")
+        (setf clock 0.1)
+        (test-assert (not (terminal-ui-refresh-status active-ui))
+                     "time within one flash phase does not repaint")
+        (setf clock 0.2)
+        (test-assert (terminal-ui-refresh-status active-ui)
+                     "the next flash phase repaints")
       (recording-terminal-reset terminal)
       (terminal-ui-set-compacting active-ui nil)
       (test-assert

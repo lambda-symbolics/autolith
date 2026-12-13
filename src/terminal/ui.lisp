@@ -17,13 +17,16 @@
   "The number of live status animation frames painted each second.")
 
 (defparameter *terminal-ui-context-track-cells* 12
-  "The preferred number of context-capacity cells beside the compaction marker.")
+  "The preferred number of context-capacity cells.")
 
-(defparameter *terminal-ui-compaction-track-cells* 32
-  "The maximum width of the indeterminate compaction track.")
+(defparameter *terminal-ui-compaction-label* "COMPACTING"
+  "The text shown while conversation compaction runs.")
 
-(defparameter *terminal-ui-compaction-head-cells* 5
-  "The maximum width of the travelling compaction head.")
+(defparameter *terminal-ui-compaction-flash-cycles-per-second* 3
+  "The number of complete visible and hidden compaction cycles each second.")
+
+(defparameter *terminal-ui-annealing-flash-cycles-per-second* 1/2
+  "The number of complete visible and hidden annealing cycles each second.")
 
 (defparameter *terminal-ui-minimum-activity-cells* (text-cell-width "REPL ∙ 00:00")
   "The modeline cells kept for the spinner and elapsed clock before activity gives way.")
@@ -1665,26 +1668,15 @@ its parenthesis open, and are dropped once the name closes it itself."
                        (terminal-span ':status-dim
                                       (subseq text (1+ bright-index))))))))
 
-(-> terminal-ui--compaction-track-width (integer) (integer 0))
-(defun terminal-ui--compaction-track-width (row-width)
-  "Return the compaction track width available within ROW-WIDTH cells."
-  (min *terminal-ui-compaction-track-cells*
-       (max 0 (- row-width (text-cell-width "COMPACTING  ")))))
+(-> terminal-ui--flash-visible-p (real real &optional real) boolean)
+(defun terminal-ui--flash-visible-p (now cycles-per-second &optional (started-at 0))
+  "Return true while a flashing status label at NOW is visible.
 
-(-> terminal-ui--compaction-phase-at
-    (terminal-ui real integer)
-    (integer 0))
-(defun terminal-ui--compaction-phase-at (ui now row-width)
-  "Return UI's travelling compaction-head position at monotonic NOW."
-  (let* ((track-width (terminal-ui--compaction-track-width row-width))
-         (head-width  (min *terminal-ui-compaction-head-cells* track-width))
-         (travel      (- track-width head-width))
-         (started-at  (or (terminal-ui-compaction-started-at ui) now)))
-    (if (plusp travel)
-        (mod (floor (* *terminal-ui-status-spinner-frames-per-second*
-                       (max 0 (- now started-at))))
-             (1+ travel))
-        0)))
+CYCLES-PER-SECOND counts complete visible and hidden cycles. STARTED-AT
+selects the phase origin."
+  (evenp
+   (floor
+    (* 2 cycles-per-second (max 0 (- now started-at))))))
 
 (-> terminal-ui--running-job-p (terminal-ui &optional real) boolean)
 (defun terminal-ui--running-job-p
@@ -1716,7 +1708,7 @@ its parenthesis open, and are dropped once the name closes it itself."
     (terminal-ui real)
     (option list))
 (defun terminal-ui--animation-signature-at (ui now)
-  "Return visible status, compaction, command, child, and context values."
+  "Return visible status, flash, command, child, and context values."
   (let ((commands     (terminal-ui--command-presentation-activities ui))
         (agents       (terminal-ui-agent-activities ui))
         (compacting-p (terminal-ui-compacting-p ui))
@@ -1726,15 +1718,18 @@ its parenthesis open, and are dropped once the name closes it itself."
       (list
        (and annealing
             (list annealing
-                  (when (zerop (getf annealing :total)) (floor (* now 5)))))
+                  (terminal-ui--flash-visible-p
+                   now *terminal-ui-annealing-flash-cycles-per-second*)))
        (and animated-p
             (list (terminal-ui-status ui)
                   (terminal-ui-local-activity ui)
                   (terminal-ui-judgments ui)
                   (terminal-ui--status-signature-at ui now)))
        (and compacting-p
-            (terminal-ui--compaction-phase-at
-             ui now (max 1 (terminal-columns (terminal-ui-terminal ui)))))
+            (terminal-ui--flash-visible-p
+             now
+             *terminal-ui-compaction-flash-cycles-per-second*
+             (or (terminal-ui-compaction-started-at ui) now)))
        (and commands
             (list
              (and (find ':running commands
@@ -1863,17 +1858,19 @@ its parenthesis open, and are dropped once the name closes it itself."
 
 (-> terminal-ui--compaction-row-at (terminal-ui real integer) list)
 (defun terminal-ui--compaction-row-at (ui now row-width)
-  "Return UI's clipped indeterminate compaction spans at monotonic NOW."
-  (let ((track-width (terminal-ui--compaction-track-width row-width))
-        (head-at     (terminal-ui--compaction-phase-at ui now row-width)))
+  "Return UI's flashing compaction label at monotonic NOW.
+
+The hidden phase keeps the label width, so the modeline does not move."
+  (let* ((label      *terminal-ui-compaction-label*)
+         (started-at (or (terminal-ui-compaction-started-at ui) now))
+         (text       (if (terminal-ui--flash-visible-p
+                          now *terminal-ui-compaction-flash-cycles-per-second*
+                          started-at)
+                         label
+                         (make-string (text-cell-width label)
+                                      :initial-element #\Space))))
     (termdown:fit-spans
-     (cons (terminal-span ':compaction-label "COMPACTING")
-           (when (plusp track-width)
-            (cons (terminal-span ':status-progress-track "  ")
-                  (clinedi:progress-bar-spans
-                   track-width head-at (+ head-at *terminal-ui-compaction-head-cells*)
-                   :track-style ':status-progress-track
-                   :fill-style  ':status-progress-fill))))
+     (list (terminal-span ':compaction-label text))
      row-width)))
 
 (-> terminal-ui--status-sides-at (terminal-ui real integer) (values list list))
@@ -1961,7 +1958,7 @@ Total worked time joins the meter when every segment fits."
         (meter-width
           (cond
             ((terminal-ui-compacting-p ui)
-             (+ (text-cell-width "COMPACTING  ") *terminal-ui-compaction-track-cells*))
+               (text-cell-width *terminal-ui-compaction-label*))
             ((terminal-ui-context-window ui)
              (text-cell-width (terminal-ui--context-compact-text ui)))
             (t
@@ -1973,34 +1970,37 @@ Total worked time joins the meter when every segment fits."
 
 (-> terminal-ui--annealing-spans (terminal-ui real integer) list)
 (defun terminal-ui--annealing-spans (ui now maximum-width)
-  "Render shared annealing progress within MAXIMUM-WIDTH cells using the common bar."
+  "Render shared annealing progress as flashing text within MAXIMUM-WIDTH cells.
+
+A known total adds the completion percentage when it fits."
   (let* ((progress    (terminal-ui--annealing-progress ui))
-         (label       "ANNEALING ")
-         (label-width (text-cell-width label)))
-    (when (and progress (>= maximum-width (+ label-width 4)))
-      (let* ((total       (getf progress :total))
-             (fraction    (and (plusp total)
-                               (min 1 (/ (getf progress :completed) total))))
-             (suffix      (if (and fraction (>= maximum-width (+ label-width 9)))
-                              (format nil " ~3D%" (floor (* 100 fraction)))
-                              ""))
-             (track-width (min 16 (- maximum-width label-width (text-cell-width suffix))))
-             (head        (if fraction 0 (mod (floor (* now 5)) track-width)))
-             (end         (if fraction (round (* fraction track-width)) (+ head 2))))
-        (append (list (terminal-span ':annealing-progress label))
-                (clinedi:progress-bar-spans
-                 track-width head end
-                 :track-style ':status-progress-track
-                 :fill-style  ':annealing-progress)
-                (when (plusp (length suffix))
-                  (list (terminal-span ':status-dim suffix))))))))
+         (label       "ANNEALING")
+         (total       (and progress (getf progress :total)))
+         (fraction    (and (plusp total)
+                           (min 1 (/ (getf progress :completed) total))))
+         (suffix      (if (and fraction
+                              (>= maximum-width
+                                  (+ (text-cell-width label) 5)))
+                          (format nil " ~D%" (floor (* 100 fraction)))
+                          ""))
+         (text        (and progress
+                           (concatenate 'string label suffix))))
+    (when text
+      (let ((display (if (terminal-ui--flash-visible-p
+                          now *terminal-ui-annealing-flash-cycles-per-second*)
+                         text
+                         (make-string (text-cell-width text)
+                                      :initial-element #\Space))))
+        (termdown:fit-spans
+         (list (terminal-span ':annealing-progress display))
+         maximum-width)))))
 
 (-> terminal-ui--status-row-at (terminal-ui real integer) list)
 (defun terminal-ui--status-row-at (ui now row-width)
   "Return modeline spans for UI across ROW-WIDTH cells.
 
 Activity is left-aligned. The transcript position, worked time, context meter or
-compaction bar and annealing progress are right-aligned, in that order."
+compaction label and annealing progress are right-aligned, in that order."
   (let* ((annealing      (terminal-ui--annealing-spans ui now (min 30 (floor row-width 2))))
          (progress-width (if annealing (+ (termdown:spans-width annealing) 2) 0))
          (remaining      (- row-width progress-width))
