@@ -1054,11 +1054,14 @@ autolith detach researcher
 #+END_SRC
 
 - Use =start= to launch the server in the background.
-- Use =tell= to submit input. If the channel is not loaded, the server
-  starts the agent without a terminal.
+- Use =tell= to submit input to a running server. If the channel is not
+  loaded, the server starts the agent without a terminal.
 - Use =pause= to cancel active work and hold queued work.
 - Use =detach= to disconnect the terminal from the channel. If several
   terminals are attached, detach from the terminal you want to close.
+
+If the server hosts one channel, you can omit the channel name from
+=autolith pause= and =autolith detach=.
 
 A message beginning with =(= is evaluated as Lisp in the target. Supply all
 arguments and read the result or error in the target transcript. The shell

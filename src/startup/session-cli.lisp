@@ -67,28 +67,57 @@
              (main--world-print-status connection :channels-p t)
          (when connection (world-mux-close connection)))))))
 
+(-> main--world-channel-id (t &optional (option string)) string)
+(defun main--world-channel-id (connection &optional designator)
+  "Resolve DESIGNATOR, or select the sole hosted channel."
+  (if designator
+      (progn
+        (unless connection
+          (error 'configuration-error :message (format nil "No hosted channel matches ~S." designator)))
+        (getf (world-mux-call connection ':resolve :fields (list :designator designator)) :channel-id))
+      (let ((statuses (when connection (main--world-statuses connection))))
+        (cond
+          ((null statuses)
+           (error 'configuration-error :message "No channel is hosted."))
+          ((rest statuses)
+           (error 'configuration-error
+                  :message (format nil "Several channels are hosted; name one: ~{~A~^, ~}."
+                                   (sort (mapcar (lambda (status)
+                                                   (conversation-identifier-display (getf status :channel-id)))
+                                                 statuses)
+                                         #'string<))))
+          (t
+           (getf (first statuses) :channel-id))))))
+
 (-> main--world-channel-command (string string keyword) clingon:command)
 (defun main--world-channel-command (name description method)
-  "Return a command that resolves a channel designator and issues METHOD."
+  "Return a command that selects a hosted channel and issues METHOD."
   (make-command
    :name        name
    :description description
-   :usage       "CHANNEL"
+   :usage       "[TARGET]"
    :handler
    (lambda (command)
-     (unless (= 1 (length (command-arguments command)))
-       (error 'configuration-error :message (format nil "~A requires one channel designator." name)))
-     (let* ((configuration (main--world-configuration))
-            (connection    (world-startup-connect configuration)))
-       (unless connection
-         (error 'configuration-error :message "No running world server."))
-       (unwind-protect
-            (let* ((resolved (world-mux-call connection ':resolve
-                                             :fields (list :designator (first (command-arguments command)))))
-                   (channel  (getf resolved :channel-id)))
-              (world-mux-call connection method :channel-id channel)
-              (format t "~A: ~A~%" name (conversation-identifier-display channel)))
-         (world-mux-close connection))))))
+     (let ((arguments (command-arguments command)))
+       (unless (member (length arguments) '(0 1))
+         (error 'configuration-error
+                :message (format nil "~A accepts at most one channel or agent designator." name)))
+       (let ((connection (world-startup-connect (main--world-configuration))))
+         (unwind-protect
+              (let ((channel (main--world-channel-id connection (first arguments))))
+                (world-mux-call connection method :channel-id channel)
+                (world-terminal--write-styled-line
+                 *standard-output*
+                 (list (terminal-span ':dim "· ")
+                       (terminal-span ':plain "channel ")
+                       (terminal-span ':code (conversation-identifier-display channel))
+                       (terminal-span ':plain (ecase method
+                                               (:detach
+                                                " detaches from its terminal")
+                                               (:pause
+                                                " pauses"))))
+                 (world-terminal--status-output-styled-p *standard-output*)))
+           (when connection (world-mux-close connection))))))))
 
 (-> main--world-tell-command () clingon:command)
 (defun main--world-tell-command ()
@@ -101,15 +130,19 @@
    (lambda (command)
      (let ((arguments (command-arguments command)))
        (unless (= 2 (length arguments))
-         (error 'configuration-error :message "tell requires a channel designator and a message as one argument."))
-       (let* ((configuration (main--world-configuration))
-              (connection    (world-startup-connect configuration :start-p t)))
+         (error 'configuration-error :message "tell takes a channel or agent designator and one quoted message."))
+       (let ((connection (world-startup-connect (main--world-configuration))))
+         (unless connection
+           (error 'configuration-error :message "No world server is running; start it with autolith start."))
          (unwind-protect
-              (let* ((resolved (world-mux-call connection ':resolve
-                                               :fields (list :designator (first arguments))))
-                     (channel  (getf resolved :channel-id)))
-                (world-mux-call connection ':tell :channel-id channel :fields (list :text (second arguments)))
-                (format t "Message sent to ~A.~%" (conversation-identifier-display channel)))
+              (let ((reply (world-mux-call connection ':tell
+                                           :fields (list :channel (first arguments) :text (second arguments)))))
+                (world-terminal--write-styled-line
+                 *standard-output*
+                 (list (terminal-span ':notice
+                                      (format nil "· sent to ~A"
+                                              (conversation-identifier-display (getf reply :channel-id)))))
+                 (world-terminal--status-output-styled-p *standard-output*)))
            (world-mux-close connection)))))))
 
 (-> main--world-start-command () clingon:command)
@@ -136,13 +169,24 @@
      (main--world-no-arguments command "stop")
      (let ((connection (world-startup-connect (main--world-configuration))))
        (if connection
-           (unwind-protect
-                (let ((reply (world-mux-call connection ':stop)))
-                  (unless (eq (getf reply :status) ':stopped)
-                    (error 'configuration-error :message "The world did not confirm shutdown."))
-                  (write-line "World server stopped."))
-             (world-mux-close connection))
-           (write-line "No running world server."))))))
+            (unwind-protect
+                 (progn
+                   (world-terminal--write-styled-line
+                    *standard-output*
+                    (list (terminal-span ':dim "· ")
+                          (terminal-span ':notice "stopping all channels and terminating the world server"))
+                    (world-terminal--status-output-styled-p *standard-output*))
+                   (force-output *standard-output*)
+                   (unless (eq (getf (world-mux-call connection ':stop) :status) ':stopped)
+                     (error 'configuration-error :message "The world did not confirm shutdown."))
+                   (world-terminal--write-styled-line
+                    *standard-output* (list (terminal-span ':success "· world server stopped"))
+                    (world-terminal--status-output-styled-p *standard-output*))
+                   (force-output *standard-output*))
+              (world-mux-close connection))
+            (world-terminal--write-styled-line
+             *standard-output* (list (terminal-span ':notice "· no world server is running"))
+             (world-terminal--status-output-styled-p *standard-output*)))))))
 
 (-> main--new-detached (pathname) null)
 (defun main--new-detached (directory)

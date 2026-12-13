@@ -320,10 +320,14 @@ The caller must hold the presentation lock of UI."
     (when wire-p
       (let ((kind (if (consp reason) (getf reason :reason) reason)))
         (channel-view--finish
-         view (if (eq kind ':channel-exit)
-                  (cons ':exit (or (and (consp reason) (getf reason :data)) (list :status 0)))
-                  (list ':attachment-lost :kind ':transport-failure
-                        :message                "The channel connection closed."))))))
+         view (case kind
+                (:channel-exit
+                 (cons ':exit (or (and (consp reason) (getf reason :data)) (list :status 0))))
+                (:detached
+                 (list ':detached))
+                (otherwise
+                 (list ':attachment-lost :kind ':transport-failure
+                       :message                "The channel connection closed.")))))))
   nil)
 
 (-> channel-view--show-pending-input (channel-view list) null)

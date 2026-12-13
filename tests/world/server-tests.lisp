@@ -846,30 +846,49 @@ the version the client says it is, when it says one."
 
 (-> test-world-client-new-command () null)
 (defun test-world-client-new-command ()
-  "Create two distinct unattached channels in the requested workspace through the CLI."
+  "Test that detached channels support sole and explicit CLI targets."
   (world-server-tests--call
    (lambda (server configuration root)
      (test-call-with-function-replacements
       (list (list 'main--world-configuration (lambda () configuration)))
       (lambda ()
-        (let ((identifiers nil))
-          (dolist (flag '("-d" "--detached"))
-            (let* ((output
-                     (with-output-to-string (*standard-output*)
-                       (let ((command (parse-command-line (main--top-level-command)
-                                                          (list "new" flag (namestring root)))))
-                         (funcall (command-handler command) command))))
-                   (host (find-if-not (lambda (host)
-                                        (member (world-host-channel host) identifiers :test #'equal))
-                                      (world-server--hosts server))))
-              (test-assert host "each invocation hosts a fresh channel in the same workspace")
-              (let ((identifier (world-host-channel host)))
-                (push identifier identifiers)
-                (test-assert (search (channel-open-command identifier) output)
-                             "new prints a usable open command for the channel it created")
-                (test-assert (and (string= (world-host-workspace host) (world-workspace-name root))
-                                  (not (world-host-attached-p host)))
-                             "the created channel serves the requested directory without a client")))))))))
+        (flet ((invoke (arguments)
+                 "Invoke the CLI handler and capture the output."
+                 (with-output-to-string (*standard-output*)
+                   (let ((command (parse-command-line (main--top-level-command) arguments)))
+                     (funcall (command-handler command) command)))))
+          (let ((identifiers nil))
+            (dolist (name '("pause" "detach"))
+              (test-assert (test-caught-error 'configuration-error (lambda () (invoke (list name))))
+                           "An omitted target requires a hosted channel."))
+            (dolist (flag '("-d" "--detached"))
+              (let* ((output (invoke (list "new" flag (namestring root))))
+                     (host   (find-if-not (lambda (host)
+                                            (member (world-host-channel host) identifiers :test #'equal))
+                                          (world-server--hosts server))))
+                (test-assert host "each invocation hosts a fresh channel in the same workspace")
+                (let ((identifier (world-host-channel host)))
+                  (push identifier identifiers)
+                  (test-assert (search (channel-open-command identifier) output)
+                               "new prints a usable open command for the channel it created")
+                  (test-assert (and (string= (world-host-workspace host) (world-workspace-name root))
+                                    (not (world-host-attached-p host)))
+                               "the created channel serves the requested directory without a client")
+                  (world-server-tests--call-with-terminal-client
+                   configuration identifier
+                   (lambda (type-event await-exit view)
+                     (declare (ignore type-event view))
+                     (dolist (name '("pause" "detach"))
+                       (if (rest identifiers)
+                           (progn
+                             (test-assert (test-caught-error 'configuration-error (lambda () (invoke (list name))))
+                                          "Several hosted channels require an explicit target.")
+                             (invoke (list name (conversation-identifier-display identifier))))
+                           (invoke (list name))))
+                     (multiple-value-bind (exit ended-p) (funcall await-exit)
+                       (test-assert (and ended-p (null exit)) "Detach ends the interactive subscription."))))
+                  (test-assert (application-world-terminal-paused-p (world-host-application host))
+                               "Pause selects the sole host or the explicit channel."))))))))))
   nil)
 
 (-> test-world-server-tell () null)
@@ -891,6 +910,21 @@ the version the client says it is, when it says one."
                       (push conversation-id started)
                       nil)))
         (lambda ()
+          (test-call-with-function-replacements
+            (list (list 'world-startup-connect
+                        (lambda (candidate &key start-p &allow-other-keys)
+                          (declare (ignore candidate))
+                          (test-assert (not start-p) "Tell connects to an existing world.")
+                          nil)))
+            (lambda ()
+              (test-assert
+               (test-caught-error
+                'configuration-error
+                (lambda ()
+                  (with-open-stream (*standard-output* (make-broadcast-stream))
+                    (let ((command (parse-command-line (main--top-level-command) '("tell" "receiver" "absent"))))
+                      (funcall (command-handler command) command)))))
+               "Tell reports an absent world.")))
           (labels ((drain-wakeups ()
                      "Wait for the server's main thread to finish the queued wakeups."
                      (let ((done-p nil))
