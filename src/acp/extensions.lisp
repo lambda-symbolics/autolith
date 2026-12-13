@@ -410,6 +410,11 @@
             (acp-extension-result
              ':ok :value (case command
                            (:state
+                            ;; For ACP, use the observed input count instead of the modeline estimate.
+                            (let* ((usage (getf result :usage))
+                                   (input (getf usage :input)))
+                              (setf (getf usage :context-used) input
+                                    (getf usage :context-measured-p) (not (null input))))
                             (list* :plan-present-p (not (null (getf result :plan))) result))
                            (:operations
                             (acp-extension--operation-catalogue result))
