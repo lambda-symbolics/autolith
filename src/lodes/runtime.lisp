@@ -71,12 +71,9 @@ run and installs no definitions."
     ;; The library binds *CURRENT-LODE* in its load-op :around method.
     ;; Bind it here as well, so every ASDF configuration attributes the
     ;; fixture's definition forms to LODE.
-    (unless (asdf:component-loaded-p lode)
-      (let ((autolith-asdf::*current-lode* lode))
-        (autolith-asdf::begin-lode-load lode)
-        (unwind-protect
-             (asdf:load-system name)
-          (autolith-asdf::end-lode-load lode))))
+      (unless (asdf:component-loaded-p lode)
+        (let ((autolith-asdf::*current-lode* lode))
+          (asdf:load-system name)))
     (when configuration
       (lode-changes-apply configuration name))
     (let ((run (autolith-manager:activate *lode-manager* lode :context context)))

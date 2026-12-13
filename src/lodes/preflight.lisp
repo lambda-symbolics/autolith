@@ -165,7 +165,8 @@ checkout carries no ASD for the primary system of SYSTEM-NAME."
 (defun lode-preflight--runner-output-form (fasl-root)
   "Return the worker form that sends every ASDF output below FASL-ROOT."
   `(asdf:initialize-output-translations
-    (list :output-translations (list t ,fasl-root)
+    (list :output-translations
+          (list #P"/**/*.*" (merge-pathnames "**/*.*" ,fasl-root))
           :ignore-inherited-configuration)))
 
 (-> lode-preflight--runner-source-form (pathname) list)
