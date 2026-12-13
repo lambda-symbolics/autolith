@@ -13,10 +13,19 @@ If ONBOARDING-P is true, include a choice to keep the current account."
      (loop for registration in (provider-registrations)
            for name = (provider-registration-name registration)
            collect (list :name        name
+                         :argument    nil
                          :description (format nil "~A~A"
                                               (or (provider-registration-description registration)
-                                                  "Registered provider")
+                                                  "registered provider")
                                               (if (equal name current) " (current provider)" "")))))))
+
+(-> application-authentication--provider-visible-count (application) (integer 1))
+(defun application-authentication--provider-visible-count (application)
+  "Return the native provider list height for local or hosted clients."
+  (let ((ui (and (slot-boundp application 'ui) (application-ui application))))
+    (if (and ui (not (terminal-ui-fullscreen-p ui)))
+        *terminal-ui-visible-completions*
+        20)))
 
 (-> application-authentication--pick (application boolean) (values (option string) t keyword))
 (defun application-authentication--pick (application onboarding-p)
@@ -24,13 +33,15 @@ If ONBOARDING-P is true, include a choice to keep the current account."
   (loop
     (multiple-value-bind (name status)
         (application--pick-identifier
-         application :title "Choose a provider to authenticate"
+         application :title "pick the provider to authenticate"
          :items             (application-authentication--provider-items application onboarding-p)
+         :visible-count     (application-authentication--provider-visible-count application)
          :initial-name      (if onboarding-p
                                 "skip"
                                 (configuration-model-provider-name (application-configuration application)))
          :search-p          t
-         :usage             "Use (auth \"PROVIDER\") to choose a provider by name.")
+         :usage             "Usage: (auth \"PROVIDER\")"
+         :empty-notice      "No registered providers exist.")
       (cond
         ((null name)
          (return (values nil nil status)))
@@ -72,10 +83,10 @@ or NIL and the reason if no answer was accepted."
           (application-interaction-open
            application :kind ':form :protected-p t
            :title           (format nil "~A authentication" label)
-           :content         (list :label "API key" :masked-p t
-                                  :body (format nil "Paste the ~A API key.~@[~%~A~]" label note))
+           :content         (list :body-spans (application-transcript--notice
+                                               (api-key--prompt-spans label :note note)))
            :actions         '((:id :submit :label "Save key") (:id :cancel :label "Cancel"))
-           :answer-schema   '((:action :submit :schema (:type :string :max-length 16384))
+           :answer-schema   '((:action :submit :schema (:type :string))
                               (:action :cancel :schema (:type :null)))
            :validate-answer (lambda (action value)
                               (or (eq action ':cancel)

@@ -765,9 +765,20 @@ For example, cancel an interaction that offers =:cancel= as follows:
 
 Include =:value= according to the schema for the action. For actions with
 schema =(:type :null)=, use =:value :null= even without user input.
-If the descriptor includes =:protected-p t=, collect secrets in a masked
-field. Exclude secrets from history and logs. Only send them as answers
-to protected interactions.
+
+If the descriptor includes =:protected-p t=, keep the prompt and the answer
+out of the transcript, history and logs. Only answer on the route where you
+received the prompt.
+
+For a protected =:form=, display =:body-spans= from =:content= as a styled
+notice. Keep the cursor at the end of the prompt. Hide the input and its
+length. Send the API key as the string value of =:submit=. Clear the input
+buffer after submission or cancellation and if the prompt is replaced or
+the connection closes.
+
+For a protected =:page=, display the plain text in =:content= under =:body=.
+Wrap long lines and allow scrolling. Wait for sign-in to finish or send
+=:cancel= with =:value :null= if the user cancels.
 
 At most one answer succeeds for each revision. On =:conflict=, check the
 latest event or request =:state= for ordinary interactions. Dismiss the

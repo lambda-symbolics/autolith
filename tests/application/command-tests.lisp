@@ -690,7 +690,7 @@
                                 (reply  (answer route descriptor :action ':choose :value (getf choice :id))))
                            (setf picked-p (eq (getf reply :status) ':accepted))))
                       (:form
-                       (test-assert (getf (getf descriptor :content) :masked-p) "The form masks the API key.")
+                       (test-assert (getf descriptor :protected-p) "The API-key form is protected.")
                        (with-lock-held ((client-hub-lock hub))
                          (test-assert (null (application-interactions-snapshot-locked
                                              application principal :route route))

@@ -2,7 +2,7 @@
 
 (defstruct (channel-view-interaction (:constructor channel-view-interaction--make))
   "The client state for one semantic interaction across revisions."
-  descriptor controls (focus 0) (top 0) anchor notice waiting-p discard-action picker revising-p fact-manager onboarding
+  descriptor hidden-input (top 0) anchor notice waiting-p picker revising-p fact-manager onboarding
   ui composer-p composer-active-p saved-input saved-lisp-input-p)
 
 (defstruct (channel-view-interactions (:constructor channel-view-interactions-create (ui answer-function)))
@@ -20,16 +20,6 @@
   (and (find action (getf descriptor :actions) :key (lambda (item) (getf item :id)))
        (getf (find action (getf descriptor :answer-schema) :key (lambda (item) (getf item :action)))
              :schema)))
-
-(-> channel-view-interaction--text-control (list) list)
-(defun channel-view-interaction--text-control (field)
-  "Return a field control with a private editor or a masked buffer."
-  (if (getf field :masked-p)
-      (list* ':buffer (make-array (getf field :max-length) :element-type  'character
-                                                         :initial-element #\Null
-                                                         :fill-pointer    0)
-             field)
-      (list* ':editor (line-editor-create :text (or (getf field :initial-value) "")) field)))
 
 (-> channel-view-interaction--picker (list) clinedi:selection-session)
 (defun channel-view-interaction--picker (descriptor)
@@ -59,7 +49,7 @@
 (-> channel-view-interaction--create
     (list &optional (option terminal-ui) (option channel-view-interaction)) channel-view-interaction)
 (defun channel-view-interaction--create (descriptor &optional ui previous)
-  "Create the local controls for DESCRIPTOR. Restore the selected picker identity from PREVIOUS if present."
+  "Create the client state for DESCRIPTOR. Restore the selected picker identity from PREVIOUS if present."
   (when (eq (getf descriptor :kind) ':fact-manager)
     (return-from channel-view-interaction--create
       (channel-view-interaction--make :descriptor descriptor :fact-manager (fact-manager-create ui descriptor))))
@@ -89,41 +79,10 @@
         (clinedi:selection-session-select-id picker id))
       (return-from channel-view-interaction--create
         (channel-view-interaction--make :descriptor descriptor :picker picker))))
-  (let* ((content       (getf descriptor :content))
-         (kind          (getf descriptor :kind))
-         (choices       (getf content :choices))
-         (choice-action (or (getf content :choice-action) ':choose))
-         (form-action   (getf content :form-action))
-         (submit-schema (channel-view-interaction--action-schema descriptor ':submit))
-         (input         (or (getf content :input)
-                            (cond
-                              ((and (member kind '(:form :restart)) (eq (getf submit-schema :type) ':string))
-                               (list ':action ':submit :label (or (getf content :label) "Answer")
-                                     :max-length              (getf submit-schema :max-length)
-                                     :masked-p                (or (getf descriptor :protected-p) (getf content :masked-p))))
-                              ((channel-view-interaction--action-schema descriptor ':search)
-                               (list ':action ':search :label "Search")))))
-         (controls
-           (append
-            (loop for choice in choices
-                  collect (list* ':kind ':choice :action choice-action choice))
-            (when input
-              (list (channel-view-interaction--text-control
-                     (list* ':kind ':input input))))
-            (loop for field in (getf content :fields)
-                  collect (channel-view-interaction--text-control (list* ':kind ':field field)))
-            (loop for action in (getf descriptor :actions)
-                  for id = (getf action :id)
-                  unless (or (eq id (getf input :action))
-                             (and choices (member id (list choice-action ':remove))))
-                    collect (list ':kind ':action :action id :label (getf action :label)))))
-         (default       (or (getf content :default-id) ':next)))
-    (channel-view-interaction--make
-     :descriptor descriptor :controls controls
-     :focus (or (and default (position default controls :test #'equal
-                                       :key                   (lambda (item) (or (getf item :id) (getf item :action)))))
-                (and form-action (position ':field controls :key (lambda (item) (getf item :kind))))
-                0))))
+  (channel-view-interaction--make
+   :descriptor descriptor :ui ui
+   :hidden-input (if (eq (getf descriptor :kind) ':form)
+                     (make-array 64 :element-type 'character :initial-element #\Null :fill-pointer 0))))
 
 (-> channel-view-interaction--update (channel-view-interaction list) null)
 (defun channel-view-interaction--update (entry descriptor)
@@ -140,22 +99,22 @@
 
 (-> channel-view-interaction--clear-buffer (string) null)
 (defun channel-view-interaction--clear-buffer (buffer)
-  "Overwrite the occupied characters in a masked BUFFER."
-  (fill buffer #\Null)
+  "Overwrite the full capacity of the private BUFFER."
+  (dotimes (index (array-total-size buffer))
+    (setf (row-major-aref buffer index) #\Null))
   (setf (fill-pointer buffer) 0)
   nil)
 
 (-> channel-view-interaction--clear (channel-view-interaction &key (:release-p boolean)) null)
 (defun channel-view-interaction--clear (entry &key (release-p t))
-  "Clear masked fields. If RELEASE-P is true, restore the saved draft."
+  "Clear private input. If RELEASE-P is true, restore the saved draft."
   (when (and release-p (channel-view-interaction-composer-active-p entry))
     (let ((ui (channel-view-interaction-ui entry)))
       (terminal-ui-set-input ui (channel-view-interaction-saved-input entry))
       (terminal-ui-set-lisp-input ui (channel-view-interaction-saved-lisp-input-p entry))
       (setf (channel-view-interaction-composer-active-p entry) nil)))
-  (dolist (control (channel-view-interaction-controls entry))
-    (when-let ((buffer (getf control :buffer)))
-      (channel-view-interaction--clear-buffer buffer)))
+  (when-let ((buffer (channel-view-interaction-hidden-input entry)))
+    (channel-view-interaction--clear-buffer buffer))
   nil)
 
 (-> channel-view-interactions-close (channel-view-interactions) null)
@@ -194,8 +153,9 @@
 (defun channel-view-interaction--supported-p (descriptor)
   "Return true if the terminal can render the kind and actions in DESCRIPTOR."
   (not (null (and (getf descriptor :actions)
-                  (member (getf descriptor :kind)
-                          '(:picker :approval :restart :form :page :onboarding :fact-manager))))))
+                  (or (member (getf descriptor :kind) '(:picker :approval :restart :onboarding :fact-manager))
+                      (and (getf descriptor :protected-p)
+                           (member (getf descriptor :kind) '(:form :page))))))))
 
 (-> channel-view-interactions-apply (channel-view-interactions keyword list) null)
 (defun channel-view-interactions-apply (controller topic data)
@@ -229,33 +189,6 @@
 
 ;;;; -- Display --
 
-(-> channel-view-interaction--wrap (string (integer 1)) list)
-(defun channel-view-interaction--wrap (text columns)
-  "Wrap sanitized TEXT to COLUMNS terminal cells."
-  (let ((safe (sanitize-text text)))
-    (mapcar #'second (clinedi:wrap-styled-text safe safe columns))))
-
-(-> channel-view-interaction--control-text (list) (values string integer boolean))
-(defun channel-view-interaction--control-text (control)
-  "Return the display text, cursor offset and cursor visibility for CONTROL."
-  (let* ((label  (sanitize-text (getf control :label) :single-line-p t))
-         (editor (getf control :editor))
-         (buffer (getf control :buffer)))
-    (cond
-      ((or editor buffer)
-       (let* ((prefix (concatenate 'string label ": "))
-              (text   (if buffer
-                          (make-string (length buffer) :initial-element #\*)
-                          (sanitize-text (line-editor-text editor))))
-              (cursor (if buffer
-                          (length text)
-                          (length (sanitize-text (subseq (line-editor-text editor) 0 (line-editor-cursor editor)))))))
-         (values (concatenate 'string prefix text) (+ (length prefix) cursor) t)))
-      ((getf control :description)
-       (values (format nil "~A~%  ~A" label (getf control :description)) 0 nil))
-      (t
-       (values label 0 nil)))))
-
 (-> channel-view-interaction--frame (channel-view-interaction (integer 1) (integer 1))
     (values list integer integer boolean))
 (defun channel-view-interaction--frame (entry columns height)
@@ -267,67 +200,29 @@
       (onboarding-client--frame (channel-view-interaction-onboarding entry)
                                 :notice    (channel-view-interaction-notice entry)
                                 :waiting-p (channel-view-interaction-waiting-p entry))))
-  (let* ((descriptor (channel-view-interaction-descriptor entry))
-         (content    (getf descriptor :content))
-         (heading    (first (channel-view-interaction--wrap (getf descriptor :title) columns)))
-         (footer     (first (channel-view-interaction--wrap
-                             (cond
-                               ((channel-view-interaction-discard-action entry)
-                                "Discard changes? Enter confirms. Esc continues editing.")
-                               ((channel-view-interaction-notice entry))
-                               ((channel-view-interaction-waiting-p entry)
-                                "Waiting for the interaction to update.")
-                               ((channel-view-interaction--action-schema descriptor ':remove)
-                                "Enter: select   Delete: remove   Tab: move")
-                               (t
-                                "Tab: move   Enter: select   PgUp/PgDn: scroll"))
-                             columns)))
-         (rows       nil)
-         (row        0)
-         (column     0)
-         (cursor-p   nil)
-         (focus-row  0)
-         (room       (max 1 (- height 2))))
-    (dolist (key '(:introduction :message :body :hint :result))
-      (when-let ((text (getf content key)))
-        (dolist (line (channel-view-interaction--wrap text columns))
-          (push line rows))))
-    (loop for control in (channel-view-interaction-controls entry)
-          for index from 0
-          for focused-p = (= index (channel-view-interaction-focus entry))
-          for prefix = (if focused-p "> " "  ")
-          do (multiple-value-bind (text cursor editable-p)
-                 (channel-view-interaction--control-text control)
-               (let* ((plain (sanitize-text (concatenate 'string prefix text)))
-                      (point (+ (length prefix) cursor)))
-                 (multiple-value-bind (wrapped display offset)
-                     (wrap-styled-editor-text plain plain :cursor point :columns columns :prompt-width 0)
-                   (declare (ignore display))
-                   (when focused-p
-                     (let ((start (position #\Newline wrapped :end offset :from-end t)))
-                       (setf focus-row (+ (length rows) (count #\Newline wrapped :end offset))
-                             column    (min (1- columns) (text-cell-width wrapped :start (if start (1+ start) 0) :end offset))
-                             cursor-p  editable-p)))
-                   (dolist (line (uiop:split-string wrapped :separator '(#\Newline)))
-                     (push line rows))))))
-    (let* ((rows (nreverse rows))
-           (top  (min (max 0 (- (length rows) room)) (channel-view-interaction-top entry))))
-      (unless (eql focus-row (channel-view-interaction-anchor entry))
-        (setf top (min focus-row (max top (- (1+ focus-row) room)))
-              (channel-view-interaction-anchor entry) focus-row))
-      (setf (channel-view-interaction-top entry) top
-            row (- focus-row top))
-      (values (case height
-                (1
-                 (list (or (nth top rows) heading)))
-                (2
-                 (list heading (or (nth top rows) footer)))
-                (otherwise
-                 (append (list heading) (subseq rows top (min (+ top room) (length rows))) (list footer))))
-              (if (= height 1) 0 (1+ (max 0 row))) column
-              (and cursor-p (<= 0 row) (< row room)
-                   (not (or (channel-view-interaction-discard-action entry)
-                            (channel-view-interaction-waiting-p entry))))))))
+  (let* ((content (getf (channel-view-interaction-descriptor entry) :content))
+         (body    (getf content :body-spans))
+         (spans   (or (and body (terminal-channel-records--notice-spans (getf body :text) (getf body :details)))
+                      (list (terminal-span ':plain (sanitize-text (or (getf content :body) ""))))))
+         (notice  (channel-view-interaction-notice entry))
+         (ui      (channel-view-interaction-ui entry)))
+    (if notice
+        (push (terminal-span ':failure (format nil "~A~%" (sanitize-text notice))) spans))
+    (let* ((plain   (terminal--spans-text spans))
+           (display (if ui (terminal--render-spans (terminal-ui-terminal ui) spans) plain)))
+      (multiple-value-bind (pairs cursor-row column)
+          (clinedi:wrap-styled-editor-rows plain display :columns columns)
+        (let* ((rows    (mapcar #'second pairs))
+               (input-p (not (null (channel-view-interaction-hidden-input entry))))
+               (top     (min (max 0 (- (length rows) height)) (channel-view-interaction-top entry))))
+          (if (and input-p (not (eql cursor-row (channel-view-interaction-anchor entry))))
+              (setf top (max 0 (- (1+ cursor-row) height))
+                    (channel-view-interaction-anchor entry) cursor-row))
+          (setf (channel-view-interaction-top entry) top)
+          (values (subseq rows top (min (+ top height) (length rows)))
+                  (min (1- height) (max 0 (- cursor-row top))) column
+                  (and input-p (<= top cursor-row) (< cursor-row (+ top height))
+                       (not (channel-view-interaction-waiting-p entry)))))))))
 
 (-> channel-view-interaction--show-picker (terminal-ui channel-view-interaction) null)
 (defun channel-view-interaction--show-picker (ui entry)
@@ -451,99 +346,31 @@
                    (channel-view-interaction-descriptor entry) action) :type) ':null)
     (channel-view-interaction--answer entry action ':null)))
 
-(-> channel-view-interaction--form-values (channel-view-interaction) hash-table)
-(defun channel-view-interaction--form-values (entry)
-  "Return the native object for the edited fields of ENTRY."
-  (let ((values (make-hash-table :test #'equal)))
-    (dolist (control (channel-view-interaction-controls entry) values)
-      (when (eq (getf control :kind) ':field)
-        (setf (gethash (getf control :id) values)
-              (copy-seq (line-editor-text (getf control :editor))))))))
-
-(-> channel-view-interaction--dirty-p (channel-view-interaction) boolean)
-(defun channel-view-interaction--dirty-p (entry)
-  "Return true if a form field differs from the initial value."
-  (not (null (some (lambda (control)
-                     (and (eq (getf control :kind) ':field)
-                          (not (equal (line-editor-text (getf control :editor))
-                                      (or (getf control :initial-value) "")))))
-                   (channel-view-interaction-controls entry)))))
-
-(-> channel-view-interaction--leave (channel-view-interaction keyword) list)
-(defun channel-view-interaction--leave (entry action)
-  "Return the answer for ACTION, or ask locally before discarding edited fields."
-  (let ((answer (channel-view-interaction--valueless-answer entry action)))
-    (if (and answer (channel-view-interaction--dirty-p entry))
-        (progn (setf (channel-view-interaction-discard-action entry) action) nil)
-        answer)))
-
-(-> channel-view-interaction--activate (channel-view-interaction list) list)
-(defun channel-view-interaction--activate (entry control)
-  "Return the answer associated with CONTROL."
-  (let* ((action  (getf control :action))
-         (content (getf (channel-view-interaction-descriptor entry) :content))
-         (form    (getf content :form-action)))
-    (case (getf control :kind)
-      (:choice
-       (channel-view-interaction--answer entry action (getf control :id)))
-      (:input
-       (let ((text   (or (getf control :buffer) (line-editor-text (getf control :editor))))
-             (schema (channel-view-interaction--action-schema (channel-view-interaction-descriptor entry) action)))
-         (when schema
-           (channel-view-interaction--answer entry action (copy-seq text)))))
-      (:field
-       (channel-view-interaction--answer entry form (channel-view-interaction--form-values entry)))
-      (:action
-       (cond
-         ((eq action form)
-          (channel-view-interaction--answer entry action (channel-view-interaction--form-values entry)))
-         ((member action '(:back :cancel))
-          (channel-view-interaction--leave entry action))
-         (t
-          (channel-view-interaction--valueless-answer entry action)))))))
-
-(-> channel-view-interaction--edit-masked (string t) (option string))
-(defun channel-view-interaction--edit-masked (buffer event)
-  "Edit BUFFER without history. Return a public message if the input exceeds the limit."
-  (cond
-    ((and (consp event) (member (first event) '(:insert :paste :line)) (stringp (second event)))
-     (loop for character across (second event)
-           unless (or (< (char-code character) 32) (<= 127 (char-code character) 159))
-             do (unless (vector-push character buffer)
-                  (channel-view-interaction--clear-buffer buffer)
-                  (return-from channel-view-interaction--edit-masked "The input is too long. Enter it again."))))
-    ((eq event ':backspace)
-     (when (plusp (length buffer))
-       (decf (fill-pointer buffer))
-       (setf (aref buffer (fill-pointer buffer)) #\Null)))
-    ((member event '(:kill-line :kill-to-end))
-     (channel-view-interaction--clear-buffer buffer)))
-  nil)
-
-(-> channel-view-interaction--edit (list t) (option string))
-(defun channel-view-interaction--edit (control event)
-  "Edit the local field in CONTROL and return an optional public message."
-  (cond
-    ((getf control :buffer)
-     (channel-view-interaction--edit-masked (getf control :buffer) event))
-    ((getf control :editor)
-     (let* ((editor  (getf control :editor))
-            (safe    (terminal-ui--safe-editor-event event))
-            (command (clinedi:line-editor-command-for-event editor safe)))
-       (when (or (member command '(:insert :paste :left :right :home :end :backspace :delete
-                                   :kill-line :kill-to-end :kill-word :kill-word-right :word-left :word-right))
-                 (and (eq command ':insert-newline)
-                      (or (getf control :multiline-p) (eq (getf control :kind) ':exercise))))
-         (clinedi:line-editor-execute-command editor command safe)))
-     nil)))
-
-(-> channel-view-interaction--move (channel-view-interaction integer) null)
-(defun channel-view-interaction--move (entry delta)
-  "Move focus by DELTA among the controls in ENTRY."
-  (let ((count (length (channel-view-interaction-controls entry))))
-    (when (plusp count)
-      (setf (channel-view-interaction-focus entry) (mod (+ (channel-view-interaction-focus entry) delta) count)
-            (channel-view-interaction-anchor entry) nil)))
+(-> channel-view-interaction--edit-hidden (channel-view-interaction t) null)
+(defun channel-view-interaction--edit-hidden (entry event)
+  "Edit the private input of ENTRY and overwrite discarded storage."
+  (let ((buffer (channel-view-interaction-hidden-input entry)))
+    (cond
+      ((and (consp event) (member (first event) '(:insert :paste :line)) (stringp (second event)))
+       (let ((required (+ (length buffer) (length (second event)))))
+         (if (> required (array-total-size buffer))
+             (let ((grown (make-array (max required (* 2 (array-total-size buffer)))
+                                     :element-type    'character
+                                     :initial-element #\Null
+                                     :fill-pointer    (length buffer))))
+               (replace grown buffer)
+               (channel-view-interaction--clear-buffer buffer)
+               (setf buffer grown
+                     (channel-view-interaction-hidden-input entry) grown))))
+       (loop for character across (second event)
+             unless (or (< (char-code character) 32) (<= 127 (char-code character) 159))
+               do (vector-push character buffer)))
+      ((eq event ':backspace)
+       (when (plusp (length buffer))
+         (decf (fill-pointer buffer))
+         (setf (aref buffer (fill-pointer buffer)) #\Null)))
+      ((member event '(:kill-line :kill-to-end))
+       (channel-view-interaction--clear-buffer buffer))))
   nil)
 
 (-> channel-view-interaction--picker-event (channel-view-interaction t) list)
@@ -593,8 +420,8 @@
 (-> channel-view-interaction--event (channel-view-interaction t &key (:height (integer 1)) (:columns (integer 1))) list)
 (defun channel-view-interaction--event (entry event &key height columns)
   "Handle EVENT locally. Return an identified answer if one was chosen."
-  (let* ((descriptor (channel-view-interaction-descriptor entry))
-         (control    (nth (channel-view-interaction-focus entry) (channel-view-interaction-controls entry))))
+  (declare (ignore columns))
+  (let ((buffer (channel-view-interaction-hidden-input entry)))
     (when (channel-view-interaction-waiting-p entry)
       (return-from channel-view-interaction--event nil))
     (setf (channel-view-interaction-notice entry) nil)
@@ -605,32 +432,12 @@
        (onboarding-client--event (channel-view-interaction-onboarding entry) event))
       ((channel-view-interaction-picker entry)
        (channel-view-interaction--picker-event entry event))
-      ((channel-view-interaction-discard-action entry)
-       (case event
-         (:submit
-          (channel-view-interaction--valueless-answer
-           entry (shiftf (channel-view-interaction-discard-action entry) nil)))
-         ((:escape :interrupt)
-          (setf (channel-view-interaction-discard-action entry) nil))))
-      ((eq event ':submit)
-       (channel-view-interaction--activate entry control))
-      ((eq event ':escape)
-       (or (channel-view-interaction--valueless-answer entry ':refuse)
-           (if (getf (getf descriptor :content) :fields)
-               (channel-view-interaction--leave entry ':back)
-               (or (channel-view-interaction--valueless-answer entry ':cancel)
-                   (channel-view-interaction--leave entry ':back)))))
-      ((member event '(:interrupt :end-of-input))
-       (if (channel-view-interaction--action-schema descriptor ':cancel)
-           (channel-view-interaction--leave entry ':cancel)
-           (channel-view-interaction--leave entry ':back)))
-      ((member event '(:complete :complete-previous))
-       (channel-view-interaction--move entry (if (eq event ':complete) 1 -1)))
-      ((member event '(:up :down))
-       (let ((delta (if (eq event ':up) -1 1)))
-         (unless (and (getf control :multiline-p)
-                      (line-editor-move-vertical (getf control :editor) delta :columns columns :prompt-width 0))
-           (channel-view-interaction--move entry delta))))
+      ((member event '(:escape :interrupt :end-of-input))
+       (channel-view-interaction--valueless-answer entry ':cancel))
+      ((and buffer (eq event ':submit))
+       (if (find-if-not (lambda (character) (find character *line-whitespace*)) buffer)
+           (channel-view-interaction--answer entry ':submit (copy-seq buffer))
+           (progn (setf (channel-view-interaction-notice entry) "Enter an API key.") nil)))
       ((or (member event '(:page-up :page-down :scroll-up :scroll-down))
            (and (consp event) (eq (first event) ':scroll) (integerp (second event))))
        (let ((delta (case event
@@ -646,11 +453,8 @@
                        (second event)))))
          (setf (channel-view-interaction-top entry) (max 0 (+ (channel-view-interaction-top entry) delta)))
          nil))
-      ((and (eq (getf control :kind) ':choice) (eq event ':delete))
-       (channel-view-interaction--answer entry ':remove (getf control :id)))
-      (t
-       (setf (channel-view-interaction-notice entry) (channel-view-interaction--edit control event))
-       nil))))
+      (buffer
+       (channel-view-interaction--edit-hidden entry event)))))
 
 (-> channel-view-interaction--composer-answer (channel-view-interaction keyword t) list)
 (defun channel-view-interaction--composer-answer (entry action payload)
@@ -704,9 +508,12 @@
                  (if (member event '(:escape :interrupt :end-of-input))
                      (setf action event)
                      (multiple-value-setq (action payload) (terminal-ui--process-locked-event ui event)))
-                 (setf answer (channel-view-interaction--event entry event
-                                                              :height  (max 1 (- (terminal-rows terminal) 2))
-                                                              :columns (max 1 (terminal-columns terminal))))))
+                 (progn
+                   (setf answer (channel-view-interaction--event entry event
+                                                               :height  (max 1 (- (terminal-rows terminal) 2))
+                                                               :columns (max 1 (terminal-columns terminal))))
+                   (when (and answer (channel-view-interaction-hidden-input entry) (eq (third answer) ':submit))
+                     (setf secret (fourth answer))))))
            (when native-p
              (when-let ((submission (terminal-ui--run-pending-action ui)))
                (setf action ':submit payload submission)))
@@ -722,9 +529,6 @@
                  (setf (fact-manager-pending-action manager) (third answer)))
                (when-let ((client (channel-view-interaction-onboarding entry)))
                  (setf (onboarding-client-demo-running-p client) (eq (third answer) ':demo)))
-               (let ((control (nth (channel-view-interaction-focus entry) (channel-view-interaction-controls entry))))
-                 (when (and (getf control :buffer) (eq (third answer) (getf control :action)))
-                   (setf secret (fourth answer))))
                (channel-view-interaction--clear entry :release-p nil)
                (setf (channel-view-interaction-waiting-p entry) t
                      (channel-view-interaction-revising-p entry)

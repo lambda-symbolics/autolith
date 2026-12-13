@@ -177,6 +177,27 @@ concealed signals AUTHENTICATION-ERROR before anything is read."
                    "Could not disable terminal echo for API-key entry; no key was read.")
             (error condition))))))
 
+(-> api-key--prompt-spans (string &key (:note (option string))) list)
+(defun api-key--prompt-spans (provider-name &key note)
+  "Return the native API-key prompt as sanitized semantic spans."
+  (let ((label   (sanitize-text provider-name :single-line-p t))
+        (newline (string #\Newline)))
+    (append
+     (list (terminal-span ':brand (format nil "╭─ ~A authentication" label))
+           (terminal-span ':plain newline)
+           (terminal-span ':brand "│ ")
+           (terminal-span ':dim (format nil "Paste the ~A API key below, then press Enter." label))
+           (terminal-span ':plain newline)
+           (terminal-span ':brand "│ ")
+           (terminal-span ':dim "Input is hidden. Nothing will appear while you type or paste.")
+           (terminal-span ':plain newline))
+     (if (non-empty-string-p note)
+         (list (terminal-span ':brand "│ ")
+               (terminal-span ':hint (sanitize-text note :single-line-p t))
+               (terminal-span ':plain newline)))
+     (list (terminal-span ':brand "╰─ ")
+           (terminal-span ':user "API key › ")))))
+
 (-> api-key--write-prompt-span (stream terminal-style string) null)
 (defun api-key--write-prompt-span (stream style text)
   "Write sanitized API-key prompt TEXT to STREAM in STYLE when enabled."
@@ -210,24 +231,10 @@ concealed signals AUTHENTICATION-ERROR before anything is read."
     (return-from api-key-read-hidden
       (funcall *provider-authentication-read-key-function* provider-name note)))
   (fresh-line stream)
-  (api-key--write-prompt-span
-   stream ':brand (format nil "╭─ ~A authentication" provider-name))
-  (terpri stream)
-  (api-key--write-prompt-span stream ':brand "│ ")
-  (api-key--write-prompt-span
-   stream ':dim
-   (format nil "Paste the ~A API key below, then press Enter." provider-name))
-  (terpri stream)
-  (api-key--write-prompt-span stream ':brand "│ ")
-  (api-key--write-prompt-span
-   stream ':dim "Input is hidden. Nothing will appear while you type or paste.")
-  (terpri stream)
-  (when (non-empty-string-p note)
-    (api-key--write-prompt-span stream ':brand "│ ")
-    (api-key--write-prompt-span stream ':hint note)
-    (terpri stream))
-  (api-key--write-prompt-span stream ':brand "╰─ ")
-  (api-key--write-prompt-span stream ':user "API key › ")
+  (dolist (span (api-key--prompt-spans provider-name :note note))
+    (if (eq (terminal-span-style span) ':plain)
+        (write-string (terminal-span-text span) stream)
+        (api-key--write-prompt-span stream (terminal-span-style span) (terminal-span-text span))))
   (finish-output stream)
   (unwind-protect
        (api-key--read-concealed input stream input-file-descriptor)

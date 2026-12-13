@@ -2,20 +2,20 @@
 
 ;;;; -- Semantic Interactions --
 
-(defparameter *application-interaction-kinds* '(:picker :approval :restart :form :onboarding :fact-manager)
+(defparameter *application-interaction-kinds* '(:picker :approval :restart :form :page :onboarding :fact-manager)
   "The supported semantic interaction kinds for client negotiation.")
 
 (defparameter *application-interaction-wire-keywords*
   '(:interaction-opened :interaction-updated :interaction-settled
     :interaction-id :id :revision :kind :title :content :actions :answer-schema :protected-p
-    :picker :approval :restart :choices :default-id :label :description :group :entry :message
+    :picker :approval :restart :form :page :body :body-spans :choices :default-id :label :description :group :entry :message
     :tally :detail :argument :description-spans :hint :hint-spans :search-p :visible-count :query
     :argument-schema :action :status :type :enum :properties :required :items
     :string :integer :boolean :object :array :null :max-length :max-items :minimum :maximum
     :choose :cancel :submit :remove :search :next :previous :diagnose :cancel-diagnosis
     :command :external-tool :channel-deletion :accepted :cancelled :unavailable :preempted
     :disconnected :closed)
-  "The wire vocabulary of the registry, picker, approval and restart producers.")
+  "The wire vocabulary of semantic interaction producers.")
 
 (defparameter *application-interaction-owner* nil
   "The principal for the current operation, :CHANNEL for a shared approval, or NIL if unowned.")

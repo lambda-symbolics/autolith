@@ -125,6 +125,21 @@ Test that disconnect preserves an accepted durable answer and discards a protect
        (test-assert (not (application-interaction-revise dialog :title "Later"))
                     "an acknowledged interaction cannot reopen after disconnect")
        (funcall admit '("owner"))
+       (let* ((page       (application-interaction-open
+                           application :owner "owner" :kind ':page :title "Device sign-in" :protected-p t
+                           :content (list :body "Synthetic private device instructions.")
+                           :actions '((:id :cancel)) :answer-schema '((:action :cancel :schema (:type :null)))))
+              (descriptor (world-frame-decode (world-frame-encode (funcall event ':interaction-opened))))
+              (sibling    (interaction-tests--route "owner")))
+         (with-lock-held ((client-hub-lock hub))
+           (push sibling (client-hub-routes hub)))
+         (test-assert (eq ':conflict (interaction-tests--answer application descriptor ':cancel :route sibling))
+                      "A sibling route cannot cancel a private device challenge.")
+         (test-assert (eq ':accepted (interaction-tests--answer application descriptor ':cancel))
+                      "The owner route can cancel a private device challenge after a wire round trip.")
+         (funcall event ':interaction-settled)
+         (test-assert (eq ':cancelled (application-interaction-close page))
+                      "A completed poll cannot override an accepted cancellation."))
        (let ((protected (application-interaction-open
                          application :owner "owner" :kind ':onboarding :title "Protected"
                          :protected-p t :actions '((:id :submit))

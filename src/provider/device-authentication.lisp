@@ -34,10 +34,8 @@ The challenge must close successfully before credentials can be saved."
     (call-with-secret-use
      (lambda ()
        (let* ((authorization (device-authentication-request-code client))
-              (body          (format nil
-                                     "Open ~A and enter this code: ~A.~%Continue only if you started this login and the browser shows the same code."
-                                     (device-authorization-verification-url authorization)
-                                     (device-authorization-user-code authorization)))
+              (body          (with-output-to-string (output)
+                               (device-authentication-display-code client authorization output)))
               (*provider-device-authentication-poll-wrapper*
                 (lambda (wait) (funcall present "Device sign-in" body wait))))
          (device-authentication-complete client authorization manager))))
