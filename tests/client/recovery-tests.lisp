@@ -528,13 +528,18 @@
          (child                  '(:kind :child :id "child" :index 2 :agent "helper" :state :queued
                                    :request-count 0 :assignment ""))
          (judgments              '((:id "judgment" :label "shell command" :elapsed-ms 250)))
-         (fresh                  (list :status ':fresh :judgments judgments
-                                       :snapshot (list :state (list :terminal-theme "almighty" :compacting-p t
-                                                                      :annealing-progress '(:phase "review" :completed 3 :total 8 :status :running)
-                                                                    :title "Channel" :activities (list job child)
-                                                                    :model "model" :effort "high" :git-branch "main"
-                                                                    :usage          '(:context-used 200 :context-limit 1000 :compaction-limit 800)
-                                                                    :live-job-count 1)))))
+         ;; The attachment crosses the world frame so that every state key is a declared wire keyword.
+         (fresh                  (getf (rest (world-frame-decode
+                                              (world-frame-encode
+                                               (list :reply :result
+                                                     (list :status ':fresh :judgments judgments
+                                                           :snapshot (list :state (list :terminal-theme "almighty" :compacting-p t
+                                                                                          :annealing-progress '(:phase "review" :completed 3 :total 8 :status :running)
+                                                                                        :title "Channel" :activities (list job child)
+                                                                                        :model "model" :effort "high" :git-branch "main"
+                                                                                        :usage          '(:context-used 200 :context-limit 1000 :compaction-limit 800)
+                                                                                        :live-job-count 1)))))))
+                                       :result)))
     (flet ((deliver (topic data)
              "Present one semantic event to the writable view."
              (channel-subscription-present-event view (list ':event :topic topic :data data))))

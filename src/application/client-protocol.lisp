@@ -20,7 +20,7 @@
 (defparameter *application-client-wire-keywords*
   (append
    '(:workspace :title :provider :model :effort :permission-mode :permission-modes
-     :keybinds :default :terminal-theme :compacting-p :completion-revision
+     :keybinds :default :terminal-theme :compacting-p :annealing-progress :phase :completion-revision
      :inbox-unread :fast-mode-p :git-branch :session-id :worked-seconds :compaction-limit :preview
      :ask :auto :sandboxed :full-access :sandbox :full :turn-state :idle :cancelling
      :running :usage :input :output :cached :context-used :context-limit :context-measured-p
