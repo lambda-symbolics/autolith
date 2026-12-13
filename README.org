@@ -123,6 +123,11 @@ If you want to pull an update, you can do so easily:
 
 Or do *autolith update* in your shell.
 
+* Supporters
+[[file:docs/manic-systems-logo.svg]]
+
+[[https://manic.systems][Manic Systems]] and [[https://github.com/amaanq][@amaanq]] for providing us with CI runners
+
 * Friends of Autolith
 | [[https://github.com/yogthos/samizdat/][samizdat]]       | [[https://github.com/browep/cl-sm-harness][sm-harness]]  |
 | [[https://github.com/kleisli-io/kli][kli]]            | [[https://pricklypear.rocks/][pricklypear]] |
