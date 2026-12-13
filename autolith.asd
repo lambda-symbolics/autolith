@@ -759,7 +759,7 @@
                                           (:file "telemetry/hooks/tool-denial-tests")
                                           (:file "telemetry/hooks/authority-tests")
                                           (:file "telemetry/hooks/os-permission-tests")
-                                           (:file "lode-command-tests")
+                                          (:file "lode-command-tests")
                                           (:file "test-suites"))))
   :perform                 (asdf:test-op (operation component)
                              (declare (ignore operation component))
