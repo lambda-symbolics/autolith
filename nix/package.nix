@@ -288,18 +288,13 @@ let
   developmentLispLibs = map (name: testLispReleases.${name})
     (lib.unique (lispSources.packageLibs ++ lispSources.testLibs));
 
-  # Only the flake's checks load the test system, from this variant.
-  autolithTests = autolithSystem.overrideLispAttrs (old: {
-    pname = "autolith-tests";
-    systems = old.systems ++ [ "autolith/tests" ];
-    lispLibs = developmentLispLibs;
-  });
-
   # The development shell loads Autolith from the checkout and every
   # dependency from the store, with the FASLs that the store already holds.
   developmentRuntime = sbcl.withPackages (_: developmentLispLibs);
 
-  testRuntime = sbcl.withPackages (_: [ autolithTests ]);
+  # Only the flake's checks load the test system. The package holds its
+  # sources, and the checks compile them on top of the packaged FASLs.
+  testRuntime = sbcl.withPackages (_: developmentLispLibs ++ [ autolithSystem ]);
 
   # Include the trusted native path in SBCL launches as well as the CLI, so
   # workers and checks inherit it without enabling diagnostics consent.
@@ -359,7 +354,6 @@ let
     export XDG_STATE_HOME="$TMPDIR/state"
     export AUTOLITH_SBCL="${runtime}/bin/sbcl"
     export AUTOLITH_SBCL_SOURCE_ROOT="${sbclSource}"
-    export AUTOLITH_ASDF_CACHE="$TMPDIR/asdf-cache"
     export AUTOLITH_NIX_SOURCE_ROOT="${autolithSystem}/"
     export AUTOLITH_DEPENDENCY_SOURCE=asdf
     export AUTOLITH_INSTALLATION_KIND=nix
@@ -368,7 +362,7 @@ let
     export GIT_CONFIG_VALUE_0="${autolithSystem}"
     export GIT_OPTIONAL_LOCKS=0
 
-    mkdir -p "$HOME" "$AUTOLITH_ASDF_CACHE" "$out"
+    mkdir -p "$HOME" "$out"
     "$AUTOLITH_SBCL" --script "${autolithSystem}/script/build-recovery.lisp" \
       "$out/autolith-recovery.core"
     test -f "$out/autolith-recovery.core"
@@ -378,6 +372,8 @@ let
   # The active image is built from the packaged source like the recovery image.
   # Durable self-modifications are replay scripts in private Git history that
   # load after it, so the running agent never writes this core.
+  # Both images load the FASLs that the package compiled beside this source.
+  # Those FASLs come from the same source and SBCL, so the images compile nothing.
   activeImage = pkgs.runCommand "autolith-active-image-${autolithSystem.version}" {
     nativeBuildInputs = [ gitMinimal ];
   } ''
@@ -387,7 +383,6 @@ let
     export XDG_STATE_HOME="$TMPDIR/state"
     export AUTOLITH_SBCL="${runtime}/bin/sbcl"
     export AUTOLITH_SBCL_SOURCE_ROOT="${sbclSource}"
-    export AUTOLITH_ASDF_CACHE="$TMPDIR/asdf-cache"
     export AUTOLITH_NIX_SOURCE_ROOT="${autolithSystem}/"
     export AUTOLITH_DEPENDENCY_SOURCE=asdf
     export AUTOLITH_INSTALLATION_KIND=nix
@@ -399,7 +394,7 @@ let
     export GIT_CONFIG_VALUE_0="${autolithSystem}"
     export GIT_OPTIONAL_LOCKS=0
 
-    mkdir -p "$HOME" "$AUTOLITH_ASDF_CACHE" "$out"
+    mkdir -p "$HOME" "$out"
     "$AUTOLITH_SBCL" --script "${autolithSystem}/script/build-active.lisp" \
       "$out/autolith-active.core" --runtime-policy os-version-independent
     test -f "$out/autolith-active.core"
