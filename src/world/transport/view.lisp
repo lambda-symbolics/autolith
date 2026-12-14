@@ -1067,15 +1067,16 @@ from a subscription presentation callback."
            (handler-case
                (progn
                  (channel-subscription-refresh view :replay-p t)
-                 (channel-view--refresh-completions view)
-                 (channel-view--fill-initial-history view))
+                 (channel-view--refresh-completions view))
              (autolith-error (condition)
                (channel-view--finish view (list ':attachment-lost :kind ':transport-failure
                                                 :message                (autolith-error-message condition)))))
         (with-terminal-ui-locked (ui)
-          (setf (terminal-ui-live-output-suspended-p ui) nil)
-          (unless (channel-view-exit view)
-            (channel-view--paint view))))))
+          (setf (terminal-ui-live-output-suspended-p ui) nil)))
+      (channel-view--fill-initial-history view)
+      (with-terminal-ui-locked (ui)
+        (unless (channel-view-exit view)
+          (channel-view--paint view)))))
   nil)
 
 (-> channel-view--drop-disconnected-judgments (channel-view) null)
@@ -1329,11 +1330,10 @@ transcript and input history have loaded."
              (setf (terminal-ui-live-output-suspended-p ui) t)
              (channel-view--restore-draft view))
            (flet ((attach ()
-                     "Subscribe and load the initial input and transcript history."
-                     (channel-subscription-attach view :replay-p t)
-                     (channel-view--refresh-completions view)
-                     (channel-view--load-input-history view)
-                    (channel-view--fill-initial-history view)))
+                    "Subscribe and load the initial input history."
+                    (channel-subscription-attach view :replay-p t)
+                    (channel-view--refresh-completions view)
+                    (channel-view--load-input-history view)))
              (if wait-function (funcall wait-function #'attach) (attach)))
            (terminal-start terminal)
            (setf resize-watch
@@ -1349,11 +1349,12 @@ transcript and input history have loaded."
                                              (terminal-notice-line update-notice)))
              (terminal-ui-start ui)
              (when boot-p (channel-view--boot view :notice boot-notice :linger-p boot-linger-p)))
+           (channel-view--follow-size view)
            (with-terminal-ui-locked (ui)
-             (setf (channel-view-history-fill-p view) t))
+             (setf (terminal-ui-live-output-suspended-p ui) nil
+                   (channel-view-history-fill-p view) t))
            (channel-view--fill-initial-history view)
            (with-terminal-ui-locked (ui)
-             (setf (terminal-ui-live-output-suspended-p ui) nil)
              (unless (channel-view-exit view)
                (channel-view--paint view)))
            (unless (with-terminal-ui-locked (ui) (channel-view-exit view))

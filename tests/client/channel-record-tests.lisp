@@ -458,6 +458,164 @@
                    "Eviction releases both call and outcome identities.")))
   nil)
 
+(-> channel-record-test--call-with-view (function &key (:character-limit (option (integer 1)))) t)
+(defun channel-record-test--call-with-view (function &key (character-limit *fullscreen-transcript-character-limit*))
+  "Call FUNCTION with an isolated channel view and the recording terminal."
+  (let* ((*fullscreen-transcript-character-limit* character-limit)
+         (terminal                                (make-instance 'recording-terminal :columns 40 :rows 10))
+         (screen                                  (world-terminal-screen-create :terminal terminal))
+         (view                                    (channel-view-create nil "history-test" screen :read-only-p t)))
+    (unwind-protect (funcall function view terminal)
+      (world-terminal-screen-close screen))))
+
+(-> channel-record-test--history-paging () null)
+(defun channel-record-test--history-paging ()
+  "Test that local page retries preserve the cursor and discard replies for superseded views."
+  (dolist (mode '(:retry :oversized :initial-oversized :empty-oversized :hidden-text
+                  :stale-cursor :stale-generation :suspended :same-cursor))
+    (channel-record-test--call-with-view
+     (lambda (view terminal)
+       (declare (ignore terminal))
+       (let* ((ui            (channel-view-ui view))
+              (renderer      (channel-view-records view))
+              (current       (channel-record-test--record 3 "current"))
+              (small         (channel-record-test--record 2 "small"))
+              (large         (channel-record-test--record 1 (make-string 1000 :initial-element #\x)))
+              (requests      nil)
+              (large-layouts 0)
+              (entry         (symbol-function 'terminal-channel-records--entry)))
+         (when (eq mode ':hidden-text)
+           (setf (getf (getf large :data) :format) ':spans
+                 (getf (getf large :data) :spans) (list (list :style ':plain :text "visible"))))
+         (terminal-channel-records-reset renderer (unless (eq mode ':empty-oversized) (list current)) nil)
+         (setf (channel-view-history-cursor view) (getf current :cursor)
+               (fullscreen-terminal-ui-transcript-space ui) 8)
+         (let ((before (channel-record-test--contents ui)))
+           (test-call-with-function-replacements
+            (list (list 'channel-subscription-call
+                        (lambda (candidate method &rest fields)
+                          (test-assert (and (eq candidate view) (eq method ':history)
+                                            (not (sb-thread:holding-mutex-p (terminal-ui-lock ui))))
+                                       "History requests run outside the UI presentation lock.")
+                          (push (list (getf fields :before) (getf fields :limit)) requests)
+                          (case mode
+                            (:stale-cursor
+                             (setf (channel-view-history-cursor view) '(:cut 4)))
+                            (:stale-generation
+                             (incf (channel-view-history-generation view)))
+                            (:suspended
+                             (setf (terminal-ui-live-output-suspended-p ui) t)))
+                          (let ((records (case mode
+                                           (:retry
+                                            (if (> (getf fields :limit) 1) (list large small) (list small)))
+                                           (:hidden-text
+                                            (list large small))
+                                           ((:oversized :initial-oversized :empty-oversized)
+                                            (list large))
+                                           (otherwise
+                                            (list small)))))
+                            (list :records records :more-p t
+                                  :next-cursor (if (eq mode ':same-cursor)
+                                                   (getf current :cursor)
+                                                   (getf (first records) :cursor))))))
+                  (list 'terminal-channel-records--entry
+                        (lambda (application block width)
+                          (when (equal (getf large :id) (getf (terminal-channel-block-record block) :id))
+                            (incf large-layouts))
+                          (funcall entry application block width))))
+            (lambda ()
+              (let ((progress-p (if (eq mode ':oversized)
+                                    (channel-view--load-transcript-history view)
+                                    (channel-view--load-transcript-history view :initial-limit 8))))
+                (test-assert (eq progress-p (not (null (member mode '(:retry :oversized :empty-oversized :hidden-text)))))
+                             (format nil "History paging has the expected progress for ~S." mode)))))
+           (case mode
+             (:retry
+              (test-assert (and (equal (reverse requests) '(((:cut 3) 8) ((:cut 3) 1)))
+                                (gethash (getf small :id) (terminal-channel-records-resident renderer))
+                                (gethash (getf current :id) (terminal-channel-records-resident renderer))
+                                (equal (channel-view-history-cursor view) (getf small :cursor)))
+                           "A smaller retry uses the same exclusive cursor and preserves the newest rows."))
+             ((:oversized :empty-oversized)
+              (test-assert (and (= 1 (length requests))
+                                (equal (channel-view-history-cursor view) (getf large :cursor))
+                                (string= (getf (getf large :data) :text)
+                                         (terminal-channel-records--text
+                                          (terminal-channel-block-record
+                                           (gethash (getf large :id) (terminal-channel-records-resident renderer))))))
+                           "One oversized record is retained whole without another request."))
+             (:hidden-text
+              (test-assert (and (= 1 (length requests))
+                                (gethash (getf current :id) (terminal-channel-records-resident renderer))
+                                (search "visible" (format nil "~{~A~%~}" (channel-record-test--contents ui))))
+                           "Spans fit according to their visible content rather than hidden text fields."))
+             (otherwise
+              (test-assert (and (= 1 (length requests)) (equal before (channel-record-test--contents ui)))
+                           (format nil "A rejected page changes no resident rows for ~S." mode))))
+           (when (member mode '(:retry :initial-oversized))
+             (test-assert (zerop large-layouts) "Oversized independent sources are rejected before layout.")))))
+     :character-limit 500))
+  nil)
+
+(-> channel-record-test--history-fill () null)
+(defun channel-record-test--history-fill ()
+  "Test that history fills the visible pane after resume and resize without repeated requests."
+  (channel-record-test--call-with-view
+   (lambda (view terminal)
+     (let* ((ui       (channel-view-ui view))
+            (current  (channel-record-test--record 100 "current"))
+            (requests 0)
+            (full-pane-p
+              (lambda ()
+                (multiple-value-bind (frame row column visible)
+                    (terminal-ui-fullscreen--frame ui (funcall (terminal-ui-clock-function ui)))
+                  (declare (ignore frame row column))
+                  (= visible (fullscreen-terminal-ui-transcript-space ui))))))
+       (terminal-channel-records-reset (channel-view-records view) (list current) nil)
+       (setf (channel-view-history-cursor view) (getf current :cursor)
+             (channel-view-history-fill-p view) t
+             (terminal-ui-live-output-suspended-p ui) t)
+       (test-call-with-function-replacements
+        (list (list 'channel-subscription-call
+                    (lambda (candidate method &rest fields)
+                      (declare (ignore candidate method))
+                      (test-assert (not (sb-thread:holding-mutex-p (terminal-ui-lock ui)))
+                                   "Filling waits for history outside the UI presentation lock.")
+                      (incf requests)
+                      (when (= requests 1)
+                        (test-assert (not (channel-view-history-fill-p view))
+                                     "The initial-fill request is consumed before fetching history.")
+                        (setf (terminal-ui-live-output-suspended-p ui) t))
+                      (let ((record (channel-record-test--record (1- (second (getf fields :before))) "older")))
+                        (list :records (list record) :more-p t :next-cursor (getf record :cursor))))))
+        (lambda ()
+          (channel-view--fill-initial-history view)
+          (test-assert (and (zerop requests) (channel-view-history-fill-p view))
+                       "Suspended filling keeps the pending request without fetching a page.")
+          (test-assert (not (terminal-channel-records-prepend
+                             (channel-view-records view) (list (channel-record-test--record 99 "deferred"))))
+                       "Prepending is deferred while output is suspended.")
+          (setf (terminal-ui-live-output-suspended-p ui) nil)
+          (channel-view--fill-initial-history view)
+          (test-assert (and (= requests 1) (channel-view-history-fill-p view)
+                          (terminal-ui-live-output-suspended-p ui))
+                       "Suspension during a fetch restores the consumed initial-fill request.")
+          (setf (terminal-ui-live-output-suspended-p ui) nil)
+          (channel-view--fill-initial-history view)
+          (test-assert (funcall full-pane-p) "The initial visible pane is full after resume.")
+          (let ((initial requests))
+            (channel-view--fill-initial-history view)
+            (test-assert (= initial requests) "A settled fill request is not repeated.")
+            (terminal-set-dimensions terminal 80 :rows 24)
+            (world-terminal-screen-resized (channel-view-screen view))
+            (let ((*terminal-resize-pending-p* nil))
+              (channel-view--follow-size view))
+            (test-assert (channel-view-history-fill-p view) "Pane expansion schedules another fill.")
+            (channel-view--fill-initial-history view)
+            (test-assert (> requests initial) "Pane expansion loads enough older history."))
+          (test-assert (funcall full-pane-p) "The resized visible pane is full."))))))
+  nil)
+
 (-> test-terminal-channel-record-history () null)
 (defun test-terminal-channel-record-history ()
   "Test that history recovers the exclusive cursor and preserves the visible row when it fits."
@@ -465,6 +623,8 @@
   (channel-record-test--local-operations)
   (channel-record-test--operation-history)
   (channel-record-test--paired-history)
+  (channel-record-test--history-paging)
+  (channel-record-test--history-fill)
   (let* ((ui                                      (terminal-ui-create :terminal    (make-instance 'recording-terminal :columns 40 :rows 10)
                                                                      :fullscreen-p t))
          (renderer                                (terminal-channel-records-create ui))

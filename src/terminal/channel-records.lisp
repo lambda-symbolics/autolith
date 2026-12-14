@@ -927,52 +927,79 @@ unknown or the event cannot continue a tracked stream."
             collect record into notices
           finally (return (sort notices #'terminal-channel-records--earlier-p)))))
 
+(-> terminal-channel-records--page-source-exceeds-p (list integer) boolean)
+(defun terminal-channel-records--page-source-exceeds-p (records budget)
+  "Return true if sources of distinct settled messages and thoughts exceed BUDGET."
+  (let ((seen       (make-hash-table :test #'equal))
+        (characters 0))
+    (dolist (record records nil)
+      (let* ((id   (getf record :id))
+             (data (getf record :data))
+             (text (getf data :text)))
+        ;; The full source is charged separately for independent entries.
+        ;; Tool outcomes and notices can coalesce. Render them to measure their charge.
+        (when (and (member (getf record :kind) '(:message :thought))
+                   (not (getf data :active-p))
+                   (not (eq (getf data :format) ':spans))
+                   (stringp text) (not (gethash id seen)))
+          (setf (gethash id seen) t)
+          (incf characters (length text))
+          (when (> characters budget)
+            (return t)))))))
+
 (-> terminal-channel-records-prepend (terminal-channel-records list &key (:initial-p boolean)) boolean)
 (defun terminal-channel-records-prepend (renderer records &key initial-p)
-  "Prepend an earlier page to RENDERER, keeping the visible row if retained.
-With INITIAL-P, require the entire page to fit without eviction and preserve follow mode."
+  "Prepend an earlier page if it fits the soft budget. Accept one oversized record for explicit navigation.
+With INITIAL-P, preserve follow mode and newer rows. Accept one oversized record if the viewport is empty."
   (block nil
     (let ((ui (terminal-channel-records-ui renderer)))
       (unless (typep ui 'fullscreen-terminal-ui)
         (return nil))
       (with-terminal-ui-locked (ui)
-        (let* ((viewport (fullscreen-terminal-ui-viewport ui))
-               (page     (terminal-ui-create :terminal (terminal-ui-terminal ui) :fullscreen-p t))
-               (prefix   (terminal-channel-records-create
-                          page (application-tool-registry (terminal-channel-records-presenter renderer))))
-               (resident (terminal-channel-records-resident renderer))
-               (limit    (clinedi:transcript-viewport-character-limit viewport))
-               (follow-p (clinedi:transcript-viewport-following-p viewport))
-               (notices  nil))
-          (clinedi:transcript-viewport-resize (fullscreen-terminal-ui-viewport page)
-                                              (clinedi:transcript-viewport-width viewport))
-          (terminal-channel-records-reset
-           prefix (append (remove-if (lambda (item) (gethash (getf item :id) resident)) records)
-                          (terminal-channel-records-unmatched renderer)) nil)
-          (setf notices (terminal-channel-records--earlier-jobs renderer prefix))
-          (terminal-channel-records--insert prefix notices)
-          (terminal-ui-fullscreen--separate-history
-           ui page :removed-identifiers (loop for record in notices collect (getf record :id)))
-          (when (and initial-p limit
-                     (or (terminal-channel-records-older-evicted-p prefix)
-                         (> (+ (clinedi:transcript-viewport-resident-characters (fullscreen-terminal-ui-viewport page))
-                               (clinedi:transcript-viewport-resident-characters viewport)) limit)))
+        (when (terminal-ui-live-output-suspended-p ui)
+          (return nil))
+        (let* ((viewport  (fullscreen-terminal-ui-viewport ui))
+               (resident  (terminal-channel-records-resident renderer))
+               (incoming  (remove-if (lambda (item) (gethash (getf item :id) resident)) records))
+               (limit     (clinedi:transcript-viewport-character-limit viewport))
+               (follow-p  (clinedi:transcript-viewport-following-p viewport))
+               (bounded-p (or (rest incoming)
+                              (and initial-p (plusp (clinedi:transcript-viewport-chunk-count viewport))))))
+          (when (and limit bounded-p
+                     (terminal-channel-records--page-source-exceeds-p incoming limit))
             (return nil))
-          (when notices
-            (terminal-channel-records--replace
-             renderer (list :remove-ids (loop for record in notices collect (getf record :id)))))
-          (terminal-ui-fullscreen-prepend-history ui page)
-          (setf (terminal-channel-records-unmatched renderer) (terminal-channel-records-unmatched prefix))
-          (maphash (lambda (id block) (setf (gethash id resident) block)) (terminal-channel-records-resident prefix))
-          (maphash (lambda (id block)
-                     (declare (ignore block))
-                     (unless (terminal-ui--finalized-p ui id)
-                       (remhash id resident))) resident)
-          (setf (terminal-channel-records-older-evicted-p renderer) (terminal-channel-records-older-evicted-p prefix))
-          (when (and initial-p follow-p)
-            (clinedi:transcript-viewport-follow (fullscreen-terminal-ui-viewport ui)))
-          (terminal-channel-records--publish renderer)
-          t)))))
+          (let* ((page    (terminal-ui-create :terminal (terminal-ui-terminal ui) :fullscreen-p t))
+                 (prefix  (terminal-channel-records-create
+                           page (application-tool-registry (terminal-channel-records-presenter renderer))))
+                 (notices nil))
+            (clinedi:transcript-viewport-resize (fullscreen-terminal-ui-viewport page)
+                                                (clinedi:transcript-viewport-width viewport))
+            (let ((*fullscreen-transcript-character-limit* nil))
+              (terminal-channel-records-reset
+               prefix (append incoming (terminal-channel-records-unmatched renderer)) nil))
+            (setf notices (terminal-channel-records--earlier-jobs renderer prefix))
+            (terminal-channel-records--insert prefix notices)
+            (terminal-ui-fullscreen--separate-history
+             ui page :removed-identifiers (loop for record in notices collect (getf record :id)))
+            (let ((characters (clinedi:transcript-viewport-resident-characters (fullscreen-terminal-ui-viewport page))))
+              (when (and limit bounded-p
+                         (> (+ characters (if initial-p (clinedi:transcript-viewport-resident-characters viewport) 0)) limit))
+                (return nil)))
+            (when notices
+              (terminal-channel-records--replace
+               renderer (list :remove-ids (loop for record in notices collect (getf record :id)))))
+            (terminal-ui-fullscreen-prepend-history ui page)
+            (setf (terminal-channel-records-unmatched renderer) (terminal-channel-records-unmatched prefix))
+            (maphash (lambda (id block) (setf (gethash id resident) block)) (terminal-channel-records-resident prefix))
+            (maphash (lambda (id block)
+                       (declare (ignore block))
+                       (unless (terminal-ui--finalized-p ui id)
+                         (remhash id resident))) resident)
+            (setf (terminal-channel-records-older-evicted-p renderer) nil)
+            (when (and initial-p follow-p)
+              (clinedi:transcript-viewport-follow (fullscreen-terminal-ui-viewport ui)))
+            (terminal-channel-records--publish renderer)
+            t))))))
 
 (-> terminal-channel-records-before (terminal-channel-records t) t)
 (defun terminal-channel-records-before (renderer cursor)
