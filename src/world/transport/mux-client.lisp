@@ -29,6 +29,7 @@
 The connection mutex must be held."
   (let* ((identifier   (1+ (world-mux-connection-request-counter connection)))
          (operation-id (getf fields :operation-id))
+         (control-p    (world-mux--method-policy method ':client-control-p))
          (ticket       (make-world-mux-ticket :identifier identifier :method method
                                              :operation-id operation-id :route route)))
     (when (or (world-mux-connection-reason connection)
@@ -36,10 +37,10 @@ The connection mutex must be held."
       (world-mux--interrupt connection ticket :possibly-executed-p nil))
     (unless (and (<= identifier #xffffffffffffffff)
                  (< (hash-table-count (world-mux-connection-pending connection))
-                    (+ *world-mux-request-limit* (if (eq method ':unsubscribe) *world-mux-control-limit* 0))))
+                    (+ *world-mux-request-limit* (if control-p *world-mux-control-limit* 0))))
       (world-mux-reject ':busy "The connection cannot admit another pending request."))
     (let ((item (world-mux--output-item (list* method :id identifier fields))))
-      (unless (world-mux--enqueue-output connection (list item) :control-p (eq method ':unsubscribe))
+      (unless (world-mux--enqueue-output connection (list item) :control-p control-p)
         (world-mux-reject ':busy "The world connection writer is full.")))
     (setf (world-mux-connection-request-counter connection) identifier
           (gethash identifier (world-mux-connection-pending connection)) ticket)
@@ -72,7 +73,8 @@ The connection mutex must be held."
   (loop while (and (world-mux-connection-recovering-p connection)
                    (not (world-mux-connection-closing-p connection))
                    (not (world-mux-connection-closed-p connection))
-                   (not (and (eq method ':history) (world-mux-connection-physical-ready-p connection)))
+                   (not (and (world-mux--method-policy method ':during-recovery-p)
+                             (world-mux-connection-physical-ready-p connection)))
                    (not (loop for route being the hash-values of (world-mux-connection-routes connection)
                               thereis (eq (world-mux-route-worker route) (current-thread)))))
         do (world-mux--wait connection))

@@ -784,6 +784,7 @@
   test-client-subscription-closure-wakes-waiter
   test-client-protocol-frames
   test-client-protocol-mux
+  test-client-protocol-reserves
   test-client-protocol-skew
   test-client-protocol-checkpoint-output
   test-independent-client-loopback)
@@ -812,6 +813,7 @@
   test-client-ledger-identity
   test-client-ledger-sensitive
   test-client-ledger-pressure
+  test-client-ledger-native-reserve
   test-client-ledger-receipt-limits)
 
 (define-test-suite client-evaluation

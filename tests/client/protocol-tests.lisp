@@ -384,6 +384,41 @@ Test that one blocked subscription does not delay delivery to another."
   (client-protocol-tests--diagnostics t)
   nil)
 
+(-> test-client-protocol-reserves () null)
+(defun test-client-protocol-reserves ()
+  "Test that control requests have separate reserves at the client and server."
+  (let ((connection                (make-world-mux-connection))
+        (*world-mux-control-limit* 1))
+    (loop for identifier from 1 to 33
+          do (world-mux--queue-server-request
+              connection (list :operation-status :id identifier :operation-id "pending")
+              :identifier identifier :size 128))
+    (world-mux--queue-server-request connection '(:unsubscribe :id 34 :subscription-id "route")
+                                    :identifier 34 :size 128)
+    (test-assert (= 33 (world-mux-queue-frames (world-mux-connection-control connection)))
+                 "Unsubscribe can use the server reserve after 32 operation-status queries fill the control queue.")
+    (let* ((item   (world-mux--queue-pop (world-mux-connection-output connection)))
+           (fields (when item (rest (world-frame-decode (world-mux-item-payload item))))))
+      (test-assert (and (eql (getf fields :id) 33) (eq (getf (getf fields :error) :code) ':busy)
+                        (zerop (world-mux-queue-frames (world-mux-connection-output connection))))
+                   "Operation-status uses the control queue without access to the server reserve.")))
+  (let ((connection                (make-world-mux-connection :physical-ready-p t))
+        (*world-mux-request-limit* 1)
+        (*world-mux-frame-limit*   1)
+        (*world-mux-control-limit* 1))
+    (world-mux-begin-call connection ':status)
+    (test-assert
+     (eq ':busy (handler-case
+                   (world-mux-begin-call connection ':start-onboarding
+                                         :channel-id "channel" :fields '(:subscription-id "route"))
+                 (world-mux-request-error (condition) (world-mux-request-error-code condition))))
+     "Start-onboarding is refused at the ordinary client limit despite access to the server reserve.")
+    (world-mux-begin-call connection ':unsubscribe :fields '(:subscription-id "route"))
+    (test-assert (and (= 2 (hash-table-count (world-mux-connection-pending connection)))
+                      (= 2 (world-mux-queue-frames (world-mux-connection-output connection))))
+                 "Unsubscribe can use the pending-request and writer reserves at the client."))
+  nil)
+
 (-> client-protocol-tests--pause-reply (world-mux-item function) t)
 (defun client-protocol-tests--pause-reply (reply function)
   "Call FUNCTION and block the writer after the first byte of REPLY until FUNCTION returns."

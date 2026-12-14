@@ -220,6 +220,45 @@
                    "A settled control could not be retried at the combined limit.")))
   nil)
 
+(-> test-client-ledger-native-reserve () null)
+(defun test-client-ledger-native-reserve ()
+  "Test that stop can use the ledger reserve after ordinary work has filled the ledger."
+  (with-test-configuration (configuration)
+    (let* ((*world-operation-active-limit*    1)
+           (*world-operation-control-reserve* 1)
+           (server                            (make-instance 'world-server :configuration configuration))
+           (ledger                            (world-server-operation-ledger server))
+           (scope                             (world-operation-ledger-scope ledger))
+           (connection                        (make-world-mux-connection
+                                               :server           (world-mux-server-create server)
+                                               :scope            scope
+                                               :physical-ready-p t)))
+      (flet ((queue (method identifier &optional fields)
+               "Queue METHOD under an operation identity derived from IDENTIFIER."
+               (let ((packet (list* method :id identifier :operation-id (format nil "~A:~D" scope identifier) fields)))
+                 (world-mux--queue-server-request connection packet :identifier identifier :size (world-frame-size packet)))))
+        (queue ':close 1 '(:channel-id "channel"))
+        (test-assert (= 1 (world-operation-ledger-active-count ledger))
+                     "The first ordinary operation is pending in the ledger.")
+        (queue ':close 2 '(:channel-id "channel"))
+        (queue ':recall-input 3 '(:channel-id "channel" :input-id "input"))
+        (queue ':stop 4))
+      (let* ((item    (world-mux--queue-pop (world-mux-connection-control connection)))
+             (request (when item (world-mux-item-payload item))))
+        (test-assert (and (eql (first request) 4) (eq (second request) ':stop)
+                          (world-operation-handle-p (fourth request))
+                          (= 2 (world-operation-ledger-active-count ledger))
+                          (= 1 (world-mux-queue-frames (world-mux-connection-work connection))))
+                     "Stop is admitted through the control queue while the ordinary operation is pending."))
+      (test-assert
+       (equal '((2 :busy) (3 :busy))
+              (loop for item = (world-mux--queue-pop (world-mux-connection-output connection))
+                    while item
+                    for fields = (rest (world-frame-decode (world-mux-item-payload item)))
+                    collect (list (getf fields :id) (getf (getf fields :error) :code))))
+       "Ordinary work and recall-input cannot use the ledger reserve.")))
+  nil)
+
 (-> test-client-ledger-receipt-limits () null)
 (defun test-client-ledger-receipt-limits ()
   "Test that count and byte eviction remove receipts without reopening their operation identities."

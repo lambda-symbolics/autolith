@@ -49,8 +49,7 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
   (when (and route (not (application-client-route-attached-p (world-channel-target-application target) route))
              (not (and (eq route submit-origin) (world-mux-route-unexpected-loss-p route))))
     (world-mux-reject ':conflict "The subscription is no longer admitted."))
-  (unless (member method '(:state :settings :models :operations :complete :input-complete-type
-                           :jobs :job :job-transcript :resource))
+  (when (world-mux--method-policy method ':input-required-p t)
     (unless route
       (world-mux-reject ':permission-denied "Attach an input-capable subscription first."))
     (when (world-mux-route-watches-p route)

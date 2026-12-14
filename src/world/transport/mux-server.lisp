@@ -25,9 +25,8 @@
 
 (-> world-mux--control-method-p (keyword) boolean)
 (defun world-mux--control-method-p (method)
-  "Return true if METHOD can use the control lane and its small-frame reserve."
-  (not (null (member method '(:unsubscribe :answer-interaction :evaluated :cancel :interrupt-turn
-                              :job-cancel :start-onboarding :stop)))))
+  "Return true if METHOD is eligible for the server control reserve."
+  (eq t (world-mux--method-policy method ':server-control-p)))
 
 (-> world-mux--send-outcome (world-mux-connection integer list &key (:after (option function)) (:ready-p boolean)) null)
 (defun world-mux--send-outcome (connection identifier outcome &key after ready-p)
@@ -479,8 +478,8 @@ if the retirement event cannot fit."
          (getf fields :operation-id)
          :method method :scope (world-mux-connection-scope connection) :channel-id (getf fields :channel-id)
          :submit-origin origin
-         :control-p     (not (null (member method '(:answer-interaction :cancel :interrupt-turn :job-cancel))))
-         :sensitive-p   (not (null (member method '(:answer-interaction :evaluate :open :upload :recall-input))))
+         :control-p     (world-mux--method-policy method ':ledger-control-p)
+         :sensitive-p   (world-mux--method-policy method ':sensitive-p)
          :fields        (loop for (key value) in (sort (loop for (key value) on fields by #'cddr
                                                             unless (member key '(:operation-id :channel-id :subscription-id))
                                                               collect (list key value))
@@ -497,13 +496,12 @@ if the retirement event cannot fit."
           (world-mux-reject ':protocol-error "Hello is only valid as the first request."))
         (let* ((control-p (world-mux--control-method-p method))
                (reserve-p (and control-p (<= size 4096)))
-               (queue     (cond
-                            ((or control-p (member method '(:operation-status :recall-input)))
+               (queue     (case (world-mux--method-policy method ':lane ':work)
+                            (:control
                              (world-mux-connection-control connection))
-                            ((member method '(:history :state :status :catalogue :resolve :resource :settings
-                                              :models :operations :complete :input-complete-type :jobs :job :job-transcript))
+                            (:query
                              (world-mux-connection-queries connection))
-                            (t
+                            (otherwise
                              (world-mux-connection-work connection))))
                (frames    (+ 32 (if reserve-p *world-mux-control-limit* 0)))
                (octets    (+ *world-mux-octet-limit* (if reserve-p (* 4096 *world-mux-control-limit*) 0)))

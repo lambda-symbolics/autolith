@@ -59,40 +59,43 @@
 (defparameter *world-mux-world-methods*
   '((:hello (:versions :capabilities) (:operation-scope :client-pid))
     (:subscribe (:subscription-id :topics) (:channel-id :epoch :cursor :incarnation :evaluates-p :watches-p :approves-p))
-    (:unsubscribe (:subscription-id) ())
-    (:operation-status (:operation-id) ())
+    (:unsubscribe (:subscription-id) () nil (:lane :control :server-control-p t :client-control-p t))
+    (:operation-status (:operation-id) () nil (:lane :control))
     (:open () (:directory :channel :permission-mode :pick-channel-p :launch :new-p
-               :mcp-servers :inbox-p :latest-p :switch-p) t)
-    (:status () ())
+               :mcp-servers :inbox-p :latest-p :switch-p) t (:sensitive-p t))
+    (:status () () nil (:lane :query))
     (:close (:channel-id) () t)
     (:pause (:channel-id) () t)
     (:resume (:channel-id) () t)
     (:park (:channel-id) () t)
     (:detach (:channel-id) () t)
     (:tell (:text) (:channel-id :channel) t)
-    (:catalogue () (:revision :topology-revision :offset :limit :status-only-p :details-p :runtime-p))
-    (:resolve () (:participant-id :designator :channel-id))
+    (:catalogue () (:revision :topology-revision :offset :limit :status-only-p :details-p :runtime-p) nil (:lane :query))
+    (:resolve () (:participant-id :designator :channel-id) nil (:lane :query))
     (:quiesce () (:channels) t)
     (:changed (:domains) (:channel-id))
-    (:history (:channel-id) (:before :after :through-record-sequence :limit))
+    (:history (:channel-id) (:before :after :through-record-sequence :limit) nil (:lane :query :during-recovery-p t))
     (:wake-channel (:channel-id) ())
     (:person-unread () ())
-    (:stop () () t)
+    (:stop () () t (:lane :control :server-control-p t :ledger-control-p t))
     (:checkpoint () (:channel-id) t))
-  "A list of world and session methods. Each entry specifies required fields,
-optional fields, and whether the method can change state.")
+  "World and session method declarations.
+Rows contain the method, required fields, optional fields, mutation flag and an
+optional policy plist. Policies are independent of mutation and table membership.")
 
 (defparameter *world-mux-channel-methods*
   '((:submit (:text) (:uploads :steer-p :source :subscription-id :cancel-on-disconnect-p) t)
-    (:cancel () (:submission-id :target-operation-id :subscription-id) t)
-    (:interrupt-turn (:turn-token :subscription-id) () t)
-    (:recall-input (:input-id) (:subscription-id) t)
+    (:cancel () (:submission-id :target-operation-id :subscription-id) t
+     (:lane :control :server-control-p t :ledger-control-p t))
+    (:interrupt-turn (:turn-token :subscription-id) () t (:lane :control :server-control-p t :ledger-control-p t))
+    (:recall-input (:input-id) (:subscription-id) t (:lane :control :sensitive-p t))
     (:input-history (:subscription-id) (:start :before :limit))
-    (:evaluate (:source) (:subscription-id) t)
-    (:evaluated (:evaluation :succeeded-p :text) (:sections :subscription-id))
-    (:start-onboarding (:subscription-id) ())
-    (:answer-interaction (:interaction-id :revision :action) (:value :subscription-id) t))
-  "Channel methods whose routing and admission are owned by the channel hub.")
+    (:evaluate (:source) (:subscription-id) t (:sensitive-p t))
+    (:evaluated (:evaluation :succeeded-p :text) (:sections :subscription-id) nil (:lane :control :server-control-p t))
+    (:start-onboarding (:subscription-id) () nil (:lane :control :server-control-p t))
+    (:answer-interaction (:interaction-id :revision :action) (:value :subscription-id) t
+     (:lane :control :server-control-p t :ledger-control-p t :sensitive-p t)))
+  "Channel method declarations in the same format as *WORLD-MUX-WORLD-METHODS*.")
 
 (defparameter *world-mux-capabilities*
   '(:evaluation :evaluation-cancel :interactions :approvals :protected-interactions)
@@ -104,6 +107,11 @@ optional fields, and whether the method can change state.")
   (or (assoc method *world-mux-world-methods*)
       (assoc method *world-mux-channel-methods*)
       (assoc method *application-client-methods*)))
+
+(-> world-mux--method-policy (keyword keyword &optional t) t)
+(defun world-mux--method-policy (method policy &optional default)
+  "Return POLICY from METHOD, or DEFAULT if the policy is absent."
+  (getf (fifth (world-mux--method-row method)) policy default))
 
 (-> world-mux--record-p (t list list) boolean)
 (defun world-mux--record-p (fields required optional)
@@ -151,8 +159,8 @@ optional fields, and whether the method can change state.")
                    (world-mux--response-record-p fields nil))
         (world-mux-reject ':invalid-arguments "Invalid world request fields."))
       (world-mux-reject ':unsupported "Unsupported world method."))
-    (destructuring-bind (name required optional &optional mutation-p) row
-      (declare (ignore name))
+    (destructuring-bind (name required optional &optional mutation-p policies) row
+      (declare (ignore name policies))
       (let ((required (append (when mutation-p (list ':operation-id))
                               (unless (assoc method *world-mux-world-methods*) (list ':channel-id))
                               required))
