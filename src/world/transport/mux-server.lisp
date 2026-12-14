@@ -414,9 +414,9 @@ if the retirement event cannot fit."
                                   (world-mux--public-error ':invalid-arguments "The application arguments are invalid."))
                                 (application-client-unavailable ()
                                   (world-mux--public-error ':unavailable "The application request is unavailable."))
-                                (error ()
-                                  (list :error (list :code ':internal-error :message "The world request failed."
-                                                     :details (list :diagnostic-id (daemon-random-token))))))))
+                                (error (condition)
+                                  (world-mux--report-failure "request" condition)
+                                  (world-mux--public-error ':internal-error "The world request failed.")))))
            (when outcome
              (let* ((item (handler-case
                               (world-mux--output-item (list* :reply :id identifier outcome) after)

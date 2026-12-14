@@ -183,6 +183,51 @@
                     (third subscribe))))
   nil)
 
+(-> client-protocol-tests--diagnostics (boolean) null)
+(defun client-protocol-tests--diagnostics (broken-output-p)
+  "Check that diagnostics preserve conditions without blocking settlement or route cleanup."
+  (with-test-configuration (configuration)
+    (let* ((server         (make-instance 'world-server :configuration configuration))
+           (ledger         (world-server-operation-ledger server))
+           (scope          (world-operation-ledger-scope ledger))
+           (identity       (format nil "~A:1" scope))
+           (connection     (make-world-mux-connection :server           (world-mux-server-create server :identity nil)
+                                                      :physical-ready-p t))
+           (closed         nil)
+           (*error-output* (make-string-output-stream))
+           (route          (make-world-mux-route
+                            :identifier "diagnostic-route" :connection connection
+                            :event-function (lambda (packet) (declare (ignore packet)) (error "callback-probe~C" #\Return))
+                            :close-function (lambda (reason) (setf closed reason)))))
+      (when broken-output-p (close *error-output*))
+      (test-call-with-function-replacements
+       (list (list 'world-mux--dispatch-server
+                   (lambda (&rest arguments) (declare (ignore arguments)) (error "request-probe~C" #\Escape))))
+       (lambda ()
+         (world-mux--run-server-request
+          connection (list 1 ':invoke nil
+                           (nth-value 1 (world-operation-ledger-admit ledger identity :scope scope :method ':invoke))))))
+      (multiple-value-bind (status outcome) (world-operation-ledger-status ledger identity :scope scope)
+        (let ((failure (getf outcome :error)))
+          (test-assert (and (eq status ':settled) (eq (getf failure :code) ':internal-error)
+                            (null (getf failure :details)) (not (search "request-probe" (getf failure :message)))
+                            (= 1 (world-mux-queue-frames (world-mux-connection-output connection))))
+                       "Settle and queue a generic reply even if diagnostics fail.")))
+      (with-lock-held ((world-mux-connection-lock connection))
+        (setf (gethash (world-mux-route-identifier route) (world-mux-connection-routes connection)) route)
+        (world-mux--queue-delivery route '(:event :cursor 1 :topic :history :data "event") 0))
+      (world-mux--delivery-loop route)
+      (test-assert (and (eq closed ':callback-failed)
+                        (not (gethash (world-mux-route-identifier route) (world-mux-connection-routes connection)))
+                        (not (world-mux-route-delivering-p route)) (zerop (world-mux-route-cursor route)))
+                   "Retire the failed callback without advancing its cursor even if diagnostics fail.")
+      (unless broken-output-p
+        (let ((output (get-output-stream-string *error-output*)))
+          (test-assert (and (search "request-probe" output) (search "callback-probe" output)
+                            (not (find #\Escape output)) (not (find #\Return output)))
+                       "Write both actual condition reports without raw terminal controls.")))))
+  nil)
+
 (-> test-client-protocol-mux () null)
 (defun test-client-protocol-mux ()
   "Test that replies match their requests and that replay is delivered in order.
@@ -254,6 +299,8 @@ Test that one blocked subscription does not delay delivery to another."
       (when connection (world-mux-close connection))
       (sb-bsd-sockets:socket-close listener)
       (join-thread peer)))
+  (client-protocol-tests--diagnostics nil)
+  (client-protocol-tests--diagnostics t)
   nil)
 
 (-> client-protocol-tests--pause-reply (world-mux-item function) t)

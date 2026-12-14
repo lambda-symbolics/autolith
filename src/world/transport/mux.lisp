@@ -135,6 +135,17 @@
   supervisor
   workers)
 
+(-> world-mux--report-failure (string condition) null)
+(defun world-mux--report-failure (context condition)
+  "Write CONTEXT and a sanitized report of CONDITION to local stderr."
+  (handler-case
+      (format *error-output* "~&~A~%"
+              (sanitize-text (format nil "World ~A failed (~A): ~A"
+                                     context (type-of condition) (condition--report-text condition))
+                             :single-line-p t))
+    (serious-condition () nil))
+  nil)
+
 (-> world-mux--wake (world-mux-connection) null)
 (defun world-mux--wake (connection)
   "Wake every observer after changing connection state under its mutex."

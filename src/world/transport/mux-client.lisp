@@ -338,7 +338,8 @@ The connection mutex must be held."
                while item
                do (unwind-protect
                        (handler-case (world-mux--deliver route (world-mux-item-payload item))
-                         (error ()
+                         (error (condition)
+                           (world-mux--report-failure "delivery callback" condition)
                            (with-lock-held ((world-mux-connection-lock connection))
                              (world-mux--forget-client-route route ':callback-failed))))
                     (with-lock-held ((world-mux-connection-lock connection))
