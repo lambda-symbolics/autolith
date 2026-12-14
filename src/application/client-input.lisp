@@ -2,9 +2,6 @@
 
 ;;;; -- Native Input Admission --
 
-(defparameter *application-client-submission-limit* 64
-  "Maximum concurrent native admissions or unsettled submissions per channel.")
-
 (defvar *application-client-submit-ledger* nil
   "The operation ledger for the current transport submit, if any.")
 
@@ -163,8 +160,6 @@ pending Lisp execution for IDENTIFIER."
         (when (or (client-hub-closed-p hub)
                   (and (not lost-p) (not (member *application-client-route* (client-hub-routes hub)))))
           (world-mux-reject ':busy "The channel route is not admitting work."))
-        (when (>= (hash-table-count (client-hub-submissions hub)) *application-client-submission-limit*)
-          (world-mux-reject ':busy "The channel already has too many pending submissions."))
         (setf cancelled-p (or (and *application-client-submit-ledger* *application-client-submit-handle*
                                    (world-operation-ledger-transfer-submit-cancellation
                                     *application-client-submit-ledger* *application-client-submit-handle*))
@@ -273,8 +268,8 @@ pending Lisp execution for IDENTIFIER."
   "Admit explicit Common Lisp source rather than interpreting it as a prompt."
   (application-client--check-fields fields '(:source :operation-id))
   (let ((source (getf fields :source)))
-    (unless (and (non-empty-string-p source) (<= (length source) 65536))
-      (world-mux-reject ':invalid-arguments "Evaluation requires bounded Lisp source."))
+    (unless (non-empty-string-p source)
+      (world-mux-reject ':invalid-arguments "Evaluation requires nonempty Lisp source."))
     (application-client--admit-source
      application (if (or (input-lisp-p source) (input-async-lisp-p source))
                      source
@@ -295,14 +290,16 @@ pending Lisp execution for IDENTIFIER."
               (policy     (when queue-p
                             (application-operation-active-turn-action operation decoded))))
          (flet ((invoke ()
-                  "Run the operation and encode the result for transport."
+                  "Run the operation and prepare the public result."
                   (let ((result (application-client-operation--invoke-presented operation application decoded)))
                     (cond
                       ((and result (json-false-p result))
                        ':false)
                       ((or (and result (typep operation 'application-tool-operation))
                            (typep result '(or hash-table (and vector (not string)))))
-                       (application-client--json-data result))
+                       (handler-case (application-client--json-data result)
+                         ((or application-client-invalid-argument portable-value-error) ()
+                           '(:error (:message "The operation result cannot be sent.")))))
                       (t
                        result)))))
            (cond
@@ -471,28 +468,41 @@ Return true if the request was recorded."
                                   :audience     (list :scope (getf metadata :scope)))))
   nil)
 
+(-> application-client--settlement-data (client-hub list &key (:operation-id (option string)) (:audience list)) list)
+(defun application-client--settlement-data (hub data &key operation-id audience)
+  "Return completion DATA after checking the replay row and authorized event envelopes.
+Replace an unencodable result with a public delivery error. Preserve the operation outcome."
+  (let ((cursor (1+ (client-hub-cursor hub))))
+    (handler-case
+        (progn
+          (world-frame-size (list :topic ':work-finished :cursor cursor :data data :operation-id operation-id))
+          (dolist (route (client-hub-routes hub))
+            (when (client-hub--route-receives-p route ':work-finished audience)
+              (world-frame-size
+               (world-mux--route-event route ':work-finished :cursor cursor :data data :operation-id operation-id))))
+          data)
+      (world-frame-error ()
+        (setf (getf data :result) '(:error (:message "The operation result cannot be sent.")))
+        data))))
+
 (-> application-client--settle-submission
     (application string keyword &key (:kind keyword) (:idle-p boolean) (:result t)) null)
 (defun application-client--settle-submission (application identifier outcome
                                                &key (kind ':submission) idle-p (result nil result-p))
   "Settle IDENTIFIER once and send the outcome to the submitting client scope.
-If RESULT is supplied, include it when it fits the wire limit, or report failure."
-  (when (and result-p
-             (not (handler-case (<= (world-frame-size (list :result result)) (* 64 1024))
-                    (world-frame-error ()
-                      nil))))
-    (setf outcome ':failed
-          result  '(:error (:message "The operation result cannot be sent."))))
+Include RESULT if supplied and encodable, or a public result delivery error."
   (let ((hub (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
       (when-let ((metadata (gethash identifier (client-hub-submissions hub))))
-        (remhash identifier (client-hub-submissions hub))
-        (client-hub--publish-locked hub ':work-finished
-                                    (append (list :submission-id identifier :kind kind :outcome outcome :idle-p idle-p
-                                                  :source (getf metadata :source))
-                                            (when result-p (list :result result)))
-                                    :operation-id (getf metadata :operation-id)
-                                    :audience     (list :scope (getf metadata :scope))))))
+        (let* ((operation-id (getf metadata :operation-id))
+               (audience     (list :scope (getf metadata :scope)))
+               (data         (append (list :submission-id identifier :kind kind :outcome outcome :idle-p idle-p
+                                           :source (getf metadata :source))
+                                     (when result-p (list :result result)))))
+          (when result-p
+            (setf data (application-client--settlement-data hub data :operation-id operation-id :audience audience)))
+          (remhash identifier (client-hub-submissions hub))
+          (client-hub--publish-locked hub ':work-finished data :operation-id operation-id :audience audience)))))
   nil)
 
 (-> application-client-publish-steering-settlement (application (option string)) null)
@@ -596,9 +606,10 @@ If RESULT is supplied, include it when it fits the wire limit, or report failure
                   :cause    cause))))))
   nil)
 
-(-> application-client-recall (application list t) list)
-(defun application-client-recall (application fields upload-store)
-  "Move one owned pending input to the client draft, copying uploads before removal."
+(-> application-client-recall (application list t &key (:request-id (option (integer 1 #xffffffffffffffff)))) list)
+(defun application-client-recall (application fields upload-store &key request-id)
+  "Move one owned pending input to the client draft after validating the reply.
+Use the largest request ID if REQUEST-ID is absent."
   (application-client--check-fields fields '(:input-id :operation-id))
   (let* ((identifier (getf fields :input-id))
          (controller (application-client--controller application))
@@ -611,6 +622,7 @@ If RESULT is supplied, include it when it fits the wire limit, or report failure
                         (application-client--queued-submission controller identifier :recall-p t)))
            (input     (getf entry :input))
            (uploads   nil)
+           (reply     nil)
            (removed-p nil))
       (unless entry
         (when (application-client--delivery-pending-p application identifier)
@@ -621,6 +633,12 @@ If RESULT is supplied, include it when it fits the wire limit, or report failure
              (when-let ((paths (user-message-input-image-pathnames input)))
                (setf uploads (application-client-upload-reinstate-pathnames
                               upload-store channel-id paths :configuration (application-configuration application))))
+             (setf reply (list :input-id identifier :status ':recalled
+                               :text (user-message-input-text input) :uploads uploads))
+             (handler-case
+                 (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result reply))
+               (world-frame-error ()
+                 (world-mux-reject ':internal-error "The recalled input could not be encoded.")))
              ;; Hold both locks through the check and removal of the queued entry.
              (with-lock-held ((application-input-controller-publication-lock controller))
                (with-lock-held ((application-input-controller-lock controller))
@@ -633,6 +651,6 @@ If RESULT is supplied, include it when it fits the wire limit, or report failure
              (handler-case (application-input-controller--publish-counts controller)
                (error ()
                  nil))
-             (list :input-id identifier :status ':recalled :text (user-message-input-text input) :uploads uploads))
+             reply)
         (unless removed-p
           (application-client-upload-drop upload-store channel-id uploads))))))

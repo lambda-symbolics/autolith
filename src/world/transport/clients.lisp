@@ -59,8 +59,8 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
 
 (-> world-mux-dispatch-channel
     (t t keyword &key (:fields list) (:upload-store t) (:ledger (option world-operation-ledger))
-                     (:handle (option world-operation-handle))) t)
-(defun world-mux-dispatch-channel (target route method &key fields upload-store ledger handle)
+                     (:handle (option world-operation-handle)) (:request-id (option (integer 1 #xffffffffffffffff)))) t)
+(defun world-mux-dispatch-channel (target route method &key fields upload-store ledger handle request-id)
   "Run a channel method in the interaction scope of ROUTE."
   (world-mux--check-channel-admission target route method
                                      :submit-origin (when handle (world-operation-handle-submit-origin handle)))
@@ -95,7 +95,7 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
            (:stale
             (world-mux-reject ':conflict "The observed turn is no longer active.")))))
       (:recall-input
-       (application-client-recall application fields upload-store))
+       (application-client-recall application fields upload-store :request-id request-id))
       (:input-history
        (application-client--check-fields fields '(:start :limit))
        (unless (and (typep (getf fields :start 0) '(unsigned-byte 64))

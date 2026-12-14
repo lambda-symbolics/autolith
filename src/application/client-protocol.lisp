@@ -93,7 +93,7 @@
 
 (-> application-client--validate-fields (keyword list) null)
 (defun application-client--validate-fields (method fields)
-  "Check the types of known fields in FIELDS and the length of :INPUT."
+  "Check the types of known fields in FIELDS."
   (loop for (name value) on fields by #'cddr
         for type = (case name
                      ((:operation :job-id :uri :name :operation-id :subscription-id :resource-id)
@@ -116,8 +116,7 @@
                       '(member :text :structured))
                      (otherwise
                       t))
-        unless (and (typep value type)
-                    (or (not (eq name ':input)) (<= (length value) 65536)))
+        unless (typep value type)
           do (world-mux-reject ':invalid-arguments
                                (format nil "Invalid ~A field for ~A." name method)))
   nil)

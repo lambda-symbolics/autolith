@@ -367,7 +367,8 @@ if the retirement event cannot fit."
                    target route method :fields       fields
                                        :upload-store uploads
                                        :ledger       (world-server-operation-ledger host)
-                                       :handle       handle)
+                                       :handle       handle
+                                       :request-id   identifier)
                  nil nil nil))))))
 
 (-> world-mux--settle-server (world-mux-connection t list) null)
