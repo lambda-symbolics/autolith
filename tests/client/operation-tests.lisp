@@ -158,7 +158,29 @@
 
 (-> test-client-queue-removal-publication () null)
 (defun test-client-queue-removal-publication ()
-  "Test that recall and cancellation persist once and publish the committed generation."
+  "Test that recall and cancellation persist once and publish the committed generation.
+Test that active submission identities are private to their writable scope."
+  (client-operation-tests--with-queued-input
+   (lambda (application controller)
+     (setf (application-input-controller-active-work controller)
+           (deque-pop-front (application-input-controller-work-items controller)))
+     (dolist (case '(("queue-owner" nil "target") ("other-owner" nil nil) ("queue-owner" t nil) (nil nil nil)))
+       (destructuring-bind (scope watches-p expected) case
+         (let* ((route   (when scope
+                           (make-world-mux-route :connection (make-world-mux-connection :scope scope)
+                                                 :fields     (list :watches-p watches-p))))
+                (pending (application-client-pending-input application :recall-route route)))
+           (test-assert (equal (getf pending :active-submission-id) expected)
+                        "The active submission identity is available to the writable owner scope.")
+           (test-assert (equal (loop for key in '(:queued :steering :applying) collect (getf pending key)) '(2 0 0))
+                        "The queue counts are identical for all scopes.")
+           (test-assert (equal (mapcar (lambda (entry) (getf entry :preview)) (getf pending :entries))
+                               (when expected '("competitor" "survivor")))
+                        "Owned editable previews are in FIFO order."))))
+     (remhash "target" (client-hub-submissions (application-client-hub application)))
+     (test-assert (null (getf (application-client-pending-input application :recall-route *application-client-route*)
+                              :active-submission-id))
+                  "Registered ownership is required even if the active work contains the submission identity.")))
   (dolist (operation '(:recall :cancel))
     (dolist (scenario '(nil :snapshot :vault :competing))
       (client-operation-tests--with-queued-input

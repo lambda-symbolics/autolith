@@ -78,10 +78,15 @@
 
 (-> application-client--route-pending (client-hub t list) list)
 (defun application-client--route-pending (hub route pending)
-  "Return the counts and editable entries in the writable scope of ROUTE."
-  (let ((scope (and route (not (world-mux-route-watches-p route)) (application-client--route-scope route)))
-        (copy  (copy-list pending)))
-    (setf (getf copy :entries)
+  "Return counts and private submission details in the writable scope of ROUTE."
+  (let ((scope                (and route (not (world-mux-route-watches-p route)) (application-client--route-scope route)))
+        (active-submission-id (getf pending :active-submission-id))
+        (copy                 (copy-list pending)))
+    (setf (getf copy :active-submission-id)
+          (when (and scope active-submission-id
+                     (equal scope (getf (gethash active-submission-id (client-hub-submissions hub)) :scope)))
+            active-submission-id)
+          (getf copy :entries)
           (when scope
             (loop for entry in (getf pending :entries)
                   for owner = (gethash (getf entry :submission-id) (client-hub-submissions hub))
