@@ -2,12 +2,12 @@
 
 ;;;; -- Lisp Parenthesis Check Tool --
 
-(defclass lisp-paren-check-tool (workspace-tool)
+(defclass lisp-paren-check-tool (lisp-paren-check-presentation workspace-tool)
   ()
   (:documentation
    "Check workspace Lisp-family files for unmatched or mismatched delimiters."))
 
-(defmethod tool-compact-result-visible-p ((tool lisp-paren-check-tool))
+(defmethod tool-compact-result-visible-p ((tool lisp-paren-check-presentation))
   "Keep successful explicit source checks visible in compact presentation."
   (declare (ignore tool))
   t)

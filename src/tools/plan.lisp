@@ -10,7 +10,7 @@
   ()
   (:documentation "A tool for reading the current workspace plan."))
 
-(defclass plan-update-tool (plan-tool)
+(defclass plan-update-tool (plan-update-presentation plan-tool)
   ()
   (:documentation "A tool for replacing the current workspace plan."))
 

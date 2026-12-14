@@ -56,7 +56,7 @@
                                       (cond
                                         ((and (eq state ':success) entry
                                               (typep (application--find-tool application (getf properties :tool))
-                                                     'papercut-report-tool))
+                                                     'papercut-report-presentation))
                                          ;; Prominent notices, such as papercut reports, retain their heading.
                                          (cons (terminal-span ':plain (string #\Newline)) entry))
                                         (t

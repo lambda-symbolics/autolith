@@ -477,24 +477,124 @@ row that still overruns instead of scrolling."
                            :whole-screen-p   whole-screen-p))
   nil)
 
+(-> terminal-ui-fullscreen--history-tail (fullscreen-terminal-ui) (values list t))
+(defun terminal-ui-fullscreen--history-tail (ui)
+  "Return the last resident record and the last non-attached group."
+  (let* ((viewport (fullscreen-terminal-ui-viewport ui))
+         (index    (fullscreen-terminal-ui-presentation-records ui))
+         (last     nil))
+    (loop for position downfrom (1- (clinedi:transcript-viewport-chunk-count viewport)) to 0
+          for tag = (clinedi:transcript-viewport-chunk-tag viewport position)
+          for record = (loop for id in tag thereis (gethash id index))
+          do (unless last
+               (setf last record))
+          unless (eq (getf record :group) ':attached)
+            do (return (values last (getf record :group)))
+          finally (return (values last nil)))))
+
+(-> terminal-ui-fullscreen--append-history-separator
+    (fullscreen-terminal-ui fullscreen-terminal-ui &key (:identifier t) (:next-id t) (:group t)) t)
+(defun terminal-ui-fullscreen--append-history-separator (ui page &key identifier next-id group)
+  "Append a source-backed history separator to PAGE and return IDENTIFIER."
+  (terminal-ui-fullscreen--append-entry
+   page identifier ""
+   :metadata
+   (list :kind ':history-separator :group ':attached :history-separator next-id
+         :content-layout
+         (lambda (width prefix)
+           (declare (ignore width prefix))
+           (let* ((index (fullscreen-terminal-ui-presentation-records ui))
+                  (next  (gethash next-id index))
+                  (text  (if (or (not (gethash identifier index))
+                                 (and next (zerop (length (getf next :prefix "")))
+                                      (terminal-ui--separated-p group (getf next :group))))
+                             (string #\Newline) "")))
+             (values text text nil)))))
+  identifier)
+
+(-> terminal-ui-fullscreen--separate-history
+    (fullscreen-terminal-ui fullscreen-terminal-ui &key (:removed-identifiers list)) t)
+(defun terminal-ui-fullscreen--separate-history (ui page &key removed-identifiers)
+  "Reserve a separator chunk in PAGE and return the new or resident identity."
+  (multiple-value-bind (record group) (terminal-ui-fullscreen--history-tail page)
+    (when record
+      (or (and (getf record :history-separator) (getf record :identifier))
+          (let* ((resident  (fullscreen-terminal-ui-viewport ui))
+                 (index     (fullscreen-terminal-ui-presentation-records ui))
+                 (separator nil)
+                 (next      (loop for position below (clinedi:transcript-viewport-chunk-count resident)
+                                  for tag = (clinedi:transcript-viewport-chunk-tag resident position)
+                                  for entry = (loop for id in tag thereis (gethash id index))
+                                  unless (every (lambda (id) (member id removed-identifiers :test #'equal)) tag)
+                                    do (when (getf entry :history-separator)
+                                         (setf separator (getf entry :identifier)))
+                                       (unless (eq (getf entry :group) ':attached)
+                                         (return entry)))))
+            (or separator
+                (when (and next (or removed-identifiers (zerop (length (getf next :prefix ""))))
+                           (terminal-ui--separated-p group (getf next :group)))
+                  ;; Keep the bounded incoming records and reserve one additional newline chunk.
+                  (let* ((viewport (fullscreen-terminal-ui-viewport page))
+                         (reserved (let ((*fullscreen-transcript-character-limit* nil))
+                                     (terminal-ui-fullscreen--make-viewport
+                                      page (clinedi:transcript-viewport-width viewport)))))
+                    (clinedi:transcript-viewport-prepend reserved viewport)
+                    (setf (fullscreen-terminal-ui-viewport page) reserved)
+                    (terminal-ui-fullscreen--append-history-separator
+                     ui page :identifier (list ':history-separator (getf record :identifier) (getf next :identifier))
+                             :next-id (getf next :identifier) :group group)))))))))
+
+(-> terminal-ui-fullscreen--place-history-separator (fullscreen-terminal-ui t t) null)
+(defun terminal-ui-fullscreen--place-history-separator (ui identifier group)
+  "Place the separator at IDENTIFIER after leading attachments, or remove it if orphaned."
+  (let* ((viewport (fullscreen-terminal-ui-viewport ui))
+         (index    (fullscreen-terminal-ui-presentation-records ui))
+         (record   (gethash identifier index))
+         (next-id  (getf record :history-separator))
+         (next     (gethash next-id index)))
+    (when (and record
+               (clinedi:transcript-viewport-splice
+                viewport (getf record :tag)
+                (clinedi:make-transcript-viewport :width (clinedi:transcript-viewport-width viewport)) :count 1))
+      (terminal-ui-fullscreen--forget-evicted ui (list identifier))
+      (when (and next (zerop (length (getf next :prefix "")))
+                 (terminal-ui--separated-p group (getf next :group)))
+        (let ((page (terminal-ui-create :terminal (terminal-ui-terminal ui) :fullscreen-p t)))
+          (clinedi:transcript-viewport-resize
+           (fullscreen-terminal-ui-viewport page) (clinedi:transcript-viewport-width viewport))
+          (terminal-ui-fullscreen--append-history-separator ui page :identifier identifier :next-id next-id :group group)
+          (when (clinedi:transcript-viewport-splice viewport (getf next :tag) (fullscreen-terminal-ui-viewport page) :count 0)
+            (terminal-ui-fullscreen--index-record ui (gethash identifier (fullscreen-terminal-ui-presentation-records page)))
+            (terminal-ui--remember-finalized ui (list identifier) :note-output-p nil))))))
+  nil)
+
 (-> terminal-ui-fullscreen-prepend-history (fullscreen-terminal-ui fullscreen-terminal-ui) null)
 (defun terminal-ui-fullscreen-prepend-history (ui page)
-  "Prepend PAGE's rendered history and update the identities of retained records."
-  (let ((index (fullscreen-terminal-ui-presentation-records ui)))
-    (multiple-value-bind (viewport kept dropped)
-        (clinedi:transcript-viewport-prepend (fullscreen-terminal-ui-viewport ui)
-                                            (fullscreen-terminal-ui-viewport page))
-      (declare (ignore viewport))
-      (maphash (lambda (identifier record)
-                 (unless (gethash identifier index)
-                   (setf (gethash identifier index) record)))
-               (fullscreen-terminal-ui-presentation-records page))
-      (dolist (identifiers kept)
-        (terminal-ui--remember-finalized ui (terminal-ui-fullscreen--identifiers ui identifiers)
-                                         :note-output-p nil))
-      (dolist (identifiers dropped)
-        (terminal-ui-fullscreen--forget-evicted ui identifiers)))
-    (terminal-ui--paint-live ui))
+  "Prepend the rendered history in PAGE and update retained record identities."
+  (with-terminal-ui-locked (ui)
+    (let ((separator (terminal-ui-fullscreen--separate-history ui page))
+          (group     (nth-value 1 (terminal-ui-fullscreen--history-tail page)))
+          (index     (fullscreen-terminal-ui-presentation-records ui)))
+      (multiple-value-bind (viewport kept dropped)
+          (clinedi:transcript-viewport-prepend (fullscreen-terminal-ui-viewport ui)
+                                               (fullscreen-terminal-ui-viewport page))
+        (declare (ignore viewport))
+        (maphash (lambda (identifier record)
+                   (unless (gethash identifier index)
+                     (setf (gethash identifier index) record)))
+                 (fullscreen-terminal-ui-presentation-records page))
+        (dolist (identifiers kept)
+          (terminal-ui--remember-finalized ui (terminal-ui-fullscreen--identifiers ui identifiers)
+                                          :note-output-p nil))
+        (dolist (identifiers dropped)
+          (terminal-ui-fullscreen--forget-evicted ui identifiers)))
+      (when separator
+        (terminal-ui-fullscreen--place-history-separator ui separator group))
+      (multiple-value-bind (tail tail-group) (terminal-ui-fullscreen--history-tail ui)
+        (when (getf tail :history-separator)
+          (terminal-ui-fullscreen--place-history-separator ui (getf tail :identifier) tail-group))
+        (setf (terminal-ui-compact-tail-group ui) tail-group))
+      (terminal-ui--paint-live ui)))
   nil)
 
 (-> terminal-ui-fullscreen--request-history (fullscreen-terminal-ui list) boolean)

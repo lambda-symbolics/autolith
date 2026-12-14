@@ -111,7 +111,8 @@
                  "The projected notice includes only public output.")
     (terminal-channel-records-reset renderer (list call handoff) nil)
     (terminal-channel-records-apply renderer (list :op ':insert :records (list notice resume)))
-    (let ((live (channel-record-test--contents ui)))
+    (let ((live (channel-record-test--contents ui))
+          (rows (channel-record-test--rows ui)))
       (test-assert (and (= 2 (length live)) (search "pwd" (first live)) (search "✓" (first live))
                         (search "workdir" (first live))
                         (search (application--continuation-label *application-job-completion-continuation-prompt*)
@@ -131,9 +132,8 @@
         (test-assert (and (search "exec:7" unmatched) (search "workdir" unmatched))
                      "An unmatched job notice shows its identity and output."))
       (terminal-channel-records-prepend renderer (list call handoff))
-      (let ((paged (channel-record-test--contents ui)))
-        (test-assert (and (= 2 (length paged)) (equal (first live) (first paged)))
-                     "Loading the call moves the output to the invocation exactly once.")))
+      (test-assert (equal rows (channel-record-test--rows ui))
+                   "Loading the call moves the output to the invocation exactly once."))
     (dolist (counts '((:job-count 1) (:agent-count 1) (:agent-count 2 :job-count 1)))
       (let* ((raw   (list* :assistant-yield :seq 6 :author "Mira" counts))
              (yield (application-transcript--durable "scope" raw))
@@ -151,9 +151,52 @@
                        "The replayed yield matches the live snapshot.")))))
   nil)
 
+(-> channel-record-test--presentation-only () null)
+(defun channel-record-test--presentation-only ()
+  "Test that read-only replay and prepend support rich inputs without a search helper."
+  (let* ((shell (application-transcript--record
+                 "presentation" :order '(1 0) :kind ':tool-call
+                 :data (list :name "shell.run" :call-id "shell"
+                             :arguments (json-object "command" "printf hello"))))
+         (lisp  (application-transcript--record
+                 "presentation" :order '(2 0) :kind ':tool-call
+                 :data (list :name "lisp.eval" :call-id "lisp"
+                             :arguments (json-object "forms" (vector "(+ 1 2)")))))
+         (later (channel-record-test--record 3 "later")))
+    (test-call-with-function-replacements
+     (list (list 'search--validated-library-path
+                 (lambda (configuration)
+                   (declare (ignore configuration))
+                   (error 'search-error :message "The search helper is unavailable."))))
+     (lambda ()
+       (let* ((terminal (make-instance 'recording-terminal :columns 100 :rows 24 :styled-p t))
+              (screen   (world-terminal-screen-create :terminal terminal))
+              (view     (channel-view-create (make-world-mux-connection :scope "test")
+                                             "presentation" screen :read-only-p t))
+              (ui       (channel-view-ui view))
+              (renderer (channel-view-records view))
+              (key      (application--tool-outcome-key
+                         (terminal-channel-records-presenter renderer) ':call "lisp")))
+         (terminal-channel-records-reset renderer (list shell lisp later) nil)
+         (test-assert (some (lambda (text) (search "$ printf hello" text))
+                            (channel-record-test--contents ui))
+                      "Read-only replay includes the shell source rail.")
+         (let ((rows (channel-record-test--rows ui)))
+           (terminal-channel-records-reset renderer (list later) nil)
+           (test-assert (terminal-channel-records-prepend renderer (list shell lisp))
+                        "An older page of rich calls can be prepended.")
+           (test-assert (equal rows (channel-record-test--rows ui))
+                        "Prepend reproduces the rich replay rows and styles."))
+         (terminal-ui-fullscreen--toggle-tool-input ui key)
+         (test-assert (getf (gethash key (fullscreen-terminal-ui-presentation-records ui))
+                            :input-expanded-p)
+                      "The prepended Lisp source can be expanded.")))))
+  nil)
+
 (-> channel-record-test--tool-outcomes () null)
 (defun channel-record-test--tool-outcomes ()
   "Test that live and replayed results update the call in place and clicking inserts its arguments."
+  (channel-record-test--presentation-only)
   (let* ((terminal (make-instance 'recording-terminal :columns 100 :rows 20 :styled-p t))
          (call     (application-transcript--durable
                     "scope" (list :provider-item :seq 1 :wire-json

@@ -634,7 +634,7 @@ structural discriminator as a readable heading instead."
   (application--generic-tool-call-entry application call))
 
 (defmethod application-tool-call-entry
-    ((tool papercut-report-tool) (application transcript-presenter) (call list))
+    ((tool papercut-report-presentation) (application transcript-presenter) (call list))
   "Present papercut.report's title without duplicating its complete body."
   (declare (ignore tool))
   (let* ((arguments (getf call :arguments))
@@ -666,7 +666,7 @@ structural discriminator as a readable heading instead."
            :detail    "procedure"))))))
 
 (defmethod application-tool-call-entry
-    ((tool procedure-run-tool) (application transcript-presenter) (call list))
+    ((tool procedure-run-presentation) (application transcript-presenter) (call list))
   "Present CALL as the procedure name and direct keyword arguments."
   (or (application--procedure-call-entry application call) (call-next-method)))
 
@@ -942,7 +942,7 @@ structural discriminator as a readable heading instead."
             rows)))))
 
 (defmethod application-tool-call-entry
-    ((tool plan-update-tool) (application transcript-presenter) (call list))
+    ((tool plan-update-presentation) (application transcript-presenter) (call list))
   "Present plan.update as a wrapped checklist."
   (declare (ignore tool))
   (let ((rows (application--plan-update-rows application (getf call :arguments))))
@@ -1001,7 +1001,7 @@ structural discriminator as a readable heading instead."
              (format nil "invalid task request: ~A" condition))))))
 
 (defmethod application-tool-call-entry
-    ((tool task-run-tool) (application transcript-presenter) (call list))
+    ((tool child-spawn-presentation) (application transcript-presenter) (call list))
   "Present child.spawn children as structured assignment previews."
   (declare (ignore tool))
   (let ((arguments (getf call :arguments)))
@@ -1319,7 +1319,7 @@ declared operation coordinates."
                        (format nil "… +~D more operation~:P" omitted))))))))))
 
 (defmethod application-tool-call-entry
-    ((tool shell-run-tool) (application transcript-presenter) (call list))
+    ((tool shell-run-presentation) (application transcript-presenter) (call list))
   "Present shell.run arguments immediately above the shell source rail."
   (declare (ignore tool))
   (let* ((arguments (getf call :arguments))
@@ -1341,7 +1341,7 @@ declared operation coordinates."
   (application--lisp-call-entry application call (tool-source-argument tool)))
 
 (defmethod application-tool-call-entry
-    ((tool self-set-tool) (application transcript-presenter) (call list))
+    ((tool self-set-presentation) (application transcript-presenter) (call list))
   "Present a self.set binding and syntax-highlighted value form."
   (declare (ignore tool))
   (let* ((arguments (getf call :arguments))
@@ -1876,7 +1876,7 @@ the call itself."
         (application--display-lines output)))
 
 (defmethod application-tool-result-entry
-    ((tool papercut-report-tool) (application transcript-presenter) record)
+    ((tool papercut-report-presentation) (application transcript-presenter) record)
   "Show successful papercut reports as prominent persistent alerts.
 
 Mark reports that repeat an active papercut as already reported."
@@ -1983,7 +1983,7 @@ Mark reports that repeat an active papercut as already reported."
   (string-right-trim "." (or (first (application--display-lines output)) "")))
 
 (defmethod application-tool-result-entry
-    ((tool resource-edit-tool) (application transcript-presenter) record)
+    ((tool resource-edit-presentation) (application transcript-presenter) record)
   "Present the edit outcome without repeating the model's successor observation."
   (let* ((details  (getf (getf (rest record) :details) :resource-edit))
          (summary  (getf details :summary))
@@ -2004,7 +2004,7 @@ Mark reports that repeat an active papercut as already reported."
        (call-next-method)))))
 
 (defmethod application-tool-result-entry
-    ((tool lisp-paren-check-tool) (application transcript-presenter) record)
+    ((tool lisp-paren-check-presentation) (application transcript-presenter) record)
   "Show the number of balanced files on success and the report on failure."
   (if (application--tool-result-success-p record)
       (let* ((properties (rest record))
@@ -2020,7 +2020,7 @@ Mark reports that repeat an active papercut as already reported."
       (call-next-method)))
 
 (defmethod application-tool-result-entry
-    ((tool lisp-source-tool) (application transcript-presenter) record)
+    ((tool lisp-source-presentation) (application transcript-presenter) record)
   "Present matching source as a bounded Lisp code area."
   (if (application--tool-result-success-p record)
       (application--tool-result-entry
@@ -2034,7 +2034,7 @@ Mark reports that repeat an active papercut as already reported."
       (call-next-method)))
 
 (defmethod application-tool-result-entry
-    ((tool self-diff-tool) (application transcript-presenter) record)
+    ((tool self-diff-presentation) (application transcript-presenter) record)
   "Present pending active-image mutations as bounded Lisp source."
   (if (application--tool-result-success-p record)
       (application--tool-result-entry
@@ -2096,7 +2096,7 @@ Mark reports that repeat an active papercut as already reported."
            (list (list (terminal-span ':dim (format nil "Elided: ~{~A~^; ~}" elisions))))))))))
 
 (defmethod application-tool-result-entry
-    ((tool resource-read-tool) (application transcript-presenter) record)
+    ((tool resource-read-presentation) (application transcript-presenter) record)
   "Present the retained source window or a structured failure cause."
   (let* ((details (getf (getf (rest record) :details) :resource-read))
          (rows    (and (application--tool-result-success-p record)
@@ -2161,7 +2161,7 @@ Mark reports that repeat an active papercut as already reported."
                 (list (list (terminal-span ':dim "… more search results"))))))))
 
 (defmethod application-tool-result-entry
-    ((tool search-content-tool) (application transcript-presenter) record)
+    ((tool search-content-presentation) (application transcript-presenter) record)
   "Present source matches with path-derived token styles and original annotations."
   (if-let ((rows (and (application--tool-result-success-p record)
                       (application--search-source-rows

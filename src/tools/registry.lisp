@@ -3,9 +3,9 @@
 (defvar *shell-log-publications* nil
   "Internal live publication scopes inherited by tool execution threads.")
 
-;;;; -- Tool Metadata --
+;;;; -- Tool Presentation Metadata --
 
-(defclass tool ()
+(defclass tool-presentation ()
   ((namespace
     :initarg       :namespace
     :reader        tool-namespace
@@ -16,7 +16,67 @@
     :reader        tool-name
     :type          non-empty-string
     :documentation "The function name inside the namespace.")
-   (description
+   (compact-result-visible-p
+    :initarg       :compact-result-visible-p
+    :initform      nil
+    :reader        tool-presentation-compact-result-visible-p
+    :type          boolean
+    :documentation "Whether successful recorded results are visible in compact mode."))
+  (:documentation "The namespace and name used to present a tool call or result."))
+
+(defclass shell-run-presentation (tool-presentation)
+  ()
+  (:documentation "Presentation metadata for external commands."))
+
+(defclass papercut-report-presentation (tool-presentation)
+  ()
+  (:documentation "Presentation metadata for papercut reports."))
+
+(defclass procedure-run-presentation (tool-presentation)
+  ()
+  (:documentation "Presentation metadata for procedure invocations."))
+
+(defclass plan-update-presentation (tool-presentation)
+  ()
+  (:documentation "Presentation metadata for plan updates."))
+
+(defclass child-spawn-presentation (tool-presentation)
+  ()
+  (:documentation "Presentation metadata for child assignments."))
+
+(defclass self-set-presentation (tool-presentation)
+  ()
+  (:documentation "Presentation metadata for active-image bindings."))
+
+(defclass resource-read-presentation (tool-presentation)
+  ()
+  (:documentation "Presentation metadata for retained resource source."))
+
+(defclass resource-edit-presentation (tool-presentation)
+  ()
+  (:documentation "Presentation metadata for resource mutations."))
+
+(defclass lisp-paren-check-presentation (tool-presentation)
+  ()
+  (:documentation "Presentation metadata for delimiter checks."))
+
+(defclass lisp-source-presentation (tool-presentation)
+  ()
+  (:documentation "Presentation metadata for Lisp source results."))
+
+(defclass self-diff-presentation (tool-presentation)
+  ()
+  (:documentation "Presentation metadata for active-image differences."))
+
+(defclass search-content-presentation (tool-presentation)
+  ()
+  (:documentation "Presentation metadata for retained search snippets."))
+
+
+;;;; -- Tool Metadata --
+
+(defclass tool (tool-presentation)
+  ((description
     :initarg       :description
     :reader        tool-description
     :type          non-empty-string
@@ -39,11 +99,11 @@
     :documentation "The exact per-agent resolver registry owning this tool."))
   (:documentation "A model-facing tool resolving resources in one agent registry."))
 
-(defclass resource-read-tool (resource-tool)
+(defclass resource-read-tool (resource-read-presentation resource-tool)
   ()
   (:documentation "Read one resource through its model-facing CLOS protocol."))
 
-(defclass resource-edit-tool (resource-tool)
+(defclass resource-edit-tool (resource-edit-presentation resource-tool)
   ()
   (:documentation "Edit one resource through its model-facing CLOS protocol."))
 
@@ -70,6 +130,14 @@
 (defgeneric tool-source-argument (tool)
   (:documentation "Return the name of the argument that holds TOOL's Common Lisp source."))
 
+(defclass lisp-input-presentation (lisp-source-input tool-presentation)
+  ((source-argument
+    :initarg       :source-argument
+    :reader        tool-source-argument
+    :type          string
+    :documentation "The argument containing the recorded Lisp source."))
+  (:documentation "Presentation metadata for expandable Lisp inputs."))
+
 (defclass lisp-eval-tool (lisp-source-input lisp-tool)
   ()
   (:documentation "Evaluate a sequence of Common Lisp forms in the worker."))
@@ -87,7 +155,7 @@
   ()
   (:documentation "Describe one Lisp object or symbol in the worker."))
 
-(defclass lisp-source-tool (lisp-tool)
+(defclass lisp-source-tool (lisp-source-presentation lisp-tool)
   ()
   (:documentation "Read exact matching source for one worker definition."))
 
@@ -137,7 +205,7 @@
   (declare (ignore tool))
   "definition")
 
-(defclass self-set-tool (mutable-self-tool)
+(defclass self-set-tool (self-set-presentation mutable-self-tool)
   ()
   (:documentation "Set one active global binding to an evaluated value."))
 
@@ -158,7 +226,7 @@
   (declare (ignore tool))
   "form")
 
-(defclass self-diff-tool (self-tool)
+(defclass self-diff-tool (self-diff-presentation self-tool)
   ()
   (:documentation "Show uncommitted reconstructible active-image mutations."))
 
@@ -183,7 +251,7 @@
   "Return TOOL's name as the keyword a tool serving several operations dispatches on."
   (values (intern (string-upcase (tool-name tool)) '#:keyword)))
 
-(-> tool-canonical-name (tool) string)
+(-> tool-canonical-name (tool-presentation) string)
 (defun tool-canonical-name (tool)
   "Return TOOL's dotted dispatch identity."
   (format nil "~A.~A" (tool-namespace tool) (tool-name tool)))
@@ -199,14 +267,14 @@
 (defgeneric tool-display-namespace (tool)
   (:documentation "Return TOOL's namespace label for user interfaces."))
 
-(defmethod tool-display-namespace ((tool tool))
+(defmethod tool-display-namespace ((tool tool-presentation))
   "Use the dispatch namespace for ordinary tools."
   (tool-namespace tool))
 
 (defgeneric tool-display-name (tool)
   (:documentation "Return TOOL's complete readable identity for user interfaces."))
 
-(defmethod tool-display-name ((tool tool))
+(defmethod tool-display-name ((tool tool-presentation))
   "Use the dotted dispatch identity for ordinary tools."
   (tool-canonical-name tool))
 
@@ -690,11 +758,11 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
   (:documentation
    "Return true when TOOL's successful result remains visible in compact mode."))
 
-(defmethod tool-compact-result-visible-p ((tool tool))
-  "Hide ordinary successful results in compact presentation."
-  nil)
+(defmethod tool-compact-result-visible-p ((tool tool-presentation))
+  "Return the recorded compact-result visibility policy."
+  (tool-presentation-compact-result-visible-p tool))
 
-(defmethod tool-compact-result-visible-p ((tool resource-edit-tool))
+(defmethod tool-compact-result-visible-p ((tool resource-edit-presentation))
   "Keep successful resource mutations visible in compact presentation."
   (declare (ignore tool))
   t)

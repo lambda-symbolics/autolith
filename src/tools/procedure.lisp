@@ -6,7 +6,7 @@
   ()
   (:documentation "A tool for defining procedures."))
 
-(defclass procedure-run-tool (tool)
+(defclass procedure-run-tool (procedure-run-presentation tool)
   ()
   (:documentation "A tool for running procedures."))
 

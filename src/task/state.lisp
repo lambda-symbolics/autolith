@@ -212,7 +212,7 @@
     :documentation "The session-scoped scheduler shared by task and job tools."))
   (:documentation "A provider tool backed by one shared task orchestrator."))
 
-(defclass task-run-tool (task-orchestrator-tool) nil
+(defclass task-run-tool (child-spawn-presentation task-orchestrator-tool) nil
   (:documentation
    "Spawn one child agent or a concurrency-limited batch."))
 

@@ -6,7 +6,7 @@
   ()
   (:documentation "A tool for recording a user-visible report about an Autolith problem."))
 
-(defclass papercut-report-tool (papercut-tool)
+(defclass papercut-report-tool (papercut-report-presentation papercut-tool)
   ()
   (:documentation "Record one new papercut report."))
 
@@ -34,7 +34,7 @@
   (declare (ignore tool))
   ':durable)
 
-(defmethod tool-compact-result-visible-p ((tool papercut-report-tool))
+(defmethod tool-compact-result-visible-p ((tool papercut-report-presentation))
   "Keep every successful papercut report visible in compact presentation."
   t)
 

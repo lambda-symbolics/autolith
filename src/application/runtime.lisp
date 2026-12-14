@@ -41,8 +41,8 @@ Clicking the rendered call's header inserts it into the composer.")
    (tool-registry
     :initarg       :tool-registry
     :accessor      application-tool-registry
-    :type          tool-registry
-    :documentation "The registry for tool-specific presentation methods."))
+    :type          (option tool-registry)
+    :documentation "An optional live registry for customized tool presentation."))
   (:documentation "A terminal and the tools whose calls and results it can display."))
 
 (defclass application (transcript-presenter)
@@ -2413,16 +2413,42 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
       (type-error ()
         nil))))
 
-(-> application--find-tool (transcript-presenter string) (option tool))
+(defparameter *application-tool-presentations*
+  '(("shell.run" shell-run-presentation)
+    ("papercut.report" papercut-report-presentation)
+    ("procedure.run" procedure-run-presentation)
+    ("plan.update" plan-update-presentation)
+    ("child.spawn" child-spawn-presentation)
+    ("resource.read" resource-read-presentation)
+    ("resource.edit" resource-edit-presentation)
+    ("search.content" search-content-presentation)
+    ("lisp.paren-check" lisp-paren-check-presentation)
+    ("lisp.source" lisp-source-presentation)
+    ("lisp.scratchpad-run" tool-presentation :compact-result-visible-p t)
+    ("self.diff" self-diff-presentation)
+    ("self.set" self-set-presentation)
+    ("lisp.eval" lisp-input-presentation :source-argument "forms" :compact-result-visible-p t)
+    ("self.eval" lisp-input-presentation :source-argument "forms" :compact-result-visible-p t)
+    ("self.define" lisp-input-presentation :source-argument "definition")
+    ("self.exercise" lisp-input-presentation :source-argument "form"))
+  "Presentation classes and source fields for tools with specialized transcript layouts.")
+
+(-> application--find-tool (transcript-presenter string) (option tool-presentation))
 (defun application--find-tool (application canonical-name)
-  "Return APPLICATION's registered tool named CANONICAL-NAME, when available."
+  "Return a live registered tool or read-only presentation metadata for CANONICAL-NAME."
   (let ((separator (position #\. canonical-name))
         (registry  (and (slot-boundp application 'tool-registry)
                         (application-tool-registry application))))
-    (when (and separator (typep registry 'tool-registry))
-      (tool-registry-find registry
-                          (subseq canonical-name 0 separator)
-                          (subseq canonical-name (1+ separator))))))
+    (when separator
+      (if registry
+          (tool-registry-find registry
+                              (subseq canonical-name 0 separator)
+                              (subseq canonical-name (1+ separator)))
+          (when-let ((specification (assoc canonical-name *application-tool-presentations* :test #'string=)))
+            (apply #'make-instance (second specification)
+                   :namespace (subseq canonical-name 0 separator)
+                   :name      (subseq canonical-name (1+ separator))
+                   (rest (rest specification))))))))
 
 (-> application--tool-display-name (transcript-presenter string) string)
 (defun application--tool-display-name (application canonical-name)
@@ -2445,7 +2471,7 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
         (tool-display-namespace tool)
         namespace)))
 
-(defmethod tool-compact-result-visible-p ((tool shell-run-tool))
+(defmethod tool-compact-result-visible-p ((tool shell-run-presentation))
   "Keep successful external commands visible in compact presentation."
   t)
 
