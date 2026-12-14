@@ -2,11 +2,8 @@
 
 ;;;; -- Client Transcript History --
 
-(defparameter *application-client-history-frame-limit* (* 1024 1024)
-  "The maximum encoded size of a history reply, including its envelope.")
-
 (defparameter *application-transcript-local-byte-limit* (* 1024 1024)
-  "Maximum total frame charge of settled volatile records per application.")
+  "The byte target for settled volatile records. The newest whole record is retained above this target.")
 
 (defstruct (application-transcript-stream
             (:constructor application-transcript--make-stream (record buffer)))
@@ -419,56 +416,10 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
         (error condition))
       nil)))
 
-(-> application-client-history--record-charge (list) (option integer))
+(-> application-client-history--record-charge (list) (values (integer 0) (integer 0)))
 (defun application-client-history--record-charge (record)
-  "Return a conservative charge for adding RECORD to a history or transcript frame."
-  ;; Count a complete singleton reply. This includes the record, a duplicate of its
-  ;; cursor for continuation or stream mapping, list separators and envelope overhead.
-  (application-client-history--frame-size
-   (list ':reply :id     (1- (ash 1 256))
-                 :result (application-client-history--page (list record) t nil))))
-
-(-> application-transcript--bounded-record (list &key (:limit (integer 1))) (values list (integer 1)))
-(defun application-transcript--bounded-record
-    (record &key (limit (- *application-client-history-frame-limit* 512)))
-  "Return RECORD and a frame charge within LIMIT. Omit oversized details before text."
-  (let* ((limit (min limit (- *world-frame-octet-limit* 512)))
-         (size  (application-client-history--record-charge record)))
-    (if (and size (<= size limit))
-        (values record size)
-        (let* ((copy (copy-list record))
-               (data (copy-list (getf record :data))))
-          (case (getf record :kind)
-            (:tool-call
-             (setf (getf data :arguments) ':null))
-            ((:tool-result :notice :output)
-             (remf data :details)
-             (when (eq (getf data :format) ':spans)
-               (setf (getf data :text) (application-spans-text (getf data :spans))
-                     (getf data :format) ':plain)
-               (remf data :spans))))
-          (setf (getf data :truncated-p) t
-                (getf copy :data) data)
-          (let ((size (application-client-history--record-charge copy)))
-            (if (and size (<= size limit))
-                (values copy size)
-                (let* ((minimal (list :truncated-p t))
-                       (call-id (getf data :call-id)))
-                  (when call-id
-                    (setf (getf minimal :call-id) call-id
-                          (getf minimal :name) "tool"))
-                  (case (getf copy :kind)
-                    (:tool-call
-                     (setf (getf minimal :arguments) ':null))
-                    (:tool-result
-                     (setf minimal (append (application-transcript--text ':plain "" :status (getf data :status))
-                                           minimal)))
-                    (otherwise
-                     (setf minimal (append (application-transcript--text (getf data :format ':plain) "")
-                                           (when (getf data :role) (list :role (getf data :role)))
-                                           minimal))))
-                  (setf (getf copy :data) minimal)
-                  (values copy (application-client-history--record-charge copy)))))))))
+  "Return the validated UTF-8 payload size and value count of the complete RECORD."
+  (world-frame-size record :header-p nil))
 
 (-> application-transcript--mention-world (application) (option world))
 (defun application-transcript--mention-world (application)
@@ -513,9 +464,9 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
                (not (getf data :active-p)) (stringp text) (find #\@ text))
       text)))
 
-(-> application-transcript--annotate (list &key (:world (option world)) (:channel string) (:limit integer)) list)
-(defun application-transcript--annotate (packet &key world channel limit)
-  "Add participant names and mentions from one world snapshot within the frame budget."
+(-> application-transcript--annotate (list &key (:world (option world)) (:channel string)) list)
+(defun application-transcript--annotate (packet &key world channel)
+  "Add participant names and mentions from one world snapshot."
   (when world
     (let ((changed nil)
           (person  (world-human-participant world))
@@ -525,8 +476,9 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
       (setf (getf copy :records)
             (loop for record in (getf packet :records)
                   for text = (application-transcript--mention-text record)
-                  for mentions = (and text (application-transcript--mentions world text :resolve resolve))
                   for data = (getf record :data)
+                  for mentions = (and text (not (getf data :mentions))
+                                      (application-transcript--mentions world text :resolve resolve))
                   for author = (when (and (not (getf data :author))
                                           (or (eq (getf record :kind) ':message)
                                               (and (eq (getf record :kind) ':notice) (equal (getf data :name) "yield"))))
@@ -540,22 +492,18 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
                                 annotated)
                               record)))
       (when changed
-        (when-let ((size (application-client-history--frame-size copy)))
-          (when (<= size limit)
-            (return-from application-transcript--annotate copy))))))
+        (return-from application-transcript--annotate copy))))
   packet)
 
-(-> application-client-history--collect (function &key (:limit (integer 1))
-                                                       (:world (option world))
-                                                       (:channel string)
-                                                       (:forward-p boolean)
-                                                       (:older-cursor list)
-                                                       (:empty-cursor list)
-                                                       (:budget (integer 0))) list)
+(-> application-client-history--collect
+    (function &key (:limit (integer 1)) (:world (option world)) (:channel string)
+                   (:forward-p boolean) (:older-cursor list) (:empty-cursor list)
+                   (:request-id (option (unsigned-byte 64))) (:frame-function (option function))
+                   (:page-function (option function)) (:allow-empty-p boolean)) list)
 (defun application-client-history--collect
-    (visit &key limit world channel forward-p older-cursor empty-cursor
-                (budget (- (min *application-client-history-frame-limit* *world-frame-octet-limit*) 512)))
-  "Select one page from VISIT within BUDGET in the requested traversal order."
+    (visit &key limit world channel forward-p older-cursor empty-cursor request-id
+                frame-function page-function allow-empty-p)
+  "Select adjacent whole records from VISIT and validate the complete reply envelope."
   (let ((selected nil)
         (count    0)
         (charged  0)
@@ -566,26 +514,41 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
                  (when (>= count limit)
                    (setf more-p t)
                    (return-from collect-page nil))
-                 (multiple-value-bind (record charge)
-                     (if retained-charge
-                         (values record retained-charge)
-                         (application-transcript--bounded-record record))
-                   (when (> (+ charge charged) budget)
+                 (handler-case
+                     (progn
+                       (when world
+                         (setf record (first (getf (application-transcript--annotate
+                                                    (list :records (list record)) :world world :channel channel)
+                                                  :records))
+                               retained-charge nil))
+                       (let ((charge (or retained-charge (application-client-history--record-charge record))))
+                         (when (and selected (> (+ charged charge 1) (world-frame--octet-limit)))
+                           (setf more-p t)
+                           (return-from collect-page nil))
+                         (incf charged (1+ charge))
+                         (push record selected)
+                         (incf count)))
+                   (world-frame-error (condition)
+                     (unless (and selected (member (world-frame-error-reason condition) '(:size :structure :number)))
+                       (error condition))
                      (setf more-p t)
-                     (return-from collect-page nil))
-                   (incf charged charge)
-                   (push record selected)
-                   (incf count)))))
-    (loop for page = (application-client-history--page (if forward-p (reverse selected) selected)
-                                                       more-p forward-p)
-          do (when (and more-p (null (getf page :next-cursor)))
-               (setf (getf page :next-cursor) (or empty-cursor older-cursor)))
-          when (or (null selected)
-                   (application-client-history--frame-size
-                    (list ':reply :id (1- (ash 1 256)) :result page)))
-            return (application-transcript--annotate page :world world :channel channel :limit budget)
-          do (pop selected)
-             (setf more-p t))))
+                     (return-from collect-page nil))))))
+    (loop
+      (let* ((page  (application-client-history--page (if forward-p (reverse selected) selected)
+                                                     more-p forward-p))
+             (page  (progn
+                      (when (and more-p (null (getf page :next-cursor)))
+                        (setf (getf page :next-cursor) (or empty-cursor older-cursor)))
+                      (if page-function (funcall page-function page) page)))
+             (frame (if frame-function
+                        (funcall frame-function page)
+                        (list :reply :id (or request-id #xffffffffffffffff) :result page))))
+        (when (application-client-history--frame-size frame)
+          (return page))
+        (when (or (null selected) (and (null (rest selected)) (not allow-empty-p)))
+          (world-frame-size frame))
+        (pop selected)
+        (setf more-p t)))))
 
 (-> application-transcript--emit-locals (list function (integer 0)) list)
 (defun application-transcript--emit-locals (entries emit minimum)
@@ -599,13 +562,14 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
                                                       (:world (option world))
                                                       (:before t) (:after t)
                                                       (:through-record-sequence (option (integer 0)))
-                                                      (:limit (integer 1))) list)
+                                                      (:limit (integer 1))
+                                                      (:request-id (option (unsigned-byte 64)))) list)
 (defun application-client-history-load
     (conversation &key application (world (when application (application-transcript--mention-world application)))
-                    (before nil before-p) (after nil forward-p) through-record-sequence (limit 64))
+                     (before nil before-p) (after nil forward-p) through-record-sequence (limit 64) request-id)
   "Return chronological semantic records from authorized CONVERSATION.
 BEFORE selects earlier records. Supplying AFTER selects forward durable paging,
-including when its value is NIL. THROUGH-RECORD-SEQUENCE is inclusive. A terminal
+including if its value is NIL. THROUGH-RECORD-SEQUENCE is inclusive. A terminal
 forward page reports the highest sequence that was verified within the cut."
   (when (and before-p forward-p)
     (error 'application-client-invalid-argument :message "History accepts either before or after."))
@@ -625,42 +589,65 @@ forward page reports the highest sequence that was verified within the cut."
         (let* ((before-sequence  (when (and position (not forward-p))
                                    (if (plusp (second position)) (first position) (1- (first position)))))
                (bounds           (remove nil (list cut through-record-sequence before-sequence)))
-               (verified-through 0)
-               (page
-                (application-client-history--collect
-                 (lambda (emit)
-                   (setf verified-through
-                         (conversation--map-record-window
-                          conversation
-                          (lambda (raw)
-                            ;; Local ordinals follow the durable record at the same sequence.
-                            (setf locals (application-transcript--emit-locals
-                                          locals emit (application--record-sequence raw)))
-                            (when-let ((record (application-transcript--durable scope raw)))
-                              (funcall emit record)))
-                          :forward-p forward-p
-                          :low       (if (and forward-p position) (1+ (first position)) 1)
-                          :high      (when bounds (reduce #'min bounds))))
-                   (application-transcript--emit-locals locals emit 0))
-                 :limit (min 128 limit) :world world :channel (conversation-identifier conversation)
-                 :forward-p forward-p)))
-          (when loss-p
-            (setf (getf page :volatile-loss-p) t))
-          (when (and forward-p (not (getf page :more-p)))
-            (setf (getf page :through-record-sequence) verified-through))
-          page)))))
+               (verified-through 0))
+          (application-client-history--collect
+           (lambda (emit)
+             (setf verified-through
+                   (conversation--map-record-window
+                    conversation
+                    (lambda (raw)
+                      ;; Local ordinals follow the durable record at the same sequence.
+                      (setf locals (application-transcript--emit-locals
+                                    locals emit (application--record-sequence raw)))
+                      (when-let ((record (application-transcript--durable scope raw)))
+                        (funcall emit record)))
+                    :forward-p forward-p
+                    :low       (if (and forward-p position) (1+ (first position)) 1)
+                    :high      (when bounds (reduce #'min bounds))))
+             (application-transcript--emit-locals locals emit 0))
+           :limit (min 128 limit) :world world :channel (conversation-identifier conversation)
+           :forward-p forward-p :request-id request-id
+           :page-function (lambda (page)
+                            (when loss-p
+                              (setf (getf page :volatile-loss-p) t))
+                            (when (and forward-p (not (getf page :more-p)))
+                              (setf (getf page :through-record-sequence) verified-through))
+                            page)))))))
 
 
 ;;;; -- Live Transcript --
 
-(-> application-transcript--publish (application list &key (:sequence (option integer)) (:attribution list)) null)
-(defun application-transcript--publish (application data &key sequence attribution)
-  "Publish one transcript change after updating the resident transcript."
-  (when (find ':message (getf data :records) :key (lambda (record) (getf record :kind)))
-    (setf data (application-transcript--annotate
-                data :world   (application-transcript--mention-world application)
-                     :channel (conversation-identifier (application-conversation application))
-                     :limit   (- *world-frame-octet-limit* 512))))
+(-> application-transcript--event (application list &key (:attribution list)) list)
+(defun application-transcript--event (application data &key attribution)
+  "Build the complete transcript envelope with maximum transport identifiers."
+  (append (list :event      :subscription-id "18446744073709551615"
+                :epoch      (client-hub-epoch (application-client-hub application))
+                :cursor #xffffffffffffffff :topic ':transcript
+                :channel-id (conversation-identifier (application-conversation application)))
+          (when attribution (list :operation-id (rest attribution)))
+          (list :data data)))
+
+(-> application-transcript--prepare (application list &key (:attribution list)) list)
+(defun application-transcript--prepare (application data &key attribution)
+  "Annotate DATA and validate the complete live event before publication."
+  (let ((data (application-transcript--annotate
+               data :world   (application-transcript--mention-world application)
+                    :channel (conversation-identifier (application-conversation application)))))
+    (world-frame-size (application-transcript--event application data :attribution attribution))
+    data))
+
+(-> application-transcript--frame-charge (list) (integer 0))
+(defun application-transcript--frame-charge (frame)
+  "Return a staging charge that accounts for physical octets and structural values."
+  (multiple-value-bind (octets count) (world-frame-size frame :header-p nil)
+    (max octets (ceiling (* count (world-frame--octet-limit)) (max 1 *world-frame-value-limit*)))))
+
+(-> application-transcript--publish
+    (application list &key (:sequence (option integer)) (:attribution list) (:prepared-p boolean)) null)
+(defun application-transcript--publish (application data &key sequence attribution prepared-p)
+  "Publish one complete, preflighted transcript event."
+  (unless prepared-p
+    (setf data (application-transcript--prepare application data :attribution attribution)))
   (if attribution
       (application-client-publish-attributed-transcript application data :record-sequence sequence :attribution attribution)
       (application-clients-publish application (list ':transcript :data data) :record-sequence sequence)))
@@ -692,24 +679,23 @@ forward page reports the highest sequence that was verified within the cut."
                    (setf high middle))))
     low))
 
-(-> application-transcript--retain (application list) list)
-(defun application-transcript--retain (application record)
-  "Retain a history projection of RECORD in cursor order. Return the live framed form."
-  (let ((records (or (application-transcript-local-records application)
-                     (setf (application-transcript-local-records application)
-                           (make-deque :maximum-weight  *application-transcript-local-byte-limit*
-                                       :weight-function #'rest)))))
-    (multiple-value-bind (bounded charge) (application-transcript--bounded-record record)
-      (let* ((index   (application-transcript--local-index records (getf bounded :order)))
-             (evicted (nth-value 1 (deque-insert records index (cons bounded charge)))))
-        (when (plusp (length evicted))
-          (let ((order (getf (first (aref evicted (1- (length evicted)))) :order))
-                (prior (application-transcript-loss-order application)))
-            (when (or (null prior) (application-client-history--order< prior order))
-              (setf (application-transcript-loss-order application) order)))))
-      (if (eq bounded record)
-          record
-          (nth-value 0 (application-transcript--bounded-record record :limit (- *world-frame-octet-limit* 512)))))))
+(-> application-transcript--retain (application list &key (:charge (option (integer 0)))) list)
+(defun application-transcript--retain (application record &key charge)
+  "Retain whole records in cursor order. Keep the newest record above the byte target."
+  (let* ((charge  (or charge (application-client-history--record-charge record)))
+         (records (or (application-transcript-local-records application)
+                      (setf (application-transcript-local-records application)
+                            (make-deque :weight-function #'rest))))
+         (index   (application-transcript--local-index records (getf record :order))))
+    (deque-insert records index (cons record charge))
+    (loop while (and (> (deque-count records) 1)
+                     (> (deque-total-weight records) *application-transcript-local-byte-limit*))
+          for evicted = (first (deque-pop-front records))
+          for order = (getf evicted :order)
+          for prior = (application-transcript-loss-order application)
+          do (when (or (null prior) (application-client-history--order< prior order))
+               (setf (application-transcript-loss-order application) order))))
+  record)
 
 (-> application-transcript--through (application) (integer 0))
 (defun application-transcript--through (application)
@@ -775,9 +761,10 @@ and omit the records. Forward pages omit all volatile records."
   (when (and (slot-boundp application 'conversation) (application-conversation application))
     (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
       (with-recursive-lock-held ((application-transcript-lock application))
-        (let ((record (application-transcript--retain
-                       application (application-transcript--volatile application kind data))))
-          (application-transcript--publish application (list :op ':insert :records (list record)))))))
+        (let* ((record (application-transcript--volatile application kind data))
+               (packet (application-transcript--prepare application (list :op ':insert :records (list record)))))
+          (application-transcript--retain application record)
+          (application-transcript--publish application packet :prepared-p t)))))
   nil)
 
 (-> application-transcript--stream-write (application-transcript-stream string) null)
@@ -807,25 +794,40 @@ and omit the records. Forward pages omit all volatile records."
              (application-conversation application))
     (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
       (with-recursive-lock-held ((application-transcript-lock application))
-        (let ((stream     (getf (application-transcript-streams application) kind))
-              ;; UTF-8 needs at most four octets per character. Reserve the frame envelope.
-              (chunk-size (max 1 (floor (- (world-frame--octet-limit) 512) 4))))
+        (let* ((stream     (getf (application-transcript-streams application) kind))
+               (record     (if stream
+                               (application-transcript-stream-record stream)
+                               (application-transcript--volatile application kind nil)))
+               (empty      (if stream
+                               (list :op ':append :id (getf record :id)
+                                     :offset #xffffffffffffffff :text "" :retain-from 0)
+                               (let ((seed (application-transcript--stream-record
+                                            (application-transcript--make-stream record (text-buffer-create)) :active-p t)))
+                                 (setf (getf (getf seed :data) :end) #xffffffffffffffff)
+                                 (list :op ':insert :records (list seed)))))
+               (overhead   (world-frame-size
+                            (application-transcript--event application (application-transcript--prepare application empty))
+                            :header-p nil))
+               ;; UTF-8 and escaped characters require at most four octets per character.
+               (chunk-size (max 1 (floor (- (world-frame--octet-limit) overhead) 4))))
           (loop for start from 0 below (length delta) by chunk-size
                 for chunk = (subseq delta start (min (length delta) (+ start chunk-size)))
                 do (if stream
-                       (let ((offset (application-transcript-stream-end stream)))
+                       (let* ((offset (application-transcript-stream-end stream))
+                              (packet (application-transcript--prepare
+                                       application (list :op ':append :id (getf record :id)
+                                                         :offset offset :text chunk :retain-from 0))))
                          (application-transcript--stream-write stream chunk)
-                         (application-transcript--publish
-                          application
-                          (list :op ':append :id (getf (application-transcript-stream-record stream) :id)
-                                :offset offset :text chunk :retain-from 0)))
-                       (progn
-                         (setf stream (application-transcript--make-stream
-                                       (application-transcript--volatile application kind nil) (text-buffer-create))
-                               (getf (application-transcript-streams application) kind) stream)
-                         (application-transcript--stream-write stream chunk)
-                         (application-transcript--publish
-                          application (list :op ':insert :records (list (application-transcript--stream-record stream :active-p t)))))))))))
+                         (application-transcript--publish application packet :prepared-p t))
+                       (let* ((candidate (application-transcript--make-stream record (text-buffer-create)))
+                              (packet    (progn
+                                           (application-transcript--stream-write candidate chunk)
+                                           (application-transcript--prepare
+                                            application (list :op ':insert :records
+                                                              (list (application-transcript--stream-record candidate :active-p t)))))))
+                         (setf stream candidate
+                               (getf (application-transcript-streams application) kind) candidate)
+                         (application-transcript--publish application packet :prepared-p t))))))))
   nil)
 
 (-> application-transcript--stream-kind (list) (option keyword))
@@ -844,7 +846,8 @@ and omit the records. Forward pages omit all volatile records."
   (let ((records (reverse (application-transcript-staged-records application)))
         (streams nil)
         (active  nil)
-        (settled nil))
+        (settled nil)
+        (packets nil))
     (loop for (kind stream) on (application-transcript-streams application) by #'cddr
           for id = (getf (application-transcript-stream-record stream) :id)
           for canonical = (loop for record in records
@@ -854,39 +857,43 @@ and omit the records. Forward pages omit all volatile records."
                (canonical
                 (push (list :id id :records canonical) streams))
                (finish-p
-                (let ((record (application-transcript--retain
-                               application (application-transcript--stream-record stream))))
-                  (push record settled)
-                  (push (list :id id :records (list id)) streams)))
+                (push (application-transcript--stream-record stream) settled)
+                (push (list :id id :records (list id)) streams))
                (t
-                 (setf (getf active kind) stream))))
-    (setf (application-transcript-streams application) active
-          (application-transcript-staged-records application) nil
-          (application-transcript-staged-bytes application) 0)
+                (setf (getf active kind) stream))))
     (when (or streams records)
       (flet ((packet (rows links)
                (list :op ':replace :remove-ids (mapcar (lambda (link) (getf link :id)) links)
                      :records rows :streams links)))
         (let* ((ordered (sort (append settled records nil) #'application-client-history--order<
                               :key (lambda (record) (getf record :order))))
-               (data    (packet ordered streams))
-               (size    (application-client-history--frame-size data))
-               (cut     (when records (first (getf (first (last records)) :order)))))
-          (if (and size (<= size (- *world-frame-octet-limit* 512)))
-              (application-transcript--publish application data :sequence cut)
+               (data    (application-transcript--annotate
+                         (packet ordered streams) :world   (application-transcript--mention-world application)
+                                                  :channel (conversation-identifier (application-conversation application)))))
+          (if (application-client-history--frame-size (application-transcript--event application data))
+              (setf packets (list data))
               (progn
-                ;; Keep canonical mappings together. Send individually fitting seeds
-                ;; in separate frames if their combined text exceeds the framing budget.
+                ;; Keep all canonical mappings in one packet. Unmatched seeds can settle separately.
                 (when records
                   (let ((links (remove-if (lambda (link)
                                             (find (getf link :id) settled :test #'equal
                                                                         :key    (lambda (row) (getf row :id))))
                                           streams)))
-                    (application-transcript--publish application (packet records links) :sequence cut)))
+                    (push (application-transcript--prepare application (packet records links)) packets)))
                 (dolist (record (remove-if-not (lambda (row) (member row settled :test #'eq)) ordered))
                   (let ((link (find (getf record :id) streams :test #'equal :key (lambda (item) (getf item :id)))))
-                    (application-transcript--publish application (packet (list record) (list link))))))))))
-    nil))
+                    (push (application-transcript--prepare application (packet (list record) (list link))) packets)))
+                (setf packets (nreverse packets)))))))
+    ;; Complete all physical preflights before eviction or clearing any staged state.
+    (let ((cut (when records (first (getf (first (last records)) :order)))))
+      (dolist (data packets)
+        (application-transcript--publish application data :sequence cut :prepared-p t)))
+    (dolist (record settled)
+      (application-transcript--retain application record))
+    (setf (application-transcript-streams application) active
+          (application-transcript-staged-records application) nil
+          (application-transcript-staged-bytes application) 0))
+  nil)
 
 (-> application-transcript-finish (application) null)
 (defun application-transcript-finish (application)
@@ -894,67 +901,80 @@ and omit the records. Forward pages omit all volatile records."
   (with-recursive-lock-held ((application-transcript-lock application))
     (application-transcript--settle application)))
 
-(-> application-transcript--stage-limit () integer)
-(defun application-transcript--stage-limit ()
-  "Reserve framing space for replacement metadata and conservatively bound value counts."
-  (- (min *world-frame-octet-limit* (* 2 *world-frame-value-limit*)) 4096))
+(-> application-transcript--stage-limit (application) integer)
+(defun application-transcript--stage-limit (application)
+  "Return the staging allowance after the complete replacement envelope."
+  (let* ((links (loop for (nil stream) on (application-transcript-streams application) by #'cddr
+                      collect (list :id (getf (application-transcript-stream-record stream) :id) :records nil)))
+         (data  (list :op ':replace :remove-ids (mapcar (lambda (link) (getf link :id)) links)
+                      :records nil :streams links)))
+    (- (world-frame--octet-limit)
+       (application-transcript--frame-charge (application-transcript--event application data)))))
 
 (-> application-transcript-record (application list) null)
 (defun application-transcript-record (application raw)
-  "Project a durable append. Stage streamed output until settlement or a bounded flush."
+  "Project a durable append and stage complete streamed records until settlement."
   (with-recursive-lock-held ((application-transcript-lock application))
     (when-let ((record (application-transcript--durable
                         (application-client-history--scope (application-conversation application)) raw)))
-      (multiple-value-bind (record charge)
-          (application-transcript--bounded-record record :limit (- *world-frame-octet-limit* 512))
-        (let* ((kind        (application-transcript--stream-kind record))
-               (sequence    (first (getf record :order)))
-               (receipt     (when (and (eq (first raw) ':message) (eq (getf (rest raw) :role) ':user))
-                              (getf (rest raw) :pending-input-identifier)))
-               (attribution (when receipt
-                              (application-client-transcript-attribution application receipt))))
-          (when (and (application-transcript-staged-records application)
-                     (or attribution
-                         (> (+ (application-transcript-staged-bytes application) charge)
-                            (application-transcript--stage-limit))
-                         (>= (length (application-transcript-staged-records application)) 128)))
-            (application-transcript--settle application :finish-p nil))
-          (cond
-            (attribution
-             (application-transcript--publish application (list :op ':insert :records (list record))
-                                              :sequence sequence :attribution attribution))
-            ((or (application-transcript-staged-records application)
-                 (and kind (getf (application-transcript-streams application) kind)))
-             (push record (application-transcript-staged-records application))
-             (incf (application-transcript-staged-bytes application) charge)
-             (when (> charge (application-transcript--stage-limit))
-               ;; This singleton fits with its matching stream mapping.
-               (application-transcript--settle application :finish-p nil)))
-            (t
-             (application-transcript--publish application (list :op ':insert :records (list record))
-                                              :sequence sequence)))))))
+      (let* ((record      (first (getf (application-transcript--annotate
+                                        (list :records (list record))
+                                        :world   (application-transcript--mention-world application)
+                                        :channel (conversation-identifier (application-conversation application))) :records)))
+             (kind        (application-transcript--stream-kind record))
+             (sequence    (first (getf record :order)))
+             (receipt     (when (and (eq (first raw) ':message) (eq (getf (rest raw) :role) ':user))
+                            (getf (rest raw) :pending-input-identifier)))
+             (attribution (when receipt (application-client-transcript-attribution application receipt)))
+             (charge      (+ 2 (application-transcript--frame-charge record)
+                              (application-transcript--frame-charge (getf record :id))))
+             (stage-limit (application-transcript--stage-limit application)))
+        (when (or (> charge stage-limit)
+                  (and (application-transcript-staged-records application)
+                       (or attribution (> (+ (application-transcript-staged-bytes application) charge) stage-limit))))
+          ;; Validate the new singleton before flushing any earlier canonical records.
+          (let* ((stream (and kind (getf (application-transcript-streams application) kind)))
+                 (id     (when stream (getf (application-transcript-stream-record stream) :id)))
+                 (data   (if id
+                             (list :op ':replace :remove-ids (list id) :records (list record)
+                                   :streams (list (list :id id :records (list (getf record :id)))))
+                             (list :op ':insert :records (list record)))))
+            (application-transcript--prepare application data :attribution attribution)))
+        (when (and (application-transcript-staged-records application)
+                   (or attribution (> (+ (application-transcript-staged-bytes application) charge) stage-limit)))
+          (application-transcript--settle application :finish-p nil))
+        (cond
+          (attribution
+           (application-transcript--publish application (list :op ':insert :records (list record))
+                                            :sequence sequence :attribution attribution))
+          ((or (application-transcript-staged-records application)
+               (and kind (getf (application-transcript-streams application) kind)))
+           (push record (application-transcript-staged-records application))
+           (incf (application-transcript-staged-bytes application) charge)
+           (when (> charge (application-transcript--stage-limit application))
+             (application-transcript--settle application :finish-p nil)))
+          (t
+           (application-transcript--publish application (list :op ':insert :records (list record)) :sequence sequence))))))
   nil)
 
-(-> application-client-history-snapshot (application &key (:world (option world))) (values list (integer 0)))
-(defun application-client-history-snapshot (application &key world)
-  "Return a bounded in-memory snapshot while holding the append and transcript locks."
+(-> application-client-history-snapshot
+    (application &key (:world (option world)) (:frame-function (option function))) (values list (integer 0)))
+(defun application-client-history-snapshot (application &key world frame-function)
+  "Return a whole-record snapshot within the complete envelope from FRAME-FUNCTION."
   (let* ((conversation (application-conversation application))
          (scope        (application-client-history--scope conversation))
          (tail         (conversation-transcript-tail conversation))
          (through      (application-transcript--through application))
          (seeds        (sort (loop for (nil stream) on (application-transcript-streams application) by #'cddr
-                                   collect (application-transcript--stream-record stream :active-p t))
-                             #'application-client-history--order< :key (lambda (record) (getf record :order))))
+                                  collect (application-transcript--stream-record stream :active-p t))
+                            #'application-client-history--order< :key (lambda (record) (getf record :order))))
          (streams      (getf (application-transcript--annotate
-                              (list :records seeds) :world world :channel (conversation-identifier conversation)
-                              :limit (- *world-frame-octet-limit* 512))
-                             :records))
-         (seed-charge  (world-frame-size (list :streams streams))))
+                              (list :records seeds) :world world :channel (conversation-identifier conversation))
+                             :records)))
     (multiple-value-bind (locals loss-p) (application-transcript--page-locals application scope)
       (let* ((tail-floor (if (zerop (deque-count tail))
-                             (1+ through)
-                             (min (1+ through)
-                                  (application--record-sequence (first (deque-ref tail 0))))))
+                            (1+ through)
+                            (min (1+ through) (application--record-sequence (first (deque-ref tail 0))))))
              (page       (application-client-history--collect
                           (lambda (emit)
                             (loop for index downfrom (1- (deque-count tail)) to 0
@@ -965,14 +985,20 @@ and omit the records. Forward pages omit all volatile records."
                                        (when-let ((record (application-transcript--durable scope raw)))
                                          (funcall emit record))))
                             (application-transcript--emit-locals locals emit (1- tail-floor)))
-                          :limit        64
-                          :world        world
-                          :channel      (conversation-identifier conversation)
-                          :empty-cursor (application-client-history--cursor scope (list (1+ through) 0))
-                          :budget       (max 0 (- (min *application-client-history-frame-limit* *world-frame-octet-limit*)
-                                                  512 seed-charge))
-                          :older-cursor (when (and (plusp through) (> tail-floor 1))
-                                          (application-client-history--cursor scope (list tail-floor 0))))))
-        (when loss-p
-          (setf (getf page :volatile-loss-p) t))
+                          :limit          64
+                          :world          world
+                          :channel        (conversation-identifier conversation)
+                          :allow-empty-p  t
+                          :empty-cursor   (application-client-history--cursor scope (list (1+ through) 0))
+                          :older-cursor   (when (and (plusp through) (> tail-floor 1))
+                                            (application-client-history--cursor scope (list tail-floor 0)))
+                          :page-function  (lambda (page)
+                                            (when loss-p
+                                              (setf (getf page :volatile-loss-p) t))
+                                            page)
+                          :frame-function (lambda (page)
+                                            (let ((snapshot (list :history page :streams streams)))
+                                              (if frame-function
+                                                  (funcall frame-function snapshot through)
+                                                  (list :reply :id #xffffffffffffffff :result snapshot)))))))
         (values (list :history page :streams streams) through)))))

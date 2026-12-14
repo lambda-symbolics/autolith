@@ -299,9 +299,9 @@
       (world-frame--fail ':size))
     (world-frame--decode-payload octets :start 4)))
 
-(-> world-frame--emit (list &optional (option stream)) (integer 0))
+(-> world-frame--emit (list &optional (option stream)) (values (integer 0) (integer 0)))
 (defun world-frame--emit (message &optional stream)
-  "Validate MESSAGE and return the UTF-8 payload size. Write to STREAM if supplied."
+  "Return the validated UTF-8 payload size and value count. Write to STREAM if supplied."
   (unless (consp message)
     (world-frame--fail ':syntax))
   (let ((limit  (world-frame--octet-limit))
@@ -414,12 +414,13 @@
       (with-standard-io-syntax
         (let ((*read-default-float-format* 'double-float))
           (emit message 0))))
-    octets))
+    (values octets count)))
 
-(-> world-frame-size (list &key (:header-p boolean)) (integer 0))
+(-> world-frame-size (list &key (:header-p boolean)) (values (integer 0) (integer 0)))
 (defun world-frame-size (message &key (header-p t))
-  "Return the validated UTF-8 size of MESSAGE. Count the header if HEADER-P is true."
-  (+ (if header-p 4 0) (world-frame--emit message)))
+  "Return the validated UTF-8 size and value count. Include the header if HEADER-P is true."
+  (multiple-value-bind (octets count) (world-frame--emit message)
+    (values (+ (if header-p 4 0) octets) count)))
 
 (-> world-frame--render (list) string)
 (defun world-frame--render (message)

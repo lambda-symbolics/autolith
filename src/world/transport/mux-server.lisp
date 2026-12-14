@@ -351,7 +351,8 @@ if the retirement event cannot fit."
        (multiple-value-bind (result publish) (world-server-request host method fields :connection connection)
          (values result nil nil nil publish)))
       ((assoc method *world-mux-world-methods*)
-       (multiple-value-bind (result after) (world-server-request host method fields :connection connection)
+       (multiple-value-bind (result after)
+           (world-server-request host method fields :connection connection :request-id identifier)
          (values result after nil nil)))
       (t
        (let* ((interrupt-p (eq method ':interrupt-turn))
@@ -408,6 +409,8 @@ if the retirement event cannot fit."
                                           (list :result result))))
                                 (world-mux-request-error (condition)
                                   (world-mux--error-outcome condition))
+                                (world-frame-error ()
+                                  (world-mux--public-error ':frame-limit "The response exceeds the physical frame limits."))
                                 (application-interaction-error (condition)
                                   (world-mux--public-error (application-interaction-error-code condition)
                                                            "The interaction answer was refused."))

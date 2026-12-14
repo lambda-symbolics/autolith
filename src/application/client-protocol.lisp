@@ -159,7 +159,7 @@
           (:job
            (apply #'application-client-job application arguments))
           (:job-transcript
-           (apply #'application-client-job-transcript application arguments))
+           (apply #'application-client-job-transcript application :request-id request-id arguments))
           (:job-cancel
            (apply #'application-client-job-cancel application arguments))
           (:resource

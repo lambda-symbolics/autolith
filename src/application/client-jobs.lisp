@@ -197,9 +197,6 @@ Reread only overlapping blocks. Stop at the first span rejected by COLLECTOR."
                 :offset start :next-offset next :total total
                 :complete (= next total))))))
 
-(defparameter *application-client-job-forward-byte-limit* (* 1024 1024)
-  "Maximum encoded bytes for a forward structured job page and envelope.")
-
 (-> application-client--job-structured-record (list integer function) null)
 (defun application-client--job-structured-record (record turn-sequence emit)
   "Describe one visible durable job record without constructing unrequested content."
@@ -252,21 +249,12 @@ Reread only overlapping blocks. Stop at the first span rejected by COLLECTOR."
                 (lambda ()
                   (list :kind kind :order (list sequence 0) :data (funcall producer))))))))
 
-(-> application-client--job-record-charge (list integer) (option integer))
-(defun application-client--job-record-charge (record remaining)
-  "Return a conservative byte charge for RECORD or NIL if the record exceeds the budget."
-  (when (> remaining 4)
-    (let ((*world-frame-octet-limit* (- remaining 4)))
-      (handler-case (world-frame-size (list record))
-        (world-frame-error (condition)
-          (unless (eq (world-frame-error-reason condition) ':size)
-            (error condition)))))))
-
-(-> application-client--job-forward-window (t &key (:offset integer) (:limit integer)) list)
-(defun application-client--job-forward-window (job &key offset limit)
-  "Return a chronological page and the total count of visible records in the transcript of JOB."
-  (let ((records   nil)
-        (remaining (- (min *application-client-job-forward-byte-limit* (world-frame--octet-limit)) 512)))
+(-> application-client--job-forward-window
+    (t &key (:offset integer) (:limit integer) (:request-id (option (unsigned-byte 64)))) list)
+(defun application-client--job-forward-window (job &key offset limit request-id)
+  "Return adjacent whole records and their offsets within the complete reply envelope."
+  (let ((records nil)
+        (charged 0))
     (multiple-value-bind (total start next)
         (application-client--transcript-page
          (application-client--job-transcript-path job)
@@ -275,23 +263,33 @@ Reread only overlapping blocks. Stop at the first span rejected by COLLECTOR."
          :mapper    #'application-client--job-map-structured
          :collector (lambda (producer first last)
                       (declare (ignore first last))
-                      (let* ((record (funcall producer))
-                             (charge (application-client--job-record-charge record remaining)))
-                        (cond
-                          (charge
-                           (decf remaining charge)
-                           (push record records)
-                           t)
-                          ((null records)
-                           (world-mux-reject ':invalid-arguments "A structured transcript record exceeds the response limit."))
-                          (t
-                           nil)))))
-      (list :records (nreverse records) :offset start :next-offset next :total total :complete (= next total)))))
+                      (handler-case
+                          (let* ((record (funcall producer))
+                                 (charge (application-client-history--record-charge record)))
+                            (when (or (null records) (<= (+ charged charge 1) (world-frame--octet-limit)))
+                              (incf charged (1+ charge))
+                              (push record records)
+                              t))
+                        (world-frame-error (condition)
+                          (unless (and records (member (world-frame-error-reason condition) '(:size :structure :number)))
+                            (error condition))
+                          nil))))
+      (loop
+        (let* ((page  (list :records (reverse records) :offset start :next-offset next
+                            :total total :complete (= next total)))
+               (frame (list :reply :id (or request-id #xffffffffffffffff) :result page)))
+          (when (application-client-history--frame-size frame)
+            (return page))
+          (when (or (null records) (null (rest records)))
+            (world-frame-size frame))
+          (pop records)
+          (decf next))))))
 
 (-> application-client-job-transcript
     (application &key (:job-id (option string)) (:output keyword)
-                      (:offset (option integer)) (:before list) (:limit (option integer))) t)
-(defun application-client-job-transcript (application &key job-id (output ':text) offset before limit)
+                      (:offset (option integer)) (:before list) (:limit (option integer))
+                      (:request-id (option (unsigned-byte 64)))) t)
+(defun application-client-job-transcript (application &key job-id (output ':text) offset before limit request-id)
   "Return a text window, forward record window, or backward cursor page for an owned job."
   (let ((job (application-client--find-job application job-id "job-transcript")))
     (case output
@@ -300,14 +298,14 @@ Reread only overlapping blocks. Stop at the first span rejected by COLLECTOR."
            (let ((limit (or limit 100)))
              (unless (and (null before) (<= 0 offset) (<= 1 limit 200))
                (world-mux-reject ':invalid-arguments "Use a nonnegative offset and a limit from 1 to 200. Omit :before."))
-             (application-client--job-forward-window job :offset offset :limit limit))
+             (application-client--job-forward-window job :offset offset :limit limit :request-id request-id))
            (let ((limit (or limit 64)))
              (unless (<= 1 limit 128)
                (world-mux-reject ':invalid-arguments "Use a limit from 1 to 128 for a backward transcript page."))
              (if-let ((path (application-client--job-transcript-path job)))
                (application-client-history-load
                 (conversation-replay-load-identity (conversation-storage-identity-pathname path))
-                :before before :limit limit)
+                :before before :limit limit :request-id request-id)
                (list :records nil :next-cursor nil :more-p nil)))))
       (:text
        (let ((offset (or offset 0))

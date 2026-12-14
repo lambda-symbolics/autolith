@@ -1027,8 +1027,9 @@ its agent, serves it again. Nothing is unloaded while a checkpoint runs."
           do (condition-wait (world-server-condition-variable server) (world-server-lock server)))
     (values (world-server-stop-result server) t)))
 
-(-> world-server-request (world-server keyword list &key (:connection t)) (values t &optional t))
-(defun world-server-request (server method fields &key connection)
+(-> world-server-request
+    (world-server keyword list &key (:connection t) (:request-id (option (unsigned-byte 64)))) (values t &optional t))
+(defun world-server-request (server method fields &key connection request-id)
   "Dispatch one request and return the result.
 
 The second value marks a reserved stop result as terminal or supplies a
@@ -1057,7 +1058,7 @@ checkpoint publisher to call once after attempting to queue the reply."
        (world-catalogue-resolve catalogue (getf fields :designator)
                                 :channel-id channel :participant-id (getf fields :participant-id)))
       (:history
-       (world-server--request-history server fields))
+       (world-server--request-history server fields :request-id request-id))
       (:changed
        (world-change-notify (world-server-configuration server) :relay-p    nil
                                                                 :domains    (getf fields :domains)
@@ -1103,8 +1104,8 @@ checkpoint publisher to call once after attempting to queue the reply."
       (otherwise
        (world-mux-reject ':unsupported-method "Unknown world method.")))))
 
-(-> world-server--request-history (world-server list) list)
-(defun world-server--request-history (server fields)
+(-> world-server--request-history (world-server list &key (:request-id (option (unsigned-byte 64)))) list)
+(defun world-server--request-history (server fields &key request-id)
   "Read semantic records for an authorized channel, whether loaded or unloaded."
   (let* ((channel     (getf fields :channel-id))
          (catalogue   (world-server-catalogue server))
@@ -1125,7 +1126,7 @@ checkpoint publisher to call once after attempting to queue the reply."
                    (equal identity (conversation-pathname conversation)))
         (world-mux-reject ':not-found "No history matches that channel."))
       (apply #'application-client-history-load conversation :application application :limit limit
-             :world (world-catalogue-mention-world catalogue)
+             :world (world-catalogue-mention-world catalogue) :request-id request-id
              (loop for (key value) on fields by #'cddr
                    when (member key '(:before :after :through-record-sequence))
                      append (list key value))))))
