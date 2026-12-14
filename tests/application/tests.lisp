@@ -2562,6 +2562,100 @@ For each interaction, call SELECT with the offered choices and answer by label."
                          "job identity follows handoff replacement and terminal results"))))))
   nil)
 
+(-> application-tests--hosted-publication (application recording-terminal) null)
+(defun application-tests--hosted-publication (application terminal)
+  "Check that hosted clients receive events without local replay."
+  (let* ((server       (make-instance 'world-server :configuration (application-configuration application)))
+         (connection   (make-world-mux-connection :server (world-mux-server-create server :identity nil)))
+         (conversation (application-conversation application))
+         (route        (make-world-mux-route :connection connection :identifier "hosted"
+                                             :channel-id (conversation-identifier conversation)
+                                             :request-id 1 :topics '(:transcript)))
+         (packets      nil)
+         (local-work   nil))
+    (labels ((drain ()
+               (loop for item = (world-mux--queue-pop (world-mux-connection-output connection))
+                     while item
+                     collect (prog1 (world-frame-decode (world-mux-item-payload item))
+                               (when (world-mux-item-after item) (funcall (world-mux-item-after item)))))))
+      (setf (application-world-server application) server
+            (application-rendered-sequence application) 0
+            (application-transcript-synchronized-p application) nil)
+      (test-assert (application-client-subscribe application :route route) "The hosted client subscribes.")
+      (drain)
+      (recording-terminal-reset terminal)
+      (test-call-with-function-replacements
+       (loop for name in '(conversation--map-records terminal-ui-present-records terminal-ui-append-finalized
+                           terminal-ui-stream-update terminal-ui-set-preview-rows terminal-ui-set-status
+                           terminal-ui-set-context-usage terminal-ui-set-idle-status-details)
+             for original = (symbol-function name)
+             collect (let ((name name) (original original))
+                       (list name (lambda (&rest arguments)
+                                    (push name local-work)
+                                    (apply original arguments)))))
+       (lambda ()
+         (application-render-records application)
+         (let* ((observer (application-agent-observer application :user-message-input "hosted question"))
+                (record   (nth-value 1 (conversation-append-user-message conversation "hosted question"))))
+           (agent-observer-status observer ':user-message-persisted
+                                  (list :sequence (getf (rest record) :seq) :time (getf (rest record) :time)))
+           (agent-observer-status observer ':provider-request-started nil)
+           (agent-observer-reasoning observer "hosted thought")
+           (agent-observer-reasoning observer " continued")
+           (agent-observer-text observer "hosted answer")
+           (agent-observer-text observer " continued")
+           (setf packets (drain))
+           (let* ((data (loop for packet in packets
+                              when (eq (getf (rest packet) :topic) ':transcript)
+                                collect (getf (rest packet) :data)))
+                  (rows (loop for packet in data append (getf packet :records))))
+             (test-assert (find-if (lambda (row)
+                                    (and (eq (getf row :kind) ':message)
+                                         (eq (getf (getf row :data) :role) ':user)
+                                         (equal (getf (getf row :data) :text) "hosted question"))) rows)
+                          "A durable user append reaches the client without replay.")
+             (dolist (kind '(:thought :message))
+               (let ((seed (find-if (lambda (row)
+                                      (and (eq (getf row :kind) kind) (getf (getf row :data) :active-p))) rows)))
+                 (test-assert (and seed
+                                   (find-if (lambda (packet)
+                                              (and (eq (getf packet :op) ':append)
+                                                   (equal (getf packet :id) (getf seed :id))
+                                                   (equal (getf packet :text) " continued"))) data))
+                              "Each live stream reaches the client before settlement."))))
+           (conversation-append-provider-item
+            conversation (json-object "type" "reasoning" "summary"
+                                      (json-array (json-object "type" "summary_text"
+                                                               "text" "hosted thought continued"))))
+           (conversation-append-provider-item
+            conversation (json-object "type" "message" "role" "assistant" "content"
+                                      (json-array (json-object "type" "output_text"
+                                                               "text" "hosted answer continued"))))
+           (application--finish-stream application)
+           (let* ((data        (loop for packet in (drain)
+                                     when (eq (getf (rest packet) :topic) ':transcript)
+                                       collect (getf (rest packet) :data)))
+                  (replacement (find ':replace data :key (lambda (packet) (getf packet :op)))))
+             (test-assert (and replacement (= 2 (length (getf replacement :streams)))
+                               (= 2 (length (getf replacement :records))))
+                          "Both live streams settle to canonical records in client delivery."))
+           (let ((*application-command-presentation-capture-p* t)
+                 (*application-command-presentation-text*      nil))
+             (application-present application "hosted notice")
+             (test-assert (search "hosted notice" (format nil "~{~A~}" *application-command-presentation-text*))
+                          "Hosted command presentation still supplies ACP capture."))
+           (test-assert
+            (loop for packet in (drain)
+                  thereis (and (eq (getf (rest packet) :topic) ':transcript)
+                               (find ':notice (getf (getf (rest packet) :data) :records)
+                                     :key (lambda (row) (getf row :kind)))))
+            "A semantic notice reaches the subscribed client.")
+           (application-render-records application)
+           (application-render-records application))))
+      (test-assert (null local-work) "Hosted delivery performs no disk replay or terminal rendering.")
+      (test-assert (zerop (length (recording-terminal-output terminal))) "Hosted delivery writes no terminal output.")))
+  nil)
+
 (-> test-bounded-transcript-replay () null)
 (defun test-bounded-transcript-replay ()
   "Test bounded startup and recovery replay without losing live appends."
@@ -2629,24 +2723,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      (search "visible-entry-002" output)
                      (search "one-live-append" output))
                 "recovery retains only the newest unread transcript page"))
-             (recording-terminal-reset recovery-terminal)
-             (setf (application-world-server recovery-application)
-                   (make-instance 'world-server :configuration configuration)
-                   (application-rendered-sequence recovery-application) 0
-                   (application-transcript-synchronized-p recovery-application) nil)
-             (application-render-records recovery-application)
-             (test-assert (and (= (application-rendered-sequence recovery-application) 5)
-                               (application-transcript-synchronized-p recovery-application)
-                               (plusp (application-render-position recovery-application))
-                               (zerop (length (recording-terminal-output recovery-terminal))))
-                          "hosted startup synchronizes the cursor without replay")
-             (conversation-append-user-message conversation "hosted-live-append")
-             (application-render-records recovery-application)
-             (application-render-records recovery-application)
-             (test-assert (= (test-substring-count "hosted-live-append"
-                                                  (recording-terminal-output recovery-terminal))
-                             1)
-                          "a live append after skipped hosted replay renders once")))
+             (application-tests--hosted-publication recovery-application recovery-terminal)))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
