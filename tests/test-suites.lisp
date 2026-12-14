@@ -1568,7 +1568,6 @@
   test-application-git-branch
   test-explicit-update-operation
   test-command-permission-modes
-  test-automatic-permission-presentation
   test-end-of-input-open-instruction
   test-active-turn-interrupt-events
   test-active-turn-cancellation-side-effects
@@ -1676,7 +1675,6 @@
   test-application-lisp-evaluation
   test-application-debugger-diagnosis
   test-application-command-debugger
-  test-application-lisp-activity
   test-application-lisp-input-routing
   test-application-prompt-marker-lifecycle
   test-application-program-status-continuation)

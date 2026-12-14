@@ -223,8 +223,7 @@ completion dispatch. Both tool executions and child tasks use this job registry.
                 (terminal-notice-line
                  (format nil "job ~A: ~(~A~)" (getf notice :job-id) (getf notice :outcome))))
             (list (terminal-span ':plain (string #\Newline))
-                  (terminal-span ':notice (format nil "  ~A" reason))))
-           :identifier (application--record-presentation-identifier application record))))))
+                  (terminal-span ':notice (format nil "  ~A" reason)))))))))
   nil)
 
 (-> application-job-completions--deliver-terminal (application-input-controller list) null)
@@ -312,10 +311,7 @@ completion dispatch. Both tool executions and child tasks use this job registry.
                 (lambda (notice)
                   (application-present
                    application
-                   (application--job-completion-entry application notice (get-universal-time))
-                   :identifier
-                   (application--record-presentation-identifier
-                    application (list :message :job-completion notice)))
+                   (application--job-completion-entry application notice (get-universal-time)))
                   ;; Durable replay may already have emitted this identity.
                   t)))))
       (with-lock-held ((application-input-controller-lock controller))

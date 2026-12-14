@@ -2191,10 +2191,7 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
          (conversation (and context (tool-context-conversation context)))
          (identifier   (when context (tool-context-call-id context)))
          (call-key     (when (and conversation (non-empty-string-p identifier))
-                         (list ':call (conversation-identifier conversation) identifier)))
-         (metadata     (when call-key
-                         (list :kind ':annotation :call-key call-key :annotations entry
-                               :permission-denial-p denied-p))))
+                         (list ':call (conversation-identifier conversation) identifier))))
     (when call-key
       (application-transcript-local
        application :kind ':notice
@@ -2202,7 +2199,7 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
                                  (list :call-id             (application-transcript--call-id
                                                              (application-client-history--scope conversation) identifier)
                                        :permission-denial-p denied-p))))
-    (application-present application entry :metadata metadata :transcript-p (null call-key))))
+    (application-present application entry :transcript-p (null call-key))))
 
 (-> application--apply-classified-command-permission
     (application &key (:decision keyword) (:reason string))
@@ -2346,11 +2343,7 @@ user messages."
                         :configuration       (application-configuration application)
                         :sandbox-available-p sandbox-available-p
                         :user-instructions   user-instructions)))
-                (if (application-hosted-p application)
-                    (application-client-call-with-judgment application #'classify)
-                    (terminal-ui-call-with-judgment
-                     (and (slot-boundp application 'ui) (application-ui application))
-                     command #'classify)))
+                (application-client-call-with-judgment application #'classify))
             (let* ((decision
                      (application--automatic-command-decision inferred-decision))
                    (decision

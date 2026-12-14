@@ -366,18 +366,9 @@
                 (conversation-record-entry application record)
                 "compact transcript filtering retains papercut result cards")))
            (terminal-ui-start ui)
-           (recording-terminal-reset terminal)
            (test-assert (eq ':ok (application-lisp-evaluation-status
                                   (application-lisp-evaluate "(papercuts)" :application application)))
                         "papercuts runs from the Lisp prompt")
-           (let ((list-output (recording-terminal-output terminal)))
-             (test-assert
-              (and (search "# papercuts" list-output)
-                   (search "(papercut \"" list-output)
-                   (search "Provider retry is opaque" list-output)
-                   (not (search "~%" list-output)))
-              "papercut listing shows canonical expansion calls"))
-           (recording-terminal-reset terminal)
            (let* ((report (first (papercut-list configuration)))
                   (evaluation
                     (application-lisp-evaluate
@@ -385,15 +376,7 @@
                      :application application)))
              (test-assert
               (eq (application-lisp-evaluation-status evaluation) ':ok)
-              "the displayed papercut call evaluates successfully")
-             (let ((detail-output (recording-terminal-output terminal)))
-               (test-assert
-                (and (search "# papercut" detail-output)
-                     (search (papercut-title report) detail-output)
-                     (search (papercut-content report) detail-output)
-                     (not (search "~%" detail-output)))
-                "the displayed papercut call expands the complete report body")))
-           (recording-terminal-reset terminal)
+              "the displayed papercut call evaluates successfully"))
            (let* ((report (first (papercut-list configuration)))
                   (source
                     (format nil "(papercut-close ~S)"
@@ -404,10 +387,7 @@
               (eq (application-lisp-evaluation-status evaluation) ':ok)
               "the canonical papercut-close call evaluates successfully")
              (test-assert
-              (and (search "closed papercut"
-                           (recording-terminal-output terminal))
-                   (null (papercut-find
-                          configuration (papercut-identifier report))))
+              (null (papercut-find configuration (papercut-identifier report)))
               "the canonical papercut-close call persists a closure tombstone")))
       (ignore-errors (terminal-ui-stop ui))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))

@@ -197,24 +197,6 @@ presents the warning in the first channel it opens only."
   (prog1 (terminal-ui-read-event ui)
     (terminal-ui-refresh-size ui #'application-pending-terminal-size)))
 
-(-> application--client-reports-exit-p (application) boolean)
-(defun application--client-reports-exit-p (application)
-  "Return whether APPLICATION has no terminal of its own and its clients report its exit."
-  (application-hosted-p application))
-
-(-> application--present-open-instruction (application) boolean)
-(defun application--present-open-instruction (application)
-  "Put durable APPLICATION's reopen advice in its direct terminal epilogue.
-
-Attached clients report their own channel after releasing their shared screen."
-  (let ((conversation (application-conversation application))
-        (ui           (application-ui application)))
-    (when (and (conversation-persisted-p conversation)
-               (not (application--client-reports-exit-p application)))
-      (terminal-ui-set-epilogue
-       ui (channel-open-instruction (conversation-identifier conversation)))
-      t)))
-
 (-> application--initial-work-items ((option string)) list)
 (defun application--initial-work-items (initial-command)
   "Return controller work for an initial command, when supplied."
@@ -414,8 +396,6 @@ exit reason of the controller."
                            (application-input-failed-backtrace condition)))))
                     (setf exit-reason
                           (application-input-controller-exit-reason input-controller))
-                    (when (member exit-reason '(:interrupt :end-of-input))
-                      (application--present-open-instruction application))
                     (unless (eq exit-reason ':checkpoint)
                       (world-terminal-finish-attachments application :status 0)))
                (finish-shutdown)))

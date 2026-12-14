@@ -844,14 +844,7 @@ wait for the serialized application boundary."
    :registry      (application-tool-registry application)
    :agent         (and (slot-boundp application 'agent)
                        (application-agent application))
-   :observer
-   (callback-agent-observer-create
-    :status-callback
-    (lambda (status details)
-      (when (eq status ':tool-call-progress)
-        (let ((activity (getf details :activity)))
-          (when (non-empty-string-p activity)
-            (application-set-local-activity application activity))))))
+   :observer      (callback-agent-observer-create)
    :command-authorization-function
    (lambda (command directory)
      (application-authorize-command application command directory))
@@ -955,21 +948,11 @@ Signal TOOL-ERROR if the call fails. Return the tool result."
   (let* ((tool              (application-operation-backend operation))
          (canonical-name    (tool-canonical-name tool))
          (tool-context      (or context (application-operation--tool-context application)))
-         (ui                (and (slot-boundp application 'ui)
-                                (application-ui application)))
-         (previous-activity (and ui (terminal-ui-local-activity ui)))
          (result
-           (unwind-protect
-                (progn
-                  (when ui
-                    (application-set-local-activity
-                     application (format nil "running ~A" canonical-name)))
-                  (application-operation--call-tool
-                   tool-context tool arguments
-                   :registry (or (tool-context-registry tool-context)
-                                 (application-tool-registry application))))
-             (when ui
-               (application-set-local-activity application previous-activity)))))
+           (application-operation--call-tool
+            tool-context tool arguments
+            :registry (or (tool-context-registry tool-context)
+                          (application-tool-registry application)))))
     (when *application-lisp-tool-results*
       (let ((content (tool-result-content result)))
         (setf (gethash content *application-lisp-tool-results*)

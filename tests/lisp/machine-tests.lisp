@@ -14,9 +14,6 @@
 (defvar *lisp-machine-test-activity* nil
   "Local activity captured from inside one explicit active-image evaluation.")
 
-(defvar *lisp-machine-test-interactive-p* nil
-  "Whether explicit terminal Lisp observed interactive command context.")
-
 (-> lisp-machine-tests--debugger-session () application-debugger-session)
 (defun lisp-machine-tests--debugger-session ()
   "Capture a detached diagnosis session through the live debugger adapter."
@@ -303,40 +300,6 @@
                                                :validate          t
                                                :if-does-not-exist ':ignore))))
       (application-command--registry-restore snapshot)))
-  nil)
-
-(-> test-application-lisp-activity () null)
-(defun test-application-lisp-activity ()
-  "Test local evaluation remains visible without replacing provider activity."
-  (multiple-value-bind (application root)
-      (lisp-machine-tests--application)
-    (let ((ui (application-ui application)))
-      (unwind-protect
-           (progn
-             (terminal-ui-start ui)
-             (terminal-ui-set-status ui "provider active")
-             (setf *lisp-machine-test-activity* nil
-                   *lisp-machine-test-interactive-p* nil)
-             (test-assert
-              (eq (application-run-lisp-input
-                   application
-                   "(progn (setf *lisp-machine-test-activity* (terminal-ui-local-activity (application-ui *application-operation-application*))) (setf *lisp-machine-test-interactive-p* *application-command-interactive-p*))")
-                  ':continue)
-              "explicit local Lisp completes beside provider activity")
-             (test-assert
-              (and (string= *lisp-machine-test-activity*
-                            "evaluating local Lisp")
-                   *lisp-machine-test-interactive-p*
-                   (string= (terminal-ui-status ui) "provider active")
-                   (null (terminal-ui-local-activity ui)))
-              "local Lisp receives interactive context without clobbering status"))
-        (ignore-errors (terminal-ui-stop ui))
-        (ignore-errors
-          (tool-registry-close-runtime-state
-           (application-tool-registry application)))
-        (platform-delete-directory-tree *platform* root
-                                        :validate          t
-                                        :if-does-not-exist ':ignore))))
   nil)
 
 

@@ -589,82 +589,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      "session permission modes with a workspace sandbox"))
   nil)
 
-(-> test-automatic-permission-presentation () null)
-(defun test-automatic-permission-presentation ()
-  "Show judging during inference and attach its verdict across unrelated notices."
-  (with-test-configuration (configuration)
-    (let* ((ui           (fullscreen-test--ui (make-instance 'recording-terminal :columns 100 :rows 40)))
-           (conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration
-                                         :conversation conversation :ui ui
-                                         :tool-registry             (make-default-tool-registry)
-                                         :provider                  (make-instance 'rlm-inference-test-provider :results nil)))
-           (directory    (config :working-directory configuration))
-           (calls        0)
-           (context      (make-instance 'tool-context :conversation conversation :call-id "judged"
-                                         :command-authorization-function
-                                         (lambda (command directory)
-                                           (application--auto-command-permission application command directory)))))
-      (with-terminal-ui (active ui)
-        (dolist (identifier '("judged" "other"))
-          (terminal-ui-present-records
-           active
-           (list (application--record-presentation
-                  application
-                  (list :provider-item :seq (if (equal identifier "judged") 1 2)
-                        :wire-json     (json-encode
-                                        (agent-test-call :call-id identifier :namespace "shell" :name "run"
-                                                         :arguments (json-encode
-                                                                     (json-object "command" "printf judged")))))))))
-        (terminal-ui-set-status active "running shell.run")
-        (terminal-ui-set-local-activity active "local work")
-        (let ((started-at (terminal-ui-status-started-at active)))
-          (test-call-with-function-replacements
-           (list (list 'permissions-model-classify-command
-                       (lambda (command directory &key provider configuration sandbox-available-p user-instructions)
-                         (declare (ignore command directory provider configuration sandbox-available-p user-instructions))
-                         (incf calls)
-                         (test-assert (search "judging" (terminal--spans-text
-                                                         (terminal-ui--status-row-at active
-                                                                                    (funcall (terminal-ui-clock-function active))
-                                                                                    100)))
-                                      "The bottom modeline displays judging while inference is pending.")
-                         (test-assert (eq context *tool-authorization-context*)
-                                      "Permission inference retains the exact invoking context.")
-                         (application-present application "cache miss notice")
-                         (values ':full-access "allowed"))))
-           (lambda ()
-             (test-assert (eq ':full-access (tool-context-authorize-command context "printf judged" directory))
-                          "Automatic authorization applies its classified decision.")
-             (let ((other (make-instance 'tool-context :conversation conversation :call-id "other"
-                                                       :command-authorization-function
-                                                       (lambda (command directory)
-                                                         (application--auto-command-permission application command directory)))))
-               (tool-context-authorize-command other "printf judged" directory))))
-          (test-assert (and (= calls 1) (null (terminal-ui-judgments active))
-                            (= started-at (terminal-ui-status-started-at active))
-                            (equal "local work" (terminal-ui-local-activity active)))
-                       "Cached decisions skip judging, and inference preserves unrelated activity clocks."))
-        (let* ((viewport (fullscreen-terminal-ui-viewport active))
-               (first    (clinedi:transcript-viewport-chunk-text viewport 0))
-               (second   (clinedi:transcript-viewport-chunk-text viewport 1))
-               (notice   (clinedi:transcript-viewport-chunk-text viewport 2)))
-          (test-assert (and (= 3 (fullscreen-test--chunk-count active))
-                            (search "auto-permission full access" first)
-                            (search "auto-permission full access" second)
-                            (equal "· cache miss notice" (string-trim '(#\Newline) notice)))
-                       "Identical commands retain their own verdicts, separate from the cache notice."))
-        (terminal-ui-present-records
-         active (list (application--record-presentation
-                       application (list :tool-result :seq 3 :call-id "judged" :tool "shell.run"
-                                         :status ':ok :output "done"))))
-        (dolist (width '(40 100))
-          (terminal-ui-resize active width :rows 40)
-          (test-assert (search "auto-permission" (clinedi:transcript-viewport-chunk-text
-                                                  (fullscreen-terminal-ui-viewport active) 0))
-                       "A folded result and resize preserve its attached verdict."))
-        (test-assert (null *tool-authorization-context*) "Authorization restores the caller's context.")))))
-
 (-> test-end-of-input-open-instruction () null)
 (defun test-end-of-input-open-instruction ()
   "Report how to reopen the last attached channel when the terminal input ends."
@@ -2309,7 +2233,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> test-compaction-presentation-lifecycle () null)
 (defun test-compaction-presentation-lifecycle ()
-  "Test compaction event presentation and every defensive cleanup boundary."
+  "Test that failures of a compaction and of a turn propagate and clear the compaction state."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
          (conversation
@@ -2345,82 +2269,13 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (progn
            (terminal-ui-start ui)
            (conversation-append-user-message conversation "history to compact")
-           (setf (conversation-last-total-tokens conversation) 262500)
-           (application-refresh-context-meter application)
-           (test-assert
-            (and (< (terminal-ui-context-used ui) 262500)
-                 (terminal-ui-context-estimated-p ui)
-                 (= (terminal-ui-context-window ui) 272000)
-                 (= (terminal-ui-context-compaction-limit ui) 217600))
-            "application refresh estimates unverified provider usage for the idle meter")
-           (setf (conversation-resumed-p conversation) t)
-           (application-refresh-context-meter application)
-           (test-assert
-            (and (< (terminal-ui-context-used ui) 262500)
-                 (terminal-ui-context-estimated-p ui))
-            "resumed historical usage is not trusted by the current context meter")
-           (setf (conversation-resumed-p conversation) nil)
-           (test-assert
-            (search (config :model configuration)
-                    (terminal-ui--raw-spans-text
-                     (terminal-ui-idle-status-details ui)))
-            "application refresh projects static model details into the idle row")
-           (let* ((observer (application-agent-observer application))
-                  (send-status
-                    (callback-agent-observer-status-callback observer)))
-             (setf (conversation-last-total-tokens conversation) 525000)
-             (funcall send-status :provider-request-completed nil)
-             (test-assert (and (< (terminal-ui-context-used ui) 525000)
-                               (terminal-ui-context-estimated-p ui))
-                          "provider completion does not trust an unverified usage report")
-             (setf (conversation-last-total-tokens conversation) 262500)
-             (funcall send-status :compaction-started nil)
-             (test-assert
-              (and (terminal-ui-compacting-p ui)
-                   (string= (terminal-ui-status ui)
-                            "compacting the conversation"))
-              "the compaction event enables its indicator and activity phase")
-             (let* ((rows (terminal-ui--prompt-prefix-rows ui 0))
-                    (text (terminal--spans-text (second rows))))
-               (test-assert (and (search "REPL" text) (search "COMPACTING" text)
-                                 (not (search "ctx" text :test #'char-equal))
-                                 (= 1 (count-if (lambda (row) (search "COMPACTING" (terminal--spans-text row)))
-                                                rows)))
-                            "The compaction label replaces the context meter in the modeline."))
-             (conversation-append-provider-metadata
-              conversation
-              (list :compaction ':summary :usage '(("total_tokens" 270000))))
-             (conversation-append-summary conversation (make-continuation :intent "retained handoff"))
-             (funcall send-status :compaction-completed nil)
-             (test-assert (not (terminal-ui-compacting-p ui))
-                          "completion removes the compaction indicator")
-             (test-assert (and (plusp (terminal-ui-context-used ui))
-                               (< (terminal-ui-context-used ui) 262500)
-                               (terminal-ui-context-estimated-p ui))
-                          "compaction completion estimates retained context, not compaction spend")
-             (conversation-append-provider-metadata
-              conversation (list :usage '(("total_tokens" 24000))))
-             (funcall send-status :provider-request-completed nil)
-             (test-assert (and (plusp (terminal-ui-context-used ui))
-                               (< (terminal-ui-context-used ui) 24000)
-                               (terminal-ui-context-estimated-p ui))
-                          "an unverified provider report cannot replace the retained-context estimate")
-             (funcall send-status :compaction-started nil)
-             (funcall send-status :turn-completed nil)
-             (test-assert (and (not (terminal-ui-compacting-p ui))
-                               (null (terminal-ui-status ui)))
-                          "turn completion defensively clears compaction state"))
            (let ((failure nil))
              (handler-case
                  (application-compact application)
                (simple-error (condition)
                  (setf failure condition)))
              (test-assert failure
-                          "manual compaction preserves its provider failure")
-             (test-assert (and (not (terminal-ui-compacting-p ui))
-                               (null (terminal-ui-compaction-started-at ui))
-                               (null (terminal-ui-status ui)))
-                          "manual compaction failure clears every live indicator"))
+                          "manual compaction preserves its provider failure"))
            (application-set-compacting application t)
            (let ((failure nil))
              (handler-case
@@ -2429,10 +2284,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                  (setf failure condition)))
              (test-assert failure
                           "turn execution preserves its provider failure")
-             (test-assert (and (not (application-compacting-p application))
-                               (not (terminal-ui-compacting-p ui))
-                               (null (terminal-ui-compaction-started-at ui))
-                               (null (terminal-ui-status ui)))
+             (test-assert (not (application-compacting-p application))
                           "turn unwind cleanup removes stale compaction state")))
       (ignore-errors (terminal-ui-stop ui))
       (ignore-errors (tool-registry-close-runtime-state registry))
@@ -2868,11 +2720,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                                  :validate t :if-does-not-exist ':ignore)))))
     (call-with-busy-workspace
      (lambda (&key application controller agent root)
-       (application-input-controller--handle-submission controller "(cwd)")
-       (test-assert
-        (search (namestring root)
-                (recording-terminal-output (terminal-ui-terminal (application-ui application))))
-        "an argument-free cwd reports immediately during a turn")
        (application-input-controller--handle-submission controller "(cwd \"one/\")")
        (application-input-controller--handle-submission controller "(cwd \"two/\")")
        (test-assert
@@ -5264,21 +5111,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
                             (world-repository-group-directory group)))
               "a cwd command durably moves the channel into the selected repository group"))
            (test-assert
-            (search (format nil "working directory is now ~A"
-                            (namestring (truename workspace)))
-                    (recording-terminal-output terminal))
-            "(cwd pathname) presents the selected workspace")
-           (test-assert
             (eq (application-run-lisp-input application "(cwd)") ':continue)
             "(cwd) reports the workspace")
            (test-assert
             (null (application-operation-call application "cwd"))
             "(cwd) without a path reports status")
-           (test-assert
-            (search (format nil "working directory: ~A"
-                            (namestring (truename workspace)))
-                    (recording-terminal-output terminal))
-            "omitted native paths preserve the status operation")
            (let ((evaluation
                    (application-lisp-evaluate
                     (format nil "(cwd #P~S)" (namestring lisp-workspace))
@@ -5438,10 +5275,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    (string= (getf preferences :reasoning-effort)
                             "medium"))
               "model commands persist both choices as global defaults"))
-           (test-assert
-            (search "chatgpt/gpt-5.6-luna with reasoning effort medium"
-                    (recording-terminal-output terminal))
-            "model commands report the complete selection")
            (test-assert (handler-case
                             (progn
                               (application-set-model application "gpt-4")

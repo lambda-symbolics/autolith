@@ -523,10 +523,8 @@ of restart names and the selected restart name."
 (-> application-lisp--present-source (application string) null)
 (defun application-lisp--present-source (application source)
   "Present admitted Lisp SOURCE as one input record."
-  (if (application-hosted-p application)
-      (application-transcript-local application :kind ':input
-                                              :data   (application-transcript--text ':lisp source))
-      (application-present application (application-lisp--source-entry source)))
+  (application-transcript-local application :kind ':input
+                                          :data   (application-transcript--text ':lisp source))
   nil)
 
 (-> application-lisp--publish-output (application application-lisp-evaluation) null)
@@ -567,9 +565,7 @@ Publish the rendered values on success or the message on failure or cancellation
   (let* ((result-entry (application-lisp--result-entry evaluation))
          (status       (application-lisp-evaluation-status evaluation))
          (result       (terminal--spans-text result-entry)))
-    (if (application-hosted-p application)
-        (application-lisp--publish-output application evaluation)
-        (application-present application result-entry))
+    (application-lisp--publish-output application evaluation)
     (conversation-append-user-operation
      (application-conversation application)
      :kind   ':lisp
@@ -595,20 +591,17 @@ evaluation results before durable retention so a persistence failure cannot
 conceal local side effects. The persistence failure still propagates to the
 caller."
   (application-lisp--present-source application source)
-  (application-set-local-activity application "evaluating local Lisp")
   (let ((evaluation
-          (unwind-protect
-               (let ((*application-local-user-evaluation-p*               t)
-                     (*application-command-interactive-p*                 interactive-p)
-                     (*application-user-operation-recording-suppressed-p* t))
-                 (application-lisp-evaluate
-                  source
-                  :application      application
-                  :restart-selector (and interactive-p
-                                         (lambda (condition restarts)
-                                           (application-lisp--select-restart
-                                            application condition restarts)))))
-            (application-set-local-activity application nil))))
+          (let ((*application-local-user-evaluation-p*               t)
+                (*application-command-interactive-p*                 interactive-p)
+                (*application-user-operation-recording-suppressed-p* t))
+            (application-lisp-evaluate
+             source
+             :application      application
+             :restart-selector (and interactive-p
+                                    (lambda (condition restarts)
+                                      (application-lisp--select-restart
+                                       application condition restarts)))))))
     (application-lisp--finish-input application source evaluation)))
 
 (-> application-lisp--value-columns ((option application)) (integer 1))

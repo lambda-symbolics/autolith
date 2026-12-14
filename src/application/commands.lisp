@@ -1923,17 +1923,10 @@ ALLOW-DIRTY-P permits uncommitted source changes and marks the generation dirty.
 
 (-> application-set-terminal-theme (application keyword) null)
 (defun application-set-terminal-theme (application name)
-  "Save the terminal theme NAME in the configuration of APPLICATION.
-Publish the updated state for hosted clients or install the theme locally."
+  "Save the terminal theme NAME in the configuration of APPLICATION and publish the state."
   (terminal-theme-find name)
   (setf (config :terminal-theme (application-configuration application)) name)
-  (cond
-    ((application-hosted-p application)
-     (application-clients-publish-state application))
-    ((and (slot-boundp application 'ui) (application-ui application))
-     (terminal-ui-set-theme (application-ui application) name))
-    (t
-     (terminal-theme-install name)))
+  (application-clients-publish-state application)
   nil)
 
 (-> application--refresh-modeline (application) null)

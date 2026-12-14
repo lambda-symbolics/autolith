@@ -1400,25 +1400,14 @@ the cache. External files are sampled at these boundaries."
 
 (-> application-refresh-context-meter (application) null)
 (defun application-refresh-context-meter (application)
-  "Refresh the context estimate and the standalone context meter."
+  "Refresh the cached context estimate of APPLICATION."
   (when (and (slot-boundp application 'ui)
+             (application-ui application)
              (slot-boundp application 'configuration)
-             (slot-boundp application 'conversation))
-    (let ((ui (application-ui application)))
-      (when ui
-        (let* ((configuration (application-configuration application))
-               (context-p     (and (not (conversation-inbox-p (application-conversation application)))
-                                   (configuration-model-selected-p configuration))))
-          (multiple-value-bind (used estimated-p)
-              (if context-p (application-context-usage application) (values nil nil))
-            (unless (application-hosted-p application)
-              (setf (terminal-ui-status-position-suppressed-p ui)
-                    (not (configuration-model-selected-p configuration)))
-              (terminal-ui-set-idle-status-details ui (application--status-details application))
-              (terminal-ui-set-context-usage
-               ui :used used :estimated-p estimated-p
-               :window           (when context-p (config :context-window configuration))
-               :compaction-limit (when context-p (configuration-compaction-token-limit configuration)))))))))
+             (slot-boundp application 'conversation)
+             (not (conversation-inbox-p (application-conversation application)))
+             (configuration-model-selected-p (application-configuration application)))
+    (application-context-usage application))
   nil)
 
 (-> application--install-configuration
@@ -2633,11 +2622,9 @@ A channel message shows its sender and channel instead of an operation."
          (terminal-span ':notice "└ "))
    entry))
 
-(-> application-present
-    (application (or string list) &key (:identifier t) (:group t) (:metadata list)
-                                      (:transcript-p boolean)) boolean)
-(defun application-present (application entry &key identifier group metadata (transcript-p t))
-  "Append a local notice. Omit semantic publication when TRANSCRIPT-P is false."
+(-> application-present (application (or string list) &key (:group t) (:transcript-p boolean)) boolean)
+(defun application-present (application entry &key group (transcript-p t))
+  "Publish ENTRY as a notice of APPLICATION. Does not publish it if TRANSCRIPT-P is false. Returns true."
   (let* ((ui    (application-ui application))
          (entry (if (stringp entry) (terminal-notice-line entry) entry))
          (invocation
@@ -2658,31 +2645,9 @@ A channel message shows its sender and channel instead of an operation."
         (push (entry-text) *application-command-presentation-text*)))
     (when (and entry transcript-p)
       (application-transcript-local application :kind ':notice :data (application-transcript--notice presented-entry)))
-    (if (or (null ui) (application-hosted-p application))
-        (progn
-          (when invocation
-            (setf *application-command-presentation-pending-p* nil))
-          t)
-        (with-terminal-ui-locked (ui)
-          (let* ((identifier
-                   (or identifier
-                       (list :presentation (incf (application-presentation-counter application)))))
-                 (emitted-p
-                   (if metadata
-                       (let ((markdown (getf metadata :markdown)))
-                         (when (and invocation markdown)
-                           (setf markdown (copy-list markdown)
-                                 (getf markdown :header)
-                                 (application--command-presentation-entry invocation (getf markdown :header))
-                                 metadata (list* :markdown markdown metadata)))
-                         (plusp (terminal-ui-present-records
-                                 ui (list (list identifier presented-entry
-                                                (append metadata (list :group (unless invocation group))))))))
-                       (terminal-ui-append-finalized
-                        ui identifier presented-entry :group (unless invocation group)))))
-            (when (and invocation emitted-p)
-              (setf *application-command-presentation-pending-p* nil))
-            emitted-p)))))
+    (when invocation
+      (setf *application-command-presentation-pending-p* nil))
+    t))
 
 (-> application--record-sequence (list) (option integer))
 (defun application--record-sequence (record)
@@ -3133,44 +3098,25 @@ A channel message shows its sender and channel instead of an operation."
 
 (-> application-set-compacting (application boolean) null)
 (defun application-set-compacting (application compacting-p)
-  "Set the local compaction indicator and publish an actual state change."
+  "Set the compaction state of APPLICATION and publish an actual change."
   (let ((changed-p nil))
     (with-lock-held ((application-task-presentation-lock application))
       (unless (eq compacting-p (application-compacting-p application))
         (setf (slot-value application 'compacting-p) compacting-p
-              changed-p t)
-        (when-let ((ui (and (not (application-hosted-p application))
-                           (slot-boundp application 'ui) (application-ui application))))
-          (terminal-ui-set-compacting ui compacting-p))))
+              changed-p t)))
     (when changed-p
       (application-clients-publish-state application)))
   nil)
 
-(-> application-set-activity (application (option string)) terminal-ui)
+(-> application-set-activity (application (option string)) null)
 (defun application-set-activity (application status)
   "Set APPLICATION's timed STATUS and snapshot its contextual details once."
   (application-refresh-context-meter application)
   (let ((worked (and status (application--worked-seconds application))))
     (setf (application-activity application) (and status (list status (get-internal-real-time) worked)))
     (when (application-clients-attached-p application)
-      (application-clients-publish-state application))
-    (let ((ui (application-ui application)))
-      (unless (application-hosted-p application)
-        (terminal-ui-set-status ui status
-                                :details        (and status (cons (terminal-span ':status-dim "  ")
-                                                                  (terminal-ui-idle-status-details ui)))
-                                :worked-seconds worked))
-      ui)))
-
-(-> application-set-local-activity
-    (application (option string))
-    terminal-ui)
-(defun application-set-local-activity (application activity)
-  "Set APPLICATION's explicit local Lisp ACTIVITY without replacing agent status."
-  (let ((ui (application-ui application)))
-    (unless (application-hosted-p application)
-      (terminal-ui-set-local-activity ui activity))
-    ui))
+      (application-clients-publish-state application)))
+  nil)
 
 (-> application-thinking-label () string)
 (defun application-thinking-label ()
@@ -3194,20 +3140,9 @@ A channel message shows its sender and channel instead of an operation."
                           :details (conversation--bounded-tool-details (getf details :details))
                           :output  (or (getf details :output) ""))))
     (when tool
-      (if (and (not (application-hosted-p application))
-               (terminal-ui-fullscreen-p (application-ui application))
-               (non-empty-string-p call-id))
-          (let ((presentation (application--record-presentation application record)))
-            (when presentation
-              (setf (first presentation)
-                    (list :transient-tool-result
-                          (conversation-identifier (application-conversation application))
-                          call-id))
-              (plusp (terminal-ui-present-records
-                      (application-ui application) (list presentation)))))
-          (let* ((entry    (application-tool-result-entry tool application record))
-                 (metadata (application--record-entry-semantics record entry)))
-            (application-present application entry :group (getf metadata :group)))))))
+      (let* ((entry    (application-tool-result-entry tool application record))
+             (metadata (application--record-entry-semantics record entry)))
+        (application-present application entry :group (getf metadata :group))))))
 
 (-> application--skill-load-result-details
     (t)
@@ -3379,9 +3314,7 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                (application-present
                 application (application--knowledge-changes-notice (getf details :count) :ids (getf details :ids))))
               (:annealing-completed
-               (application-present
-                application (application--annealing-completion-entry details)
-                :identifier (list ':annealing (getf details :identifier))))
+               (application-present application (application--annealing-completion-entry details)))
               (:plan-changes
                (application-present
                 application

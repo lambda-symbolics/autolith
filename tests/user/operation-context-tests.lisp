@@ -663,11 +663,10 @@
 
 (-> test-user-operation-retention-failure () null)
 (defun test-user-operation-retention-failure ()
-  "Test completed Lisp remains visible when durable operation retention fails."
+  "Test that a retention failure propagates after the side effects of the completed Lisp."
   (multiple-value-bind (application root)
       (lisp-machine-tests--application)
     (let* ((ui           (application-ui application))
-           (terminal     (terminal-ui-terminal ui))
            (conversation (application-conversation application))
            (propagated-p nil))
       (unwind-protect
@@ -696,10 +695,8 @@
              (test-assert
               (and propagated-p
                    (eq *lisp-machine-test-activity* ':changed)
-                   (search ":COMPLETED"
-                           (recording-terminal-output terminal))
                    (null (conversation-user-operation-snapshot conversation)))
-              "a retention failure propagates after completed side effects and results are visible"))
+              "a retention failure propagates after completed side effects"))
         (setf *lisp-machine-test-value* nil
               *lisp-machine-test-activity* nil)
         (ignore-errors (terminal-ui-stop ui))
