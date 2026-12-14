@@ -2500,10 +2500,11 @@ Each entry in MENTIONS contains a name, a style, and optionally a participant ID
   "Return streamed ROWS as plain output, styled output, and click regions.
 
 Every row ends on a fresh line and regions index the plain output."
-  (let ((plain-stream   (make-string-output-stream))
-        (display-stream (make-string-output-stream))
-        (regions        nil)
-        (offset         0))
+  (let* ((styled-p       (terminal-styled-p terminal))
+         (plain-stream   (make-string-output-stream))
+         (display-stream (when styled-p (make-string-output-stream)))
+         (regions        nil)
+         (offset         0))
     (dolist (row rows)
       (let* ((safe-row
                (loop for item in row
@@ -2511,16 +2512,18 @@ Every row ends on a fresh line and regions index the plain output."
                                 item (sanitize-text (termdown:item-text item) :single-line-p t))))
              (plain (terminal--spans-text safe-row)))
         (write-string plain plain-stream)
-        (write-string (terminal--render-spans terminal safe-row) display-stream)
         (write-char #\Newline plain-stream)
-        (write-char #\Newline display-stream)
-        (setf regions
-              (append regions
-                      (termdown:widget-regions safe-row :start offset)))
+        (when display-stream
+          (write-string (terminal--render-spans terminal safe-row) display-stream)
+          (write-char #\Newline display-stream))
+        (when (some #'termdown:widget-p safe-row)
+          (dolist (region (termdown:widget-regions safe-row :start offset))
+            (push region regions)))
         (incf offset (1+ (length plain)))))
-    (values (get-output-stream-string plain-stream)
-            (get-output-stream-string display-stream)
-            regions)))
+    (let ((plain (get-output-stream-string plain-stream)))
+      (values plain
+              (if display-stream (get-output-stream-string display-stream) plain)
+              (nreverse regions)))))
 
 (defgeneric terminal-ui-stream-update (ui &key rows tail)
   (:documentation
@@ -2681,17 +2684,21 @@ other groups end with one newline. This formatter does not change UI."
                        (list (terminal-span ':plain entry))
                        entry))
          (plain    (terminal--spans-text spans))
-         (display  (terminal--render-spans terminal spans))
-         (regions  (termdown:widget-regions spans)))
-    (unless (and (plusp (length plain))
-                 (char= (char plain (1- (length plain))) #\Newline))
-      (setf plain (concatenate 'string plain (string #\Newline))
-            display (concatenate 'string display (string #\Newline))))
-    (if group
+         (styled-p (terminal-styled-p terminal))
+         (display  (if styled-p (terminal--render-spans terminal spans) plain))
+         (regions  (when (some #'termdown:widget-p spans) (termdown:widget-regions spans)))
+         (newlines (+ (if (and (plusp (length plain))
+                              (char= (char plain (1- (length plain))) #\Newline))
+                          0
+                          1)
+                      (if group 0 1))))
+    (if (zerop newlines)
         (values plain display regions)
-        (values (concatenate 'string plain (string #\Newline))
-                (concatenate 'string display (string #\Newline))
-                regions))))
+        (let* ((suffix (make-string newlines :initial-element #\Newline))
+               (text   (concatenate 'string plain suffix)))
+          (values text
+                  (if styled-p (concatenate 'string display suffix) text)
+                  regions)))))
 
 (-> terminal-ui-refresh-size
     (terminal-ui (option function))

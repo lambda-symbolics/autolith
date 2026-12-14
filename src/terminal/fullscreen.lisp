@@ -236,8 +236,8 @@ screen after leaving the alternate buffer."
                       (terminal--render-spans (terminal-ui-terminal ui) spans)
                       (termdown:widget-regions spans))
               (terminal-ui--finalized-content ui spans :group (getf record :group)))
-        (values (concatenate 'string prefix text)
-                (concatenate 'string prefix display)
+        (values (if (zerop (length prefix)) text (concatenate 'string prefix text))
+                (if (zerop (length prefix)) display (concatenate 'string prefix display))
                 (termdown:shift-regions regions (length prefix))
                 tail)))))
 

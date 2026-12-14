@@ -136,7 +136,8 @@
                  (append (getf record :annotations) (getf record :handoff)))
                 entry)
          :group (getf record :group))
-      (values (concatenate 'string prefix text) (concatenate 'string prefix display)
+      (values (if (zerop (length prefix)) text (concatenate 'string prefix text))
+              (if (zerop (length prefix)) display (concatenate 'string prefix display))
               (termdown:shift-regions regions (length prefix)) nil))))
 
 (-> terminal-ui-fullscreen--record-source-characters (list) (integer 0))
@@ -325,9 +326,11 @@
               (terminal-ui--remember-finalized ui (list identifier) :note-output-p nil))
             display))))))
 
-(-> terminal-ui-fullscreen--apply-presentations (fullscreen-terminal-ui list) string)
-(defun terminal-ui-fullscreen--apply-presentations (ui presentations)
-  "Apply ordered semantic PRESENTATIONS inside the current publication transaction."
+(-> terminal-ui-fullscreen--apply-presentations
+    (fullscreen-terminal-ui list &key (:collect-output-p boolean)) string)
+(defun terminal-ui-fullscreen--apply-presentations (ui presentations &key (collect-output-p t))
+  "Apply ordered semantic PRESENTATIONS inside the current publication transaction.
+Return appended display text if COLLECT-OUTPUT-P is true, or an empty string."
   (with-output-to-string (output)
     (dolist (presentation presentations)
       (destructuring-bind (identifier entry metadata) presentation
@@ -343,11 +346,12 @@
                                 (terminal-ui-fullscreen--restore-outcome ui identifier metadata))))
                 (cond
                   (restored
-                   (write-string restored output))
+                   (when collect-output-p
+                     (write-string restored output)))
                   (entry
-                   (write-string (terminal-ui-fullscreen--append-entry
-                                  ui identifier entry :metadata metadata)
-                                 output)))))))))))
+                   (let ((display (terminal-ui-fullscreen--append-entry ui identifier entry :metadata metadata)))
+                     (when collect-output-p
+                       (write-string display output)))))))))))))
 
 (defmethod terminal-ui-present-records ((ui fullscreen-terminal-ui) presentations)
   "Publish individually replaceable records with one paint, or queue them during direct I/O."
