@@ -1366,6 +1366,7 @@ its parenthesis open, and are dropped once the name closes it itself."
         (terminal-ui-compacting-p ui)
         (terminal-ui--command-presentation-activities ui)
         (terminal-ui-agent-activities ui)
+        (terminal-ui-preview-function ui)
         (terminal-ui-preview-rows ui)
         (terminal-ui-stream-tail ui)))))
 
@@ -3251,6 +3252,19 @@ Return the number of records emitted or used."))
          when entry
            collect presentation)))
 
+(defmethod terminal-ui-preview-rows :around ((ui terminal-ui))
+  "Return current transient rows under the presentation lock."
+  (with-terminal-ui-locked (ui)
+    (if-let ((function (terminal-ui-preview-function ui)))
+      (funcall function)
+      (call-next-method))))
+
+(defmethod (setf terminal-ui-preview-rows) :around (rows (ui terminal-ui))
+  "Replace transient ROWS and release any deferred layout function."
+  (with-terminal-ui-locked (ui)
+    (prog1 (call-next-method rows ui)
+      (setf (terminal-ui-preview-function ui) nil))))
+
 (defgeneric terminal-ui-set-preview-rows (ui rows)
   (:documentation
    "Replace UI's transient styled ROWS shown above the composer."))
@@ -3263,7 +3277,7 @@ Return the number of records emitted or used."))
            :operation ':set-preview
            :cause     nil))
   (with-terminal-ui-locked (ui)
-    (unless (equal rows (terminal-ui-preview-rows ui))
+    (when (or (terminal-ui-preview-function ui) (not (equal rows (terminal-ui-preview-rows ui))))
       (setf (terminal-ui-preview-rows ui) rows)
       (terminal-ui--paint-live ui)))
   ui)

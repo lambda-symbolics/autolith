@@ -465,6 +465,11 @@ hide its side panel while such frames show, as during the boot screen."))
     :accessor      terminal-ui-preview-rows
     :type          list
     :documentation "Transient styled rows shown in the live region, never scrollback.")
+   (preview-function
+    :initform      nil
+    :accessor      terminal-ui-preview-function
+    :type          (option function)
+    :documentation "An optional function that returns the current transient styled rows.")
    (queued-input-previews
     :initform      nil
     :accessor      terminal-ui-queued-input-previews

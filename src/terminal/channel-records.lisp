@@ -4,6 +4,7 @@
   "The owned semantic record and retained rendering state for one transcript block."
   (record nil :type list)
   (layout nil :type list)
+  (preview-layout nil :type list)
   (buffer nil :type (option string))
   (head 0 :type (integer 0))
   (sanitized-buffer nil :type (option string))
@@ -451,6 +452,8 @@ Commit parser offsets after successful replacement."
   (when-let ((block (shiftf (terminal-channel-records-preview renderer) nil)))
     (let ((ui (terminal-channel-records-ui renderer))
           (id (getf (terminal-channel-block-record block) :id)))
+      (setf (terminal-ui-preview-rows ui) nil
+            (terminal-channel-block-preview-layout block) nil)
       (setf (gethash id (terminal-channel-records-resident renderer)) block)
       (terminal-ui-fullscreen--apply-presentations ui (list (terminal-channel-records--presentation renderer block)))))
   nil)
@@ -684,7 +687,9 @@ For script output, omit characters that were already printed from a stream."
     (dolist (id removed)
       (when (and (terminal-channel-records-preview renderer)
                  (eq (gethash id streams) (terminal-channel-records-preview renderer)))
-        (setf (terminal-channel-records-preview renderer) nil))
+        (setf (terminal-channel-records-preview renderer) nil)
+        (when (typep ui 'fullscreen-terminal-ui)
+          (setf (terminal-ui-preview-rows ui) nil)))
       (remhash id streams))
     (cond
       ((not (typep ui 'fullscreen-terminal-ui))
@@ -695,16 +700,30 @@ For script output, omit characters that were already printed from a stream."
        (terminal-channel-records--settle renderer records removed))))
   nil)
 
+(-> terminal-channel-records--preview-rows (terminal-channel-records terminal-channel-block) list)
+(defun terminal-channel-records--preview-rows (renderer block)
+  "Return the preview of BLOCK at the current source offsets and width."
+  (let* ((presenter (terminal-channel-records-presenter renderer))
+         (record    (terminal-channel-block-record block))
+         (data      (getf record :data))
+         (key       (list (getf data :start) (getf data :end)
+                          (application--transcript-columns presenter) *application-reasoning-preview-row-limit*))
+         (cache     (terminal-channel-block-preview-layout block)))
+    (if (equal key (getf cache :key))
+        (getf cache :rows)
+        (let ((rows (application--reasoning-preview-rows presenter (terminal-channel-records--text record))))
+          (setf (terminal-channel-block-preview-layout block) (list :key key :rows rows))
+          rows))))
+
 (-> terminal-channel-records--publish (terminal-channel-records) null)
 (defun terminal-channel-records--publish (renderer)
   "Paint the updated transcript of an active fullscreen view."
   (let ((ui (terminal-channel-records-ui renderer)))
     (when (typep ui 'fullscreen-terminal-ui)
-      (setf (terminal-ui-preview-rows ui)
-            (when-let ((block (terminal-channel-records-preview renderer)))
-              (application--reasoning-preview-rows
-               (terminal-channel-records-presenter renderer)
-               (terminal-channel-records--text (terminal-channel-block-record block)))))
+      (if-let ((block (terminal-channel-records-preview renderer)))
+        (setf (terminal-ui-preview-function ui)
+              (lambda () (terminal-channel-records--preview-rows renderer block)))
+        (setf (terminal-ui-preview-rows ui) nil))
       (when (terminal-ui-started-p ui)
         (terminal-ui--paint-live ui))))
   nil)
@@ -722,6 +741,7 @@ output."
           (terminal-channel-records-preview renderer) nil
           (terminal-channel-records-unmatched renderer) nil)
     (when (typep ui 'fullscreen-terminal-ui)
+      (setf (terminal-ui-preview-rows ui) nil)
       (terminal-channel-records--reset-viewport renderer))
     (terminal-channel-records--insert
      renderer (stable-sort (append streams records nil) #'terminal-channel-records--earlier-p) :quiet-p t)
