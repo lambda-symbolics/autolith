@@ -287,35 +287,27 @@ pending Lisp execution for IDENTIFIER."
               (input      (user-message-input-create
                            :text       (format nil "(~A)" (application-operation-name operation))
                            :submission submission))
+              (work       (list ':client-operation
+                                (make-instance 'application-native-work
+                                               :operation operation
+                                               :arguments decoded
+                                               :input     (user-message-input-copy input))))
               (policy     (when queue-p
                             (application-operation-active-turn-action operation decoded))))
-         (flet ((invoke ()
-                  "Run the operation and prepare the public result."
-                  (let ((result (application-client-operation--invoke-presented operation application decoded)))
-                    (cond
-                      ((and result (json-false-p result))
-                       ':false)
-                      ((or (and result (typep operation 'application-tool-operation))
-                           (typep result '(or hash-table (and vector (not string)))))
-                       (handler-case (application-client--json-data result)
-                         ((or application-client-invalid-argument portable-value-error) ()
-                           '(:error (:message "The operation result cannot be sent.")))))
-                      (t
-                       result)))))
-           (cond
-             ((and (eq policy ':apply)
-                   (typep decoded 'application-command-invocation)
-                   (application-input-controller--schedule-active-apply controller input decoded))
-              ':queued)
-             ((application-input-controller-enqueue-work
-               controller (list ':client-operation #'invoke submission) :idle-only-p (not (eq policy ':apply)))
-              ':queued)
-             ((and (eq policy ':execute)
-                   (with-lock-held ((application-input-controller-lock controller))
-                     (not (application-input-controller-stopping-p controller))))
-              (application-client--start-submission (application-client-hub application) identifier ':client-operation)
-              (application-input-controller--call-submitted-input controller input #'invoke :native-operation-p t)
-              ':admitted))))))))
+          (cond
+            ((and (eq policy ':apply)
+                  (typep decoded 'application-command-invocation)
+                  (application-input-controller--schedule-native-apply controller work))
+             ':queued)
+            ((application-input-controller-enqueue-work controller work :idle-only-p (not (eq policy ':apply)))
+             ':queued)
+            ((and (eq policy ':execute)
+                  (with-lock-held ((application-input-controller-lock controller))
+                    (not (application-input-controller-stopping-p controller))))
+             (application-client--start-submission (application-client-hub application) identifier ':client-operation)
+             (application-input-controller--execute-native-work
+              controller (application-input-controller--native-work work))
+             ':admitted)))))))
 
 
 ;;;; -- Targeted Input Controls --
@@ -335,7 +327,7 @@ pending Lisp execution for IDENTIFIER."
                                  (application-input-controller--steering-work item))
                                 (otherwise
                                  item))
-                   for input = (second work)
+                   for input = (application-input-controller--work-input work)
                    for submission = (if (eq lane ':applying)
                                         (user-message-input-submission input)
                                         (application-input-controller--work-submission work))
@@ -540,7 +532,8 @@ Include RESULT if supplied and encodable, or a public result delivery error."
   (let ((removed-p  nil)
         (delivery-p nil)
         (source-p   nil)
-        (active     nil))
+        (active     nil)
+        (native     nil))
     ;; Hold both locks through queue removal and cancellation of pending delivery.
     (with-lock-held ((application-input-controller-publication-lock controller))
       (with-lock-held ((application-input-controller-lock controller))
@@ -550,14 +543,17 @@ Include RESULT if supplied and encodable, or a public result delivery error."
         (unless active
           (when-let ((entry (application-client--queued-submission controller identifier)))
             (application-client--commit-queue-removal controller entry)
-            (setf removed-p t))
+            (setf removed-p t
+                  native (application-input-controller--native-work (getf entry :item))))
           (setf delivery-p (application-client--request-delivery-cancellation
                             application identifier :removed-p removed-p)))
         (unless (or removed-p delivery-p)
           (setf source-p (application-client--request-source-cancellation application identifier)))))
     (when removed-p
       (unless delivery-p
-        (application-client--settle-submission application identifier ':cancelled))
+        (if native
+            (application-input-controller--settle-native-work controller native :outcome ':cancelled)
+            (application-client--settle-submission application identifier ':cancelled)))
       (handler-case (application-input-controller--publish-counts controller)
         (error ()
           nil)))

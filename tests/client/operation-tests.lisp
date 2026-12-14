@@ -9,6 +9,128 @@
     (world-mux-request-error (condition)
       (world-mux-request-error-code condition))))
 
+(-> client-operation-tests--native-queues () null)
+(defun client-operation-tests--native-queues ()
+  "Test that native results and presentations match on both queues."
+  (with-test-configuration (configuration)
+    (dolist (lane '(:idle :boundary :promoted))
+      (dolist (mode '(:nil :false :vector :unencodable :invalid :failed :cancelled))
+        (let* ((application                            (make-instance 'application :configuration configuration))
+               (controller                             (make-instance 'application-input-controller
+                                                                      :application application :main-thread (current-thread)))
+               (route                                  (make-world-mux-route :principal "native-owner" :connection (make-world-mux-connection)))
+               (hub                                    (application-client-hub application))
+               (events                                 nil)
+               (presentations                          nil)
+               (calls                                  0)
+               (escaped-p                              nil)
+               (publish                                (symbol-function 'application-clients-publish))
+               (*application-client-route*             route)
+               (*application-interaction-owner*        "native-owner")
+               (*application-interaction-operation-id* "native-operation"))
+          (setf (application-input-controller application) controller
+                (client-hub-routes hub) (list route)
+                (application-input-controller-active-p controller) (not (eq lane ':idle)))
+          (test-call-with-function-replacements
+           (list (list 'application-input-controller--publish-counts (constantly nil))
+                 (list 'application-client--persist-queue-locked (constantly t))
+                 (list 'application-world-before-turn (constantly nil))
+                 (list 'application-present
+                       (lambda (candidate spans)
+                         (declare (ignore candidate))
+                         (push spans presentations)))
+                 (list 'application-clients-publish
+                       (lambda (candidate event &rest arguments)
+                         (push event events)
+                         (apply publish candidate event arguments)))
+                 (list 'application-command-execute
+                       (lambda (command candidate invocation)
+                         (declare (ignore command))
+                         (incf calls)
+                         (test-assert (and (eq invocation *application-command-presentation-invocation*)
+                                           (not *application-command-presentation-pending-p*)
+                                           (equal "native-owner" *application-interaction-owner*)
+                                           (eq route *application-client-route*)
+                                           (equal "native-operation" *application-interaction-operation-id*))
+                                      "The submission owner and presentation invocation are bound on both paths.")
+                         (application-present candidate (list (terminal-span ':plain "native result")))
+                         (case mode
+                           (:invalid
+                            (error 'application-command-invalid-choice :message "Synthetic invalid choice."))
+                           (:failed
+                            (error 'configuration-error :message "Synthetic operation failure."))
+                           (otherwise
+                            (values ':continue
+                                    (case mode
+                                      (:false
+                                       (json-false))
+                                      (:vector
+                                       #("value"))
+                                      (:unencodable
+                                       #(:unavailable)))))))))
+           (lambda ()
+             (let* ((reply      (application-client-dispatch application ':invoke
+                                                             '(:operation "permissions" :arguments (:ask))
+                                                             :admit-function
+                                                             (lambda (operation invocation &key queue-p)
+                                                               (application-client-invoke-work application operation invocation :queue-p queue-p))))
+                    (identifier (getf reply :submission-id))
+                    (queue      (if (eq lane ':idle)
+                                    (application-input-controller-work-items controller)
+                                    (application-input-controller-pending-apply-items controller)))
+                    (work       (deque-ref queue 0)))
+               (test-assert (equal identifier (getf (application-input-controller--work-submission work) :id))
+                            "The admitted submission identity is available on both paths.")
+               (test-assert (application-client--queued-submission controller identifier)
+                            "Native queued work can be found for cancellation.")
+               (setf presentations nil)
+               (let ((*application-client-route*             nil)
+                     (*application-interaction-owner*        "other-owner")
+                     (*application-interaction-operation-id* "other-operation"))
+                 (handler-case
+                     (cond
+                       ((eq mode ':cancelled)
+                        (application-client--cancel-submission application controller identifier))
+                       ((eq lane ':boundary)
+                        (application-input-controller--apply-pending-commands controller))
+                       (t
+                        (deque-pop-front queue)
+                        (application-input-controller--run-work controller work)))
+                   (configuration-error ()
+                     (setf escaped-p t))))
+               (let* ((finished (remove-if-not (lambda (event) (eq (first event) ':work-finished)) events))
+                      (data     (rest (first finished)))
+                      (outcome  (case mode
+                                  ((:invalid :failed)
+                                   ':failed)
+                                  (:cancelled
+                                   ':cancelled)
+                                  (otherwise
+                                   ':done)))
+                      (expected (case mode
+                                  (:false
+                                   ':false)
+                                  (:vector
+                                   #("value"))
+                                  (:unencodable
+                                   '(:error (:message "The operation result cannot be sent.")))
+                                  (:invalid
+                                   '(:error (:code :invalid-arguments :message "Invalid command arguments.")))
+                                  (:failed
+                                   '(:error (:message "The operation failed."))))))
+                 (test-assert (and (= 1 (length finished)) (eq outcome (getf data :outcome))
+                                   (eq ':client-operation (getf data :kind))
+                                   (equalp expected (getf data :result))
+                                   (eq (not (eq mode ':cancelled)) (not (null (member :result data))))
+                                   (eq escaped-p (eq mode ':failed))
+                                   (= calls (if (eq mode ':cancelled) 0 1))
+                                   (= (length presentations) calls)
+                                   (every (lambda (spans) (equalp spans (list (terminal-span ':plain "native result"))))
+                                          presentations)
+                                   (not (gethash identifier (client-hub-submissions hub))))
+                            (format nil "The result, presentation and settlement are correct for ~A ~A." lane mode))))))))))
+  nil)
+
 (-> test-client-operation-admission () null)
 (defun test-client-operation-admission ()
   "Test that clients can invoke explicit commands without opening a picker."
@@ -71,6 +193,7 @@
                                           :admit-function #'invoke))))
         (test-assert (equal events '(("example" "chatgpt")))
                      "an interactive client can select a model and provider without an effort picker"))))
+  (client-operation-tests--native-queues)
   nil)
 
 (-> test-client-operation-catalog-authority () null)

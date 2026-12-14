@@ -20,6 +20,28 @@
 (defvar *application-input-applying-items* (make-hash-table :synchronized t)
   "Controller to (configuration snapshot . remaining applies), guarded by its lock.")
 
+(defclass application-native-work ()
+  ((operation
+    :initarg       :operation
+    :reader        application-native-work-operation
+    :type          application-operation
+    :documentation "The admitted operation.")
+   (arguments
+    :initarg       :arguments
+    :reader        application-native-work-arguments
+    :documentation "The decoded arguments of the operation.")
+   (input
+    :initarg       :input
+    :reader        application-native-work-input
+    :type          user-message-input
+    :documentation "The copied input and submission identity.")
+   (state
+    :initform      ':pending
+    :accessor      application-native-work-state
+    :type          (member :pending :running :settled)
+    :documentation "The execution state, guarded by the controller lock."))
+  (:documentation "A prepared native operation for either input queue."))
+
 (defclass application-input-controller ()
   ((application
     :initarg       :application
@@ -329,7 +351,7 @@ With INTERRUPT-P, schedule that delivery even if shutdown preparation fails."
                       (application-input-controller--next-publication-generation-locked
                        controller)
                       t))
-               (setf discarded (deque->list (application-input-controller-pending-apply-items controller))
+               (setf discarded (application-input-controller--pending-interactions-locked controller)
                      cancelled (application-input-controller--clear-queues-locked controller))
                (setf (application-input-controller-stopping-p controller) t
                      (application-deferred-goal-continuation
@@ -1470,18 +1492,16 @@ If REQUIRE-ACTIVE-P is true, require an active turn."
       (terminal-span ':dim
                      (format nil "  ~A"
                              (text-cell-prefix
-                              (sanitize-text (user-message-input-text (second work)) :single-line-p t)
+                              (sanitize-text (user-message-input-text (application-input-controller--work-input work)) :single-line-p t)
                               72))))))
   (application-input-controller--publish-counts controller)
   t)
 
-(-> application-input-controller--schedule-active-apply
-    (application-input-controller (or string user-message-input) application-command-invocation) boolean)
-(defun application-input-controller--schedule-active-apply (controller input invocation)
-  "Queue decoded INVOCATION with INPUT for the active turn of CONTROLLER.
-Return true if the work was accepted."
-  (application-input-controller--enqueue-apply
-   controller (list ':client-operation (user-message-input-copy input) invocation) :require-active-p t))
+(-> application-input-controller--schedule-native-apply
+    (application-input-controller list) boolean)
+(defun application-input-controller--schedule-native-apply (controller work)
+  "Queue prepared native WORK for the active turn of CONTROLLER."
+  (application-input-controller--enqueue-apply controller work :require-active-p t))
 
 (-> application-input-controller--schedule-apply
     (application-input-controller (or string user-message-input)
@@ -1513,6 +1533,13 @@ Return true if the work was accepted."
                     drained))
         drained))))
 
+(-> application-input-controller--pending-interactions-locked (application-input-controller) list)
+(defun application-input-controller--pending-interactions-locked (controller)
+  "Return pending applies and queued native operations under the controller lock."
+  (append (deque->list (application-input-controller-pending-apply-items controller))
+          (remove-if-not #'application-input-controller--native-work
+                         (deque->list (application-input-controller-work-items controller)))))
+
 (-> application-input-controller--discard-pending-interactions (application-input-controller list) null)
 (defun application-input-controller--discard-pending-interactions (controller items)
   "Cancel unstarted picker and native operation submissions in ITEMS."
@@ -1527,10 +1554,8 @@ Return true if the work was accepted."
                 (application-input-controller--finish-picker
                  controller (second item) (application-lisp-evaluation-create :status ':aborted)))))
             (:client-operation
-             (application-clients-publish
-              (application-input-controller-application controller)
-              (list :work-finished :kind ':client-operation
-                    :submission (user-message-input-submission (second item)) :outcome ':cancelled))))
+             (application-input-controller--settle-native-work
+              controller (application-input-controller--native-work item) :outcome ':cancelled :result nil)))
         (error (condition)
           (unless failure
             (setf failure condition)))))
@@ -1553,28 +1578,27 @@ Return true if the work was accepted."
              (loop while items
                  until (with-lock-held ((application-input-controller-lock controller))
                          (application-input-controller-stopping-p controller))
-                 do (destructuring-bind (kind input &optional invocation) (pop items)
-                      (application-input-controller--call-submitted-input
-                       controller input
-                       (lambda ()
-                           (if (application-client--source-cancellation-p
-                                application (getf (user-message-input-submission input) :id) :claim-p t)
-                              ':aborted
-                              (case kind
-                                (:picker
-                                 (let ((*application-lisp-submission-function*
-                                         (lambda () (application-input-controller--apply-picker application invocation))))
-                                   (application-run-lisp-input application (user-message-input-text input) :interactive-p nil)))
-                                (:client-operation
-                                 (nth-value 1 (application-command-execute
-                                               (application-command-invocation-command invocation) application invocation)))
-                                (otherwise
-                                 (if invocation
-                                     (application-command-execute
-                                      (application-command-invocation-command invocation) application invocation)
-                                     (application-run-lisp-input application (user-message-input-text input)
-                                                                 :interactive-p (eq kind ':lisp)))))))
-                       :native-operation-p (eq kind ':client-operation)))
+                 do (let ((work (pop items)))
+                      (if-let ((native (application-input-controller--native-work work)))
+                        (application-input-controller--execute-native-work controller native)
+                        (destructuring-bind (kind input &optional invocation) work
+                          (application-input-controller--call-submitted-input
+                           controller input
+                           (lambda ()
+                             (if (application-client--source-cancellation-p
+                                  application (getf (user-message-input-submission input) :id) :claim-p t)
+                                 ':aborted
+                                 (case kind
+                                   (:picker
+                                    (let ((*application-lisp-submission-function*
+                                            (lambda () (application-input-controller--apply-picker application invocation))))
+                                      (application-run-lisp-input application (user-message-input-text input) :interactive-p nil)))
+                                   (otherwise
+                                    (if invocation
+                                        (application-command-execute
+                                         (application-command-invocation-command invocation) application invocation)
+                                        (application-run-lisp-input application (user-message-input-text input)
+                                                                    :interactive-p (eq kind ':lisp)))))))))))
                     (with-lock-held ((application-input-controller-lock controller))
                       (setf (gethash controller *application-input-applying-items*)
                             (when items
@@ -1825,7 +1849,10 @@ Call FUNCTION and return the values."
 (-> application-input-controller--pending-picker-choices (application list) list)
 (defun application-input-controller--pending-picker-choices (application work)
   "Return choices from a staged picker or a pending literal built-in call."
-  (destructuring-bind (kind input &optional payload) work
+  (let* ((native  (application-input-controller--native-work work))
+         (kind    (first work))
+         (input   (application-input-controller--work-input work))
+         (payload (if native (application-native-work-arguments native) (third work))))
     (when (eq kind ':picker)
       (return-from application-input-controller--pending-picker-choices payload))
     (handler-case
@@ -1990,34 +2017,24 @@ Call FUNCTION and return the values."
                 controller input :prefer-steering-p prefer-steering-p)))
 
 (-> application-input-controller--call-submitted-input
-    (application-input-controller (or string user-message-input) function &key (:native-operation-p boolean))
+    (application-input-controller (or string user-message-input) function)
     (values &rest t))
-(defun application-input-controller--call-submitted-input (controller input function &key native-operation-p)
+(defun application-input-controller--call-submitted-input (controller input function)
   "Call FUNCTION as the owner of the submission in INPUT and return the values.
-Publish the outcome if INPUT has a submission and the work was not deferred.
-If NATIVE-OPERATION-P is true, publish the first value as the operation result
-on success, even if that value is NIL."
+Publish the outcome if INPUT has a submission and the work was not deferred."
   (let ((submission (user-message-input-submission input))
-        (outcome    ':failed)
-        (result     nil))
+        (outcome    ':failed))
     (unwind-protect
          (handler-bind ((application-turn-cancelled
                           (lambda (condition)
                             (declare (ignore condition))
-                            (setf outcome ':cancelled)))
-                        (application-command-invalid-choice
-                          (lambda (condition)
-                            (when native-operation-p
-                              (setf result condition)
-                              (return-from application-input-controller--call-submitted-input nil)))))
-           (let ((results (multiple-value-list
-                           (application-client-call-with-submission-owner
-                            (application-input-controller-application controller)
-                            (getf submission :id) function))))
-             (setf result (first results)
-                   outcome (cond
-                             (native-operation-p
-                              ':done)
+                            (setf outcome ':cancelled))))
+           (let* ((results (multiple-value-list
+                            (application-client-call-with-submission-owner
+                             (application-input-controller-application controller)
+                             (getf submission :id) function)))
+                  (result  (first results)))
+             (setf outcome (cond
                              ((eq result ':deferred)
                               nil)
                              ((eq result ':aborted)
@@ -2030,10 +2047,7 @@ on success, even if that value is NIL."
       (when (and submission outcome)
         (application-clients-publish
          (application-input-controller-application controller)
-         (append (list :work-finished :kind (if native-operation-p ':client-operation ':submission)
-                       :submission submission :outcome outcome)
-                 (when native-operation-p
-                   (application-input-controller--native-result-fields outcome result))))))))
+         (list :work-finished :kind ':submission :submission submission :outcome outcome))))))
 
 (-> application-input-controller--handle-submission
     (application-input-controller (or string user-message-input)
@@ -3018,7 +3032,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
         (discarded  nil)
         (observed-p nil))
     (with-lock-held ((application-input-controller-lock controller))
-      (setf discarded  (deque->list (application-input-controller-pending-apply-items controller))
+      (setf discarded  (application-input-controller--pending-interactions-locked controller)
             cancelled  (application-input-controller--clear-queues-locked controller)
             observed-p (not (null (application-input-controller--turn-observation controller))))
      (setf (application-input-controller-stopping-p controller) t
@@ -3227,17 +3241,28 @@ user model turn, while retaining cancellation and error presentation."
         (typep condition 'application-turn-cancelled))
   nil)
 
+(-> application-input-controller--native-work (list) (option application-native-work))
+(defun application-input-controller--native-work (work)
+  "Return the prepared native operation in WORK, or NIL."
+  (when (eq (first work) ':client-operation)
+    (the application-native-work (second work))))
+
+(-> application-input-controller--work-input (list) t)
+(defun application-input-controller--work-input (work)
+  "Return the input of WORK, including prepared native operations."
+  (if-let ((native (application-input-controller--native-work work)))
+    (application-native-work-input native)
+    (second work)))
+
 (-> application-input-controller--work-submission (list) list)
 (defun application-input-controller--work-submission (work)
   "Return the admitted submission identity of a queued WORK item."
   (case (first work)
-    (:message
-     (user-message-input-submission (second work)))
+    ((:message :picker :client-operation)
+     (user-message-input-submission (application-input-controller--work-input work)))
     ((:lisp :native-lisp)
      (or (getf (rest (rest work)) :submission)
-         (user-message-input-submission (second work))))
-    (:client-operation
-     (third work))))
+         (user-message-input-submission (second work))))))
 
 (-> application-input-controller--native-result-fields (keyword t) list)
 (defun application-input-controller--native-result-fields (outcome result)
@@ -3249,6 +3274,72 @@ user model turn, while retaining cancellation and error presentation."
      (list :result (if (typep result 'application-command-invalid-choice)
                        '(:error (:code :invalid-arguments :message "Invalid command arguments."))
                        '(:error (:message "The operation failed.")))))))
+
+(-> application-input-controller--settle-native-work
+    (application-input-controller application-native-work &key (:outcome keyword) (:result t) (:idle-p boolean)) null)
+(defun application-input-controller--settle-native-work (controller work &key outcome result idle-p)
+  "Publish OUTCOME and RESULT for native WORK at most once."
+  (let ((publish-p
+          (with-lock-held ((application-input-controller-lock controller))
+            (unless (eq (application-native-work-state work) ':settled)
+              (setf (application-native-work-state work) ':settled)
+              t))))
+    (when publish-p
+      (application-clients-publish
+       (application-input-controller-application controller)
+       (append (list :work-finished :kind ':client-operation
+                     :submission    (user-message-input-submission (application-native-work-input work))
+                     :outcome outcome :idle-p idle-p)
+               (application-input-controller--native-result-fields outcome result)))))
+  nil)
+
+(-> application-input-controller--execute-native-work
+    (application-input-controller application-native-work &key (:ordinary-p boolean))
+    (values t keyword))
+(defun application-input-controller--execute-native-work (controller work &key ordinary-p)
+  "Invoke prepared native WORK and settle success, failure or cancellation.
+Return the normalized result and the outcome. Propagate unexpected conditions.
+If ORDINARY-P is true, record prompt status and report queue idleness."
+  (with-lock-held ((application-input-controller-lock controller))
+    (unless (eq (application-native-work-state work) ':pending)
+      (return-from application-input-controller--execute-native-work (values nil ':skipped)))
+    (setf (application-native-work-state work) ':running))
+  (let* ((application (application-input-controller-application controller))
+         (identifier  (getf (user-message-input-submission (application-native-work-input work)) :id))
+         (outcome     ':failed)
+         (result      nil))
+    (unwind-protect
+         (handler-case
+             (if (application-client--source-cancellation-p application identifier :claim-p t)
+                 (progn
+                   (setf outcome ':cancelled)
+                   (when ordinary-p
+                     (application-input-controller--record-prompt-result controller ':aborted)))
+                 (setf result
+                       (application-client-call-with-submission-owner
+                        application identifier
+                        (lambda ()
+                          (application-client-operation--native-result
+                           (application-native-work-operation work) application
+                           (application-native-work-arguments work))))
+                       outcome ':done))
+           (application-command-invalid-choice (condition)
+             (setf result condition)
+             (when ordinary-p
+               (application-input-controller--record-prompt-condition controller condition)))
+           (serious-condition (condition)
+             (when (typep condition 'application-turn-cancelled)
+               (setf outcome ':cancelled))
+             (when ordinary-p
+               (application-input-controller--record-prompt-condition controller condition))
+             (error condition)))
+      (application-input-controller--settle-native-work
+       controller work :outcome outcome :result result
+       :idle-p (and ordinary-p
+                    (with-lock-held ((application-input-controller-lock controller))
+                      (and (deque-empty-p (application-input-controller-work-items controller))
+                           (deque-empty-p (application-input-controller-steering-items controller)))))))
+    (values result outcome)))
 
 (-> application-input-controller--publish-work-finished (application-input-controller list &key (:result t)) null)
 (defun application-input-controller--publish-work-finished (controller work &key result)
@@ -3280,14 +3371,13 @@ user model turn, while retaining cancellation and error presentation."
       ;; durable active copy before observers can see a terminal cancellation.
       (when retire-p
         (application-input-controller--persist-pending controller :error-p t))
-      (application-clients-publish
-       application
-       (append (list :work-finished :kind kind
-                     :submission    (application-input-controller--work-submission work)
-                     :outcome       outcome
-                     :idle-p        idle-p)
-               (when (eq kind ':client-operation)
-                 (application-input-controller--native-result-fields outcome result))))))
+      (if-let ((native (application-input-controller--native-work work)))
+        (application-input-controller--settle-native-work controller native :outcome outcome :result result :idle-p idle-p)
+        (application-clients-publish
+         application
+         (list :work-finished :kind kind
+               :submission    (application-input-controller--work-submission work)
+               :outcome outcome :idle-p idle-p)))))
   nil)
 
 (-> application-input-controller--run-work (application-input-controller list) null)
@@ -3380,10 +3470,8 @@ however it ended."
                                 (application-run-lisp-input application input :interactive-p (eq (first work) ':lisp))))))
                 (application-input-controller--record-prompt-result controller result)))
              (:client-operation
-               (handler-case (setf result (funcall (second work)))
-                 (application-command-invalid-choice (condition)
-                   (setf result condition)
-                   (application-input-controller--record-prompt-condition controller condition))))
+              (setf result (application-input-controller--execute-native-work
+                            controller (application-input-controller--native-work work) :ordinary-p t)))
              (:operation-request
               (let* ((request    (second work))
                      (identifier (getf request :pending-input-identifier)))

@@ -88,6 +88,21 @@ If ARGUMENTS are omitted, use the registered command policy."
                                   :context (and (typep operation 'application-tool-operation)
                                                 (application-tool-context application)))))
 
+(-> application-client-operation--native-result (application-operation application t) t)
+(defun application-client-operation--native-result (operation application arguments)
+  "Invoke OPERATION with ARGUMENTS and return a result for the native client."
+  (let ((result (application-client-operation--invoke-presented operation application arguments)))
+    (cond
+      ((and result (json-false-p result))
+       ':false)
+      ((or (and result (typep operation 'application-tool-operation))
+           (typep result '(or hash-table (and vector (not string)))))
+       (handler-case (application-client--json-data result)
+         ((or application-client-invalid-argument portable-value-error) ()
+           '(:error (:message "The operation result cannot be sent.")))))
+      (t
+       result))))
+
 (-> application-client-permission-modes nil list)
 (defun application-client-permission-modes ()
   "Return the available channel permission mode IDs in catalogue order."
