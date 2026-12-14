@@ -29,8 +29,6 @@
                 :documentation "Startup advice retained across welcome repaints and resize.")
    (welcome-p :initform nil :accessor terminal-ui-fullscreen-welcome-p :type boolean
               :documentation "Whether the empty session shows the machine console panel.")
-   (epilogue :initform nil :accessor fullscreen-terminal-ui-epilogue :type (option string)
-               :documentation "Rendered text written to the normal screen once the alternate buffer is left.")
    (presentation-records :initform      (make-hash-table :test #'equal)
                          :accessor      fullscreen-terminal-ui-presentation-records
                          :documentation "Resident call spans indexed by chunk, call and job identity.")
@@ -170,22 +168,14 @@
 
 (-> terminal-ui-fullscreen-leave (fullscreen-terminal-ui) null)
 (defun terminal-ui-fullscreen-leave (ui)
-  "Leave only an owned alternate buffer and restore native state on every exit.
-
-An epilogue set through TERMINAL-UI-SET-EPILOGUE is written to the normal
-screen after leaving the alternate buffer."
+  "Leave only an owned alternate buffer and restore native state on every exit."
   (unwind-protect
        (terminal-ui--leave-theme ui)
     (when (fullscreen-terminal-ui-active-p ui)
       (let ((terminal (terminal-ui-terminal ui))
-            (epilogue (shiftf (fullscreen-terminal-ui-epilogue ui) nil))
             (token    (shiftf (fullscreen-terminal-ui-platform-token ui) nil)))
         (unwind-protect
-             (unwind-protect
-                  (terminal-screen-leave terminal token)
-               (when epilogue
-                 (clinedi:terminal-write-text terminal (format nil "~A~%" epilogue))
-                 (terminal-flush terminal)))
+             (terminal-screen-leave terminal token)
           (setf (fullscreen-terminal-ui-active-p ui) nil)
           (terminal-ui-fullscreen-invalidate ui)))))
   nil)
@@ -262,56 +252,6 @@ screen after leaving the alternate buffer."
           (unless done
             (setf (terminal-ui-stream-tail ui) tail))))))
   nil)
-
-(defmethod terminal-ui-stream-markdown
-    ((ui fullscreen-terminal-ui) identifier &key source header mentions finished-p)
-  "Replace one streamed publication from source without changing its transcript order."
-  (with-terminal-ui-locked (ui)
-    (terminal-ui-fullscreen--submit
-     ui (list ':markdown identifier
-              (list :source source :header header :mentions mentions
-                    :finished-p finished-p :stream-p t))))
-  ui)
-
-(-> terminal-ui-fullscreen--apply-markdown (fullscreen-terminal-ui t list) string)
-(defun terminal-ui-fullscreen--apply-markdown (ui identifier markdown)
-  "Publish MARKDOWN's committed rows and live tail under stable IDENTIFIER."
-  (block nil
-    (when (equal identifier (fullscreen-terminal-ui-evicted-markdown-stream ui))
-      (when (getf markdown :finished-p)
-        (setf (fullscreen-terminal-ui-evicted-markdown-stream ui) nil))
-      (return ""))
-    (let* ((previous (gethash identifier (fullscreen-terminal-ui-presentation-records ui)))
-           (record   (if previous (copy-list previous)
-                         (list :identifier identifier :tag (list identifier)
-                                :identifiers (list identifier) :group nil :markdown-state nil
-                               :prefix (if (terminal-ui--separated-p
-                                            (terminal-ui-compact-tail-group ui) nil)
-                                           (string #\Newline) "")))))
-      (setf (getf record :markdown) markdown)
-      (multiple-value-bind (text display regions tail)
-          (terminal-ui-fullscreen--markdown-content
-           ui record (max 1 (terminal-columns (terminal-ui-terminal ui))))
-        (setf (getf record :published-p) (or (getf previous :published-p) (plusp (length text))))
-        (terminal-ui-fullscreen--index-record ui record)
-        (setf (terminal-ui-stream-tail ui) tail
-              (fullscreen-terminal-ui-markdown-stream ui)
-              (unless (getf markdown :finished-p) identifier))
-        (when (or (getf previous :published-p) (plusp (length text)))
-          (if (getf previous :published-p)
-              (clinedi:transcript-viewport-replace
-               (fullscreen-terminal-ui-viewport ui) (getf record :tag)
-               :text text :display display :regions regions
-               :layout-function   (terminal-ui-fullscreen--record-layout-function ui record)
-               :source-characters (terminal-ui-fullscreen--record-source-characters record))
-              (clinedi:transcript-viewport-append
-               (fullscreen-terminal-ui-viewport ui) text display
-               :regions regions :tag (getf record :tag)
-               :layout-function   (terminal-ui-fullscreen--record-layout-function ui record)
-               :source-characters (terminal-ui-fullscreen--record-source-characters record)))
-          (setf (terminal-ui-fullscreen-welcome-p ui) nil
-                (terminal-ui-compact-tail-group ui) nil))
-        display))))
 
 (-> terminal-ui-fullscreen--append
     (fullscreen-terminal-ui string string &key (:regions list))
@@ -802,16 +742,6 @@ drag is a click: the selection ends and the transcript action there runs."
 
 ;;;; -- Presentation Transactions --
 
-(defmethod terminal-ui-set-epilogue ((ui fullscreen-terminal-ui) entry)
-  "Retain ENTRY's rendering for the normal screen; the alternate buffer would discard it."
-  (with-terminal-ui-locked (ui)
-    (setf (fullscreen-terminal-ui-epilogue ui)
-          (terminal--render-spans (terminal-ui-terminal ui)
-                                  (if (stringp entry)
-                                      (list (terminal-span ':plain entry))
-                                      entry))))
-  nil)
-
 (defmethod terminal-ui--append-output :around
     ((ui fullscreen-terminal-ui) text display
      &key regions compact-first-group compact-last-group)
@@ -882,8 +812,6 @@ drag is a click: the selection ends and the transcript action there runs."
 (defun terminal-ui-fullscreen--apply-operation (ui operation)
   "Apply one queued OPERATION and return newly appended display text."
   (case (first operation)
-    (:records
-     (terminal-ui-fullscreen--apply-presentations ui (second operation)))
     (:output
      (multiple-value-bind (text display regions)
          (terminal-ui-fullscreen--separate-output ui operation)
@@ -893,8 +821,6 @@ drag is a click: the selection ends and the transcript action there runs."
      (terminal-ui-fullscreen--append
       ui (second operation) (third operation) :regions (fourth operation))
      (third operation))
-    (:markdown
-     (terminal-ui-fullscreen--apply-markdown ui (second operation) (third operation)))
     (:tag
      (terminal-ui-fullscreen--tag-last ui (second operation))
      "")))

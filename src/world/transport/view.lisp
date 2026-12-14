@@ -1105,7 +1105,7 @@ from a subscription presentation callback."
   "Clear private rows after loss of the physical connection that delivered them."
   (let ((ui (channel-view-ui view)))
     (with-terminal-ui-locked (ui)
-      (when (some (lambda (item) (getf item :route-id)) (terminal-ui-judgments ui))
+      (when (terminal-ui-judgments ui)
         (let ((connection (channel-subscription-connection view)))
           (unless (with-lock-held ((world-mux-connection-lock connection))
                     (and (world-mux-connection-physical-ready-p connection)

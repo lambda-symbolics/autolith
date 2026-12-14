@@ -28,7 +28,7 @@
 
 (-> test-terminal-compact-success-groups () null)
 (defun test-terminal-compact-success-groups ()
-  "Group mixed single-line tool results across append and batch boundaries."
+  "Group mixed single-line tool results across append boundaries."
   (let* ((edit     (list (terminal-span ':success "✓ resource.edit")
                          (terminal-span ':dim "  applied")))
          (check    (list (terminal-span ':success "✓ lisp.paren-check")))
@@ -51,38 +51,32 @@
                          (list 12 decision '(:group :attached)) (list 13 edit '(:group :success))))
          (expected (format nil "✓ resource.edit  applied~%✓ resource.edit  applied~%✓ lisp.paren-check~%✓ extension.probe~%~%✓ resource.read~%  │ body~%~%✓ resource.edit  applied~%~%✗ resource.read failed~%~%✓ resource.edit  applied~%~%▸ (shell.run)~%~%✓ resource.edit  applied~%~%✓ goal complete~%~%▸ (shell.run)~%  :command ls~%  auto-permission sandbox~%~%✓ resource.edit  applied~%")))
     (dolist (fullscreen-p '(nil t))
-      (dolist (batch-p '(nil t))
-        (let* ((terminal (make-instance 'recording-terminal :columns 100 :rows 24))
-               (ui       (terminal-ui-create :terminal terminal :fullscreen-p fullscreen-p)))
-          ;; Exercise durable noninteractive output and interactive deferred output.
-          (dolist (deferred-p '(nil t))
-            (setf (terminal-ui-live-output-suspended-p ui) deferred-p
-                  (terminal-interactive-p terminal) deferred-p)
-            (if batch-p
-                (progn
-                  (test-assert (= 4 (terminal-ui-append-finalized-batch ui (subseq entries 0 5)))
-                               "batch counts only unique entries")
-                  (terminal-ui-append-finalized-batch ui (subseq entries 5)))
-                (dolist (pair entries)
-                  (terminal-ui-append-finalized ui (first pair) (second pair)
-                                                 :group (getf (third pair) :group))))
-            (let ((actual
-                    (if deferred-p
-                        (terminal-ui-deferred-live-appended-text ui)
-                        (if fullscreen-p
-                            (format nil "~{~A~%~}"
-                                    (loop for row below (clinedi:transcript-viewport-row-count
-                                                         (fullscreen-terminal-ui-viewport ui))
-                                          collect (fullscreen-test--row-text ui row)))
-                            (clinedi:ansi-strip (recording-terminal-output terminal))))))
-              (test-assert (string= (string-right-trim '(#\Newline) expected)
-                                    (string-right-trim '(#\Newline) actual))
-                           "only adjacent one-line tool successes share a block, and a call keeps its decision"))
-            ;; A second run uses fresh identifiers and output, but the same UI.
-            (clrhash (terminal-ui-finalized-identifiers ui))
-            (setf (terminal-ui-deferred-live-appended-text ui) ""
-                  (terminal-ui-deferred-live-appended-display ui) ""
-                  (terminal-ui-deferred-live-appended-regions ui) nil))))))
+      (let* ((terminal (make-instance 'recording-terminal :columns 100 :rows 24))
+             (ui       (terminal-ui-create :terminal terminal :fullscreen-p fullscreen-p)))
+        ;; Exercise durable noninteractive output and interactive deferred output.
+        (dolist (deferred-p '(nil t))
+          (setf (terminal-ui-live-output-suspended-p ui) deferred-p
+                (terminal-interactive-p terminal) deferred-p)
+          (dolist (pair entries)
+            (terminal-ui-append-finalized ui (first pair) (second pair)
+                                           :group (getf (third pair) :group)))
+          (let ((actual
+                  (if deferred-p
+                      (terminal-ui-deferred-live-appended-text ui)
+                      (if fullscreen-p
+                          (format nil "~{~A~%~}"
+                                  (loop for row below (clinedi:transcript-viewport-row-count
+                                                       (fullscreen-terminal-ui-viewport ui))
+                                        collect (fullscreen-test--row-text ui row)))
+                          (clinedi:ansi-strip (recording-terminal-output terminal))))))
+            (test-assert (string= (string-right-trim '(#\Newline) expected)
+                                  (string-right-trim '(#\Newline) actual))
+                         "only adjacent one-line tool successes share a block, and a call keeps its decision"))
+          ;; A second run uses fresh identifiers and output, but the same UI.
+          (clrhash (terminal-ui-finalized-identifiers ui))
+          (setf (terminal-ui-deferred-live-appended-text ui) ""
+                (terminal-ui-deferred-live-appended-display ui) ""
+                (terminal-ui-deferred-live-appended-regions ui) nil)))))
   nil)
 
 (-> test-fullscreen-transcript-residency () null)
@@ -115,9 +109,9 @@
                        "an evicted record can be presented again")))))
   nil)
 
-(-> test-terminal-compact-success-stream-and-retry () null)
-(defun test-terminal-compact-success-stream-and-retry ()
-  "Separate live/streamed output and restore compact grouping after failed appends."
+(-> test-terminal-compact-success-retry () null)
+(defun test-terminal-compact-success-retry ()
+  "Restore compact grouping after failed appends and shift widget regions across gaps."
   (let ((entry (list (terminal-span ':success "✓ extension.probe"))))
     (dolist (fullscreen-p '(nil t))
       (let* ((terminal (make-instance 'failing-recording-terminal :columns 100 :rows 24))
@@ -132,28 +126,14 @@
                          "capture formatting has no transcript side effects"))
           (test-assert (not (terminal-ui-append-finalized ui 0 "ignored"))
                        "duplicate result does not break a group")
-          (terminal-ui-stream-update ui :tail "unfinished")
-          (test-assert (null (first (terminal-ui--live-prefix-rows ui)))
-                       "live output has a gap after compact results")
           (setf (failing-recording-terminal-fail-next-write-p terminal) t)
           (test-assert
-           (handler-case (progn (terminal-ui-append-finalized-batch
-                                 ui (list (list 1 entry '(:group :success)) (list 2 "boundary"))) nil)
+           (handler-case (progn (terminal-ui-append-finalized ui 2 "boundary") nil)
              (terminal-error () t))
            "append error is propagated")
           (test-assert (and (eq (terminal-ui-compact-tail-group ui) ':success)
-                            (not (gethash 1 (terminal-ui-finalized-identifiers ui)))
                             (not (gethash 2 (terminal-ui-finalized-identifiers ui))))
-                       "failed batch restores grouping state and identifiers")
-          (setf (terminal-ui-live-output-suspended-p ui) t)
-          (terminal-ui-append-finalized ui 1 entry :group ':success)
-          (terminal-ui-stream-update ui :rows (list (list (terminal-span ':plain "stream")))
-                                     :tail    "tail")
-          (terminal-ui-stream-update ui :rows (list (list (terminal-span ':plain "next"))))
-          (test-assert (string= (terminal-ui-deferred-live-appended-text ui)
-                                (format nil "✓ extension.probe~%~%stream~%next~%"))
-                       "stream starts after a gap and subsequent chunks are contiguous")
-          (setf (terminal-ui-live-output-suspended-p ui) nil)
+                       "a failed append restores the grouping state and the identifier")
           (when fullscreen-p
             (terminal-ui-append-finalized ui 3 entry :group ':success)
             (terminal-ui-reset-transcript ui)
@@ -165,21 +145,19 @@
             (let ((actions nil))
               (setf (terminal-ui-action-function ui)
                     (lambda (action) (push action actions)))
-              (terminal-ui-append-finalized-batch
-               ui (list (list 1 entry '(:group :success))
-                        (list 2 (list (termdown:make-widget
-                                       ':code-copy "copy" '(:copy "boundary"))))))
+              (terminal-ui-append-finalized ui 1 entry :group ':success)
+              (terminal-ui-append-finalized
+               ui 2 (list (termdown:make-widget ':code-copy "copy" '(:copy "boundary"))))
               (fullscreen-test--click ui 1 4)
               (test-assert (equal '(:copy "boundary") (first actions))
-                           "batch widgets retain their regions across the inserted gap")
+                           "widgets retain their regions across the inserted gap")
               (terminal-ui-reset-transcript ui)
               (terminal-ui-append-finalized ui 0 entry :group ':success)
-              (terminal-ui-append-finalized-batch
-               ui (list (list 2 (list (termdown:make-widget
-                                       ':code-copy "copy" '(:copy "external"))))))
+              (terminal-ui-append-finalized
+               ui 2 (list (termdown:make-widget ':code-copy "copy" '(:copy "external"))))
               (fullscreen-test--click ui 1 3)
               (test-assert (equal '(:copy "external") (first actions))
-                           "leading batch gap shifts widget regions with the text")))))))
+                           "a leading gap shifts widget regions with the text")))))))
   nil)
 
 (-> test-terminal-compact-call-groups () null)
@@ -223,31 +201,24 @@
          (expected        (format nil "▸ (resource.read)~%▸ (resource.read :uri workspace:x)~%▸ (resource.read)~%~%▸ (resource.edit)~%▸ (resource.edit)~%~%✓ resource.read~%✓ resource.read~%~%▸ (resource.read)~%~%▸ (resource.re…~%~%▸ (resource.read)~%~%▸ (resource.read)~%  │ body~%~%▸ (resource.read)~%~%▸ (MCP server / read)~%▸ (MCP server / read)~%~%▸ (MCP server / write)~%~%↪ shell.run  running in background · exec:16~%↪ shell.run  running in background · (job.cancel :id exec:17)~%~%↪ lisp.eval~%~%↪ shell.run  running in background · exec:16~%  │ task~%~%↪ shell.run  running in background · exec:16~%~%↪ shell.run~%~%↪ shell.r…~%~%↪ shell.r…")))
     (dolist (fullscreen-p '(nil t))
       (dolist (deferred-p '(nil t))
-        (dolist (batch-p '(nil t))
-          (let* ((terminal (make-instance 'recording-terminal :columns 100 :rows 24))
-                 (ui       (terminal-ui-create :terminal terminal :fullscreen-p fullscreen-p)))
-            (setf (terminal-ui-live-output-suspended-p ui) deferred-p
-                  (terminal-interactive-p terminal) deferred-p)
-            (if batch-p
-                (progn
-                  (terminal-ui-append-finalized ui 0 call :group "resource.read")
-                  (terminal-ui-append-finalized-batch ui (subseq pairs 0 4))
-                  (terminal-ui-append-finalized-batch ui (subseq pairs 4 6))
-                  (terminal-ui-append-finalized-batch ui (subseq pairs 6)))
-                (dolist (pair pairs)
-                  (terminal-ui-append-finalized ui (first pair) (second pair)
-                                                 :group (getf (third pair) :group))))
-            (let ((actual
-                    (if deferred-p
-                        (terminal-ui-deferred-live-appended-text ui)
-                        (if fullscreen-p
-                            (format nil "~{~A~%~}"
-                                    (loop for row below (clinedi:transcript-viewport-row-count
-                                                         (fullscreen-terminal-ui-viewport ui))
-                                          collect (fullscreen-test--row-text ui row)))
-                            (clinedi:ansi-strip (recording-terminal-output terminal))))))
-              (test-assert (string= expected (string-right-trim '(#\Newline) actual))
-                           "same-tool calls share rows, while changes and bodies separate groups")))))))
+        (let* ((terminal (make-instance 'recording-terminal :columns 100 :rows 24))
+               (ui       (terminal-ui-create :terminal terminal :fullscreen-p fullscreen-p)))
+          (setf (terminal-ui-live-output-suspended-p ui) deferred-p
+                (terminal-interactive-p terminal) deferred-p)
+          (dolist (pair pairs)
+            (terminal-ui-append-finalized ui (first pair) (second pair)
+                                           :group (getf (third pair) :group)))
+          (let ((actual
+                  (if deferred-p
+                      (terminal-ui-deferred-live-appended-text ui)
+                      (if fullscreen-p
+                          (format nil "~{~A~%~}"
+                                  (loop for row below (clinedi:transcript-viewport-row-count
+                                                       (fullscreen-terminal-ui-viewport ui))
+                                        collect (fullscreen-test--row-text ui row)))
+                          (clinedi:ansi-strip (recording-terminal-output terminal))))))
+            (test-assert (string= expected (string-right-trim '(#\Newline) actual))
+                         "same-tool calls share rows, while changes and bodies separate groups"))))))
   (dolist (fullscreen-p '(nil t))
     (let* ((terminal (make-instance 'failing-recording-terminal :columns 100 :rows 24))
            (ui       (terminal-ui-create :terminal terminal :fullscreen-p fullscreen-p))
@@ -257,24 +228,15 @@
         (setf (failing-recording-terminal-fail-next-write-p terminal) t)
         (test-assert
          (handler-case
-             (progn (terminal-ui-append-finalized-batch active (list (list 1 call '(:group "resource.read")) (list 2 "body")))
+             (progn (terminal-ui-append-finalized active 1 "body")
                     nil)
            (terminal-error () t))
-         "a failed call batch reports its terminal error")
+         "a failed append reports its terminal error")
         (test-assert
          (and (equal "resource.read" (terminal-ui-compact-tail-group active))
-              (not (gethash 1 (terminal-ui-finalized-identifiers active)))
-              (not (gethash 2 (terminal-ui-finalized-identifiers active))))
-         "failed appends restore the exact call group and identifiers")
-        (setf (terminal-ui-live-output-suspended-p active) t)
-        (terminal-ui-append-finalized active 1 call :group "resource.read")
-        (terminal-ui-stream-update active :rows (list (list (terminal-span ':plain "stream"))))
-        (test-assert
-         (string= (terminal-ui-deferred-live-appended-text active)
-                  (format nil "▸ (resource.read)~%~%stream~%"))
-         "streamed output separates from compact calls")
+              (not (gethash 1 (terminal-ui-finalized-identifiers active))))
+         "a failed append restores the exact call group and the identifier")
         (when fullscreen-p
-          (setf (terminal-ui-live-output-suspended-p active) nil)
           (terminal-ui-reset-transcript active)
           (terminal-ui-append-finalized active 0 call :group "resource.read")
           (test-assert (string= "▸ (resource.read)"
@@ -289,14 +251,22 @@
   "Construct a fullscreen UI around a deterministic terminal."
   (terminal-ui-create :terminal terminal :fullscreen-p t :prompt "> "))
 
+(-> fullscreen-test--present (fullscreen-terminal-ui list) null)
+(defun fullscreen-test--present (ui presentations)
+  "Apply PRESENTATIONS to UI and paint the frame if UI has started."
+  (terminal-ui-fullscreen--apply-presentations ui presentations)
+  (when (terminal-ui-started-p ui)
+    (terminal-ui--paint-live ui))
+  nil)
+
 (-> test-terminal-fullscreen-viewport () null)
 (defun test-terminal-fullscreen-viewport ()
-  "Exercise pinned geometry, scrolling, streaming, deduplication and width reflow."
+  "Exercise pinned geometry, scrolling, deduplication and width reflow."
   (let ((terminal (make-instance 'recording-terminal :columns 32 :rows 12)))
     (with-terminal-ui (ui (fullscreen-test--ui terminal))
       (terminal-ui-set-input ui "draft")
-      (terminal-ui-append-finalized-batch
-       ui (loop for index below 30 collect (list index (format nil "row ~D: alpha beta gamma delta" index))))
+      (loop for index below 30
+            do (terminal-ui-append-finalized ui index (format nil "row ~D: alpha beta gamma delta" index)))
       (multiple-value-bind (frame row column) (terminal-ui-fullscreen--frame ui nil)
         (test-assert (= (length frame) 12) "frame fills the complete height")
         (test-assert (= row 11) "the composer is pinned to the bottom row")
@@ -315,8 +285,7 @@
                              (clinedi:ansi-strip (format nil "~{~A~}" (terminal-ui-fullscreen--frame ui nil))))
                      "the modeline of a scrolled view counts its visible rows")
         (terminal-ui-append-finalized ui ':later "new output")
-        (terminal-ui-stream-update ui :tail "still streaming")
-        (test-assert (= top (fullscreen-test--top ui)) "streaming preserves the scrolled position")
+        (test-assert (= top (fullscreen-test--top ui)) "new output preserves the scrolled position")
         (let* ((text       (fullscreen-test--row-text ui top))
                (first-word (subseq text 0 (min 3 (length text)))))
           (terminal-ui-resize ui 17 :rows 12)
@@ -342,15 +311,15 @@
 
 (-> test-terminal-fullscreen-pinned-activities () null)
 (defun test-terminal-fullscreen-pinned-activities ()
-  "Keep live chrome beside the draft while unfinished output scrolls with history."
+  "Keep live chrome beside the draft while history scrolls."
   (let* ((terminal (make-instance 'recording-terminal :columns 100 :rows 36))
          (markers  '("REPL" "exec:1" "exec:2" "reviewer"
                      "preview-live" "notice-live" "steer-live" "queued-live")))
     (with-terminal-ui (ui (terminal-ui-create :terminal terminal :fullscreen-p t
                                              :prompt "> " :clock-function (constantly 10)))
       (terminal-ui-set-input ui "draft")
-      (terminal-ui-append-finalized-batch
-       ui (loop for index below 60 collect (list index (format nil "history ~D" index))))
+      (loop for index below 60
+            do (terminal-ui-append-finalized ui index (format nil "history ~D" index)))
       (terminal-ui-set-status ui "receiving response")
       (terminal-ui-set-command-activities
        ui (list (list :id "exec:1" :type ':tool :index 1 :tool "shell.run"
@@ -367,7 +336,6 @@
       (terminal-ui-set-preview-rows ui (list (list (terminal-span ':plain "preview-live"))))
       (terminal-ui-set-notice ui "notice-live" :duration-seconds 100)
       (terminal-ui-set-pending-inputs ui '("steer-live") '("queued-live"))
-      (terminal-ui-stream-update ui :tail "unfinished-output")
       (labels ((frame ()
                  (mapcar #'clinedi:ansi-strip (terminal-ui-fullscreen--frame ui 10)))
 
@@ -378,8 +346,6 @@
                (pinned    (positions initial))
                (input-row (position-if (lambda (row) (search "draft" row)) initial)))
           (test-assert (every #'integerp pinned) "all active chrome fits above the draft")
-          (test-assert (some (lambda (row) (search "unfinished-output" row)) initial)
-                       "tail-follow mode shows unfinished transcript output")
           (dolist (event '(:page-up (:scroll -1) :scroll-top :page-down :scroll-bottom))
             (terminal-ui-process-event ui event)
             (let ((rows (frame)))
@@ -388,10 +354,7 @@
               (test-assert (search "draft" (nth input-row rows))
                            "navigation keeps the input cursor row")))
           (terminal-ui-process-event ui ':scroll-top)
-          (test-assert (notany (lambda (row) (search "unfinished-output" row)) (frame))
-                       "unfinished transcript output scrolls away rather than joining the pinned chrome")
           (let ((top (fullscreen-test--top ui)))
-            (terminal-ui-stream-update ui :tail "new unfinished output")
             (terminal-ui-append-finalized ui ':later "new committed output")
             (test-assert (and (= top (fullscreen-test--top ui))
                               (equal pinned (positions (frame))))
@@ -671,8 +634,8 @@
   (let ((terminal (make-instance 'recording-terminal :columns 40 :rows 12)))
     (with-terminal-ui (active (fullscreen-test--ui terminal))
       (terminal-ui-set-input active "draft")
-      (terminal-ui-append-finalized-batch
-       active (loop for index below 30 collect (list index (format nil "row ~D" index))))
+      (loop for index below 30
+            do (terminal-ui-append-finalized active index (format nil "row ~D" index)))
       (terminal-ui-process-event active '(:scroll -1))
       (test-assert (= (- (clinedi:transcript-viewport-maximum-top
                           (fullscreen-terminal-ui-viewport active))
@@ -800,7 +763,7 @@
 
 (-> test-terminal-fullscreen-clicks () null)
 (defun test-terminal-fullscreen-clicks ()
-  "Test clicks resolve to copy widgets and web URLs across streaming, scrolling, and deferral."
+  "Test clicks resolve to copy widgets and web URLs across scrolling and deferral."
   (let ((terminal (make-instance 'recording-terminal :columns 40 :rows 12))
         (actions  nil))
     (with-terminal-ui (ui (fullscreen-test--ui terminal))
@@ -823,17 +786,8 @@
                    "clicking the copy label copies the fence source")
       (fullscreen-test--click ui 30 2)
       (test-assert (= 2 (length actions)) "clicking past the row end does nothing")
-      (terminal-ui-stream-update
-       ui
-       :rows (list (list (terminal-span ':plain "streamed ")
-                         (termdown:make-widget ':code-copy "⧉ copy" '(:copy "streamed source"))))
-       :tail nil)
-      (fullscreen-test--click ui 12 4)
-      (test-assert (equal '(:copy "streamed source") (first actions))
-                   "streamed rows keep their click regions")
-      (terminal-ui-append-finalized-batch
-       ui (loop for index below 30
-                collect (list index (format nil "row https://example.com/~D" index))))
+      (loop for index below 30
+            do (terminal-ui-append-finalized ui index (format nil "row https://example.com/~D" index)))
       (terminal-ui-process-event ui ':scroll-top)
       (fullscreen-test--click ui 10 1)
       (test-assert (equal '(:open-url "https://example.com/doc") (first actions))
@@ -863,7 +817,7 @@
                    "regions deferred during direct terminal I/O survive the resume")
       (setf (terminal-ui-action-function ui) nil)
       (fullscreen-test--click ui 1 9)
-      (test-assert (= 7 (length actions))
+      (test-assert (= 6 (length actions))
                    "clicks without an installed action function are ignored")))
   (let ((terminal         (make-instance 'recording-terminal :columns 100 :rows 20))
         (identifier       (coerce "exec:7" 'simple-base-string))
@@ -906,7 +860,7 @@
   nil)
 
 
-;;;; -- Message Jumps and Exit Epilogue --
+;;;; -- Message Jumps --
 
 
 (-> test-terminal-fullscreen-message-jumps () null)
@@ -916,7 +870,7 @@
          (ui       (terminal-ui-create :terminal terminal :fullscreen-p t :prompt "> "
                                        :message-header-prefixes '("❯ you" "● autolith"))))
     (with-terminal-ui (active ui)
-      (terminal-ui-present-records
+      (fullscreen-test--present
        active
        (loop for turn below 4
              for answer = (format nil "● autolith~%answer ~D continues here" turn)
@@ -978,15 +932,15 @@
                          collect (list (list ':conversation "prepend" sequence)
                                        (format nil "resident message ~D" sequence) nil)))
          (measured (terminal-ui-create :terminal terminal :fullscreen-p t)))
-    (terminal-ui-present-records measured records)
+    (fullscreen-test--present measured records)
     (let* ((*fullscreen-transcript-character-limit*
              (clinedi:transcript-viewport-resident-characters
               (fullscreen-terminal-ui-viewport measured)))
            (ui   (terminal-ui-create :terminal terminal :fullscreen-p t))
            (page (terminal-ui-create :terminal terminal :fullscreen-p t)))
       (with-terminal-ui (active ui)
-        (terminal-ui-present-records active records)
-        (terminal-ui-present-records
+        (fullscreen-test--present active records)
+        (fullscreen-test--present
          page (loop for sequence from 1 to 2
                     collect (list (list ':conversation "prepend" sequence)
                                   (format nil "older message ~D" sequence) nil)))
@@ -1012,25 +966,6 @@
                          "Loaded and retained records keep their finalized identities."))))))
   nil)
 
-(-> test-terminal-fullscreen-exit-epilogue () null)
-(defun test-terminal-fullscreen-exit-epilogue ()
-  "Test epilogue text reaches the normal screen after the alternate buffer is left."
-  (let* ((terminal (make-instance 'recording-terminal :columns 40 :rows 12))
-         (ui       (fullscreen-test--ui terminal)))
-    (terminal-ui-start ui)
-    (terminal-ui-append-finalized ui ':first "transcript row")
-    (terminal-ui-set-epilogue ui (list (terminal-span ':dim "To open this channel again, run:")
-                                       (terminal-span ':plain (string #\Newline))
-                                       (terminal-span ':code "  autolith open abc")))
-    (recording-terminal-reset terminal)
-    (terminal-ui-stop ui)
-    (let* ((output (recording-terminal-output terminal))
-           (leave  (search (format nil "~C[?1049l" #\Escape) output))
-           (advice (search "autolith open abc" output)))
-      (test-assert (and leave advice (< leave advice))
-                   "the epilogue is written after the alternate buffer is restored")))
-  nil)
-
 
 ;;;; -- Semantic Markdown Reflow --
 
@@ -1044,7 +979,7 @@
 
 (-> fullscreen-test--assert-markdown-replay (fullscreen-terminal-ui integer) null)
 (defun fullscreen-test--assert-markdown-replay (ui width)
-  "Check resident Markdown and its speculative tail against fresh WIDTH rendering."
+  "Check resident Markdown against a fresh rendering at WIDTH."
   (let* ((viewport (fullscreen-terminal-ui-viewport ui))
          (chunks   (clinedi::transcript-viewport--chunks viewport)))
     (loop for chunk across chunks
@@ -1052,16 +987,10 @@
           for record = (terminal-ui-fullscreen--markdown-record
                         ui (clinedi::viewport-chunk-tag chunk))
           when record
-            do (multiple-value-bind (text display regions tail)
-                   (terminal-ui-fullscreen--markdown-content ui record width)
-                 (declare (ignore display regions))
-                 (test-assert
-                  (string= text (clinedi:transcript-viewport-chunk-text viewport index))
-                  "resident Markdown is freshly rendered from its original source")
-                 (when (equal (getf record :identifier)
-                              (fullscreen-terminal-ui-markdown-stream ui))
-                   (test-assert (equalp tail (terminal-ui-stream-tail ui))
-                                "the speculative tail uses the current pane width")))))
+            do (test-assert
+                (string= (nth-value 0 (terminal-ui-fullscreen--markdown-content ui record width))
+                         (clinedi:transcript-viewport-chunk-text viewport index))
+                "resident Markdown is freshly rendered from its original source")))
   nil)
 
 (-> test-terminal-client-compaction-recovery () null)
@@ -1136,7 +1065,7 @@
                           1)))
       (with-terminal-ui (active ui)
         (setf (terminal-ui-completion-root active) (config :working-directory configuration))
-        (terminal-ui-present-records active (list presentation))
+        (fullscreen-test--present active (list presentation))
         (let* ((viewport (fullscreen-terminal-ui-viewport active))
                (tag      (clinedi:transcript-viewport-last-tag viewport))
                (narrow   (clinedi:transcript-viewport-row-count viewport)))
@@ -1153,7 +1082,8 @@
                 (equal tag (clinedi:transcript-viewport-last-tag viewport))
                 (integerp (fullscreen-test--top active)))
            "width round trips preserve the resident publication and scrolled mode")
-          (test-assert (zerop (terminal-ui-present-records active (list presentation)))
+          (fullscreen-test--present active (list presentation))
+          (test-assert (= 1 (fullscreen-test--chunk-count active))
                        "replaying the durable record does not duplicate the answer")
           ;; Lay out every committed row to exercise widget hits after both resizes.
           (clinedi:transcript-viewport-layout viewport 10000)
@@ -1190,103 +1120,6 @@
              "a local link resolves against the workspace after reflow"))))))
   nil)
 
-(-> test-terminal-fullscreen-markdown-stream-reflow () null)
-(defun test-terminal-fullscreen-markdown-stream-reflow ()
-  "Resize incomplete Markdown between provider deltas and reconcile its durable answer."
-  (with-test-configuration (configuration)
-    (let* ((terminal     (make-instance 'recording-terminal :columns 32 :rows 16))
-           (ui           (fullscreen-test--ui terminal))
-           (conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration
-                                        :conversation conversation :ui ui))
-           (observer     (application-agent-observer application))
-           (send-text    (callback-agent-observer-text-callback observer))
-           (send-status  (callback-agent-observer-status-callback observer))
-           (parts        (list (format nil "A paragraph with enough words to wrap at the narrow width.~%~%```lisp~%(print :incomplete")
-                               (format nil ")~%```~%~%| Name | Description |~%| --- | --- |~%| alpha | pending cell")
-                               (format nil " completed |~%~%An unfinished")
-                               " paragraph with FINAL-MARKER")))
-      (with-terminal-ui (active ui)
-        (funcall send-status ':provider-request-started nil)
-        (loop for part in parts
-              for width in '(72 32 61 40)
-              do (funcall send-text part)
-                 (fullscreen-test--assert-markdown-replay active (terminal-columns terminal))
-                 (terminal-ui-resize active width :rows 16)
-                 (fullscreen-test--assert-markdown-replay active width)
-                 (test-assert (= 1 (fullscreen-test--chunk-count active))
-                              "provider deltas replace one stable Markdown publication"))
-        (conversation-append-provider-item conversation (agent-test-message (apply #'concatenate 'string parts)))
-        (funcall send-status ':provider-request-completed nil)
-        (terminal-ui-resize active 72 :rows 16)
-        (fullscreen-test--assert-markdown-replay active 72)
-        (test-assert
-         (and (= 1 (fullscreen-test--chunk-count active))
-              (null (terminal-ui-stream-tail active))
-              (null (fullscreen-terminal-ui-markdown-stream active))
-              (= 1 (test-substring-count
-                    "FINAL-MARKER"
-                    (clinedi:transcript-viewport-chunk-text
-                     (fullscreen-terminal-ui-viewport active) 0))))
-         "completion clears speculative state and durable reconciliation emits the answer once")))
-    (let* ((terminal     (make-instance 'recording-terminal :columns 60 :rows 12))
-           (ui           (fullscreen-test--ui terminal))
-           (conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration
-                                        :conversation conversation :ui ui))
-           (observer     (application-agent-observer application))
-           (send-text    (callback-agent-observer-text-callback observer))
-           (send-status  (callback-agent-observer-status-callback observer))
-           (source       (format nil "PIPE-FIRST~%PIPE-SECOND~%")))
-      (with-terminal-ui (active ui)
-        (setf (terminal-interactive-p (terminal-ui-terminal active)) nil
-              (recording-terminal-chunks terminal) nil)
-        (funcall send-status ':provider-request-started nil)
-        (funcall send-text (format nil "PIPE-FIRST~%"))
-        (funcall send-text (format nil "PIPE-SECOND~%"))
-        (conversation-append-provider-item conversation (agent-test-message source))
-        (funcall send-status ':provider-request-completed nil)
-        (let ((output (clinedi:ansi-strip (recording-terminal-output terminal))))
-          (test-assert
-           (and (= 1 (test-substring-count "PIPE-FIRST" output))
-                (= 1 (test-substring-count "PIPE-SECOND" output)))
-           "a plain output sink emits each incremental prefix once"))))
-    ;; A fragment without a newline has no committed header or native chunk.
-    (let* ((terminal (make-instance 'recording-terminal :columns 32 :rows 12))
-           (ui       (fullscreen-test--ui terminal))
-           (source   "A pending fragment whose wrapping changes with the pane width."))
-      (with-terminal-ui (active ui)
-        (terminal-ui-stream-markdown active ':pending :source source)
-        (terminal-ui-resize active 72 :rows 12)
-        (multiple-value-bind (spans tail)
-            (terminal-ui--markdown-render
-             (list :source source :stream-p t) 72)
-          (declare (ignore spans))
-          (test-assert (equalp tail (terminal-ui-stream-tail active))
-                       "tail-only fragments reflow before their first committed row"))
-        (terminal-ui-stream-markdown active ':pending :source source :finished-p t)
-        (test-assert (and (= 1 (fullscreen-test--chunk-count active))
-                          (null (terminal-ui-stream-tail active)))
-                     "finishing a tail-only stream commits it once")))
-    (let* ((terminal  (make-instance 'recording-terminal :columns 60 :rows 12))
-           (ui        (fullscreen-test--ui terminal))
-           (source    (format nil "```rust~%fn first() {}~%fn second() {}~%fn third() {"))
-           (highlight #'highlight-lines)
-           (calls     0))
-      (with-terminal-ui (active ui)
-        (test-call-with-function-replacements
-         (list (list 'highlight-lines
-                     (lambda (&rest arguments)
-                       (incf calls)
-                       (apply highlight arguments))))
-         (lambda ()
-           (terminal-ui-stream-markdown active ':incremental :source source)
-           (setf calls 0)
-           (terminal-ui-stream-markdown active ':incremental :source (concatenate 'string source "}"))
-           (test-assert (= 1 calls) "Only the unfinished code line is highlighted again.")
-           (fullscreen-test--assert-markdown-replay active 60))))))
-  nil)
-
 (-> test-terminal-fullscreen-markdown-rollback-residency () null)
 (defun test-terminal-fullscreen-markdown-rollback-residency ()
   "Roll back failed semantic reflow and charge source to bounded resident chunks."
@@ -1294,12 +1127,12 @@
          (ui       (fullscreen-test--ui terminal))
          (source   (format nil "~{~A ~}~%" (loop repeat 20 collect "paragraph"))))
     (with-terminal-ui (active ui)
-      (terminal-ui-stream-markdown active ':first :source source :finished-p t)
-      (terminal-ui-stream-markdown active ':second :source (concatenate 'string source "pending"))
+      (fullscreen-test--present
+       active (loop for identifier in '(:first :second)
+                    collect (list identifier source (list :markdown (list :source source :finished-p t)))))
       (terminal-ui-process-event active ':scroll-top)
       (let* ((viewport (fullscreen-terminal-ui-viewport active))
              (text     (clinedi:transcript-viewport-chunk-text viewport 0))
-             (tail     (terminal-ui-stream-tail active))
              (index    (fullscreen-terminal-ui-presentation-records active))
              (top      (fullscreen-test--top active))
              (render   (symbol-function 'terminal-ui-fullscreen--markdown-content))
@@ -1321,11 +1154,10 @@
          (and (= 32 (clinedi:transcript-viewport-width viewport))
               (= 2 (fullscreen-test--chunk-count active))
               (string= text (clinedi:transcript-viewport-chunk-text viewport 0))
-              (equalp tail (terminal-ui-stream-tail active))
               (eq index (fullscreen-terminal-ui-presentation-records active))
               (eql top (fullscreen-test--top active))
               (not (gethash ':retry (terminal-ui-finalized-identifiers active))))
-         "failed reflow restores geometry, chunks, source index, tail, anchor and deduplication state")
+         "failed reflow restores geometry, chunks, source index, anchor and deduplication state")
         (test-assert (terminal-ui-append-finalized active ':retry "later")
                      "the same publication succeeds after the renderer recovers")
         (fullscreen-test--assert-markdown-replay active 72))))
@@ -1334,8 +1166,9 @@
            (ui       (fullscreen-test--ui terminal))
            (source   (format nil "~{~A ~}" (loop repeat 35 collect "resident"))))
       (with-terminal-ui (active ui)
-        (loop for identifier below 50
-              do (terminal-ui-stream-markdown active identifier :source source :finished-p t))
+        (fullscreen-test--present
+         active (loop for identifier below 50
+                      collect (list identifier source (list :markdown (list :source source :finished-p t)))))
         (let* ((viewport (fullscreen-terminal-ui-viewport active))
                (chunks   (clinedi::transcript-viewport--chunks viewport))
                (index    (fullscreen-terminal-ui-presentation-records active)))
@@ -1363,40 +1196,7 @@
                                        (length (getf markdown :source))
                                        (loop for span in (getf markdown :header)
                                              sum (length (terminal-span-text span)))))
-                                 "each width replay charges retained source exactly once")))))
-          (terminal-ui-reset-transcript active)
-          (terminal-ui-stream-markdown active ':empty :source (format nil "old content~%"))
-          (let* ((current (fullscreen-terminal-ui-viewport active))
-                 (weight  (clinedi::transcript-viewport--weight current)))
-            (terminal-ui-stream-markdown active ':empty :source "")
-            (test-assert
-             (and (= 1 (fullscreen-test--chunk-count active))
-                  (string= "" (clinedi:transcript-viewport-chunk-text current 0))
-                  (< (clinedi::transcript-viewport--weight current) weight)
-                  (null (terminal-ui-stream-tail active)))
-             "an empty cumulative replacement clears committed text and its retained weight"))
-          (terminal-ui-reset-transcript active)
-          (terminal-ui-stream-markdown active ':evicted :source (format nil "committed~%pending"))
-          (terminal-ui-append-finalized active ':newer (make-string 4000 :initial-element #\x))
-          (test-assert
-           (and (null (terminal-ui-stream-tail active))
-                (null (fullscreen-terminal-ui-markdown-stream active))
-                (eq ':evicted (fullscreen-terminal-ui-evicted-markdown-stream active))
-                (not (gethash ':evicted (fullscreen-terminal-ui-presentation-records active))))
-           "evicting an active chunk releases its source and speculative tail")
-          (terminal-ui-resize active 61 :rows 12)
-          (terminal-ui-stream-markdown active ':evicted :source (format nil "committed~%pending later"))
-          (test-assert
-           (and (= 1 (fullscreen-test--chunk-count active))
-                (null (terminal-ui-stream-tail active))
-                (not (gethash ':evicted (fullscreen-terminal-ui-presentation-records active))))
-           "resize and later cumulative deltas cannot resurrect an evicted stream")
-          (terminal-ui-stream-markdown active ':evicted :source "finished" :finished-p t)
-          (test-assert (null (fullscreen-terminal-ui-evicted-markdown-stream active))
-                       "finishing the evicted block releases its bounded identity tombstone")
-          (terminal-ui-stream-markdown active ':next :source "fresh" :finished-p t)
-          (test-assert (gethash ':next (fullscreen-terminal-ui-presentation-records active))
-                       "a subsequent block publishes normally after active eviction")))))
+                                 "each width replay charges retained source exactly once")))))))))
   nil)
 
 
@@ -1434,7 +1234,7 @@
                (list 'render-source
                      (lambda (&rest arguments) (incf renders) (apply render arguments))))
          (lambda ()
-           (terminal-ui-present-records active (list (application--record-presentation application call)))
+           (fullscreen-test--present active (list (application--record-presentation application call)))
            (test-assert (and (plusp decodes) (plusp renders))
                         "the initial publication primes decoding and highlighted source")
            (let* ((viewport       (fullscreen-terminal-ui-viewport active))
@@ -1486,7 +1286,7 @@
                                    (not (search ":last-source 11" (clinedi:transcript-viewport-chunk-text viewport 0)))
                                    (= weight (terminal-ui-fullscreen--record-source-characters (resident))))
                               "collapse reuses its preview and keeps both retained variants charged"))
-               (terminal-ui-present-records active (list (application--record-presentation application result)))
+               (fullscreen-test--present active (list (application--record-presentation application result)))
                (test-assert (and (= 1 (fullscreen-test--chunk-count active))
                                  (functionp (getf (resident) :body-layout)))
                             "a folded outcome retains its own primed source layout")
@@ -1512,7 +1312,7 @@
            (result      (list :tool-result :seq 2 :call-id "source-call" :tool "test.echo"
                               :status ':error :output "A detailed failure whose source wraps under the call.")))
       (with-terminal-ui (active ui)
-        (terminal-ui-present-records active (list (application--record-presentation application call)))
+        (fullscreen-test--present active (list (application--record-presentation application call)))
         (let* ((viewport (fullscreen-terminal-ui-viewport active))
                (wide     (clinedi:transcript-viewport-chunk-text viewport 0))
                (tag      (clinedi:transcript-viewport-last-tag viewport)))
@@ -1526,7 +1326,7 @@
           (terminal-ui-resize active 120 :rows 16)
           (test-assert (string= wide (clinedi:transcript-viewport-chunk-text viewport 0))
                        "widening restores the original argument source and inline header")
-          (terminal-ui-present-records active (list (application--record-presentation application result)))
+          (fullscreen-test--present active (list (application--record-presentation application result)))
           (test-assert (= 1 (fullscreen-test--chunk-count active))
                        "the outcome folds into the source-backed invocation")
           (loop for width in '(32 90 120)
@@ -1597,7 +1397,7 @@
                               :status ':error :output "Failure detail")))
       (with-terminal-ui (active ui)
         (terminal-ui-set-input active "draft")
-        (terminal-ui-present-records active (list (application--record-presentation application call)))
+        (fullscreen-test--present active (list (application--record-presentation application call)))
         (let* ((viewport (fullscreen-terminal-ui-viewport active))
                (tag      (clinedi:transcript-viewport-last-tag viewport))
                (key      (application--tool-outcome-key application ':call "expand-call"))
@@ -1643,7 +1443,7 @@
                                 (search "absent-package:item" (clinedi:transcript-viewport-chunk-text viewport 0))
                                 (equal tag (clinedi:transcript-viewport-last-tag viewport)))
                            "the expanded source wraps without clipping in its original chunk"))
-            (terminal-ui-present-records active (list (application--record-presentation application result)))
+            (fullscreen-test--present active (list (application--record-presentation application result)))
             (test-assert (and (= 1 (fullscreen-test--chunk-count active))
                               (search ":expanded-final" (clinedi:transcript-viewport-chunk-text viewport 0))
                               (search "Failure detail" (clinedi:transcript-viewport-chunk-text viewport 0)))
@@ -1668,7 +1468,7 @@
            (record      (list :message :seq 1 :role ':user :content source)))
       (with-terminal-ui (active ui)
         (let ((presentation (application--record-presentation application record)))
-          (terminal-ui-present-records active (list presentation))
+          (fullscreen-test--present active (list presentation))
           (let* ((viewport (fullscreen-terminal-ui-viewport active))
                  (narrow   (clinedi:transcript-viewport-row-count viewport)))
             (loop for width in '(80 24 80 32)
@@ -1697,10 +1497,10 @@
   (let* ((terminal (make-instance 'recording-terminal :columns 40 :rows 12))
          (ui       (fullscreen-test--ui terminal)))
     (with-terminal-ui (active ui)
-      (loop for identifier below 30
-            do (terminal-ui-stream-markdown active identifier
-                                            :source     "Resident paragraph with enough words to wrap."
-                                            :finished-p t))
+      (fullscreen-test--present
+       active (loop with source = "Resident paragraph with enough words to wrap."
+                    for identifier below 30
+                    collect (list identifier source (list :markdown (list :source source :finished-p t)))))
       (let ((checkpoints 0)
             (copies      0)
             (renders     0)

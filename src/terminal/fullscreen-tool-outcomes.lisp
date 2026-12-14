@@ -334,48 +334,22 @@
               (terminal-ui--remember-finalized ui (list identifier) :note-output-p nil))
             display))))))
 
-(-> terminal-ui-fullscreen--apply-presentations
-    (fullscreen-terminal-ui list &key (:collect-output-p boolean)) string)
-(defun terminal-ui-fullscreen--apply-presentations (ui presentations &key (collect-output-p t))
-  "Apply ordered semantic PRESENTATIONS inside the current publication transaction.
-Return appended display text if COLLECT-OUTPUT-P is true, or an empty string."
-  (with-output-to-string (output)
-    (dolist (presentation presentations)
-      (destructuring-bind (identifier entry metadata) presentation
-        (unless (terminal-ui--finalized-p ui identifier)
-          (let* ((index  (fullscreen-terminal-ui-presentation-records ui))
-                 (record (or (gethash (getf metadata :call-key) index)
-                             (gethash (getf metadata :job-key) index))))
-            (unless (or (terminal-ui-fullscreen--merge-schema-record ui identifier metadata)
-                        (and record (member (getf metadata :kind) '(:result :completion :annotation))
-                             (terminal-ui-fullscreen--replace-record
-                              ui record :identifier identifier :metadata metadata)))
-              (let ((restored (when (member (getf metadata :kind) '(:result :completion :annotation))
-                                (terminal-ui-fullscreen--restore-outcome ui identifier metadata))))
-                (cond
-                  (restored
-                   (when collect-output-p
-                     (write-string restored output)))
-                  (entry
-                   (let ((display (terminal-ui-fullscreen--append-entry ui identifier entry :metadata metadata)))
-                     (when collect-output-p
-                       (write-string display output)))))))))))))
-
-(defmethod terminal-ui-present-records ((ui fullscreen-terminal-ui) presentations)
-  "Publish individually replaceable records with one paint, or queue them during direct I/O."
-  (with-terminal-ui-locked (ui)
-    (let ((seen    (make-hash-table :test #'equal))
-          (pending nil))
-      (dolist (operation (fullscreen-terminal-ui-deferred-operations ui))
-        (when (eq (first operation) ':records)
-          (dolist (presentation (second operation))
-            (setf (gethash (first presentation) seen) t))))
-      (dolist (presentation presentations)
-        (let ((identifier (first presentation)))
-          (unless (or (terminal-ui--finalized-p ui identifier) (gethash identifier seen))
-            (setf (gethash identifier seen) t)
-            (push presentation pending))))
-      (setf pending (nreverse pending))
-      (when pending
-        (terminal-ui-fullscreen--submit ui (list ':records pending)))
-      (length pending))))
+(-> terminal-ui-fullscreen--apply-presentations (fullscreen-terminal-ui list) null)
+(defun terminal-ui-fullscreen--apply-presentations (ui presentations)
+  "Apply ordered semantic PRESENTATIONS to the transcript of UI."
+  (dolist (presentation presentations)
+    (destructuring-bind (identifier entry metadata) presentation
+      (unless (terminal-ui--finalized-p ui identifier)
+        (let* ((index     (fullscreen-terminal-ui-presentation-records ui))
+               (record    (or (gethash (getf metadata :call-key) index)
+                              (gethash (getf metadata :job-key) index)))
+               (outcome-p (member (getf metadata :kind) '(:result :completion :annotation))))
+          (unless (or (terminal-ui-fullscreen--merge-schema-record ui identifier metadata)
+                      (and record outcome-p
+                           (terminal-ui-fullscreen--replace-record
+                            ui record :identifier identifier :metadata metadata))
+                      (and outcome-p
+                           (terminal-ui-fullscreen--restore-outcome ui identifier metadata)))
+            (when entry
+              (terminal-ui-fullscreen--append-entry ui identifier entry :metadata metadata)))))))
+  nil)

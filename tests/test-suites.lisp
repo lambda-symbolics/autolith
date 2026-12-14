@@ -394,19 +394,16 @@
   test-fullscreen-outcome-batch
   test-fullscreen-annotation-restoration
   test-transcript-entry-semantics
-  test-fullscreen-outcome-deferred-order
   test-fullscreen-outcome-retag
-  test-fullscreen-outcome-publication-retry
   test-fullscreen-outcome-eviction-and-reset
   test-tool-outcome-selection-metadata
   test-terminal-compact-success-groups
-  test-terminal-compact-success-stream-and-retry
+  test-terminal-compact-success-retry
   test-terminal-compact-call-groups
   test-terminal-fullscreen-viewport
   test-terminal-client-compaction-recovery
   test-terminal-fullscreen-fact-lookups
   test-terminal-fullscreen-markdown-reflow
-  test-terminal-fullscreen-markdown-stream-reflow
   test-terminal-fullscreen-markdown-rollback-residency
   test-terminal-fullscreen-source-tool-reflow
   test-terminal-fullscreen-decoded-source-reflow
@@ -437,8 +434,7 @@
   test-terminal-fullscreen-drag-copies
   test-terminal-fullscreen-drag-autoscroll
   test-terminal-fullscreen-submit-click
-  test-terminal-fullscreen-message-jumps
-  test-terminal-fullscreen-exit-epilogue)
+  test-terminal-fullscreen-message-jumps)
 
 (define-test-suite onboarding-state
   test-onboarding-state-selection
@@ -1478,7 +1474,6 @@
   test-application-job-program-status
   test-terminal-program-status-lifecycle
   test-terminal-window-title
-  test-terminal-finalized-batch
   test-terminal-untrusted-text
   test-terminal-finalized-scrollback
   test-terminal-resize-frame
@@ -1489,7 +1484,6 @@
   test-terminal-image-attachments
   test-terminal-input-decoding
   test-terminal-status-worked-time
-  test-terminal-judgment-scope
   test-terminal-context-meter
   test-terminal-bounded-editor-repaint
   test-terminal-transient-notice
@@ -1499,7 +1493,7 @@
   test-terminal-agent-activities
   test-terminal-rlm-activities
   test-terminal-command-activities
-  test-terminal-stream-update
+  test-terminal-pending-input-shortcuts
   test-terminal-command-completion
   test-terminal-lisp-operation-completion
   test-terminal-path-completion

@@ -229,82 +229,6 @@
        "terminal output never clears a display or enters an alternate screen")))
   nil)
 
-(-> test-terminal-finalized-batch () null)
-(defun test-terminal-finalized-batch ()
-  "Test finalized batches deduplicate entries and use one transcript payload."
-  (let* ((terminal (make-instance 'recording-terminal :columns 40))
-         (ui       (terminal-ui-create :terminal terminal)))
-    (with-terminal-ui (active-ui ui)
-      (recording-terminal-reset terminal)
-      (test-assert
-       (= (terminal-ui-append-finalized-batch
-           active-ui
-           (list (list ':first "BATCH-FIRST")
-                 (list ':second "BATCH-SECOND")
-                 (list ':first "BATCH-DUPLICATE")))
-          2)
-       "a finalized batch reports only its distinct new identifiers")
-      (let* ((chunks (reverse (recording-terminal-chunks terminal)))
-             (payload-chunks
-               (remove-if-not
-                (lambda (chunk)
-                  (or (search "BATCH-FIRST" chunk)
-                      (search "BATCH-SECOND" chunk)
-                      (search "BATCH-DUPLICATE" chunk)))
-                chunks))
-             (output (recording-terminal-output terminal)))
-        (test-assert
-         (and (= (length payload-chunks) 1)
-              (search "BATCH-FIRST" (first payload-chunks))
-              (search "BATCH-SECOND" (first payload-chunks)))
-         "one batch reaches the live region as one combined transcript payload")
-        (test-assert
-         (and (< (search "BATCH-FIRST" output)
-                 (search "BATCH-SECOND" output))
-              (not (search "BATCH-DUPLICATE" output)))
-         "batch output preserves order and suppresses duplicate identifiers"))
-      (recording-terminal-reset terminal)
-      (test-assert
-       (= (terminal-ui-append-finalized-batch
-           active-ui
-           (list (list ':first "BATCH-OLD")
-                 (list ':third "BATCH-THIRD")))
-          1)
-       "later batches omit identifiers finalized by an earlier batch")
-      (let ((output (recording-terminal-output terminal)))
-       (test-assert
-         (and (search "BATCH-THIRD" output)
-              (not (search "BATCH-OLD" output)))
-         "a later batch emits only its newly finalized entry"))))
-  (let* ((terminal (make-instance 'failing-recording-terminal :columns 40))
-         (ui       (terminal-ui-create :terminal terminal)))
-    (with-terminal-ui (active-ui ui)
-      (recording-terminal-reset terminal)
-      (setf (failing-recording-terminal-fail-next-write-p terminal) t)
-      (test-assert
-       (handler-case
-           (progn
-             (terminal-ui-append-finalized-batch
-              active-ui
-              (list (list ':retry "BATCH-RETRY")))
-             nil)
-         (terminal-error ()
-           t))
-       "a failed terminal write remains visible to the caller")
-      (test-assert
-       (= (terminal-ui-append-finalized-batch
-           active-ui
-           (list (list ':retry "BATCH-RETRY")))
-          1)
-       "a failed batch leaves its identifier available for retry")
-      (test-assert
-       (= (test-substring-count
-           "BATCH-RETRY"
-           (recording-terminal-output terminal))
-          1)
-       "retry emits the batch exactly once after a pre-write failure"))
-   nil))
-
 (-> test-terminal-untrusted-text () null)
 (defun test-terminal-untrusted-text ()
   "Test that every untrusted text path neutralizes terminal control injection."
@@ -928,37 +852,6 @@
         (ignore-errors (join-thread holder)))
       (ignore-errors (terminal-ui-stop ui))))
   nil)
-
-(-> test-terminal-judgment-scope () null)
-(defun test-terminal-judgment-scope ()
-  "Remove only the finishing judgment on normal, error and nonlocal exits."
-  (with-terminal-ui (ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80)))
-    (terminal-ui-set-status ui "working")
-    (terminal-ui-set-local-activity ui "local work")
-    (let ((started-at (terminal-ui-status-started-at ui)))
-      (test-assert
-       (equal '(:full-access "reason")
-              (multiple-value-list
-               (terminal-ui-call-with-judgment
-                ui "outer command"
-                (lambda ()
-                  (test-assert (= 1 (length (terminal-ui-judgments ui))) "The outer judgment owns one scope.")
-                  (handler-case
-                      (terminal-ui-call-with-judgment ui "failed command" (lambda () (error "probe")))
-                    (simple-error () nil))
-                  (test-assert (equal "outer command" (getf (first (terminal-ui-judgments ui)) :label))
-                               "An inner failure removes only its own judgment.")
-                  (catch 'cancel
-                    (terminal-ui-call-with-judgment ui "cancelled command" (lambda () (throw 'cancel nil))))
-                  (test-assert (= 1 (length (terminal-ui-judgments ui)))
-                               "Cancellation removes only the cancelled scope.")
-                  (values ':full-access "reason")))))
-       "Judging preserves every value returned by the classifier.")
-      (test-assert (and (null (terminal-ui-judgments ui))
-                        (= started-at (terminal-ui-status-started-at ui))
-                        (equal "working" (terminal-ui-status ui))
-                        (equal "local work" (terminal-ui-local-activity ui)))
-                   "Finishing judgment clears its indicator without replacing other work."))))
 
 (-> test-terminal-timed-status () null)
 (defun test-terminal-timed-status ()
@@ -1645,81 +1538,14 @@
          "completed command rows do not persist after their first paint"))))
   nil)
 
-(-> test-terminal-stream-update () null)
-(defun test-terminal-stream-update ()
-  "Test continuous streamed blocks, fluid tail repaint, and block completion."
-  (let* ((terminal (make-instance 'recording-terminal :columns 40))
-         (ui       (terminal-ui-create :terminal terminal :placeholder "hint")))
-    (with-terminal-ui (active-ui ui)
-      (terminal-ui-set-cursor-visible active-ui nil)
-      (recording-terminal-reset terminal)
-      (terminal-ui-stream-update
-       active-ui
-       :rows (list (list (terminal-span :brand "● autolith"))
-                   (list (terminal-span :plain "  first line")))
-       :tail "  partial")
-      (let ((output (recording-terminal-output terminal)))
-        (test-assert (= (length (recording-terminal-chunks terminal)) 1)
-                     "committed rows and tail use one terminal write")
-        (test-assert (search "● autolith" output)
-                     "streamed rows append the block header")
-        (test-assert (search "  first line" output)
-                     "streamed rows append committed lines")
-        (test-assert (search "  partial" output)
-                     "the fluid tail is painted live")
-        (test-assert
-         (zerop (test-substring-count
-                 (format nil "~C[?25h" *terminal-escape-character*)
-                 output))
-         "streaming leaves cursor motion hidden")
-        (test-assert (not (terminal-tests--forbidden-control-p output))
-                     "streamed rows never erase the display"))
-      (recording-terminal-reset terminal)
-      (terminal-ui-stream-update
-       active-ui
-       :tail (list (list (terminal-span ':plain "  alpha beta gamma"))
-                   (list (terminal-span ':plain "  delta epsilon"))))
-      (let* ((output     (recording-terminal-output terminal))
-             (first-row  (search "  alpha beta gamma" output))
-             (second-row (search "  delta epsilon" output)))
-        (test-assert (and first-row second-row (< first-row second-row))
-                     "a fluid update paints every speculative wrapped row"))
-      (terminal-ui-set-cursor-visible active-ui t)
-      (recording-terminal-reset terminal)
-      (terminal-ui-stream-update active-ui :tail "  partial response")
-      (let ((output (recording-terminal-output terminal)))
-        (test-assert (= (length (recording-terminal-chunks terminal)) 1)
-                     "a fluid-tail update is one terminal write")
-        (test-assert
-         (= (test-substring-count
-             (format nil "~C[?25l" *terminal-escape-character*)
-             output)
-            1)
-         "a fluid-tail update hides cursor motion once")
-        (test-assert
-         (= (test-substring-count
-             (format nil "~C[?25h" *terminal-escape-character*)
-             output)
-            1)
-         "a fluid-tail update restores the input cursor once"))
-      (terminal-ui-set-cursor-visible active-ui nil)
-      (recording-terminal-reset terminal)
-      (terminal-ui-stream-update active-ui :rows (list nil) :tail nil)
-      (test-assert (not (search "partial" (recording-terminal-output terminal)))
-                   "completing a block removes the fluid tail")
-      (test-assert (null (terminal-ui-stream-tail active-ui))
-                   "a completed block clears the stored tail")
-      (terminal-ui-set-cursor-visible active-ui t)
-      (test-assert (live-region-cursor-visible-p
-                    (terminal-ui-live-region active-ui))
-                   "the input cursor can be restored after streaming")))
+(-> test-terminal-pending-input-shortcuts () null)
+(defun test-terminal-pending-input-shortcuts ()
+  "Test that the shortcuts of pending inputs use the keyboard highlight style."
   (let* ((terminal (make-instance 'recording-terminal
                                   :columns 40
                                   :rows    10))
          (ui       (terminal-ui-create :terminal terminal :placeholder "hint")))
     (with-terminal-ui (active-ui ui)
-      (terminal-ui-set-status active-ui "receiving response")
-      (terminal-ui-set-notice active-ui "Notice" :duration-seconds 100)
       (terminal-ui-set-pending-inputs
        active-ui
        '("steer one" "steer two" "steer three")
@@ -1728,14 +1554,7 @@
         (dolist (key '("Empty Tab" "Shift-Tab"))
           (let ((span (find key spans :key #'terminal-span-text :test #'string=)))
             (test-assert (and span (eq ':lisp-prompt (terminal-span-style span)))
-                         "queued-input shortcuts use the keyboard highlight style"))))
-      (recording-terminal-reset terminal)
-      (terminal-ui-stream-update active-ui :tail "  visible response")
-      (let ((output (recording-terminal-output terminal)))
-        (test-assert (search "  visible response" output)
-                     "pending inputs cannot crop the complete streamed response")
-        (test-assert (search "hint" output)
-                     "the short viewport keeps the editable prompt visible"))))
+                         "queued-input shortcuts use the keyboard highlight style"))))))
   nil)
 
 (-> test-terminal-command-completion () null)
@@ -2607,9 +2426,9 @@ Resize tests drive size changes through COLUMNS and LINES."
                               :styled-p t))
              (ui (terminal-ui-create :terminal terminal)))
         (with-terminal-ui (active-ui ui)
-          (terminal-ui-stream-update
-           active-ui
-           :tail (format nil "stale first row~%stale second row"))
+          (terminal-ui-set-preview-rows
+           active-ui (list (list (terminal-span ':plain "stale first row"))
+                           (list (terminal-span ':plain "stale second row"))))
           (let ((painted-row-count (terminal-ui-live-row-count active-ui)))
             (recording-terminal-reset terminal)
             (test-assert
@@ -2639,7 +2458,6 @@ Resize tests drive size changes through COLUMNS and LINES."
           (terminal-ui--paint-live active-ui)
           (terminal-ui-set-status active-ui "working")
           (terminal-ui-refresh-status active-ui)
-          (terminal-ui-stream-update active-ui :tail "unfinished")
           (terminal-ui-resize active-ui 64 :rows 20)
           (test-assert
            (and (terminal-ui-start-prompt-execution active-ui)
@@ -2647,7 +2465,6 @@ Resize tests drive size changes through COLUMNS and LINES."
            "one submitted prompt starts execution only once")
           (terminal-ui--paint-live active-ui)
           (terminal-ui-set-status active-ui nil)
-          (terminal-ui-stream-update active-ui :tail nil)
           (test-assert
            (and (terminal-ui-finish-prompt-block active-ui 7)
                 (not (terminal-ui-finish-prompt-block active-ui 7))
@@ -2677,7 +2494,7 @@ Resize tests drive size changes through COLUMNS and LINES."
                   (= (test-substring-count input-start output) 2)
                   (= (test-substring-count execution-start output) 1)
                   (= (test-substring-count failure output) 1))
-             "repaints, ticks, streams, and resize preserve one ordered marker block"))))
+             "repaints, ticks and a resize preserve one ordered marker block"))))
       (let* ((terminal
                (make-instance 'recording-terminal :columns 40))
              (ui (terminal-ui-create :terminal terminal)))

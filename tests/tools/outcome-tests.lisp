@@ -29,38 +29,27 @@
 
 (-> test-fullscreen-outcome-batch () null)
 (defun test-fullscreen-outcome-batch ()
-  "Replace interleaved invocations in one paint without losing their clickable arguments."
+  "Replace interleaved invocations without losing their clickable arguments."
   (with-terminal-ui (ui (fullscreen-test--ui
                          (make-instance 'recording-terminal :columns 80 :rows 20)))
-    (let ((paints 0)
-          (paint  (fdefinition 'terminal-ui-fullscreen-paint)))
-      (test-call-with-function-replacements
-       (list (list 'terminal-ui-fullscreen-paint
-                   (lambda (&rest arguments)
-                     (incf paints)
-                     (apply paint arguments))))
-       (lambda ()
-         (test-assert
-          (= 4 (terminal-ui-present-records
-                ui (list (tool-outcome-test--call 1 "first")
-                         (tool-outcome-test--call 2 "second")
-                         (tool-outcome-test--result 3 "second" :state ':failure
-                                                    :body             (list (terminal-span ':plain
-                                                                                           (format nil "~%  │ error"))))
-                         (tool-outcome-test--result 4 "first"))))
-          "a batch uses each call and its hidden outcome")
-         (test-assert (= paints 1) "one publication paints once")))
-      (test-assert (and (= (fullscreen-test--chunk-count ui) 2)
-                        (search "✓ (probe \"first\")" (tool-outcome-test--text ui))
-                        (search "! (probe \"second\")" (tool-outcome-test--text ui))
-                        (search "  │ error" (tool-outcome-test--text ui)))
-                   "outcomes replace their own original invocations")
-      (test-assert (equal '(:copy "original call")
-                          (terminal-ui-fullscreen--click-action ui 4 1))
-                   "replacing a header preserves its widget action")
-      (test-assert (zerop (terminal-ui-present-records
-                           ui (list (tool-outcome-test--result 4 "first"))))
-                   "completed record identities deduplicate")))
+    (fullscreen-test--present
+     ui (list (tool-outcome-test--call 1 "first")
+              (tool-outcome-test--call 2 "second")
+              (tool-outcome-test--result 3 "second" :state ':failure
+                                                    :body  (list (terminal-span ':plain
+                                                                                (format nil "~%  │ error"))))
+              (tool-outcome-test--result 4 "first")))
+    (test-assert (and (= (fullscreen-test--chunk-count ui) 2)
+                      (search "✓ (probe \"first\")" (tool-outcome-test--text ui))
+                      (search "! (probe \"second\")" (tool-outcome-test--text ui))
+                      (search "  │ error" (tool-outcome-test--text ui)))
+                 "outcomes replace their own original invocations")
+    (test-assert (equal '(:copy "original call")
+                        (terminal-ui-fullscreen--click-action ui 4 1))
+                 "replacing a header preserves its widget action")
+    (fullscreen-test--present ui (list (tool-outcome-test--result 4 "first")))
+    (test-assert (= (fullscreen-test--chunk-count ui) 2)
+                 "completed record identities deduplicate"))
   nil)
 
 (-> test-fullscreen-annotation-restoration () null)
@@ -78,17 +67,18 @@
                           :origin     origin))))
       (setf (second origin) entry
             (getf (third origin) :entry-layout) (lambda (width) (declare (ignore width)) entry))
-      (terminal-ui-present-records ui (list annotation))
+      (fullscreen-test--present ui (list annotation))
       (test-assert (and (= 1 (fullscreen-test--chunk-count ui))
                         (search "restored" (tool-outcome-test--text ui))
                         (search "permission verdict" (tool-outcome-test--text ui)))
                    "A judgment restores its original invocation in one chunk.")
-      (test-assert (zerop (terminal-ui-present-records ui (list annotation)))
+      (fullscreen-test--present ui (list annotation))
+      (test-assert (= 1 (fullscreen-test--chunk-count ui))
                    "Repeated annotation identities do not duplicate the verdict.")
       (let ((result (tool-outcome-test--result
                      3 "restored" :state ':failure :body (list (terminal-span ':plain (format nil "~%output"))))))
         (setf (getf (third result) :entry-transform) #'application--resource-edit-failure-entry)
-        (terminal-ui-present-records ui (list result)))
+        (fullscreen-test--present ui (list result)))
       (dolist (width '(40 80))
         (terminal-ui-resize ui width :rows 20)
         (let* ((text     (tool-outcome-test--text ui))
@@ -97,7 +87,7 @@
                             (not (search "permission verdict" text :start2 (1+ position)))
                             (search "output" text))
                        "Per-operation failure bodies and relayout retain one call-owned judgment.")))
-      (terminal-ui-present-records
+      (fullscreen-test--present
        ui (list (list 4 "verdict for missing command in /workspace"
                       (list :kind ':annotation :call-key '(:call "owner" "missing")
                              :origin nil))))
@@ -105,93 +95,26 @@
                         (search "missing command in /workspace" (tool-outcome-test--text ui)))
                    "A missing origin displays the self-identifying fallback atomically."))))
 
-(-> test-fullscreen-outcome-deferred-order () null)
-(defun test-fullscreen-outcome-deferred-order ()
-  "Publish mixed suspended output in order and associate tags with the queued chunks."
-  (with-terminal-ui (ui (fullscreen-test--ui
-                         (make-instance 'recording-terminal :columns 80 :rows 20)))
-    (terminal-ui-present-records ui (list (tool-outcome-test--call 1 "resident")))
-    (setf (terminal-ui-live-output-suspended-p ui) t)
-    (terminal-ui-append-finalized ui 2 "before")
-    (terminal-ui-present-records ui (list (tool-outcome-test--call 3 "queued")))
-    (terminal-ui-stream-update ui :rows (list (list (terminal-span ':plain "stream"))))
-    (terminal-ui-append-finalized ui 4 "after")
-    (terminal-ui-present-records ui (list (tool-outcome-test--result 5 "resident")
-                                         (tool-outcome-test--result 6 "queued")))
-    (test-assert (and (= (fullscreen-test--chunk-count ui) 1)
-                      (search "▸ (probe" (tool-outcome-test--text ui)))
-                 "suspended operations do not mutate resident chunks")
-    (test-assert (zerop (terminal-ui-present-records
-                         ui (list (tool-outcome-test--result 6 "queued"))))
-                 "queued outcomes deduplicate before publication")
-    (setf (terminal-ui-live-output-suspended-p ui) nil)
-    (terminal-ui--present-live ui)
-    (let* ((text   (tool-outcome-test--text ui))
-           (before (search "before" text))
-           (call   (search "✓ (probe \"queued\")" text))
-           (stream (search "stream" text))
-           (after  (search "after" text)))
-      (test-assert (and before call stream after (< before call stream after)
-                        (search "✓ (probe \"resident\")" text))
-                   "mixed output retains chronology and both invocations complete"))
-    (test-assert (null (fullscreen-terminal-ui-deferred-operations ui))
-                 "successful publication drains suspended operations"))
-  nil)
-
 (-> test-fullscreen-outcome-retag () null)
 (defun test-fullscreen-outcome-retag ()
-  "Keep replacement identity valid through chunk retags and job reassignment."
+  "Keep replacement identity valid through job reassignment."
   (let ((ui (fullscreen-test--ui (make-instance 'recording-terminal :columns 80))))
-    (terminal-ui-present-records ui (list (tool-outcome-test--call 1 "tagged")))
-    (terminal-ui-mark-finalized ui 2)
-    (terminal-ui-present-records ui (list (tool-outcome-test--result 3 "tagged")))
-    (test-assert (and (= (fullscreen-test--chunk-count ui) 1)
-                      (search "✓ (probe" (tool-outcome-test--text ui)))
-                 "adding another finalized identity does not stale the replacement tag")
-    (terminal-ui-present-records
+    (fullscreen-test--present ui (list (tool-outcome-test--call 1 "tagged")))
+    (fullscreen-test--present ui (list (tool-outcome-test--result 3 "tagged")))
+    (fullscreen-test--present
      ui (list (tool-outcome-test--result 4 "tagged" :state ':pending :job-id "old")
               (tool-outcome-test--result 5 "tagged" :state ':pending :job-id "new")))
-    (terminal-ui-present-records
+    (fullscreen-test--present
      ui (list (list 6 nil (list :kind ':completion :job-key '(:job "owner" "old")
                                 :state ':failure))))
     (test-assert (and (= 3 (hash-table-count (fullscreen-terminal-ui-presentation-records ui)))
                       (search "▸ (probe" (tool-outcome-test--text ui)))
                  "job reassignment drops obsolete aliases and ignores their later completion")
-    (terminal-ui-present-records
+    (fullscreen-test--present
      ui (list (list 7 nil (list :kind ':completion :job-key '(:job "owner" "new")
                                 :state ':success))))
     (test-assert (search "✓ (probe" (tool-outcome-test--text ui))
                  "the current job completes its invocation"))
-  nil)
-
-(-> test-fullscreen-outcome-publication-retry () null)
-(defun test-fullscreen-outcome-publication-retry ()
-  "Restore viewport and semantic bookkeeping after a failed paint, then retry once."
-  (let* ((terminal (make-instance 'failing-recording-terminal :columns 80 :rows 20))
-         (ui       (fullscreen-test--ui terminal)))
-    (with-terminal-ui (ui ui)
-      (terminal-ui-present-records ui (list (tool-outcome-test--call 1 "retry")))
-      (let ((text   (tool-outcome-test--text ui))
-            (record (gethash 1 (fullscreen-terminal-ui-presentation-records ui)))
-            (result (tool-outcome-test--result
-                     2 "retry" :state ':failure
-                     :body            (list (terminal-span ':plain (format nil "~%  │ failed"))))))
-        (setf (failing-recording-terminal-fail-next-write-p terminal) t)
-        (test-assert
-         (handler-case (progn (terminal-ui-present-records ui (list result)) nil)
-           (terminal-error () t))
-         "failed outcome publication propagates the terminal condition")
-        (test-assert (and (string= text (tool-outcome-test--text ui))
-                          (eq record (gethash 1 (fullscreen-terminal-ui-presentation-records ui)))
-                          (not (terminal-ui--finalized-p ui 2))
-                          (null (fullscreen-terminal-ui-deferred-operations ui)))
-                     "failure restores original spans, aliases, deduplication and pending work")
-        (terminal-ui-present-records ui (list result))
-        (terminal-ui-append-finalized ui 3 "later")
-        (test-assert (and (= (fullscreen-test--chunk-count ui) 2)
-                          (search "! (probe" (tool-outcome-test--text ui))
-                          (search "later" (tool-outcome-test--text ui)))
-                     "replacement and append succeed after rollback"))))
   nil)
 
 (-> test-fullscreen-outcome-eviction-and-reset () null)
@@ -199,7 +122,7 @@
   "Forget semantic aliases and associated result identities at the residency boundary."
   (let* ((*fullscreen-transcript-character-limit* 1000)
          (ui                                      (fullscreen-test--ui (make-instance 'recording-terminal :columns 80))))
-    (terminal-ui-present-records
+    (fullscreen-test--present
      ui (list (tool-outcome-test--call '(:conversation "owner" 1) "old")
               (tool-outcome-test--result '(:conversation "owner" 2) "old" :job-id "job")))
     (loop for sequence from 3 to 40
@@ -209,14 +132,11 @@
                       (not (terminal-ui--finalized-p ui '(:conversation "owner" 1)))
                       (not (terminal-ui--finalized-p ui '(:conversation "owner" 2))))
                  "eviction removes call and job aliases together with their outcomes")
-    (terminal-ui-present-records ui (list (tool-outcome-test--call 100 "new")))
-    (setf (terminal-ui-live-output-suspended-p ui) t)
-    (terminal-ui-present-records ui (list (tool-outcome-test--result 101 "new")))
+    (fullscreen-test--present ui (list (tool-outcome-test--call 100 "new")))
     (terminal-ui-reset-transcript ui)
     (test-assert (and (zerop (fullscreen-test--chunk-count ui))
-                      (zerop (hash-table-count (fullscreen-terminal-ui-presentation-records ui)))
-                      (null (fullscreen-terminal-ui-deferred-operations ui)))
-                 "reset clears resident aliases and queued outcomes"))
+                      (zerop (hash-table-count (fullscreen-terminal-ui-presentation-records ui))))
+                 "reset clears resident aliases"))
   nil)
 
 (-> test-transcript-entry-semantics () null)
@@ -235,7 +155,10 @@
       (with-terminal-ui (ui ui)
         (recording-terminal-reset terminal)
         (setf (terminal-interactive-p terminal) nil)
-        (terminal-ui-present-records ui entries)
+        (if fullscreen-p
+            (fullscreen-test--present ui entries)
+            (loop for (identifier entry metadata) in entries
+                  do (terminal-ui-append-finalized ui identifier entry :group (getf metadata :group))))
         (let ((text (if fullscreen-p (tool-outcome-test--text ui)
                         (clinedi:ansi-strip (recording-terminal-output terminal)))))
           (test-assert (string= text (format nil "first~%second~%~%▸ (fake.call)~%~%"))
@@ -256,11 +179,11 @@
            (call (tool-outcome-test--call 2 "spacing"))
            (key  '(:call "owner" "spacing")))
       (setf (getf (third call) :group) group)
-      (terminal-ui-present-records
+      (fullscreen-test--present
        ui (list (list 1 "before" '(:entry-kind :message :group "before")) call))
-      (terminal-ui-present-records
+      (fullscreen-test--present
        ui (list (tool-outcome-test--result 3 "spacing" :state ':pending :job-id "job")))
-      (terminal-ui-present-records
+      (fullscreen-test--present
        ui (list (list 4 nil (list :kind ':completion :job-key '(:job "owner" "job")
                                  :state ':failure :retain-output-p t
                                  :body (list (terminal-span ':plain (format nil "~%  │ completed")))))))

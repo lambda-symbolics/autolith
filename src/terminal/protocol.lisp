@@ -427,16 +427,6 @@ hide its side panel while such frames show, as during the boot screen."))
     :accessor      terminal-ui-judgments
     :type          list
     :documentation "Owner-scoped automatic permission evaluations currently in flight.")
-   (local-activity
-    :initform      nil
-    :accessor      terminal-ui-local-activity
-    :type          (option string)
-    :documentation "Explicit local Lisp work shown below the animated status row.")
-   (local-activity-started-at
-    :initform      nil
-    :accessor      terminal-ui-local-activity-started-at
-    :type          (option real)
-    :documentation "The monotonic time at which explicit local Lisp work began.")
    (agent-activities
     :initform nil
     :accessor terminal-ui-agent-activities
@@ -698,14 +688,6 @@ evicted records can be presented again."))
    "Present live content and any newly committed transcript text in UI's mode.
 
 APPENDED-REGIONS are the (START END ACTION) click regions of APPENDED-TEXT."))
-
-(defgeneric terminal-ui-set-epilogue (ui entry)
-  (:documentation
-   "Present ENTRY so it remains readable after UI stops.
-
-Native scrollback keeps appended output, so the inline UI appends ENTRY at
-once; the fullscreen UI writes it to the normal screen when it leaves the
-alternate buffer, since anything shown inside that buffer vanishes with it."))
 
 (defgeneric terminal-ui--append-output
     (ui text display &key regions compact-first-group compact-last-group)

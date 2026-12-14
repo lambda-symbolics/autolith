@@ -606,25 +606,19 @@
                (test-assert (and (null (terminal-ui-preview-rows ui)) (= 2 (length chunks))
                                  (search "Check versions" (first chunks)) (search "Reply" (second chunks)))
                             "The first reply moves the summary into the transcript ahead of the reply."))
-             (terminal-ui-call-with-judgment
-              ui "local command"
-              (lambda ()
-                (let ((resume '(:status :resumed :judgments nil :state
-                                (:terminal-theme "autolith" :compacting-p nil :activities nil :model "model" :effort "low"
-                                 :usage (:context-used 600 :context-limit 1200 :compaction-limit 900)))))
-                  (channel-subscription-prepare-attachment view resume)
-                  (deliver ':judgments judgments)
-                  (test-assert (equal (mapcar (lambda (item) (getf item :label)) (terminal-ui-judgments ui))
-                                      '("local command"))
-                               "Replacing the route clears its private rows without clearing local scopes.")
-                  (deliver ':state (list :activities (list job) :compacting-p t))
-                  (channel-subscription-attachment-ready view resume "new-connection")
-                  (test-assert (and (eq (terminal-theme-name *terminal-theme*) ':autolith)
-                                    (= 600 (terminal-ui-context-used ui)) (= 1200 (terminal-ui-context-window ui))
-                                    (= 900 (terminal-ui-context-compaction-limit ui)) (null (terminal-ui-status ui))
-                                    (null (terminal-ui-command-activities ui))
-                                    (not (terminal-ui-compacting-p ui)))
-                               "The ready cut supersedes the retained public event."))))
+             (let ((resume '(:status :resumed :judgments nil :state
+                             (:terminal-theme "autolith" :compacting-p nil :activities nil :model "model" :effort "low"
+                              :usage (:context-used 600 :context-limit 1200 :compaction-limit 900)))))
+               (channel-subscription-prepare-attachment view resume)
+               (deliver ':judgments judgments)
+               (deliver ':state (list :activities (list job) :compacting-p t))
+               (channel-subscription-attachment-ready view resume "new-connection")
+               (test-assert (and (eq (terminal-theme-name *terminal-theme*) ':autolith)
+                                 (= 600 (terminal-ui-context-used ui)) (= 1200 (terminal-ui-context-window ui))
+                                 (= 900 (terminal-ui-context-compaction-limit ui)) (null (terminal-ui-status ui))
+                                 (null (terminal-ui-command-activities ui))
+                                 (not (terminal-ui-compacting-p ui)))
+                            "The ready cut supersedes the retained public event."))
              (channel-subscription-prepare-attachment watch fresh)
              (channel-subscription-attachment-ready watch fresh "watch-connection")
              (channel-subscription-present-event watch (list ':event :topic ':judgments :data judgments))

@@ -1437,7 +1437,6 @@ its parenthesis open, and are dropped once the name closes it itself."
   (not
    (null
     (or (terminal-ui-status ui)
-        (terminal-ui-local-activity ui)
         (terminal-ui-judgments ui)
         (terminal-ui-compacting-p ui)
         (terminal-ui--command-presentation-activities ui)
@@ -1460,12 +1459,8 @@ its parenthesis open, and are dropped once the name closes it itself."
 (-> terminal-ui--activity-row-budget (terminal-ui) (integer 1))
 (defun terminal-ui--activity-row-budget (ui)
   "Return the viewport rows available to UI's command and child activity strips."
-  (let* ((local-activity-p (not (null (terminal-ui-local-activity ui))))
-         (status-row-p     (terminal-ui--status-row-visible-p ui))
-         (reserved-rows
-           (+ 3
-              (if status-row-p 2 0)
-              (if local-activity-p 1 0))))
+  (let* ((status-row-p  (terminal-ui--status-row-visible-p ui))
+         (reserved-rows (+ 3 (if status-row-p 2 0))))
     (max 1
          (- (terminal-ui--maximum-live-rows (terminal-ui-terminal ui))
             reserved-rows))))
@@ -1696,9 +1691,6 @@ its parenthesis open, and are dropped once the name closes it itself."
     ((terminal-ui-judgments ui)
      (let ((started-at (getf (first (terminal-ui-judgments ui)) :started-at)))
        (values started-at started-at)))
-    ((terminal-ui-local-activity ui)
-     (let ((started-at (or (terminal-ui-local-activity-started-at ui) now)))
-       (values started-at started-at)))
     ((terminal-ui-compacting-p ui)
      (let ((started-at (or (terminal-ui-compaction-started-at ui) now)))
        (values started-at started-at)))
@@ -1803,7 +1795,6 @@ selects the phase origin."
             (list annealing (terminal-ui--annealing-fade-style-at now)))
        (and animated-p
             (list (terminal-ui-status ui)
-                  (terminal-ui-local-activity ui)
                   (terminal-ui-judgments ui)
                   (terminal-ui--status-signature-at ui now)))
        (and compacting-p
@@ -2074,14 +2065,6 @@ compaction label and annealing progress are right-aligned, in that order."
                                        (make-string padding :initial-element #\Space))))
                 right)))))
 
-(-> terminal-ui--local-activity-row (terminal-ui integer) list)
-(defun terminal-ui--local-activity-row (ui row-width)
-  "Return UI's explicit local Lisp activity row clipped to ROW-WIDTH."
-  (termdown:fit-spans
-   (list (terminal-span ':lisp-prompt "* ")
-         (terminal-span ':plain (terminal-ui-local-activity ui)))
-   row-width))
-
 (-> terminal-ui--word-wrap-spans (terminal list integer) list)
 (defun terminal-ui--word-wrap-spans (terminal spans row-width)
   "Return single-line SPANS as styled rows wrapped at word boundaries."
@@ -2180,10 +2163,6 @@ form keeps every speculative Markdown wrap live until the logical line commits."
             (append rows
                     (list nil
                           (terminal-ui--status-row-at ui status-now row-width)))))
-    (when (terminal-ui-local-activity ui)
-      (setf rows
-            (append rows
-                    (list (terminal-ui--local-activity-row ui row-width)))))
     (let* ((sections
              (remove nil
                      (list (and (terminal-ui--execution-activities ui nil)
@@ -2501,9 +2480,6 @@ before consuming its parser so a failed finalization cannot be retried on it."
                (getf publication :footer))
        tail next))))
 
-(defgeneric terminal-ui-stream-markdown (ui identifier &key source header mentions finished-p)
-  (:documentation "Publish a semantic Markdown stream under a stable IDENTIFIER at UI's pane width."))
-
 (-> terminal-ui--stream-output (terminal list) (values string string list))
 (defun terminal-ui--stream-output (terminal rows)
   "Return streamed ROWS as plain output, styled output, and click regions.
@@ -2533,31 +2509,6 @@ Every row ends on a fresh line and regions index the plain output."
       (values plain
               (if display-stream (get-output-stream-string display-stream) plain)
               (nreverse regions)))))
-
-(defgeneric terminal-ui-stream-update (ui &key rows tail)
-  (:documentation
-   "Append streamed single-line ROWS to UI's transcript and show TAIL as unfinished."))
-
-(defmethod terminal-ui-stream-update ((ui terminal-ui) &key rows tail)
-  "Append streamed single-line ROWS to the transcript and show TAIL as unfinished.
-
-Each row is a styled span list appended once without a separating blank row, so
-consecutive updates build one continuous transcript block. TAIL may be text, one
-styled row, or styled rows; it replaces the live unfinished content, or NIL
-removes it."
-  (with-terminal-ui-locked (ui)
-    (let ((terminal (terminal-ui-terminal ui)))
-      (multiple-value-bind (plain-output display-output regions)
-          (terminal-ui--stream-output terminal rows)
-        (setf (terminal-ui-stream-tail ui) tail)
-        (when (plusp (length display-output))
-          (terminal-ui--append-output
-           ui plain-output display-output :regions regions))
-        (unless (and (terminal-interactive-p terminal)
-                     (plusp (length display-output)))
-          (terminal-ui--paint-live ui))
-        (terminal-flush terminal))))
-  ui)
 
 (-> terminal-ui--expire-notice-at (terminal-ui (option real)) boolean)
 (defun terminal-ui--expire-notice-at (ui now)
@@ -3181,21 +3132,6 @@ logical theme installed and the physical frame invalid for the next repaint."
   (deque-clear (terminal-ui-finalized-order ui))
   nil)
 
-(defgeneric terminal-ui-mark-finalized (ui identifier)
-  (:documentation
-   "Count IDENTIFIER as shown by UI's newest transcript output.
-
-Return true only the first time."))
-
-(defmethod terminal-ui-mark-finalized ((ui terminal-ui) identifier)
-  "Remember finalized IDENTIFIER and return true only on its first occurrence."
-  (with-terminal-ui-locked (ui)
-    (block nil
-      (when (terminal-ui--finalized-p ui identifier)
-        (return nil))
-      (terminal-ui--remember-finalized ui (list identifier))
-      t)))
-
 (defmethod terminal-ui--append-output :around
     ((ui terminal-ui) text display &key regions compact-first-group compact-last-group)
   "Separate groups at committed output boundaries.
@@ -3248,14 +3184,6 @@ REGIONS only matter to the fullscreen viewport, which owns mouse reporting."
            (not (equal previous next)))
        t))
 
-(defmethod terminal-ui-set-epilogue ((ui terminal-ui) entry)
-  "Append ENTRY to native scrollback, where it outlives the UI."
-  (with-terminal-ui-locked (ui)
-    (multiple-value-bind (text display)
-        (terminal-ui--finalized-content ui entry)
-      (terminal-ui--append-output ui text display)))
-  nil)
-
 (defgeneric terminal-ui-append-finalized (ui identifier entry &key group)
   (:documentation
    "Append ENTRY to UI's transcript once for IDENTIFIER, using its producer's spacing GROUP.
@@ -3279,81 +3207,6 @@ Return true when the entry was appended and NIL when IDENTIFIER was already show
           (terminal-ui--forget-finalized ui identifier)
           (error condition)))
       t)))
-
-(-> terminal-ui-append-finalized-batch (terminal-ui list) (integer 0))
-(defun terminal-ui-append-finalized-batch (ui entries)
-  "Append (IDENTIFIER ENTRY [METADATA]) records with one terminal-region update."
-  (with-terminal-ui-locked (ui)
-    (let ((pending        nil)
-          (seen           (make-hash-table :test #'equal))
-          (previous-group nil))
-      (dolist (pair entries)
-        (destructuring-bind (identifier entry &optional metadata) pair
-          (unless (or (terminal-ui--finalized-p ui identifier)
-                      (gethash identifier seen))
-            (multiple-value-bind (text display regions)
-                (terminal-ui--finalized-content ui entry :group (getf metadata :group))
-              (let ((group (getf metadata :group)))
-                (when (and pending (terminal-ui--separated-p previous-group group))
-                  (setf text (concatenate 'string (string #\Newline) text)
-                        display (concatenate 'string (string #\Newline) display)
-                        regions (termdown:shift-regions regions 1)))
-                ;; Only the batch's first entry meets the transcript's own tail
-                ;; in TERMINAL-UI--APPEND-OUTPUT, so a later annotation takes
-                ;; the group of the call it follows.
-                (push (list identifier text display regions
-                            (if (and pending (eq group ':attached)) previous-group group))
-                      pending)
-                (unless (and pending (eq group ':attached))
-                  (setf previous-group group))
-                (setf (gethash identifier seen) t))))))
-      (setf pending (nreverse pending))
-      (when pending
-        (let ((text-stream    (make-string-output-stream))
-              (display-stream (make-string-output-stream))
-              (regions        nil)
-              (offset         0))
-          (dolist (entry pending)
-            (destructuring-bind (identifier text display entry-regions group) entry
-              (declare (ignore identifier group))
-              (write-string text text-stream)
-              (write-string display display-stream)
-              (setf regions
-                    (append regions
-                            (termdown:shift-regions entry-regions offset)))
-              (incf offset (length text))))
-          (let ((text    (get-output-stream-string text-stream))
-                (display (get-output-stream-string display-stream)))
-            (handler-case
-                (progn
-                  (terminal-ui--append-output
-                   ui text display :regions regions
-                   :compact-first-group     (fifth (first pending))
-                   :compact-last-group      (fifth (first (last pending))))
-                  (terminal-ui--remember-finalized ui (mapcar #'first pending)))
-              (error (condition)
-                (dolist (entry pending)
-                  (terminal-ui--forget-finalized ui (first entry)))
-                (error condition))))))
-      (length pending))))
-
-(defgeneric terminal-ui-present-records (ui presentations)
-  (:documentation
-   "Present ordered (IDENTIFIER ENTRY METADATA) transcript records.
-
-METADATA carries :ENTRY-KIND and :GROUP plus optional lifecycle fields.
-A NIL group denotes a standalone block; equal compact groups share rows.
-ENTRY may be NIL for records hidden by compact presentation.
-Return the number of records emitted or used."))
-
-(defmethod terminal-ui-present-records ((ui terminal-ui) presentations)
-  "Append visible presentation records through the ordinary finalized path."
-  (terminal-ui-append-finalized-batch
-   ui
-   (loop for presentation in presentations
-         for entry = (second presentation)
-         when entry
-           collect presentation)))
 
 (defmethod terminal-ui-preview-rows :around ((ui terminal-ui))
   "Return current transient rows under the presentation lock."
@@ -3547,14 +3400,14 @@ start of the activity; the live paint adds the running elapsed seconds."
 
 (-> terminal-ui-set-route-judgments (terminal-ui list) null)
 (defun terminal-ui-set-route-judgments (ui rows)
-  "Replace the private route judgments in UI with ROWS. Keep local judgment scopes.
+  "Replace the private route judgments in UI with ROWS.
 
 Use the elapsed milliseconds to initialize the local clock for each new ID.
 Reuse that clock until the ID disappears."
   (with-terminal-ui-locked (ui)
     (let* ((current (terminal-ui-judgments ui))
            (now     (funcall (terminal-ui-clock-function ui)))
-           (route   (loop for row in rows
+           (next    (loop for row in rows
                           for id = (getf row :id)
                           for label = (text-cell-prefix
                                        (sanitize-text (getf row :label) :single-line-p t) 48)
@@ -3563,54 +3416,11 @@ Reuse that clock until the ID disappears."
                           collect (list :route-id id :label label
                                         :started-at (if old
                                                         (getf old :started-at)
-                                                        (- now (/ (getf row :elapsed-ms) 1000))))))
-           (next    (append (remove-if (lambda (item) (getf item :route-id)) current) route)))
+                                                        (- now (/ (getf row :elapsed-ms) 1000)))))))
       (unless (equal next current)
         (setf (terminal-ui-judgments ui) next)
         (terminal-ui--note-judgments ui))))
   nil)
-
-(-> terminal-ui-call-with-judgment ((option terminal-ui) string function) (values &rest t))
-(defun terminal-ui-call-with-judgment (ui label function)
-  "Show permission judging of LABEL while calling FUNCTION, returning all its values.
-
-Each scope removes only its own state on every unwind. Other activities and
-concurrent judgments retain their independent ownership and clocks."
-  (let ((judgment (list :label      (text-cell-prefix (sanitize-text label :single-line-p t) 48)
-                        :started-at (and ui (funcall (terminal-ui-clock-function ui))))))
-    (unwind-protect
-         (progn
-           (when ui
-             (with-terminal-ui-locked (ui)
-               (push judgment (terminal-ui-judgments ui))
-               (terminal-ui--note-judgments ui)))
-           (funcall function))
-      (when ui
-        (with-terminal-ui-locked (ui)
-          (setf (terminal-ui-judgments ui) (remove judgment (terminal-ui-judgments ui) :test #'eq))
-          (terminal-ui--note-judgments ui))))))
-
-(defgeneric terminal-ui-set-local-activity (ui activity)
-  (:documentation
-   "Show or clear explicit local Lisp ACTIVITY below UI's animated status row."))
-
-(defmethod terminal-ui-set-local-activity ((ui terminal-ui) activity)
-  "Show or clear explicit local Lisp ACTIVITY below UI's animated status row."
-  (with-terminal-ui-locked (ui)
-    (let ((safe-activity
-            (and activity (sanitize-text activity :single-line-p t))))
-      (cond
-        ((and safe-activity
-              (not (equal safe-activity (terminal-ui-local-activity ui))))
-         (let ((now (funcall (terminal-ui-clock-function ui))))
-           (setf (terminal-ui-local-activity ui) safe-activity
-                 (terminal-ui-local-activity-started-at ui) now)
-           (terminal-ui--paint-live ui now)))
-        ((and (null safe-activity) (terminal-ui-local-activity ui))
-         (setf (terminal-ui-local-activity ui) nil
-               (terminal-ui-local-activity-started-at ui) nil)
-         (terminal-ui--paint-live ui)))))
-  ui)
 
 (defgeneric terminal-ui-note-status-progress (ui)
   (:documentation

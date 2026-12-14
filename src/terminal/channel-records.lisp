@@ -512,7 +512,7 @@ Commit parser offsets after successful replacement."
             (terminal-channel-block-preview-layout block) nil)
       (setf (gethash id (terminal-channel-records-resident renderer)) block)
       (terminal-ui-fullscreen--apply-presentations
-       ui (list (terminal-channel-records--presentation renderer block)) :collect-output-p nil)))
+       ui (list (terminal-channel-records--presentation renderer block)))))
   nil)
 
 (-> terminal-channel-records--insert (terminal-channel-records list) null)
@@ -538,7 +538,7 @@ Commit parser offsets after successful replacement."
                        (push record (terminal-channel-records-unmatched renderer))
                        (progn
                          (setf (gethash id resident) block)
-                         (terminal-ui-fullscreen--apply-presentations ui (list presentation) :collect-output-p nil))))))))))))
+                         (terminal-ui-fullscreen--apply-presentations ui (list presentation)))))))))))))
   nil)
 
 (-> terminal-channel-records--append (terminal-channel-records list) (member :applied :resync))
@@ -727,7 +727,7 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
                (presentation (terminal-channel-records--presentation renderer block)))
           (when presentation
             (push block blocks)
-            (terminal-ui-fullscreen--apply-presentations page (list presentation) :collect-output-p nil))))
+            (terminal-ui-fullscreen--apply-presentations page (list presentation)))))
       (maphash (lambda (key record)
                  (setf (gethash key (fullscreen-terminal-ui-presentation-records ui)) record))
                (fullscreen-terminal-ui-presentation-records page))
