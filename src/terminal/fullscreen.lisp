@@ -35,12 +35,6 @@
    (pinned-actions :initform      nil
                    :accessor      fullscreen-terminal-ui-pinned-actions
                    :documentation "Last frame's pinned widget hit regions in screen cells.")
-   (markdown-stream :initform      nil
-                    :accessor      fullscreen-terminal-ui-markdown-stream
-                    :documentation "The identity of the unfinished semantic Markdown publication, or NIL.")
-   (evicted-markdown-stream :initform      nil
-                            :accessor      fullscreen-terminal-ui-evicted-markdown-stream
-                            :documentation "One evicted active identity suppressed until its block finishes.")
    (deferred-operations :initform      nil
                         :accessor      fullscreen-terminal-ui-deferred-operations
                         :documentation "Reverse-ordered output and record batches awaiting publication.")
@@ -115,10 +109,6 @@
     (dolist (identifier identifiers)
       (let ((record (gethash identifier index)))
         (when record
-          (when (equal identifier (fullscreen-terminal-ui-markdown-stream ui))
-            (setf (fullscreen-terminal-ui-evicted-markdown-stream ui) identifier
-                  (fullscreen-terminal-ui-markdown-stream ui) nil
-                  (terminal-ui-stream-tail ui) nil))
           (dolist (key (list identifier (getf record :call-key) (getf record :job-key)))
             (when (and key (eq record (gethash key index)))
               (remhash key index)))
@@ -149,9 +139,6 @@
           (terminal-ui-deferred-live-appended-text ui) ""
           (terminal-ui-deferred-live-appended-display ui) ""
           (terminal-ui-deferred-live-appended-regions ui) nil
-          (terminal-ui-stream-tail ui) nil
-          (fullscreen-terminal-ui-markdown-stream ui) nil
-          (fullscreen-terminal-ui-evicted-markdown-stream ui) nil
           (terminal-ui-compact-tail-group ui) nil
           (terminal-ui-pending-action ui) nil
           (terminal-ui-notice ui) nil
@@ -211,13 +198,14 @@
         when (getf record :markdown) return record))
 
 (-> terminal-ui-fullscreen--markdown-content
-    (fullscreen-terminal-ui list integer) (values string string list list))
+    (fullscreen-terminal-ui list integer) (values string string list))
 (defun terminal-ui-fullscreen--markdown-content (ui record width)
   "Render RECORD's original Markdown at WIDTH, retaining its structural separators."
   (multiple-value-bind (spans tail state)
       (terminal-ui--markdown-render
        (getf record :markdown) width :state (getf record :markdown-state)
        :base-directory                      (terminal-ui--completion-root ui))
+    (declare (ignore tail))
     (setf (getf record :markdown-state) state)
     (let ((prefix (getf record :prefix "")))
       (multiple-value-bind (text display regions)
@@ -228,29 +216,15 @@
               (terminal-ui--finalized-content ui spans :group (getf record :group)))
         (values (if (zerop (length prefix)) text (concatenate 'string prefix text))
                 (if (zerop (length prefix)) display (concatenate 'string prefix display))
-                (termdown:shift-regions regions (length prefix))
-                tail)))))
+                (termdown:shift-regions regions (length prefix)))))))
 
 (-> terminal-ui-fullscreen--ensure-width (fullscreen-terminal-ui integer) null)
 (defun terminal-ui-fullscreen--ensure-width (ui width)
   "Replay resident source callbacks once when WIDTH changes."
   (let ((viewport (fullscreen-terminal-ui-viewport ui)))
     (unless (= width (clinedi:transcript-viewport-width viewport))
-      (let ((tail (terminal-ui-stream-tail ui))
-            (done nil))
-        (unwind-protect
-             (progn
-               ;; An unfinished block may consist solely of an unpublished live tail.
-               (let ((record (gethash (fullscreen-terminal-ui-markdown-stream ui)
-                                      (fullscreen-terminal-ui-presentation-records ui))))
-                 (when (and record (not (getf record :published-p)))
-                   (setf (terminal-ui-stream-tail ui)
-                         (nth-value 3 (terminal-ui-fullscreen--markdown-content ui record width)))))
-               (clinedi:transcript-viewport-resize viewport width)
-               (terminal-ui-fullscreen-invalidate ui)
-               (setf done t))
-          (unless done
-            (setf (terminal-ui-stream-tail ui) tail))))))
+      (clinedi:transcript-viewport-resize viewport width)
+      (terminal-ui-fullscreen-invalidate ui)))
   nil)
 
 (-> terminal-ui-fullscreen--append
@@ -345,16 +319,7 @@
                (available (max 0 (- height (length composer))))
                ;; Keep a transcript row even when activity fills the available space.
                (limit     (max 0 (1- available)))
-               (committed (clinedi:transcript-viewport-row-count viewport))
-               (tail      (terminal-ui-stream-tail ui))
-               (live      (coerce
-                           (terminal-ui-fullscreen--display-rows
-                            ui (when tail
-                                 (append (when (terminal-ui-compact-tail-group ui) (list nil))
-                                         (terminal-ui--stream-tail-rows terminal tail width)))
-                            width)
-                           'vector))
-               (total     (+ committed (length live))))
+               (total     (clinedi:transcript-viewport-row-count viewport)))
           (flet ((note-position (top space)
                    "Record for the modeline that the transcript shows SPACE rows from TOP."
                    (setf (fullscreen-terminal-ui-position ui)
@@ -371,17 +336,14 @@
                    (predicted (note-position guess-top guess))
                    (prefix    (prefix limit))
                    (space     (- available (length prefix)))
-                   (top       (clinedi:transcript-viewport-layout viewport space
-                                                                  :extra-rows (length live))))
+                   (top       (clinedi:transcript-viewport-layout viewport space)))
               (unless (string= predicted (note-position top space))
                 (setf prefix (prefix limit)))
               (let ((visible
                       (if (and (zerop total) (terminal-ui-fullscreen-welcome-p ui))
                           (terminal-ui--welcome-rows ui space)
                           (loop for index from top below (min total (+ top space))
-                                collect (if (< index committed)
-                                            (clinedi:transcript-viewport-row-display viewport index)
-                                            (aref live (- index committed)))))))
+                                collect (clinedi:transcript-viewport-row-display viewport index)))))
                 (dolist (region (fullscreen-terminal-ui-pinned-actions ui))
                   (incf (first region) (1+ space)))
                 (setf (fullscreen-terminal-ui-transcript-space ui) space)
@@ -842,7 +804,6 @@ drag is a click: the selection ends and the transcript action there runs."
                         (loop for slot in '(presentation-records
                                             finalized-identifiers finalized-order finalized-stamp
                                             compact-tail-group welcome-p deferred-operations
-                                            stream-tail markdown-stream evicted-markdown-stream
                                             deferred-base-group deferred-live-appended-text
                                             deferred-live-appended-display deferred-live-appended-regions)
                               collect (cons slot (slot-value ui slot)))))

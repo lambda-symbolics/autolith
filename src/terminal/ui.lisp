@@ -1442,8 +1442,7 @@ its parenthesis open, and are dropped once the name closes it itself."
         (terminal-ui--command-presentation-activities ui)
         (terminal-ui-agent-activities ui)
         (terminal-ui-preview-function ui)
-        (terminal-ui-preview-rows ui)
-        (terminal-ui-stream-tail ui)))))
+        (terminal-ui-preview-rows ui)))))
 
 (-> terminal-ui--status-row-visible-p (terminal-ui) boolean)
 (defun terminal-ui--status-row-visible-p (ui)
@@ -2081,29 +2080,6 @@ compaction label and annealing progress are right-aligned, in that order."
                                                           row-width)
           collect (terminal--make-rendered-row row-text row-display))))
 
-(-> terminal-ui--stream-tail-rows (terminal (or string list) integer) list)
-(defun terminal-ui--stream-tail-rows (terminal tail row-width)
-  "Return TAIL as wrapped live rows for TERMINAL.
-
-TAIL may be plain text, one styled row, or a list of styled rows. The multi-row
-form keeps every speculative Markdown wrap live until the logical line commits."
-  (let ((rows
-          (cond
-            ((stringp tail)
-             (list (list (terminal-span ':plain tail))))
-            ((terminal-styled-text-p tail)
-             (list tail))
-            ((and (listp tail)
-                  (every #'terminal-styled-text-p tail))
-             tail)
-            (t
-             (error 'terminal-error
-                    :message   "A stream tail must be text, styled spans, or styled rows."
-                    :operation ':render
-                    :cause     nil)))))
-    (loop for row in rows
-          append (terminal-ui--word-wrap-spans terminal row row-width))))
-
 (-> terminal-ui--row-content (terminal t) (values string string))
 (defun terminal-ui--row-content (terminal row)
   "Return ROW's plain and styled content for TERMINAL."
@@ -2223,33 +2199,15 @@ form keeps every speculative Markdown wrap live until the logical line commits."
                  row-width))))))
     rows))
 
-(-> terminal-ui--live-prefix-rows
-    (terminal-ui &optional (option real) (option (integer 0)))
-    list)
-(defun terminal-ui--live-prefix-rows (ui &optional status-now limit)
-  "Return the unfinished transcript and live activity rows before the composer.
-
-The unfinished response continues the transcript above, so it comes before the
-modeline and activity rows rather than between them and the composer. When the
-rows exceed LIMIT, activity rows are dropped from the end, pending inputs first
-and the modeline last, so the response being received stays in view."
-  (let* ((terminal  (terminal-ui-terminal ui))
-         (row-width (max 1 (terminal-columns terminal)))
-         (activity  (terminal-ui--prompt-prefix-rows ui status-now))
-         (tail      (terminal-ui-stream-tail ui))
-         (tail-rows (and tail (terminal-ui--stream-tail-rows terminal tail row-width)))
-         (leading   (if (terminal-ui-compact-tail-group ui) 1 0))
-         (selector  (terminal-ui-selector ui))
-         (overflow  (and limit
-                         (- (+ leading (length tail-rows) (length activity) (if selector 1 0)) limit))))
-    (when (and tail-rows overflow (plusp overflow))
-      (setf activity (butlast activity overflow)))
-    (let ((rows (append tail-rows activity)))
-      (when (and rows selector)
-        (setf rows (append rows (list nil))))
-      (if (plusp leading)
-          (cons nil rows)
-          rows))))
+(-> terminal-ui--live-prefix-rows (terminal-ui &optional (option real)) list)
+(defun terminal-ui--live-prefix-rows (ui &optional status-now)
+  "Return the live activity rows before the composer."
+  (let ((rows (terminal-ui--prompt-prefix-rows ui status-now)))
+    (when (and rows (terminal-ui-selector ui))
+      (setf rows (append rows (list nil))))
+    (if (terminal-ui-compact-tail-group ui)
+        (cons nil rows)
+        rows)))
 
 (-> terminal-ui--composer-rows (terminal-ui &key (:columns (integer 1))) (values list integer integer))
 (defun terminal-ui--composer-rows (ui &key (columns (max 1 (terminal-columns (terminal-ui-terminal ui)))))
@@ -2284,10 +2242,7 @@ and the modeline last, so the response being received stays in view."
   "Return UI's complete plain and styled live content plus its cursor index."
   (multiple-value-bind (composer cursor-row cursor-offset)
       (terminal-ui--composer-rows ui)
-    (let ((prefix (terminal-ui--live-prefix-rows
-                   ui status-now
-                   (max 0 (- (terminal-ui--maximum-live-rows (terminal-ui-terminal ui))
-                             (length composer))))))
+    (let ((prefix (terminal-ui--live-prefix-rows ui status-now)))
       (terminal-ui--rows-content
        (terminal-ui-terminal ui) (append prefix composer)
        :cursor-row    (+ (length prefix) cursor-row)

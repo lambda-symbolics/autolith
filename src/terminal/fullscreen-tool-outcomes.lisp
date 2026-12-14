@@ -99,13 +99,13 @@
 
 (-> terminal-ui-fullscreen--record-content
     (fullscreen-terminal-ui list integer &key (:entry (or string list)))
-    (values string string list list))
+    (values string string list))
 (defun terminal-ui-fullscreen--record-content (ui record width &key (entry nil entry-p))
   "Lay out resident RECORD at WIDTH, optionally reusing its initial ENTRY."
   (when-let ((layout (getf record :content-layout)))
     (multiple-value-bind (text display regions) (funcall layout width (getf record :prefix ""))
       (return-from terminal-ui-fullscreen--record-content
-        (values text display regions nil))))
+        (values text display regions))))
   (when (getf record :markdown)
     (return-from terminal-ui-fullscreen--record-content
       (terminal-ui-fullscreen--markdown-content ui record width)))
@@ -138,7 +138,7 @@
          :group (getf record :group))
       (values (if (zerop (length prefix)) text (concatenate 'string prefix text))
               (if (zerop (length prefix)) display (concatenate 'string prefix display))
-              (termdown:shift-regions regions (length prefix)) nil))))
+              (termdown:shift-regions regions (length prefix))))))
 
 (-> terminal-ui-fullscreen--record-source-characters (list) (integer 0))
 (defun terminal-ui-fullscreen--record-source-characters (record)
@@ -167,11 +167,7 @@
   (when (or (getf record :markdown) (getf record :entry-layout) (getf record :body-layout)
             (getf record :content-layout))
     (lambda (width)
-      (multiple-value-bind (text display regions tail)
-          (terminal-ui-fullscreen--record-content ui record width)
-        (when (equal (getf record :identifier) (fullscreen-terminal-ui-markdown-stream ui))
-          (setf (terminal-ui-stream-tail ui) tail))
-        (values text display regions)))))
+      (terminal-ui-fullscreen--record-content ui record width))))
 
 (-> terminal-ui-fullscreen--entry-record (fullscreen-terminal-ui t list) list)
 (defun terminal-ui-fullscreen--entry-record (ui identifier metadata)
@@ -279,8 +275,7 @@
            (index  (fullscreen-terminal-ui-presentation-records ui))
            (record (loop for key in tag thereis (gethash key index))))
       (when (and record (equal tag (getf record :tag))
-                 (eq (getf record :entry-kind) ':tool-schemas)
-                 (not (getf record :schema-interrupted-p)))
+                 (eq (getf record :entry-kind) ':tool-schemas))
         (let* ((next        (copy-list record))
                (names       (remove-duplicates
                              (append (getf record :schema-names) (getf metadata :schema-names))
@@ -299,26 +294,6 @@
           (incf (getf next :retained-source-characters 0)
                 (getf metadata :retained-source-characters 0))
           (terminal-ui-fullscreen--publish-replacement ui next identifier))))))
-
-(defmethod terminal-ui--present-live :after
-    ((ui fullscreen-terminal-ui) &key status-now appended-text appended-display appended-regions)
-  "Fence schema grouping after an unfinished streamed tail has been painted."
-  (declare (ignore status-now appended-text appended-display appended-regions))
-  (when (and (terminal-ui-started-p ui)
-             (terminal-interactive-p (terminal-ui-terminal ui))
-             (not (terminal-ui-live-output-suspended-p ui))
-             (some (lambda (row)
-                     (plusp (length (terminal-ui--row-content (terminal-ui-terminal ui) row))))
-                   (terminal-ui--stream-tail-rows
-                    (terminal-ui-terminal ui) (terminal-ui-stream-tail ui)
-                    (clinedi:transcript-viewport-width (fullscreen-terminal-ui-viewport ui)))))
-    (let* ((tag    (clinedi:transcript-viewport-last-tag (fullscreen-terminal-ui-viewport ui)))
-           (index  (fullscreen-terminal-ui-presentation-records ui))
-           (record (loop for key in tag thereis (gethash key index))))
-      (when (and record (eq (getf record :entry-kind) ':tool-schemas))
-        (let ((next (copy-list record)))
-          (setf (getf next :schema-interrupted-p) t)
-          (terminal-ui-fullscreen--index-record ui next))))))
 
 (-> terminal-ui-fullscreen--restore-outcome (fullscreen-terminal-ui t list) (option string))
 (defun terminal-ui-fullscreen--restore-outcome (ui identifier metadata)

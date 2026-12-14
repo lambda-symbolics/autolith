@@ -577,7 +577,6 @@ Commit parser offsets after successful replacement."
            :character-limit *fullscreen-transcript-character-limit*
            :evict-function  (lambda (ids) (terminal-channel-records--forget renderer ids)))
           (terminal-ui-compact-tail-group ui) nil
-          (terminal-ui-stream-tail ui) nil
           (terminal-ui-fullscreen-welcome-p ui) nil))
   nil)
 

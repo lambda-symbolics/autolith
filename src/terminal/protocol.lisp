@@ -510,11 +510,6 @@ hide its side panel while such frames show, as during the boot screen."))
     :accessor      terminal-ui-image-history
     :type          list
     :documentation "Recent editor history text paired with its image attachments.")
-   (stream-tail
-    :initform      nil
-    :accessor      terminal-ui-stream-tail
-    :type          (or null string list)
-    :documentation "Unfinished streamed text, styled spans, or styled rows continuing the transcript block above.")
    (compact-tail-group
     :initform nil
     :accessor terminal-ui-compact-tail-group
