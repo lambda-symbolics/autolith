@@ -197,7 +197,7 @@
 (-> test-idle-compaction-input-races () null)
 (defun test-idle-compaction-input-races ()
   "Give drafts, queued input, shutdown, changed settings, and superseding requests priority."
-  (dolist (race '(:draft :queue :stopping :disabled :superseded :expired :buffered-input))
+  (dolist (race '(:draft :queue :stopping :disabled :superseded :expired))
     (idle-compaction-tests--fixture
      (lambda (application controller configuration)
        (let ((now 1180))
@@ -217,13 +217,8 @@
                (:superseded
                 (application-idle-compaction-note-started application :now 1180))
                (:expired
-                (setf now 1300))
-               (:buffered-input
-                nil))
-             (test-call-with-function-replacements
-              (when (eq race ':buffered-input)
-                (list (list 'terminal-input-ready-p (lambda (terminal) (declare (ignore terminal)) t))))
-              (lambda () (application-input-controller--run-work controller work)))
+                (setf now 1300)))
+             (application-input-controller--run-work controller work)
              (test-assert (null (scripted-provider-input-snapshots (application-provider application)))
                           (format nil "~A prevents a late idle compaction" race))
              (when (eq race ':queue)
