@@ -500,6 +500,16 @@ hide its side panel while such frames show, as during the boot screen."))
     :accessor      terminal-ui-steering-input-previews
     :type          list
     :documentation "Sanitized steering text shown in the live region.")
+   (queued-input-count
+    :initform      0
+    :accessor      terminal-ui-queued-input-count
+    :type          (integer 0)
+    :documentation "The number of owned queued entries, including omitted previews.")
+   (steering-input-count
+    :initform      0
+    :accessor      terminal-ui-steering-input-count
+    :type          (integer 0)
+    :documentation "The number of owned steering entries, including omitted previews.")
    (image-attachments
     :initform      nil
     :accessor      terminal-ui-image-attachments

@@ -188,11 +188,14 @@ On unexpected physical loss, call UNEXPECTED-LOSS-FUNCTION before ordinary clean
     (world-mux--retire-locked route reason :cursor cursor :data data)))
 
 (-> world-mux-route-publish (world-mux-route keyword &key (:cursor integer) (:data t)
-                                                       (:operation-id (option string))) boolean)
-(defun world-mux-route-publish (route topic &key cursor data operation-id)
+                                                       (:operation-id (option string))
+                                                       (:fallback-data-function (option function))) boolean)
+(defun world-mux-route-publish (route topic &key cursor data operation-id fallback-data-function)
   "Return true if ROUTE queues the event or skips it as already seen or unrequested.
-Retire ROUTE if the event cannot be encoded or queued. Close the connection
-if the retirement event cannot fit."
+  After envelope pressure, try FALLBACK-DATA-FUNCTION once before retirement.
+  It must use captured data without I/O or locks. Never retry queue admission.
+  Retire ROUTE if the event cannot be encoded or queued. Close the connection
+  if the retirement event cannot fit."
   (let ((connection (world-mux-route-connection route)))
     (with-lock-held ((world-mux-connection-lock connection))
       (cond
@@ -203,15 +206,20 @@ if the retirement event cannot fit."
              (not (member topic (world-mux-route-topics route))))
          t)
         (t
-         (let ((item (handler-case
-                          (world-mux--output-item
-                           (world-mux--route-event route topic :cursor      cursor
-                                                              :data         data
-                                                              :operation-id operation-id))
-                       (world-frame-error () nil))))
-           (if (and item (world-mux--enqueue-route route (list item)))
-               (progn (setf (world-mux-route-cursor route) cursor) t)
-               (progn (world-mux--retire-locked route (if item ':slow-consumer ':resync-required)) nil))))))))
+         (flet ((encode (data)
+                  "Encode the same event envelope with DATA."
+                  (world-mux--output-item
+                   (world-mux--route-event route topic :cursor cursor :data data :operation-id operation-id))))
+           (let ((item (handler-case (encode data)
+                         (world-frame-error (condition)
+                           (when (and fallback-data-function
+                                      (member (world-frame-error-reason condition) '(:size :structure)))
+                             (handler-case (encode (funcall fallback-data-function))
+                               (world-frame-error () nil)
+                               (world-mux-request-error () nil)))))))
+             (if (and item (world-mux--enqueue-route route (list item)))
+                 (progn (setf (world-mux-route-cursor route) cursor) t)
+                 (progn (world-mux--retire-locked route (if item ':slow-consumer ':resync-required)) nil)))))))))
 
 (-> world-mux--server-route-owner (world-mux-route) null)
 (defun world-mux--server-route-owner (route)

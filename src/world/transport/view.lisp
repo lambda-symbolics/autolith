@@ -347,13 +347,20 @@ The caller must hold the presentation lock of UI."
 
 (-> channel-view--show-pending-input (channel-view list) null)
 (defun channel-view--show-pending-input (view pending)
-  "Show the editable entries of PENDING in their respective queues."
+  "Show bounded owned previews and lane totals without fetching omitted entries."
   (flet ((previews (status)
-           "Collect previews for STATUS in FIFO order."
-           (loop for entry in (getf pending :entries)
-                 when (and (eq (getf entry :status) status) (stringp (getf entry :preview)))
-                   collect (getf entry :preview))))
-    (terminal-ui-set-pending-inputs (channel-view-ui view) (previews ':steering) (previews ':queued)))
+           "Return at most three previews and the number of owned entries for STATUS."
+           (let ((previews nil)
+                 (count    0))
+             (dolist (entry (getf pending :entries))
+               (when (and (eq (getf entry :status) status) (stringp (getf entry :preview)))
+                 (incf count)
+                 (when (<= count 3) (push (getf entry :preview) previews))))
+             (values (nreverse previews) (getf (getf pending :entry-counts) status count)))))
+    (multiple-value-bind (steering steering-count) (previews ':steering)
+      (multiple-value-bind (queued queued-count) (previews ':queued)
+        (terminal-ui-set-pending-inputs (channel-view-ui view) steering queued
+                                        :steering-count steering-count :queued-count queued-count))))
   nil)
 
 (-> channel-view--keybind-table (t) (option hash-table))
@@ -942,8 +949,11 @@ The caller must hold the presentation lock of UI."
                               (id            (getf queued :submission-id)))
                          (when id
                            (list* :connection-id connection-id
-                                  (channel-view--physical-call view ':recall-input :connection-id connection-id
-                                                                                   :fields        (list :input-id id)))))))
+                                  (channel-view--physical-call
+                                   view ':recall-input :connection-id connection-id
+                                                      :fields         (append (list :input-id id)
+                                                                              (when (getf pending :publication)
+                                                                                (list :publication (getf pending :publication))))))))))
          (retained (channel-view-recalled-input view)))
     (when entry
       (setf (channel-view-held-input view) entry)

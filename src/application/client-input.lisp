@@ -611,11 +611,21 @@ Include RESULT if supplied and encodable, or a public result delivery error."
                   :cause    cause))))))
   nil)
 
+(-> application-client--check-recall-publication (application t) null)
+(defun application-client--check-recall-publication (application token)
+  "Reject a superseded publication or a supplied stale TOKEN before selecting or removing an input."
+  (let ((publication (client-hub-pending-input-publication (application-client-hub application))))
+    (when (or publication token)
+      (unless (and (application-client--pending-publication-current-p application publication)
+                   (or (null token) (equal token (fourth publication))))
+        (world-mux-reject ':conflict "Pending input publication is stale. Retry the request."))))
+  nil)
+
 (-> application-client-recall (application list t &key (:request-id (option (integer 1 #xffffffffffffffff)))) list)
 (defun application-client-recall (application fields upload-store &key request-id)
   "Move one owned pending input to the client draft after validating the reply.
 Use the largest request ID if REQUEST-ID is absent."
-  (application-client--check-fields fields '(:input-id :operation-id))
+  (application-client--check-fields fields '(:input-id :operation-id :publication))
   (let* ((identifier (getf fields :input-id))
          (controller (application-client--controller application))
          (channel-id (world-mux-route-channel-id *application-client-route*)))
@@ -624,6 +634,7 @@ Use the largest request ID if REQUEST-ID is absent."
     (unless (application-client--owned-submission application :id identifier)
       (world-mux-reject ':not-found "No pending work matches the requested input."))
     (let* ((entry        (with-lock-held ((application-input-controller-lock controller))
+                           (application-client--check-recall-publication application (getf fields :publication))
                            (application-client--queued-submission controller identifier :recall-p t)))
            (input        (getf entry :input))
            (uploads      nil)
@@ -649,12 +660,13 @@ Use the largest request ID if REQUEST-ID is absent."
              ;; Hold both locks through the check and removal of the queued entry.
              (with-lock-held ((application-input-controller-publication-lock controller))
                (with-lock-held ((application-input-controller-lock controller))
-                 (let ((current (application-client--queued-submission controller identifier :recall-p t)))
-                   (unless (and current (eq (getf current :item) (getf entry :item)))
-                     (world-mux-reject ':conflict "The input moved while it was being recalled."))
-                   (multiple-value-setq (generation notification)
-                     (application-client--commit-queue-removal controller current))
-                   (setf removed-p t))))
+                (application-client--check-recall-publication application (getf fields :publication))
+                (let ((current (application-client--queued-submission controller identifier :recall-p t)))
+                  (unless (and current (eq (getf current :item) (getf entry :item)))
+                    (world-mux-reject ':conflict "The input moved while it was being recalled."))
+                  (multiple-value-setq (generation notification)
+                    (application-client--commit-queue-removal controller current))
+                  (setf removed-p t))))
              (application-client--settle-submission application identifier ':cancelled)
              (handler-case (application-input-controller--publish-counts
                             controller :generation generation :notification notification)

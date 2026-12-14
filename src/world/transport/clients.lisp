@@ -95,6 +95,8 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
             (world-mux-reject ':conflict "The observed turn is no longer active.")))))
       (:recall-input
        (application-client-recall application fields upload-store :request-id request-id))
+      (:pending-input
+       (application-client-pending-page application fields :request-id request-id))
       (:input-history
        (application-client--check-fields fields '(:start :before :limit))
        (unless (and (typep (getf fields :start 0) '(unsigned-byte 64))
@@ -114,10 +116,23 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
       (:state
        (when fields
          (world-mux-reject ':invalid-arguments "The state request takes no fields."))
-       (let ((pending-input (application-client-pending-input application :recall-route route)))
-         (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
-           (with-lock-held ((client-hub-lock (application-client-hub application)))
-             (application-client--route-state-locked application route pending-input)))))
+       (let* ((pending-input (application-client-pending-input application :recall-route route))
+              (hub           (application-client-hub application))
+              (state         (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
+                               (with-lock-held ((client-hub-lock hub))
+                                 (application-client--route-state-locked application route pending-input)))))
+         (handler-case
+             (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result state))
+           (world-frame-error (condition)
+             (unless (member (world-frame-error-reason condition) '(:size :structure))
+               (error condition))
+             (setf (getf state :pending-input)
+                   (with-lock-held ((client-hub-lock hub))
+                     (unless (and (getf pending-input :entries) (client-hub-pending-input-publication hub))
+                       (error condition))
+                     (application-client--compact-pending-locked application route)))
+             (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result state))))
+         state))
       (:answer-interaction
        (application-client--check-fields fields '(:interaction-id :revision :action :value :operation-id))
        (unless (and (non-empty-string-p (getf fields :interaction-id))

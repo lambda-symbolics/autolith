@@ -156,6 +156,153 @@
       (application-input-controller--publish-counts controller)
       (funcall function application controller))))
 
+(-> client-operation-tests--with-pending-publication (function &key (:count (integer 1)) (:characters (integer 1))) t)
+(defun client-operation-tests--with-pending-publication (function &key (count 12) (characters 8192))
+  "Call FUNCTION with COUNT owned queued inputs, one foreign input and a detached publication."
+  (with-test-configuration (configuration)
+    (let* ((conversation (conversation-create configuration))
+           (application  (make-instance 'application :configuration configuration :conversation conversation :ui nil))
+           (controller   (make-instance 'application-input-controller :application application :main-thread (current-thread)))
+           (hub          (application-client-hub application))
+           (connection   (make-world-mux-connection :server (world-mux-server-create nil :identity nil)
+                                                     :physical-ready-p t :principal "pending-owner" :scope "pending-scope"))
+           (route        (make-world-mux-route :connection connection :identifier "pending-route" :request-id 1
+                                               :channel-id (conversation-identifier conversation) :principal "pending-owner"
+                                               :topics '(:state :transcript :pending-input))))
+      (setf (application-input-controller application) controller
+            (gethash "pending-route" (world-mux-connection-routes connection)) route)
+      (dotimes (index 4)
+        (conversation-append-user-message conversation (format nil "History ~D" index)))
+      (loop for index from 0 to count
+            for identifier = (format nil "pending-~D" index)
+            do (deque-push-back
+                (application-input-controller-work-items controller)
+                (list ':message (user-message-input-create :text      (make-string characters :initial-element #\λ)
+                                                          :submission (list :id     identifier
+                                                                            :client (if (= index count) "foreign-owner" "pending-owner")
+                                                                            :source ':prompt))))
+               (setf (gethash identifier (client-hub-submissions hub))
+                     (list :scope (if (= index count) "foreign-scope" "pending-scope") :visible-p t)))
+      (application-client-note-pending-input controller 1 (application-client--pending-locked controller))
+      (funcall function application controller route))))
+
+(-> test-client-pending-publication () null)
+(defun test-client-pending-publication ()
+  "Test that publication reads preserve text and reject unauthorized or stale requests."
+  (client-operation-tests--with-pending-publication
+   (lambda (application controller route)
+     (let* ((hub                        (application-client-hub application))
+            (publication                (fourth (client-hub-pending-input-publication hub)))
+            (*application-client-route* route)
+            (fields                     (list :publication publication :offset 0 :limit 2)))
+       (push route (client-hub-routes hub))
+       (let* ((page (getf (rest (world-frame-decode
+                                 (world-frame-encode (list :reply :id 1 :result
+                                                            (application-client-pending-page application fields))))) :result))
+              (next (application-client-pending-page application (list :publication publication :offset (getf page :next-offset)))))
+         (test-assert (and (equal (mapcar (lambda (entry) (getf entry :submission-id)) (getf page :entries))
+                                  '("pending-0" "pending-1"))
+                           (equal (mapcar (lambda (entry) (getf entry :submission-id)) (getf next :entries)) '("pending-2"))
+                           (= 3 (getf page :total)) (null (getf next :next-offset)))
+                      "Metadata pages contain only owned entries in FIFO order.")
+         (let ((text (application-client-pending-page
+                      application (list :publication publication :input-id "pending-0" :offset 17 :limit 19))))
+           (test-assert (and (string= (getf text :text) (make-string 19 :initial-element #\λ))
+                            (= 17 (getf text :offset)) (= 36 (getf text :end)) (= 10000 (getf text :characters)))
+                        "Text ranges preserve exact characters and offsets.")))
+       (test-assert (= 10000 (length (getf (application-client-pending-page
+                                            application (list :publication publication :input-id "pending-0" :limit 20000)) :text)))
+                    "A caller may request a text range larger than the default page.")
+       (let* ((*world-frame-octet-limit* 1024)
+              (page                      (application-client-pending-page
+                                          application (list :publication publication :input-id "pending-0" :limit 20000))))
+         (test-assert (and (< 0 (length (getf page :text)) 10000)
+                           (= (getf page :end) (getf page :next-offset))
+                           (string= (getf page :text) (make-string (getf page :end) :initial-element #\λ)))
+                      "A large requested range is reduced to an exact frame-bounded prefix with continuation."))
+       (test-assert (eq ':not-found
+                        (client-operation-tests--error-code
+                         (lambda () (application-client-pending-page
+                                     application (list :publication publication :input-id "pending-3")))))
+                    "A foreign identity is unavailable even with the current token.")
+       (setf (getf (world-mux-route-fields route) :watches-p) t)
+       (test-assert (eq ':permission-denied (client-operation-tests--error-code
+                                             (lambda () (application-client-pending-page application fields))))
+                    "A watch subscription cannot read private pending entries.")
+       (setf (getf (world-mux-route-fields route) :watches-p) nil
+             (application-input-controller-published-pending-generation controller) 2)
+       (test-assert (and (eq ':conflict (client-operation-tests--error-code
+                                         (lambda () (application-client-pending-page application fields))))
+                         (eq ':conflict (client-operation-tests--error-code
+                                         (lambda () (application-client-recall application '(:input-id "pending-0") nil))))
+                         (= 4 (deque-count (application-input-controller-work-items controller))))
+                    "Publication lag is retryable before a read or a recall changes the queue.")
+       (application-client-note-pending-input controller 2 (application-client--pending-locked controller))
+       (test-assert (eq ':conflict (client-operation-tests--error-code
+                                    (lambda () (application-client-pending-page application fields))))
+                    "A token from an earlier accepted publication is stale.")
+       (setf (application-input-controller application)
+             (make-instance 'application-input-controller :application application :main-thread (current-thread)))
+       (test-assert (eq ':conflict (client-operation-tests--error-code
+                                    (lambda () (application-client-pending-page application fields))))
+                    "Replacing the controller invalidates its publication.")))
+   :count 3 :characters 10000)
+  nil)
+
+(-> test-client-pending-pressure () null)
+(defun test-client-pending-pressure ()
+  "Test that compact pending data fits after byte or metadata pressure."
+  (dolist (metadata-p '(nil t))
+    (dolist (status '(:fresh :reset-required :resumed))
+      (client-operation-tests--with-pending-publication
+       (lambda (application controller route)
+         (let* ((*world-frame-octet-limit*  (if metadata-p 1048576 32768))
+                (*world-frame-value-limit*  (if metadata-p 2048 262144))
+                (hub                        (application-client-hub application))
+                (connection                 (world-mux-route-connection route))
+                (target                     (make-instance 'world-channel-target :application application
+                                                                                :incarnation  "pending-test"
+                                                                                :lock         (make-lock "pending admission")
+                                                                                :admit-p      (constantly t)))
+                (*application-client-route* route)
+                (count                      (if metadata-p 800 12)))
+           (test-assert (application-client-subscribe
+                         application :route route :epoch (case status
+                                                          (:reset-required
+                                                           "old-epoch")
+                                                          (:resumed
+                                                           (client-hub-epoch hub)))
+                                     :cursor (when (eq status ':resumed) 0))
+                        "Compact pending data fits in the subscription reply.")
+           (let* ((packet  (world-frame-decode (world-mux-item-payload
+                                                (first (world-mux-queue-head (world-mux-connection-output connection))))))
+                  (cut     (getf (rest packet) :result))
+                  (pending (getf (if (eq status ':resumed) (getf cut :state) (getf (getf cut :snapshot) :state)) :pending-input)))
+             (test-assert (and (eq status (getf cut :status)) (= (1+ count) (getf pending :queued))
+                               (= count (getf (getf pending :entry-counts) :queued))
+                               (= 3 (length (getf pending :entries))) (getf pending :entries-more-p)
+                               (stringp (getf pending :publication))
+                               (every (lambda (entry) (and (<= (length (getf entry :preview)) 128)
+                                                          (eq metadata-p (getf entry :preview-complete-p))))
+                                      (getf pending :entries)))
+                          "Compact cuts keep public counts, owned totals and the first three short previews.")
+             (unless (eq status ':resumed)
+               (test-assert (getf (getf (getf cut :snapshot) :history) :records)
+                            "History is selected again after compact pending state fits.")))
+           (let ((state (world-mux-dispatch-channel target route ':state :request-id 9)))
+             (test-assert (stringp (getf (getf state :pending-input) :publication))
+                          "Explicit state uses the accepted publication after pressure."))
+           (setf (world-mux-route-ready-p route) t)
+           (application-client-note-pending-input controller 2 (application-client--pending-locked controller))
+           (let* ((item  (first (last (world-mux-queue-head (world-mux-connection-output connection)))))
+                  (event (rest (world-frame-decode (world-mux-item-payload item)))))
+             (test-assert (and (eq ':pending-input (getf event :topic))
+                               (stringp (getf (getf event :data) :publication))
+                               (null (world-mux-route-close-reason route)))
+                          "The live pending replacement is compacted before route retirement."))))
+       :count (if metadata-p 800 12) :characters (if metadata-p 1 8192))))
+  nil)
+
 (-> test-client-queue-removal-publication () null)
 (defun test-client-queue-removal-publication ()
   "Test that recall and cancellation persist once and publish the committed generation.

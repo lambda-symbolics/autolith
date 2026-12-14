@@ -180,10 +180,10 @@
 
 (-> client-hub--publish-locked
     (client-hub keyword t &key (:operation-id (option string)) (:operation-scope (option string)) (:audience t)
-                (:retain-p boolean) (:protected-p boolean) (:route-data (option function)))
-    null)
+                (:retain-p boolean) (:protected-p boolean) (:route-data (option function))
+                (:route-fallback (option function))) null)
 (defun client-hub--publish-locked (hub topic data &key operation-id operation-scope (audience t) (retain-p t)
-                                                      protected-p route-data)
+                                                     protected-p route-data route-fallback)
   "Allocate one cursor and enqueue authorized delivery while holding HUB's lock."
   (unless (client-hub-closed-p hub)
     (let ((cursor      (incf (client-hub-cursor hub)))
@@ -197,11 +197,14 @@
       (dolist (route (client-hub-routes hub))
         (when (and (client-hub--route-receives-p route topic audience)
                    (or (not protected-p) (client-hub--protected-route-p route)))
-          (world-mux-route-publish route topic :cursor       cursor
-                                               :data         (if route-data (funcall route-data route) data)
-                                               :operation-id (when (or (null operation-scope)
-                                                                       (equal operation-scope (application-client--route-scope route)))
-                                                               operation-id))))))
+          (world-mux-route-publish
+           route topic :cursor                 cursor
+                       :data                   (if route-data (funcall route-data route) data)
+                       :fallback-data-function (when route-fallback
+                                                 (lambda () (funcall route-fallback route)))
+                       :operation-id           (when (or (null operation-scope)
+                                                         (equal operation-scope (application-client--route-scope route)))
+                                                 operation-id))))))
   nil)
 
 (-> application-interaction-route-eligible-p (t keyword &key (:protected-p boolean)) boolean)
@@ -344,14 +347,16 @@
     (with-lock-held ((client-hub-lock hub))
       (let ((prior (client-hub-pending-input-publication hub)))
         (when (and (eq controller (application-input-controller application))
+                   (>= generation (application-input-controller-published-pending-generation controller))
                    (or (not (eq controller (first prior))) (> generation (second prior))))
-          (setf (client-hub-pending-input-publication hub) (list controller generation pending))
+          (setf (client-hub-pending-input-publication hub) (list controller generation pending (make-identifier)))
           (let ((counts (copy-list pending)))
             (remf counts :entries)
             (remf counts :active-submission-id)
-            (client-hub--publish-locked hub ':pending-input counts
-                                        :route-data (lambda (route)
-                                                      (application-client--route-pending hub route pending))))))))
+            (client-hub--publish-locked
+             hub ':pending-input counts
+             :route-data     (lambda (route) (application-client--route-pending hub route pending))
+             :route-fallback (lambda (route) (application-client--compact-pending-locked application route))))))))
   nil)
 
 (-> application-client-publish-attributed-transcript
@@ -567,15 +572,31 @@
                              (remf resume-state :interactions)
                              (list :state resume-state :interactions (getf state :interactions)))))))
         (let ((cut nil))
-          (if resumed-p
-              (progn
-                (setf cut (make-cut nil (application-transcript--through application)))
-                (world-frame-size (list :reply :id (world-mux-route-request-id route) :result cut)))
-              (application-client-history-snapshot
-               application :world world
-               :frame-function    (lambda (snapshot through)
-                                    (setf cut (make-cut snapshot through))
-                                    (list :reply :id (world-mux-route-request-id route) :result cut))))
+          (handler-case
+              (if resumed-p
+                  (progn
+                    (setf cut (make-cut nil (application-transcript--through application)))
+                    (world-frame-size (list :reply :id (world-mux-route-request-id route) :result cut)))
+                  (application-client-history-snapshot
+                   application :world world
+                   :frame-function    (lambda (snapshot through)
+                                        (setf cut (make-cut snapshot through))
+                                        (list :reply :id (world-mux-route-request-id route) :result cut))))
+            (world-frame-error (condition)
+              (unless (and cut (getf pending-input :entries) (client-hub-pending-input-publication hub)
+                           (member (world-frame-error-reason condition) '(:size :structure)))
+                (error condition))
+              ;; Retry history selection only after pressure requires compact pending state.
+              (setf (getf state :pending-input) (application-client--compact-pending-locked application route))
+              (if resumed-p
+                  (progn
+                    (setf (getf (getf cut :state) :pending-input) (getf state :pending-input))
+                    (world-frame-size (list :reply :id (world-mux-route-request-id route) :result cut)))
+                  (application-client-history-snapshot
+                   application :world world
+                   :frame-function    (lambda (snapshot through)
+                                        (setf cut (make-cut snapshot through))
+                                        (list :reply :id (world-mux-route-request-id route) :result cut))))))
           (unless (funcall commit-function
                            (lambda ()
                              (world-mux-route-commit

@@ -488,13 +488,14 @@
                          (ecase method
                            (:state
                             (incf state-reads)
-                            '(:pending-input (:queued 2 :steering 1
+                            '(:pending-input (:queued 2 :steering 1 :publication "pending-publication"
                                               :active-submission-id "active"
                                               :entries              ((:submission-id "steer" :status :steering)
                                                                      (:submission-id "next" :status :queued)))))
                            (:recall-input
-                            (test-assert (equal (getf fields :input-id) "next")
-                                         "Recall uses the queued entry from the fresh route state, not the resident state.")
+                            (test-assert (and (equal (getf fields :input-id) "next")
+                                              (equal (getf fields :publication) "pending-publication"))
+                                         "Recall uses the queued entry and publication from the fresh route state.")
                             (incf recalls)
                             '(:input-id "next" :status :recalled :text "second" :uploads ("image-b"))))))
                 (list 'channel-subscription-submit
@@ -512,6 +513,16 @@
             (test-assert (and (equal (terminal-ui-steering-input-previews ui) '("change course"))
                               (null (terminal-ui-queued-input-previews ui)))
                          "Only the owned steering input appears, even with other work queued.")
+            (channel-subscription-present-event
+             view '(:event :topic :pending-input :data
+                    (:queued 120 :steering 0 :entry-counts (:queued 20 :steering 0)
+                     :publication "pending-publication" :entries-more-p t
+                     :entries ((:submission-id "one" :status :queued :preview "one")
+                               (:submission-id "two" :status :queued :preview "two")
+                               (:submission-id "three" :status :queued :preview "three")))))
+            (test-assert (and (= 20 (terminal-ui-queued-input-count ui))
+                              (equal (terminal-ui-queued-input-previews ui) '("one" "two" "three")))
+                         "Compact previews use the owned total rather than the public queue count.")
             (channel-subscription-present-event view '(:event :topic :pending-input :data (:queued 2 :steering 0)))
             (test-assert (and (null (terminal-ui-steering-input-previews ui))
                               (null (getf (getf (channel-view-state view) :pending-input) :entries)))

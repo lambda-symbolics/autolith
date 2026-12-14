@@ -88,8 +88,9 @@ optional policy plist. Policies are independent of mutation and table membership
     (:cancel () (:submission-id :target-operation-id :subscription-id) t
      (:lane :control :server-control-p t :ledger-control-p t))
     (:interrupt-turn (:turn-token :subscription-id) () t (:lane :control :server-control-p t :ledger-control-p t))
-    (:recall-input (:input-id) (:subscription-id) t (:lane :control :sensitive-p t))
+    (:recall-input (:input-id) (:subscription-id :publication) t (:lane :control :sensitive-p t))
     (:input-history (:subscription-id) (:start :before :limit))
+    (:pending-input (:publication :subscription-id) (:input-id :offset :limit) nil (:lane :query :sensitive-p t))
     (:evaluate (:source) (:subscription-id) t (:sensitive-p t))
     (:evaluated (:evaluation :succeeded-p :text) (:sections :subscription-id) nil (:lane :control :server-control-p t))
     (:start-onboarding (:subscription-id) () nil (:lane :control :server-control-p t))

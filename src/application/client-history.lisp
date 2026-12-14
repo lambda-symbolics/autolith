@@ -537,22 +537,40 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
                        (error condition))
                      (setf more-p t)
                      (return-from collect-page nil))))))
-    (loop
-      (let* ((page  (application-client-history--page (if forward-p (reverse selected) selected)
-                                                     more-p forward-p))
-             (page  (progn
-                      (when (and more-p (null (getf page :next-cursor)))
-                        (setf (getf page :next-cursor) (or empty-cursor older-cursor)))
-                      (if page-function (funcall page-function page) page)))
-             (frame (if frame-function
-                        (funcall frame-function page)
-                        (list :reply :id (or request-id #xffffffffffffffff) :result page))))
-        (when (application-client-history--frame-size frame)
-          (return page))
-        (when (or (null selected) (and (null (rest selected)) (not allow-empty-p)))
-          (world-frame-size frame))
-        (pop selected)
-        (setf more-p t)))))
+    (flet ((candidate (records &optional required-p)
+             "Return the candidate size, page and frame. Propagate framing errors if REQUIRED-P is true."
+             (let* ((page  (application-client-history--page (if forward-p (reverse records) records)
+                                                             more-p forward-p))
+                    (page  (progn
+                             (when (and more-p (null (getf page :next-cursor)))
+                               (setf (getf page :next-cursor) (or empty-cursor older-cursor)))
+                             (if page-function (funcall page-function page) page)))
+                    (frame (if frame-function
+                               (funcall frame-function page)
+                               (list :reply :id (or request-id #xffffffffffffffff) :result page))))
+               (values (if required-p
+                           (world-frame-size frame)
+                           (application-client-history--frame-size frame))
+                       page frame))))
+      (multiple-value-bind (size page frame) (candidate selected)
+        (if size
+            page
+            (progn
+              (when (or (null selected) (and (null (rest selected)) (not allow-empty-p)))
+                (world-frame-size frame))
+              (setf more-p t)
+              (let ((low  (if allow-empty-p 0 1))
+                    (high count))
+                ;; Check the actual minimum envelope before searching for retained history.
+                (candidate (nthcdr (- count low) selected) t)
+                ;; Removing the last visited records preserves adjacency in either direction.
+                (loop for middle = (floor (+ low high) 2)
+                      while (< (1+ low) high)
+                      do (if (candidate (nthcdr (- count middle) selected))
+                             (setf low middle)
+                             (setf high middle)))
+                ;; Rebuild the final page so callback state matches the returned selection.
+                (nth-value 1 (candidate (nthcdr (- count low) selected) t)))))))))
 
 (-> application-transcript--emit-locals (list function (integer 0)) list)
 (defun application-transcript--emit-locals (entries emit minimum)

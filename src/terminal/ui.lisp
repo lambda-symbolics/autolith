@@ -2263,7 +2263,7 @@ form keeps every speculative Markdown wrap live until the logical line commits."
                (terminal-ui--pending-input-rows
                 "steering"
                 steering-inputs
-                :count     (length steering-inputs)
+                :count     (terminal-ui-steering-input-count ui)
                 :row-width row-width)))))
     (let ((queued-inputs (terminal-ui-queued-input-previews ui)))
       (when queued-inputs
@@ -2273,7 +2273,7 @@ form keeps every speculative Markdown wrap live until the logical line commits."
                (terminal-ui--pending-input-rows
                 "follow-up"
                 queued-inputs
-                :count     (length queued-inputs)
+                :count     (terminal-ui-queued-input-count ui)
                 :row-width row-width)
                (list
                 (termdown:fit-spans
@@ -3897,21 +3897,31 @@ Keep the observation time of unchanged rows. Do not queue completion rows."
                  t)))))
     (and acquired-p (not (null repainted-p)))))
 
-(defgeneric terminal-ui-set-pending-inputs (ui steering-inputs queued-inputs)
-  (:documentation
-   "Set UI's previews of the steering and queued inputs that wait for the agent."))
+(-> terminal-ui--pending-previews (list) list)
+(defun terminal-ui--pending-previews (inputs)
+  "Only sanitize the bounded prefixes that can appear in the live region."
+  (loop for input in inputs
+        repeat *terminal-ui-pending-preview-limit*
+        collect (sanitize-text (subseq input 0 (min 256 (length input))) :single-line-p t)))
 
-(defmethod terminal-ui-set-pending-inputs ((ui terminal-ui) steering-inputs queued-inputs)
-  "Set UI's pending input previews and repaint them at most once."
-  (let ((safe-steering (mapcar #'sanitize-text steering-inputs))
-        (safe-queued   (mapcar #'sanitize-text queued-inputs)))
+(defgeneric terminal-ui-set-pending-inputs (ui steering-inputs queued-inputs &key steering-count queued-count)
+  (:documentation "Set bounded pending previews and the owned lane totals, including omitted entries."))
+
+(defmethod terminal-ui-set-pending-inputs
+    ((ui terminal-ui) steering-inputs queued-inputs
+     &key (steering-count (length steering-inputs)) (queued-count (length queued-inputs)))
+  "Set the pending input previews of UI and repaint them at most once."
+  (let ((safe-steering (terminal-ui--pending-previews steering-inputs))
+        (safe-queued   (terminal-ui--pending-previews queued-inputs)))
     (with-terminal-ui-locked (ui)
-      (unless (and (equal safe-steering
-                          (terminal-ui-steering-input-previews ui))
-                   (equal safe-queued
-                          (terminal-ui-queued-input-previews ui)))
+      (unless (and (equal safe-steering (terminal-ui-steering-input-previews ui))
+                   (equal safe-queued (terminal-ui-queued-input-previews ui))
+                   (= steering-count (terminal-ui-steering-input-count ui))
+                   (= queued-count (terminal-ui-queued-input-count ui)))
         (setf (terminal-ui-steering-input-previews ui) safe-steering
-              (terminal-ui-queued-input-previews ui) safe-queued)
+              (terminal-ui-queued-input-previews ui) safe-queued
+              (terminal-ui-steering-input-count ui) steering-count
+              (terminal-ui-queued-input-count ui) queued-count)
         (terminal-ui--paint-live ui))))
   ui)
 
@@ -3922,11 +3932,13 @@ Keep the observation time of unchanged rows. Do not queue completion rows."
 (defmethod terminal-ui-recall-follow-up
     ((ui terminal-ui) input &key steering-inputs queued-inputs)
   "Recall INPUT into UI while atomically refreshing pending input previews."
-  (let ((safe-steering (mapcar #'sanitize-text steering-inputs))
-        (safe-queued   (mapcar #'sanitize-text queued-inputs)))
+  (let ((safe-steering (terminal-ui--pending-previews steering-inputs))
+        (safe-queued   (terminal-ui--pending-previews queued-inputs)))
     (with-terminal-ui-locked (ui)
       (setf (terminal-ui-steering-input-previews ui) safe-steering
-            (terminal-ui-queued-input-previews ui) safe-queued)
+            (terminal-ui-queued-input-previews ui) safe-queued
+            (terminal-ui-steering-input-count ui) (length steering-inputs)
+            (terminal-ui-queued-input-count ui) (length queued-inputs))
       (terminal-ui--set-draft-input ui input)
       (terminal-ui--paint-live ui)))
   ui)

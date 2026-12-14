@@ -775,6 +775,8 @@
 (define-test-suite client-protocol
   test-client-operation-admission
   test-client-queue-removal-publication
+  test-client-pending-publication
+  test-client-pending-pressure
   test-client-operation-catalog-authority
   test-client-upload-scope
   test-client-setting-revision
