@@ -4592,6 +4592,51 @@
           (test-assert (equal initial (headers)) "activation, eviction, and refresh do not redeclare provider tools")))))
   nil)
 
+(-> test-mcp--retained-request-targets (configuration tool-registry) null)
+(defun test-mcp--retained-request-targets (configuration registry)
+  "Test that retained native selections preserve exact tool identities and order."
+  (let* ((tools       (subseq (mcp-tool-registry-discovered-tools registry) 0 2))
+         (first-tool  (first tools))
+         (second-tool (second tools))
+         (config      (configuration-copy configuration :model "gpt-5.6-terra")))
+    (mcp-tool-registry-activate-tools registry tools)
+    (dolist (tool tools)
+      (mcp-tool-registry-note-selection registry tool "retained-search"))
+    (dolist (scenario '(:both :namespace :name :empty :other-call))
+      (let* ((conversation      (conversation-create configuration))
+             (agent             (agent-create :configuration config
+                                              :provider      (provider-create config)
+                                              :conversation  conversation
+                                              :tool-registry registry :worker ':unused))
+             (identifier        (if (eq scenario ':other-call) "other-search" "retained-search"))
+             (namespaces        (map 'vector #'json-object-copy
+                                     (tool-registry-provider-schemas registry :tools tools)))
+             (changed-namespace (json-get (aref namespaces 0) "name")))
+        (when (member scenario '(:namespace :name))
+          (let ((namespace (aref namespaces 0)))
+            (if (eq scenario ':namespace)
+                (setf (gethash "name" namespace) "mcp__other_server")
+                (setf (gethash "tools" namespace)
+                      (map 'vector (lambda (schema)
+                                     (let ((copy (json-object-copy schema)))
+                                       (setf (gethash "name" copy) "other_tool")
+                                       copy))
+                           (json-get namespace "tools"))))))
+        (conversation-append-provider-item
+         conversation (json-object "type" "tool_search_call" "call_id" identifier "execution" "client"
+                                   "status" "completed" "arguments" (json-object "query" "retained")))
+        (conversation-append-provider-item
+         conversation (json-object "type" "tool_search_output" "call_id" identifier "status" "completed"
+                                   "tools" (if (eq scenario ':empty) #() namespaces)))
+        (let ((expected (if (eq scenario ':both)
+                            (list second-tool first-tool)
+                            (when (member scenario '(:namespace :name))
+                              (remove-if (lambda (tool) (string= (tool-namespace tool) changed-namespace))
+                                         (list second-tool first-tool))))))
+          (test-assert (equal expected (agent--mcp-request-targets agent ':native))
+                       "Native authority requires the retained call ID, namespace and tool name.")))))
+  nil)
+
 (-> test-mcp-search-activation-bounds () null)
 (defun test-mcp-search-activation-bounds ()
   "Test MCP tool activation bounds, eviction order, and search failures."
@@ -4648,6 +4693,7 @@
                   (and (not (tool-result-success-p result))
                        (search "No discovered MCP tool matches" (tool-result-content result)))
                   "search reports a query with no matches"))
-               (test-mcp--stable-tool-declarations configuration conversation registry :transport transport)))
+               (test-mcp--stable-tool-declarations configuration conversation registry :transport transport)
+               (test-mcp--retained-request-targets configuration registry)))
         (mcp-manager-close manager))))
   nil)

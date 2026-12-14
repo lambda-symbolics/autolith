@@ -529,6 +529,17 @@ entry with supports_search_tool."
                      schema))))))
     output))
 
+(-> provider-map-tool-search-output-tools (json-object function) null)
+(defun provider-map-tool-search-output-tools (output function)
+  "Call FUNCTION with each namespace and tool name in OUTPUT, in order."
+  (let ((entries (json-get output "tools")))
+    (when (provider-cache-wire--array-p entries)
+      (loop for namespace across entries
+            for name = (json-get namespace "name")
+            do (map nil (lambda (tool) (funcall function name (json-get tool "name")))
+                    (json-get namespace "tools")))))
+  nil)
+
 (-> provider-tool-search-output-tools (json-object function) vector)
 (defun provider-tool-search-output-tools (output include-tool-p)
   "Return the namespaces in OUTPUT with the tools accepted by INCLUDE-TOOL-P."

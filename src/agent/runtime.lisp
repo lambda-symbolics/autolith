@@ -812,6 +812,20 @@ knowledge of which store invariant a response broke."
                :conversation-id (conversation-identifier conversation)
                :request-number  request-number)))))
 
+(-> agent--tool-name-index-slot
+    (hash-table string string &key (:create-p boolean)) (option cons))
+(defun agent--tool-name-index-slot (index namespace name &key create-p)
+  "Return the mutable slot for NAMESPACE and NAME in INDEX.
+If CREATE-P is true, add a missing slot initialized to NIL."
+  (let ((names (gethash namespace index)))
+    (when (and create-p (not names))
+      (setf names (make-hash-table :test #'equal)
+            (gethash namespace index) names))
+    (when names
+      (or (gethash name names)
+          (when create-p
+            (setf (gethash name names) (list nil)))))))
+
 (-> agent--answer-tool-searches
     (agent provider-result vector &key (:request-number integer) (:mcp-candidates list))
     null)
@@ -824,13 +838,12 @@ knowledge of which store invariant a response broke."
          (registry     (agent-tool-registry agent))
          (namespaces   (concatenate 'vector tool-namespaces
                                     (tool-registry-provider-schemas registry :tools mcp-candidates)))
+         (candidates   (make-hash-table :test #'equal))
          (answers      nil)
          (matched      nil))
     (flet ((candidate (namespace name)
-             (find-if (lambda (tool)
-                        (and (string= namespace (tool-namespace tool))
-                             (string= name (tool-name tool))))
-                      mcp-candidates)))
+             (when-let ((slot (agent--tool-name-index-slot candidates namespace name)))
+               (first slot))))
       (dolist (call (provider-result-tool-search-calls result))
         (unless (non-empty-string-p (json-get call "call_id"))
           (error 'agent-loop-error
@@ -839,14 +852,22 @@ knowledge of which store invariant a response broke."
                  :request-number  request-number))
         (let ((answer (provider-answer-tool-search provider call namespaces)))
           (push answer answers)
-          (provider-tool-search-output-tools
+          (provider-map-tool-search-output-tools
            answer (lambda (namespace name)
-                    (when-let ((tool (candidate namespace name)))
-                      (pushnew tool matched))
-                    t))))
+                    (agent--tool-name-index-slot candidates namespace name :create-p t)))))
+      (dolist (tool mcp-candidates)
+        (when-let ((slot (agent--tool-name-index-slot candidates (tool-namespace tool) (tool-name tool))))
+          (unless (first slot)
+            (setf (first slot) tool))))
+      (setf answers (nreverse answers))
+      (dolist (answer answers)
+        (provider-map-tool-search-output-tools
+         answer (lambda (namespace name)
+                  (when-let ((tool (candidate namespace name)))
+                    (pushnew tool matched)))))
       (when matched
         (mcp-tool-registry-activate-tools registry (nreverse matched)))
-      (dolist (answer (nreverse answers))
+      (dolist (answer answers)
         (setf (gethash "tools" answer)
               (provider-tool-search-output-tools
                answer
@@ -930,24 +951,35 @@ knowledge of which store invariant a response broke."
              when (eq source ':fallback) collect tool))
       (:native
        (when-let ((selections (mcp-tool-registry-selections registry)))
-         (let ((calls   (make-hash-table :test #'equal))
-               (outputs (make-hash-table :test #'equal)))
+         (let ((calls     (make-hash-table :test #'equal))
+               (outputs   (make-hash-table :test #'equal))
+               (requested (make-hash-table :test #'equal)))
+           (dolist (selection selections)
+             (let ((tool   (first selection))
+                   (source (rest selection)))
+               (when (stringp source)
+                 (let ((index (or (gethash source requested)
+                                  (setf (gethash source requested) (make-hash-table :test #'equal)))))
+                   (agent--tool-name-index-slot index (tool-namespace tool) (tool-name tool) :create-p t)))))
            (dolist (item (provider-history-items (agent-provider agent) (agent-conversation agent)))
              (cond
                ((cl-llm-provider-api:provider-tool-search-call-p item)
                 (setf (gethash (json-get item "call_id") calls) t))
                ((and (json-string= (json-get item "type") "tool_search_output")
-                     (gethash (json-get item "call_id") calls))
+                     (gethash (json-get item "call_id") calls)
+                     (gethash (json-get item "call_id") requested))
                 (setf (gethash (json-get item "call_id") outputs) item))))
+           (maphash (lambda (source output)
+                      (let ((index (gethash source requested)))
+                        (provider-map-tool-search-output-tools
+                         output (lambda (namespace name)
+                                  (when-let ((slot (agent--tool-name-index-slot index namespace name)))
+                                    (setf (first slot) t))))))
+                    outputs)
            (loop for (tool . source) in selections
-                 for output = (and (stringp source) (gethash source outputs))
-                 when (and output
-                           (plusp
-                            (length
-                             (provider-tool-search-output-tools
-                              output (lambda (namespace name)
-                                       (and (string= namespace (tool-namespace tool))
-                                            (string= name (tool-name tool))))))))
+                 for index = (and (stringp source) (gethash source requested))
+                 for slot = (and index (agent--tool-name-index-slot index (tool-namespace tool) (tool-name tool)))
+                 when (and slot (first slot))
                    collect tool)))))))
 
 (-> agent--mcp-fallback-target (json-object list) (option mcp-provider-tool))
