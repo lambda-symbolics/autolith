@@ -26,17 +26,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1795125591,
-        "narHash": "sha256-OVveOvFaDeMEoHgIhji899K3GIxLUQWHa/B6T9xmRgY=",
+        "lastModified": 1797201786,
+        "narHash": "sha256-3jfaOpnY5b0gIa1T+gm3qd+JXRbdHE59gLfLyMcV55o=",
         "owner": "chakanysystems",
         "repo": "defingerprinter",
-        "rev": "20ff2c26a89ce18fad0dc8bb4fdfd97f3d98327d",
+        "rev": "2f418fc83ed1923a2607984632f3e0b6689e8c7f",
         "type": "github"
       },
       "original": {
         "owner": "chakanysystems",
         "repo": "defingerprinter",
-        "rev": "20ff2c26a89ce18fad0dc8bb4fdfd97f3d98327d",
+        "rev": "2f418fc83ed1923a2607984632f3e0b6689e8c7f",
         "type": "github"
       }
     },

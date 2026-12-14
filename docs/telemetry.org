@@ -50,12 +50,12 @@ The trusted absolute shared-library path comes
 from =AUTOLITH_DEFINGERPRINTER_LIBRARY=. At process attach, capture that trusted
 path; pass it explicitly to each redaction child, which resolves and verifies
 an absolute regular library file before loading it. Nix provides immutable model
-and ONNX Runtime defaults. For explicit artifacts, configure both
-=:telemetry-model-directory= and =:telemetry-runtime-library=. Model weights are
-external artifacts, never repository contents.
+defaults. For an explicit model directory, configure
+=:telemetry-model-directory=. Model weights are external artifacts, never
+repository contents.
 
 Application consent guards every native operation. Each one-shot worker uses the
-published 0.1.0 create/redact/close interface (C ABI version 2); model
+published 0.1.0 create/redact/close interface (C ABI version 3); model
 initialization is lazy.
 
 The native ABI truncates individual results at 1,024 characters. The worker
@@ -459,6 +459,6 @@ AUTOLITH_TEST_TELEMETRY_MODEL=1 \
 Reference contracts were inspected in =chakanysystems/seismograph=
 =src/otlp.rs= and =client/index.js=. The Defingerprinter reference checkout
 from =https://github.com/chakanysystems/defingerprinter.git= was refreshed and
-inspected at version =1.0.2=, commit =20ff2c26a89ce18fad0dc8bb4fdfd97f3d98327d=,
+inspected at version =1.0.2=, commit =2f418fc83ed1923a2607984632f3e0b6689e8c7f=,
 pinned through =qlfile=. Model revision is
 =b1993e4e68b082835b80ffc65acc03325ea2e501=.

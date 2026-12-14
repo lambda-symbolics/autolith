@@ -2147,10 +2147,9 @@ and a failure status. Autolith processes long prose in pieces. If any piece
 fails, you get no partial result. Inference runs locally. /Review the result/
 before sharing it because model redaction does not guarantee anonymity.
 
-Packaged installations include the model and ONNX Runtime. For source
-installations without packaged defaults, set =AUTOLITH_DEFINGERPRINTER_LIBRARY=
-to the absolute native library path. Pass absolute paths for
-=:model-directory= and =:runtime-library=.
+Packaged installations include the model. For source installations without
+packaged defaults, set =AUTOLITH_DEFINGERPRINTER_LIBRARY= to the absolute
+native library path. Pass an absolute path for =:model-directory=.
 
 ** Worker tool calls
 

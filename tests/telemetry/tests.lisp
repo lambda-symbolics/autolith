@@ -865,9 +865,9 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                              "Native loading receives the resolved trusted library.")
                 (incf loads)))
         (list 'defingerprinter:make-redactor
-              (lambda (&key model-directory runtime-library)
-                (test-assert (and (null model-directory) (null runtime-library))
-                             "Absent explicit artifacts use native defaults.")
+              (lambda (&key model-directory)
+                (test-assert (null model-directory)
+                             "Absent an explicit model directory, use native defaults.")
                 context))
         (list 'defingerprinter:redact
               (lambda (redactor text &key language)
@@ -882,10 +882,10 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                 (incf closes))))
        (lambda ()
          (test-assert (null (telemetry--worker-redact
-                             '(:redact "fixture" "nl" nil nil "relative-library")))
+                             '(:redact "fixture" "nl" nil "relative-library")))
                       "Reject relative libraries before native setup.")
          (test-assert (zerop loads) "Invalid paths never load native code.")
-         (let ((request (list ':redact "fixture" "nl" nil nil (namestring library))))
+         (let ((request (list ':redact "fixture" "nl" nil (namestring library))))
            (dolist (entry (list (list "[PERSON] fixture@example.org" ':ok "[PERSON] [EMAIL]")
                                (list "unsafe output" ':inference-error nil)
                                (list nil ':ok nil)
@@ -1028,7 +1028,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                           (apply original command options)))))
         (lambda ()
           (let* ((run    (telemetry--begin-run configuration))
-                 (thread (bt:make-thread (lambda () (telemetry--process run '(:redact "fixture" "en" nil nil)))
+                 (thread (bt:make-thread (lambda () (telemetry--process run '(:redact "fixture" "en" nil)))
                                          :name "test inflight telemetry")))
             (unwind-protect
                  (progn

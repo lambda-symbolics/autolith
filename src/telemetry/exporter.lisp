@@ -383,7 +383,7 @@ If consent is valid and the worker limit has been reached, return NIL and :REFUS
 (-> telemetry--worker-redact (list) (option string))
 (defun telemetry--worker-redact (request)
   "Load a trusted absolute library and a lazy context inside a consent-admitted child."
-  (destructuring-bind (operation text language model runtime library) request
+  (destructuring-bind (operation text language model library) request
     (declare (ignore operation))
     (unless (and (stringp text) (<= (length text) *telemetry-diagnostic-limit*))
       (return-from telemetry--worker-redact nil))
@@ -394,7 +394,7 @@ If consent is valid and the worker limit has been reached, return NIL and :REFUS
       (unless (and status (eq (platform-file-status-kind status) ':file))
         (return-from telemetry--worker-redact nil))
       (defingerprinter:load-library path)
-      (let ((redactor (defingerprinter:make-redactor :model-directory model :runtime-library runtime)))
+      (let ((redactor (defingerprinter:make-redactor :model-directory model)))
         (unwind-protect
              (let ((safe (telemetry--redact-narrative redactor text language)))
                (when (and (stringp safe)

@@ -741,8 +741,6 @@ Different primary identities become mixed; missing response names never inherit 
                                               (list :redact (telemetry--pre-redact text) language
                                                     (config :telemetry-model-directory
                                                             (telemetry-controller-owner controller))
-                                                    (config :telemetry-runtime-library
-                                                            (telemetry-controller-owner controller))
                                                     (telemetry-controller-library controller)))))
                   (when (and (stringp safe) (<= (length safe) *telemetry-diagnostic-limit*))
                     (let ((masked (telemetry--pre-redact safe)))

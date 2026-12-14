@@ -12,9 +12,8 @@
     (test-call-with-function-replacements
      (list (list 'defingerprinter:load-library (lambda (path) (declare (ignore path)) t))
            (list 'defingerprinter:make-redactor
-                 (lambda (&key model-directory runtime-library)
+                 (lambda (&key model-directory)
                    (test-assert (equal model-directory #P"/model/") "Forward the model path.")
-                   (test-assert (equal runtime-library #P"/runtime") "Forward the runtime path.")
                    (incf created)
                    context))
            (list 'defingerprinter:redact
@@ -32,7 +31,7 @@
                            (apply #'concatenate 'string
                                   (make-list 200 :initial-element "Check the result. "))))
          (multiple-value-bind (safe status)
-             (redact text :language "de" :model-directory #P"/model/" :runtime-library #P"/runtime")
+             (redact text :language "de" :model-directory #P"/model/")
            (test-assert (and (equal safe text) (eq status ':ok)) "Return all text and success.")))
        (test-assert (= created closed 3) "Release every context, including empty input.")
        (test-assert (> (length pieces) 2) "Split long text into bounded pieces."))))
@@ -47,8 +46,8 @@
     (test-call-with-function-replacements
      (list (list 'defingerprinter:load-library (lambda (path) (declare (ignore path)) t))
            (list 'defingerprinter:make-redactor
-                 (lambda (&key model-directory runtime-library)
-                   (declare (ignore model-directory runtime-library))
+                 (lambda (&key model-directory)
+                   (declare (ignore model-directory))
                    (when (eq mode ':setup)
                      (error 'defingerprinter:setup-error :status ':artifact-error))
                    ':context))
@@ -102,7 +101,7 @@
              (ensure-directories-exist path)
              (with-open-file (stream path :direction ':output :if-exists ':error)
                (write-line
-                "(defparameter *redaction-result* (multiple-value-list (autolith:redact \"Fixture\" :model-directory \"relative\" :runtime-library \"relative\")))"
+                "(defparameter *redaction-result* (multiple-value-list (autolith:redact \"Fixture\" :model-directory \"relative\")))"
                 stream))
              (test-assert
               (tool-result-success-p

@@ -10,7 +10,7 @@
     # This rev must equal the defingerprinter rev in qlfile.lock. Evaluation
     # fails while they differ.
     defingerprinter = {
-      url = "github:chakanysystems/defingerprinter/20ff2c26a89ce18fad0dc8bb4fdfd97f3d98327d";
+      url = "github:chakanysystems/defingerprinter/2f418fc83ed1923a2607984632f3e0b6689e8c7f";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-parts.follows = "flake-parts";
     };

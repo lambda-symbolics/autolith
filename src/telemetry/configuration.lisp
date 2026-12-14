@@ -77,9 +77,4 @@
 (define-setting :telemetry-model-directory (absolute-file-setting)
   :label "Redaction model directory" :group :telemetry :scope :process
   :type '(or null pathname) :default nil
-  :documentation                           "Optional explicit model directory, paired with telemetry-runtime-library.")
-
-(define-setting :telemetry-runtime-library (absolute-file-setting)
-  :label "Redaction runtime library" :group :telemetry :scope :process
-  :type '(or null pathname) :default nil
-  :documentation                           "Optional explicit ONNX Runtime library; normally use immutable Nix defaults.")
+  :documentation                          "Optional explicit model directory. Omit it for the immutable packaged model.")
