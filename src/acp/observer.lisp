@@ -130,7 +130,7 @@
   "Convert RECORD to an ACP update. Skip SKIP characters already sent. Use job transcript presentation if JOB-P."
   (let* ((data (getf record :data))
          (kind (getf record :kind))
-         (text (getf data :text)))
+         (text (application-client-data-text data)))
     (case kind
       (:tool-call
        (let* ((name      (getf data :name))
@@ -238,7 +238,7 @@
         (dolist (identifier (getf association :records))
           (let* ((record (find identifier records :test #'equal :key (lambda (item) (getf item :id))))
                  (data   (getf record :data))
-                 (text   (getf data :text)))
+                 (text   (application-client-data-text data)))
             (when (stringp text)
               (setf (gethash identifier seen) (max 0 (- end (getf data :start 0))))
               (decf end (getf data :end (length text))))))))
