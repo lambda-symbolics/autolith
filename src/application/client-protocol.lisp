@@ -7,7 +7,6 @@
     (:set-setting (:name :value) (:revision) t)
     (:operations () () nil (:lane :query :input-required-p nil))
     (:complete (:input) (:cursor :kind :offset :limit :revision) nil (:lane :query :input-required-p nil))
-    (:input-complete-type (:input) () nil (:lane :query :input-required-p nil))
     (:invoke () (:operation :arguments :input :subscription-id) t)
     (:jobs () (:cursor :limit) nil (:lane :query :input-required-p nil))
     (:job (:job-id) () nil (:lane :query :input-required-p nil))
@@ -110,7 +109,7 @@
                      ((:arguments :before)
                       '(satisfies proper-list-p))
                      (:kind
-                      '(member nil :operation :path :mention))
+                      '(option keyword))
                      (:more-p
                       'boolean)
                      (:output
@@ -151,8 +150,6 @@
            (application-client-operations application))
           (:complete
            (apply #'application-client-complete application :request-id request-id arguments))
-          (:input-complete-type
-           (application-client-input-complete-type application (getf arguments :input)))
           (:invoke
            (apply #'application-client-invoke application :admit-function admit-function arguments))
           (:jobs

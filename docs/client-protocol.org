@@ -276,27 +276,31 @@ If the current numeric value exceeds the framing limits, the row contains
 =:value nil=, =:adjustable-p nil= and a =:reason=. To change that value,
 use the configuration directly.
 
-For completion, send =:complete= with =:input= and the character offset in
-=:cursor=. Choose =:operation=, =:path= or =:mention= for =:kind=. The default
-=:limit= is 64. Read candidates from =:items=. A page can contain fewer
-candidates than requested.
+To complete paths and mentions, send =:complete= with =:input= and the
+character offset in =:cursor=. Choose =:path= or =:mention= for =:kind=. The
+default =:limit= is 64. Read candidates from =:items=. A page can contain
+fewer candidates than requested.
 
 Start at =:offset 0=. Until =:next-offset= is =nil=, use it as the next
-=:offset= for the same query. For paths and mentions, also send the
-=:revision= from the last reply. If the returned offset is zero, replace
-the earlier results with the new page.
+=:offset= for the same query. Also send the =:revision= from the last reply.
+If the returned offset is zero, replace the earlier results with the new
+page.
 
-To match operations locally, request =:kind :operation= with an empty
-input. Start again at zero if the revision changes between pages. Refresh
-the list if the =:completion-revision= in the channel state differs from
-the revision of the list.
+Use =:operations= to read the operation catalogue in one reply:
 
-To check the input before submission, send =:input-complete-type= with
-=:input=. The result contains =:type= and =:complete-p=.
+- =:items= contains the command and tool schemas.
+- =:completions= contains the entries used to complete operations locally.
+  Each entry has =:name=, =:argument= and =:description=. An entry with
+  =:primary= is an alias or an option of the entry with that name. Offer it
+  only if the input no longer matches the primary entry.
+- =:command-names= contains the names and aliases of all commands. Use them
+  to classify input before submission.
+- =:revision= identifies the catalogue. Fetch the catalogue again if the
+  =:completion-revision= in the channel state differs.
 
-Use =:operations= to inspect command and tool schemas. Send =:invoke= with
-=:operation= and =:arguments=. For commands, supply a positional list. For
-tools, alternate unique string keys and values, as in =("name" "value")=.
+Send =:invoke= with =:operation= and =:arguments=. For commands, supply a
+positional list. For tools, alternate unique string keys and values, as in
+=("name" "value")=.
 The reply confirms admission. Match =:work-finished= by =:submission-id=
 and read =:outcome= and the optional =:result= from =:data=.
 For scalar results, distinguish an explicit =:false= from =nil=.

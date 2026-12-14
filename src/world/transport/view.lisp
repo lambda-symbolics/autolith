@@ -195,6 +195,8 @@ The caller must hold the presentation lock of UI."
                         :documentation "The revision of the installed operation list.")
    (completion-refresh-p :initform nil :accessor channel-view-completion-refresh-p :type boolean
                          :documentation "Whether the view loop needs a new operation list.")
+   (command-names :initform nil :accessor channel-view-command-names :type list
+                  :documentation "The names and aliases of the commands on the channel.")
    (recalled-input :initform nil :accessor channel-view-recalled-input :type list
                    :documentation "The queue entry now edited in the local composer, including upload references.")
    (held-input :initform nil :accessor channel-view-held-input :type list
@@ -652,51 +654,41 @@ The caller must hold the presentation lock of UI."
   (not (null (channel-view-recalled-input view))))
 
 (defmethod input-port-complete-type ((view channel-view) text)
-  "Classify TEXT on the channel without consulting the local application."
-  (let ((result (channel-subscription-call view ':input-complete-type :input text)))
-    (values (getf result :type) (getf result :complete-p))))
-
-(-> channel-view--operation-pages (channel-view) (values list (option string)))
-(defun channel-view--operation-pages (view)
-  "Return one consistent operation catalogue, or defer a concurrent registration."
-  (loop with revision = nil
-        for offset = 0 then next
-        for limit = 64 then (* 2 limit)
-        for page = (channel-subscription-call view ':complete :input "" :kind ':operation
-                                             :offset offset :limit limit)
-        for next = (getf page :next-offset)
-        for current = (getf page :revision)
-        unless (and (stringp current) (or (null revision) (equal current revision)))
-          do (return (values nil nil))
-        do (setf revision current)
-        append (getf page :items) into entries
-        unless next
-          do (return (values (terminal-ui--validate-completions entries) revision))
-        unless (and (integerp next) (> next offset))
-          do (return (values nil nil))))
+  "Classify TEXT with the local Lisp reader. Report a call of a command on the channel as :COMMAND."
+  (multiple-value-bind (type complete-p) (call-next-method)
+    (let ((form (and (eq type ':lisp)
+                     (not (input-async-lisp-p text))
+                     (application-client--read-invocation text))))
+      (values (if (and form (member (string-downcase (first form)) (channel-view-command-names view)
+                                    :test #'string=))
+                  ':command
+                  type)
+              complete-p))))
 
 (-> channel-view--refresh-completions (channel-view) null)
 (defun channel-view--refresh-completions (view)
-  "Fetch requested operation pages outside the UI lock. Discard superseded replies."
+  "Fetch the requested operation catalogue outside the UI lock. Discard a superseded reply."
   (let* ((ui         (channel-view-ui view))
          (generation (with-terminal-ui-locked (ui)
                        (when (and (not (channel-view-exit view)) (not (channel-view-read-only-p view))
                                   (shiftf (channel-view-completion-refresh-p view) nil))
                          (channel-view-history-generation view)))))
     (when generation
-      (multiple-value-bind (entries revision)
-          (handler-case (channel-view--operation-pages view)
-            (autolith-error ()
-              (values nil nil)))
+      (let* ((catalogue (handler-case (channel-subscription-call view ':operations)
+                          (autolith-error ()
+                            nil)))
+             (entries   (getf catalogue :completions))
+             (revision  (getf catalogue :revision)))
         (with-terminal-ui-locked (ui)
-          (unless revision
+          (unless catalogue
             (setf (channel-view-completion-refresh-p view) t))
           (when (and revision (not (channel-view-exit view))
                      (= generation (channel-view-history-generation view))
                      (or (not (channel-view-completion-refresh-p view))
                          (equal revision (getf (channel-view-state view) :completion-revision))))
             (setf (channel-view-completion-revision view) revision
-                  (channel-view-completion-refresh-p view) nil)
+                  (channel-view-completion-refresh-p view) nil
+                  (channel-view-command-names view) (getf catalogue :command-names))
             (unless (equal entries (terminal-ui-completions ui))
               (setf (terminal-ui-completions ui) entries)
               (terminal-ui--end-completion ui)

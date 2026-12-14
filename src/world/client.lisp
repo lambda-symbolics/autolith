@@ -107,13 +107,12 @@ of each progress event for this operation."
 
 (-> world-client--next-submission (channel-subscription stream) (option string))
 (defun world-client--next-submission (subscription stream)
-  "Read a nonblank submission from STREAM. Ask the channel if more lines are needed."
+  "Read a nonblank submission from STREAM. Read more lines while the text is incomplete Lisp."
   (loop for line = (read-line stream nil nil)
         while line
         unless (zerop (length (string-trim '(#\Space #\Tab #\Return) line)))
           do (let ((text (string-right-trim '(#\Return) line)))
-                 (loop until (getf (channel-subscription-call
-                                     subscription ':input-complete-type :input text) :complete-p)
+                 (loop until (nth-value 1 (input-port-complete-type subscription text))
                      do (let ((next (read-line stream nil nil)))
                           (unless next (return))
                           (setf text (format nil "~A~%~A" text (string-right-trim '(#\Return) next)))))

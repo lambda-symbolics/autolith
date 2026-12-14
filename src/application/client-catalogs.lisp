@@ -32,12 +32,26 @@
 
 (-> application-client-operations (application) list)
 (defun application-client-operations (application)
-  "Return the registered operations available for headless invocation."
-  (let* ((controller (application-input-controller application))
-         (busy-p     (and controller (application-input-controller-busy-p controller))))
-    (list :items (loop for operation in (application-operation-list application)
-                       when (application-client-operation-admitted-p operation)
-                         collect (application-client-catalog--operation-row operation busy-p)))))
+  "Return one consistent catalogue of the operations in APPLICATION.
+
+:ITEMS describes the operations available for headless invocation.
+:COMPLETIONS lists the composer completions for those operations.
+:COMMAND-NAMES lists the names and aliases of all commands.
+:REVISION identifies the registry generation of the catalogue."
+  (with-extension-registry-transaction
+    (let* ((controller (application-input-controller application))
+           (busy-p     (and controller (application-input-controller-busy-p controller))))
+      (flet ((admitted (&key include-aliases-p)
+               "Return the admitted operations. Each command is followed by its aliases if INCLUDE-ALIASES-P."
+               (remove-if-not #'application-client-operation-admitted-p
+                              (application-operation-list application :include-aliases-p include-aliases-p))))
+        (list :items         (loop for operation in (admitted)
+                                   collect (application-client-catalog--operation-row operation busy-p))
+              :completions   (application-client--operation-completions (admitted :include-aliases-p t))
+              :command-names (loop for command in (application-command-list)
+                                   append (cons (application-command-name command)
+                                                (application-command-aliases command)))
+              :revision      (application-client--completion-revision application))))))
 
 (-> application-client--tool-arguments (list) json-object)
 (defun application-client--tool-arguments (arguments)
@@ -118,43 +132,14 @@
       (error 'application-client-operation-unavailable))
     (funcall admit-function backend decoded :queue-p (application-client-operation-queueable-p backend decoded))))
 
-(-> application-client-input-complete-type (application string) list)
-(defun application-client-input-complete-type (application input)
-  "Classify INPUT and report whether it requires more text."
-  (let* ((prefix (input-async-lisp-prefix-length input))
-         (source (if prefix (subseq input prefix) input))
-         (lisp-p (or prefix (input-lisp-p input)))
-         (form   (and (not prefix) (application-client--read-invocation input)))
-         (kind   (cond
-                   ((zerop (length (string-trim '(#\Space #\Tab #\Newline #\Return #\Page) input)))
-                    ':empty)
-                   ((and form (typep (application-operation-find application (first form))
-                                     'application-command-operation))
-                    ':command)
-                   (lisp-p
-                    ':lisp)
-                   (t
-                    ':message))))
-    (list :type kind :complete-p (not (and lisp-p (application-lisp-input-incomplete-p source))))))
-
-(-> application-client--operation-completions (application string) (values list string))
-(defun application-client--operation-completions (application prefix)
-  "Return admitted entries matching PREFIX and their registry revision."
-  (with-extension-registry-transaction
-    (let* ((operations (remove-if-not #'application-client-operation-admitted-p
-                                      (application-operation-list application :include-aliases-p t)))
-           (entries    (mapcar #'application-operation-completion-entry operations))
-           (names      (make-hash-table :test 'equal))
-           (query      (string-downcase prefix)))
-      (dolist (entry entries)
-        (setf (gethash (getf entry :name) names) t))
-      (let ((options (remove-if-not
-                      (lambda (entry) (gethash (getf entry :primary) names))
-                      (application-operation--command-option-completion-entries))))
-        (values (loop for row in (append entries options)
-                      when (uiop:string-prefix-p query (string-downcase (getf row :name)))
-                        collect row)
-                (application-client--completion-revision application))))))
+(-> application-client--operation-completions (list) list)
+(defun application-client--operation-completions (operations)
+  "Return the composer completions for OPERATIONS and for the finite options of their commands."
+  (let* ((entries (mapcar #'application-operation-completion-entry operations))
+         (names   (mapcar (lambda (entry) (getf entry :name)) entries)))
+    (append entries
+            (remove-if-not (lambda (entry) (member (getf entry :primary) names :test #'equal))
+                           (application-operation--command-option-completion-entries)))))
 
 (-> application-client--completion-prefix (list (integer 0)) string)
 (defun application-client--completion-prefix (rows end)
@@ -195,53 +180,47 @@ starts a replacement page at offset zero. LIMIT defaults to 64."
     (unless (and (<= 0 offset) (<= 1 limit) (<= (+ offset limit) #xffffffff))
       (error 'application-client-invalid-argument :message "Invalid completion window."))
     (let ((query (subseq input 0 end)))
-      (multiple-value-bind (rows catalogue-revision more-p)
+      (multiple-value-bind (rows more-p)
           (case kind
             (:path
              (multiple-value-bind (paths more-p)
                  (application-path--search-window application query :limit (+ offset limit))
-               (values (mapcar (lambda (path) (list :name path)) paths) nil more-p)))
+               (values (mapcar (lambda (path) (list :name path)) paths) more-p)))
             (:mention
-             (values (funcall (application-world-mention-function (application-configuration application))
-                              (string-left-trim "@" query)) nil nil))
-            (otherwise
-             (application-client--operation-completions application query)))
-        (let ((prefix-p (member kind '(:path :mention))))
-          (when (and prefix-p revision
-                     (not (equal revision (application-client--completion-prefix rows offset))))
-            (setf offset 0))
-          (let ((eligible nil)
-                (consumed offset))
-            (loop for row in (nthcdr offset rows)
-                  for index from offset
-                  do (setf consumed (1+ index))
-                  when (or (not (eq kind ':path))
-                           (application-path--query-match-p (getf row :name) query))
-                    collect (cons row consumed) into matches
-                    and count t into matched
-                  when (>= matched limit)
-                    do (return (setf eligible matches))
-                  finally (setf eligible matches))
-            (when (and more-p (= consumed offset))
-              (error 'application-client-unavailable :reason "The path search did not advance."))
-            (let* ((count (length eligible))
-                   (page  (mapcar #'first eligible)))
-              (loop
-                for through = (if (= count (length eligible))
-                                  consumed
-                                  (if (plusp count) (rest (nth (1- count) eligible)) offset))
-                for next = (when (or more-p (nthcdr through rows) (< count (length eligible))) through)
-                for token = (if prefix-p
-                                (application-client--completion-prefix rows through)
-                                catalogue-revision)
-                for reply = (list :items (application-client--completion-items page count)
-                                  :offset offset :revision token :next-offset next)
-                do (handler-case
-                       (progn
-                         (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result reply))
-                         (return reply))
-                     (world-frame-error ()
-                       (when (<= count 1)
-                         (error 'application-client-invalid-argument
-                                :message "A completion entry exceeds the frame limits."))
-                       (setf count (max 1 (floor count 2)))))))))))))
+             (funcall (application-world-mention-function (application-configuration application))
+                      (string-left-trim "@" query))))
+        (when (and revision (not (equal revision (application-client--completion-prefix rows offset))))
+          (setf offset 0))
+        (let ((eligible nil)
+              (consumed offset))
+          (loop for row in (nthcdr offset rows)
+                for index from offset
+                do (setf consumed (1+ index))
+                when (or (not (eq kind ':path))
+                         (application-path--query-match-p (getf row :name) query))
+                  collect (cons row consumed) into matches
+                  and count t into matched
+                when (>= matched limit)
+                  do (return (setf eligible matches))
+                finally (setf eligible matches))
+          (when (and more-p (= consumed offset))
+            (error 'application-client-unavailable :reason "The path search did not advance."))
+          (let* ((count (length eligible))
+                 (page  (mapcar #'first eligible)))
+            (loop
+              for through = (if (= count (length eligible))
+                                consumed
+                                (if (plusp count) (rest (nth (1- count) eligible)) offset))
+              for next = (when (or more-p (nthcdr through rows) (< count (length eligible))) through)
+              for reply = (list :items (application-client--completion-items page count)
+                                :offset offset :revision (application-client--completion-prefix rows through)
+                                :next-offset next)
+              do (handler-case
+                     (progn
+                       (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result reply))
+                       (return reply))
+                   (world-frame-error ()
+                     (when (<= count 1)
+                       (error 'application-client-invalid-argument
+                              :message "A completion entry exceeds the frame limits."))
+                     (setf count (max 1 (floor count 2))))))))))))
