@@ -270,15 +270,19 @@ If the current numeric value exceeds the framing limits, the row contains
 use the configuration directly.
 
 For completion, send =:complete= with =:input= and the character offset in
-=:cursor=. Read up to 64 candidates from =:items=. For paths or mentions,
-set =:kind= to =:path= or =:mention=.
+=:cursor=. Choose =:operation=, =:path= or =:mention= for =:kind=. The default
+=:limit= is 64. Read candidates from =:items=. A page can contain fewer
+candidates than requested.
+
+Start at =:offset 0=. Until =:next-offset= is =nil=, use it as the next
+=:offset= for the same query. For paths and mentions, also send the
+=:revision= from the last reply. If the returned offset is zero, replace
+the earlier results with the new page.
 
 To match operations locally, request =:kind :operation= with an empty
-input. Start at =:offset 0=. Use =:next-offset= as the next offset until
-it is =nil=. Offsets count matches for the same prefix. If the =:revision=
-changes between pages, start again at zero. Refresh the list if the
-=:completion-revision= in the channel state differs from the revision of
-the list.
+input. Start again at zero if the revision changes between pages. Refresh
+the list if the =:completion-revision= in the channel state differs from
+the revision of the list.
 
 To check the input before submission, send =:input-complete-type= with
 =:input=. The result contains =:type= and =:complete-p=.
@@ -289,6 +293,8 @@ tools, alternate unique string keys and values, as in =("name" "value")=.
 The reply confirms admission. Match =:work-finished= by =:submission-id=
 and read =:outcome= and the optional =:result= from =:data=.
 For scalar results, distinguish an explicit =:false= from =nil=.
+If the result cannot be sent, read the message under =:error= in =:result=.
+Use =:outcome= to determine whether the operation succeeded.
 
 To select a model without a picker, send =:invoke= with =:operation "model"=
 and =:arguments ("ID" :provider "NAME")=. Use the model ID and provider name
@@ -333,26 +339,28 @@ on a new connection or use the token of the next turn. Interruption does
 not pause the channel or cancel queued work.
 
 To retrieve editable input, request =:state= with your writable subscription
-identifier. Read =:entries= in =:pending-input=. The list contains up to 64
-of your queued inputs and 64 of your steering inputs. Within each group,
-the oldest input comes first. Read up to 512 characters of the input in
-=:preview=. Choose an entry by =:status= and send =:recall-input= with
-its =:submission-id= in =:input-id=.
+identifier. Read =:entries= in =:pending-input=. Your queued inputs appear
+before your steering inputs. Within each group, the oldest input comes
+first. Read the full text in =:preview=. Choose an entry by =:status= and
+send =:recall-input= with the =:submission-id= of that entry in =:input-id=.
 The reply contains =:text= and =:uploads=.
 
 To recall editable text from earlier submissions, send =:input-history=
 with =:channel-id= and the =:subscription-id= of a writable subscription.
-Omit =:start= for the most recent entries. Otherwise use a zero-based index
-to read forward from that entry. Set =:limit= to a value from 1 to 100.
-The default is 100.
+Set =:limit= to a value from 1 to 100. The default is 100. Omit both
+=:start= and =:before= for the most recent entries.
 
-Read the strings in =:entries= in chronological order. If =:complete-p= is
-true, =:offset= is the index of the first entry. To read up to 100 earlier
-entries, subtract 100 from the offset and use zero if the result is
-negative. Use that index as =:start= and the difference between the offset
-and the index as =:limit=. Stop at offset zero. If =:complete-p= is false,
-only the recent entries are available. Long entries can be shortened to
-fit the page in 1 MiB. Their positions do not change.
+Read whole strings from =:entries= in chronological order. If =:complete-p=
+is false, only the recent entries are available. Otherwise, =:offset= is
+the zero-based index of the first entry.
+
+- To read older entries, use =:offset= as =:before= on the next request.
+  The entry at that index is excluded. Stop at offset zero.
+- To read forward, set =:start= to the index of the first entry you want.
+  Advance by the number of entries you received.
+
+Pages can be shorter than requested. If a single entry is too large for
+the reply, expect =:frame-limit=.
 
 Subscribe to =:pending-input= for the channel counts in =:queued=,
 =:steering= and =:applying=. These counts include input from other clients.
@@ -383,8 +391,8 @@ Channel mutations include =:set-setting=, =:invoke=, =:submit=, =:cancel=,
 
 ** Common Lisp evaluation
 
-To submit Lisp to the channel, send =:evaluate= with up to 65,536 characters
-of source text in =:source=. Match the completion event as for =:submit=.
+To submit Lisp to the channel, send =:evaluate= with the source text in
+=:source=. Match the completion event as for =:submit=.
 
 To accept requests to evaluate Lisp in the client process, negotiate both
 evaluation capabilities. Include =:evaluates-p t= and the topics =:evaluation=
