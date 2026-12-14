@@ -436,11 +436,6 @@ values retain source access state before ordered moves remove their source paths
   conversation receipts for bounded outstanding-job context. Compaction records
   contain reference snapshots; later request contributions re-read job authority.
 
-** Headless jobs
-
-=src/task/job-boundary.lisp= runs one assignment through the application
-runtime and publishes the result atomically. CLI status is written to stderr.
-
 ** Native language servers
 
 =src/lsp/configuration.lisp= validates user-owned =lsp.sexp= with the closed
@@ -489,8 +484,8 @@ lost. =src/emacs/tools.lisp= holds the action tools, =emacs.visit= and
 * Terminal
 
 Interactive sessions use a fullscreen transcript viewport in an alternate
-screen with application scrollback and a bottom-pinned composer. Headless
-and scripted sessions use stream output without terminal control sequences.
+screen with application scrollback and a bottom-pinned composer. Scripted
+sessions use stream output without terminal control sequences.
 
 Application presentation records carry an explicit entry kind, spacing group,
 and optional tool outcome state. Producers choose spacing; terminal renderers

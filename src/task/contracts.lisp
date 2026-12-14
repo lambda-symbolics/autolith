@@ -18,17 +18,6 @@
   "Return TEXT without surrounding horizontal or line whitespace."
   (serapeum:trim-whitespace text))
 
-(-> task--split-lines (string) list)
-(defun task--split-lines (text)
-  "Return TEXT as a list of lines without newline characters."
-  (loop with start = 0
-        for end = (position #\Newline text :start start)
-        collect (string-right-trim
-                 '(#\Return)
-                 (subseq text start (or end (length text))))
-        while end
-        do (setf start (1+ end))))
-
 (-> task--unique-list-p (list &key (:test function)) boolean)
 (defun task--unique-list-p (values &key (test #'equal))
   "Return true when VALUES has no duplicate elements under TEST."

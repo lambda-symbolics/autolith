@@ -73,7 +73,6 @@ autolith_launcher_parse()
   data_requested=false
   acp_requested=false
   client_requested=false
-  run_job_requested=false
   world_startup_requested=false
   remaining_arguments=()
   for argument in "$@"; do
@@ -125,9 +124,6 @@ autolith_launcher_parse()
         if [[ $command_seen == false && $argument == client ]]; then
           client_requested=true
           options_ended=true
-        fi
-        if [[ $command_seen == false && $argument == run-job ]]; then
-          run_job_requested=true
         fi
         command_seen=true
         remaining_arguments+=("$argument")

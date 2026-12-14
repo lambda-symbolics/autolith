@@ -91,31 +91,6 @@ boundary cannot fit within that budget."
              (conversation--inherited-reference-wire-byte-length nil))
          limit)))
 
-(-> task--bounded-output ((option string)) string)
-(defun task--bounded-output (text)
-  "Bound TEXT by configured UTF-8 bytes and lines, marking truncation."
-  (let* ((maximum-bytes
-          (task--environment-integer "AUTOLITH_TASK_MAX_OUTPUT_BYTES"
-                                     *task-default-maximum-output-bytes*
-                                     :minimum 1))
-         (maximum-lines
-          (task--environment-integer "AUTOLITH_TASK_MAX_OUTPUT_LINES"
-                                     *task-default-maximum-output-lines*
-                                     :minimum 1))
-         (lines          (task--split-lines (or text "")))
-         (line-bounded-p (> (length lines) maximum-lines))
-         (line-text
-          (format nil "~{~A~^~%~}"
-                  (subseq lines 0 (min maximum-lines (length lines)))))
-         (prefix-end     (utf8-string-prefix-end line-text maximum-bytes))
-         (byte-bounded-p (< prefix-end (length line-text)))
-         (bounded        (if byte-bounded-p
-                             (subseq line-text 0 prefix-end)
-                             line-text)))
-    (if (or line-bounded-p byte-bounded-p)
-        (format nil "~A~%... [task output truncated]" bounded)
-        bounded)))
-
 (defparameter *task-result-maximum-octets* (* 16 1024 1024)
   "The largest durable child result accepted by task inspection.")
 

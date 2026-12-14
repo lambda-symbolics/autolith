@@ -1318,79 +1318,6 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
         :authentication-method
         (provider--parse-authentication-method (second arguments)))))))
 
-(-> main--run-job-command () clingon:command)
-(defun main--run-job-command ()
-  "Return the non-interactive single-job command definition."
-  (make-command :name "run-job" :description
-                "run one contracted child-agent job without a terminal" :options
-                (list
-                 (make-option ':string :long-name "input" :key ':input :parameter "FILE"
-                              :description "data-only job S-expression")
-                 (make-option ':string :long-name "prompt" :key ':prompt :parameter
-                              "TEXT" :description
-                              "inline job prompt, or - to read standard input")
-                 (make-option ':string :long-name "id" :key ':job-id :parameter "ID"
-                              :description "inline prompt job identifier")
-                 (make-option ':string :long-name "output" :key ':output :parameter
-                               "FILE" :description "atomically installed terminal result"))
-                :handler
-                (lambda (command)
-                  (when (command-arguments command)
-                    (error 'configuration-error :message
-                           "run-job accepts options only; use --input FILE or --prompt TEXT, with --output FILE."))
-                  (let* ((input         (getopt* command ':input))
-                         (prompt-option (getopt* command ':prompt))
-                         (prompt-p      (not (null prompt-option)))
-                         (id-option     (getopt* command ':job-id))
-                         (output        (getopt* command ':output)))
-                    (when (and input prompt-p)
-                      (error 'configuration-error :message
-                             "run-job accepts --input or --prompt, not both."))
-                    (unless (or (non-empty-string-p input) prompt-p)
-                      (error 'configuration-error :message
-                             "run-job requires --input FILE or --prompt TEXT."))
-                    (when (and input id-option)
-                      (error 'configuration-error :message
-                             "run-job --id requires --prompt."))
-                    (unless (non-empty-string-p output)
-                      (error 'configuration-error :message
-                             "run-job requires --output FILE."))
-                    (flet ((status-line (message)
-                             (handler-case
-                                 (progn
-                                   (world-terminal--write-styled-line
-                                    *error-output* (list (terminal-span ':dim message))
-                                    (world-terminal--status-output-styled-p *error-output*))
-                                   (force-output *error-output*))
-                               (stream-error ()
-                                 nil))))
-                      (status-line "Started")
-                      (let* ((configuration
-                               (apply #'configuration-create :immutable-p
-                                      (not (null (getopt* command ':immutable)))
-                                      :defer-provider-validation-p t
-                                      (append (main--site-root-arguments command)
-                                              (main--model-arguments command))))
-                             (permission-mode
-                               (or (getopt* command ':permissions)
-                                   (config :permission-mode configuration) ':auto))
-                             (executor
-                               (lambda (configuration request mode)
-                                 (run-job-execute-with-application
-                                  configuration request mode :status-function #'status-line)))
-                             (status
-                               (if prompt-p
-                                   (apply #'run-job-run-prompt
-                                          (if (equal prompt-option "-")
-                                              *standard-input*
-                                              prompt-option)
-                                          output permission-mode :configuration configuration
-                                          :executor                             executor
-                                          (when id-option (list :identifier id-option)))
-                                   (run-job-run input output permission-mode
-                                                :configuration configuration :executor executor))))
-                        (unless (zerop status) (uiop/image:quit status))))))))
-
 (-> main--known-model-identifiers () list)
 (defun main--known-model-identifiers ()
   "Return all known model identifiers in deterministic display order."
@@ -1563,7 +1490,6 @@ release and exits without starting a session.
                        (main--uninstall-command)
                        (main--data-command)
                        (main--usage-command)
-                       (main--run-job-command)
                        (main--world-status-command)
                        (main--world-tell-command)
                        (main--world-channel-command "detach" "detach a hosted channel from its terminal" ':detach)

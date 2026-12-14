@@ -50,60 +50,6 @@
             (coerce (loop for body in bodies append (coerce (test-telemetry--spans body) 'list)) 'vector))
       (json-encode envelope))))
 
-(-> test-telemetry-hooks--run-job
-    (configuration model-provider
-      &key (:publish-p boolean))
-    (values list list))
-(defun test-telemetry-hooks--run-job (configuration provider &key publish-p)
-  "Run a real headless child with offline uploads and deterministic application wiring."
-  (let* ((application (mission-test--application configuration))
-         (request     (run-job-validate-envelope (run-job-tests--request-form)))
-         (bodies      nil)
-         (results     nil)
-         (lock        (make-lock "captured job telemetry")))
-    (setf (config :telemetry-enabled-p configuration) t)
-    (telemetry-attach configuration)
-    (setf (application-provider application) provider
-          (agent-provider (application-agent application)) provider)
-    (task-augment-tool-registry (application-tool-registry application))
-    (test-call-with-function-replacements
-     (list
-      (list 'application-create
-            (lambda (&rest arguments) (declare (ignore arguments)) application))
-      ;; Keep headless fixtures independent of installed user skills.
-      (list 'skill-roots
-            (lambda (configuration)
-              (list (merge-pathnames "skills/" (config :config-root configuration)))))
-      (list 'telemetry--process
-            (lambda (run request)
-              (declare (ignore run))
-              (when (eq (first request) ':upload)
-                (with-lock-held (lock)
-                  (push (third request) bodies)))
-              t)))
-     (lambda ()
-       (setf results
-               (multiple-value-list
-                (if publish-p
-                    (let* ((input
-                            (merge-pathnames "job-input.sexp"
-                                             (config :cache-root configuration)))
-                           (output
-                             (merge-pathnames "job-output.sexp"
-                                              (config :cache-root configuration))))
-                      (test-write-text input
-                                       (run-job--write-data-sexp
-                                        (run-job-tests--request-form)))
-                      (values
-                        (run-job-run input output ':full-access :configuration configuration)
-                        (when (probe-file output) (run-job-read-file output))))
-                    (run-job-execute-with-application configuration request
-                                                      ':full-access))))))
-    (values
-     (loop for body in (nreverse bodies)
-           append (coerce (test-telemetry--spans body) 'list))
-     results)))
-
 (-> test-telemetry-hooks--assert-attempts (string (integer 0)) null)
 (defun test-telemetry-hooks--assert-attempts (body count)
   "Require one span per actual attempt and an exact root counter."

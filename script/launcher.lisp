@@ -59,7 +59,7 @@ Pristine recovery keeps the default.")
 
 (defstruct launcher-request
   "The launcher options separated from the application arguments."
-  recovery-p from-source-p update-p uninstall-p data-p acp-p client-p run-job-p
+  recovery-p from-source-p update-p uninstall-p data-p acp-p client-p
   world-startup-p arguments)
 
 (defun launcher-bootstrap-command-name (source-root)
@@ -134,9 +134,7 @@ before deleting the listed directories."
              (setf (launcher-request-acp-p request) t))
            (when (string= argument "client")
              (setf (launcher-request-client-p request) t
-                   options-ended-p t))
-           (when (string= argument "run-job")
-             (setf (launcher-request-run-job-p request) t)))
+                   options-ended-p t)))
          (setf command-seen-p t)
          (push argument remaining))))
     (setf (launcher-request-arguments request) (nreverse remaining))
@@ -665,7 +663,6 @@ boot therefore leaves the generation identity available to recovery."
                  0)
                 ((or (launcher-request-acp-p request)
                      (launcher-request-data-p request)
-                     (launcher-request-run-job-p request)
                      (launcher-request-world-startup-p request))
                  status)
                 ((= status 75)

@@ -352,7 +352,7 @@ restore_terminal
 
 # Detached sessions and protocol clients handle their own exit status.
 if [[ "$data_requested" == true || "$acp_requested" == true ||
-      "$run_job_requested" == true || "$world_startup_requested" == true ]]; then
+      "$world_startup_requested" == true ]]; then
   exit "$status"
 fi
 

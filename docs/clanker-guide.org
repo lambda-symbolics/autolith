@@ -1785,13 +1785,12 @@ and conversation history, so reopening a session uses the same registration.
 
 Select a model for one launch with =--model MODEL=. Use a provider-qualified
 ID, or pass =--provider PROVIDER= together with =--model= for an exact catalog
-ID. These options work before or after =run-job= and =open=:
+ID. These options work before or after =open=:
 
 #+begin_src sh
 autolith --model my-provider/my-model
 autolith --provider my-provider --model hf:custom/model
 autolith open --model my-provider/my-model
-autolith run-job --model my-provider/my-model --input job.sexp --output result.sexp
 #+end_src
 
 The launch selection takes precedence over environment variables, saved
@@ -2841,51 +2840,6 @@ REPL sees only your evaluations. A checkpoint stops Slynk and closes sly
 connections, then restarts Slynk on the same port. Reconnect with
 =M-x autolith-ide-reconnect=. A checkpoint waits for in-flight sly evaluations
 and fails if they exceed the shutdown timeout.
-
-* Non-interactive jobs
-
-Use =run-job= to run one assignment from a script or CI with the configured
-providers and MCP servers. Read the result from =--output=.
-Choose exactly one input form: =--input FILE= or =--prompt TEXT=.
-
-#+BEGIN_SRC sh
-autolith --permissions auto run-job \
-  --input /path/to/job.sexp \
-  --output /path/to/result.sexp
-#+END_SRC
-
-The input file contains one data-only form:
-
-#+BEGIN_SRC lisp
-(:autolith-job
- :version 1
- :id "job-identifier"
- :prompt "Perform the assigned work."
- :input (:caller-owned "opaque data"))
-#+END_SRC
-
-For an inline assignment, pass =--prompt TEXT= or use =--prompt -= to read
-standard input. Autolith generates an ID unless you supply =--id=.
-
-#+BEGIN_SRC sh
-autolith --permissions auto run-job \
-  --prompt "Review the current change and report the result." \
-  --id review-change \
-  --output /path/to/result.sexp
-#+END_SRC
-
-Autolith atomically publishes an =(:autolith-job-result :version 1 ...)=
-artifact. Read =:result= for the response on =:succeeded=. Other terminal
-statuses are =:failed=, =:cancelled= and =:timed-out=. The result includes
-failure categories and any available trace and usage fields. Prompt read
-errors and oversized prompts produce a failure artifact too.
-
-*Headless jobs cannot ask for approval.* =auto= denies decisions that require
-a prompt. =sandbox= permits only sandboxed shell commands. =full= permits
-full command execution and external tools that otherwise require a prompt.
-
-Startup progress, including the selected model, is printed to stderr. For
-scripts, use the exit status and the result file.
 
 * Generations and recovery
 

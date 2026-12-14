@@ -38,12 +38,6 @@
 (defparameter *task-inherited-reference-context-divisor* 4
   "The minimum child-context fraction reserved outside inherited reference.")
 
-(defparameter *task-default-maximum-output-bytes* 500000
-  "The default maximum UTF-8 bytes retained from one child result.")
-
-(defparameter *task-default-maximum-output-lines* 5000
-  "The default maximum lines retained from one child result.")
-
 (defparameter *task-result-preview-limit* 6000
   "The result characters shown inline before referring to an artifact.")
 

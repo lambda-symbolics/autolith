@@ -110,7 +110,7 @@
 
 (-> test-site-configuration-noninteractive-commands () null)
 (defun test-site-configuration-noninteractive-commands ()
-  "Test site-root selection through both noninteractive command handlers."
+  "Test that every site-root selection applies to the noninteractive models command."
   (with-test-configuration (fixture root)
     (let ((site-root        (merge-pathnames "site/" root))
           (environment-root (merge-pathnames "environment-site/" root)))
@@ -121,9 +121,7 @@
            ("XDG_DATA_HOME" (namestring (config :data-root fixture)))
            ("XDG_STATE_HOME" (namestring (config :state-root fixture)))
            ("XDG_CACHE_HOME" (namestring (config :cache-root fixture))))
-        (dolist (arguments '(("models")
-                             ("run-job" "--input" "input.sexp"
-                                        "--output" "output.sexp")))
+        (let ((arguments '("models")))
           (dolist (selection '(:explicit :environment :override :absent))
             (let ((observed   nil)
                   (explicit-p (member selection '(:explicit :override))))
@@ -138,12 +136,7 @@
                           (setf observed configuration)))
                   (list 'provider-bootstrap-configuration
                         (lambda (configuration)
-                          (declare (ignore configuration))))
-                  (list 'run-job-run
-                        (lambda (input output permission-mode &key configuration executor)
-                          (declare (ignore input output permission-mode executor))
-                          (setf observed configuration)
-                          0)))
+                          (declare (ignore configuration)))))
                  (lambda ()
                    (let ((*standard-output* (make-string-output-stream)))
                      (main-dispatch
@@ -831,7 +824,7 @@
 
 (-> test-cli-model-overrides () null)
 (defun test-cli-model-overrides ()
-  "Exercise launch overrides through interactive and headless command handlers."
+  "Test that a model and a provider are selected by the launch options of an interactive session."
   (with-test-configuration (fixture root)
     (let ((fixture              (apply #'configuration-copy fixture
                                        (loop for key in '(:config-root :data-root :state-root :cache-root)
@@ -894,20 +887,11 @@
                      (list 'main--run-world-client
                            (lambda (configuration &rest arguments)
                              (declare (ignore arguments))
-                             (prepare configuration)))
-                     (list 'run-job-run
-                           (lambda (input output mode &key configuration executor)
-                             (declare (ignore input output mode executor))
-                             (prepare configuration)
-                             0)))
+                             (prepare configuration))))
                     (lambda ()
                       (dolist (arguments
                                '(("--model" "cli-custom/hf:custom/model")
-                                 ("--model" "hf:custom/model" "--provider" "cli-custom")
-                                 ("run-job" "--model" "cli-custom/hf:custom/model"
-                                  "--input" "job.sexp" "--output" "result.sexp")
-                                 ("--provider" "cli-custom" "--model" "hf:custom/model"
-                                  "run-job" "--input" "job.sexp" "--output" "result.sexp")))
+                                 ("--model" "hf:custom/model" "--provider" "cli-custom")))
                         (setf observed nil)
                         (main-dispatch arguments)
                         (test-assert
@@ -947,7 +931,6 @@
                        ("--model" "") ("--model" "   ")
                        ("--provider" "custom")
                        ("--model" "example" "--provider" "")
-                       ("run-job" "--model")
                        ("--model" "--provider" "custom")
                        ("--modle" "example")))
     (test-assert

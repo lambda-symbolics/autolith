@@ -120,9 +120,7 @@ request purposes. Older run spans without an error category store null.
 The code creating a run receives its opaque owner token. Only that token can
 finish the run. Scheduler jobs borrow an ambient or explicitly passed run and
 only report terminal metadata; a job creating its own run retains the token
-through terminal artifact publication. Headless =run-job= owns its root through
-contract validation and publication of its final result envelope. Agent turns
-and provider retries reuse that root.
+through terminal artifact publication.
 The published job state sets the outcome, including failed yields, invalid
 structured output (=protocol=), and publication failures (=internal=) after a
 normal agent return. =PROVIDER-FAILURE= maps to the public =provider= error
@@ -379,10 +377,8 @@ Revision 7 replaces unlisted model identifiers with =custom= in model and run sp
 ** Exercising an unlisted model
 
 An arbitrary =AUTOLITH_MODEL=gpt-e2e-unlisted-9= fails deferred configuration
-validation when no local provider serves it. In =run-job= this becomes
-=PROCESS-FAILURE= during application creation, with run =error.type= set to =internal=,
-before the first instrumented agent turn. Telemetry aliases only change exported
-labels; they do not register a runnable provider model.
+validation when no local provider serves it. Telemetry aliases only change
+exported labels; they do not register a runnable provider model.
 
 Add this registration to the =init.lisp= loaded by the test configuration:
 
@@ -396,11 +392,10 @@ Add this registration to the =init.lisp= loaded by the test configuration:
 
 Use a Chat Completions fixture server at that endpoint that accepts the model
 ID, authenticate =telemetry-e2e= through the normal API-key store, enable
-telemetry for that configuration. Then run:
+telemetry for that configuration. Then start a session and send one message:
 
 #+begin_src sh
-AUTOLITH_MODEL=gpt-e2e-unlisted-9 autolith --permissions full-access \
-  run-job --input job.sexp --output result.sexp
+AUTOLITH_MODEL=gpt-e2e-unlisted-9 autolith
 #+end_src
 
 The provider resolves locally while public catalog membership stays false.
@@ -411,11 +406,7 @@ offline regression below covers that failure path:
 
 #+begin_src sh
 ./script/check --test test-telemetry-unlisted-provider-model --jobs 1
-./script/check --test test-telemetry-run-job-provider-failure --jobs 1
 #+end_src
-
-Relative =run-job --input= and =--output= paths resolve against the caller's
-current directory before execution; result event URIs use the absolute path.
 
 Before a checkpoint fork, enclose the entire fork admission interval in
 =telemetry-call-with-quiescence=. It excludes diagnostic acquisition, discards

@@ -110,16 +110,10 @@
   test-telemetry-borrower-outcomes
   test-telemetry-finish-freezes-counters
   test-telemetry-run-unwind
-  test-telemetry-headless-run-unwind
-  test-telemetry-recovered-process-trace
   test-telemetry-shell-context-isolation
   test-telemetry-launch-context-validation
   test-telemetry-launch-context-lifetime
   test-telemetry-launch-context-atomic-claim
-  test-telemetry-run-job-publication-outcomes
-  test-telemetry-run-job-zero-request-failure
-  test-telemetry-run-job-provider-failure
-  test-telemetry-run-job-unregistered-model
   test-telemetry-run-protocol-failure
   test-telemetry-job-cancellation-hooks
   test-telemetry-configuration-owner-hook
@@ -1445,16 +1439,6 @@
   test-rlm-whole-resource-views
   test-agent-configured-max-output-tokens
   test-rlm-permission-classifier)
-
-(define-test-suite run-job
-  test-run-job-relative-paths
-  test-run-job-runtime-usage
-  test-run-job-inline-prompt-envelope
-  test-run-job-inline-prompt-publication
-  test-run-job-inline-prompt-read-failure
-  test-run-job-inline-prompt-cli
-  test-run-job-inline-prompt-launchers
-  run-run-job-tests)
 
 (define-test-suite task-scheduler
   test-task-durable-job-lookup
