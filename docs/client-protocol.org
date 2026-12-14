@@ -594,6 +594,35 @@ subscriptions from the last epoch and cursor you applied. If you recovered
 the previous scope, check interrupted mutations with =:operation-status=.
 Treat EOF without =:goaway= as an ordinary disconnect.
 
+** Oversized streams and interactions
+
+In =:hello=, request =:payload-hydration= for subscription and state
+replies. Request =:payload-events= for live interactions. Check the
+negotiated capabilities in the reply.
+
+Look for =:payload-reference= in the result of a subscription or state
+request. For =:interaction-opened= and =:interaction-updated= events,
+look for the reference in =:data=. If you find a reference, finish the
+transfer before applying later events on the same subscription.
+
+1. Check that =:channel-id= and =:subscription-id= match the subscription.
+   Send =:payload-read= with the same =:subscription-id= and =:payload-id=.
+   Start at =:offset 0=.
+2. Append =:content= and use =:next-offset= as the next =:offset=.
+   Offsets count characters. Stop at =:total=. Check that the payload ID,
+   total, byte count (=:octets=) and value count (=:values=) agree across
+   all pages.
+3. Decode the combined text as one protocol value without a frame header.
+   For fresh and reset snapshots, restore =:streams= in the snapshot and
+   =:interactions= in the snapshot state. For resumed subscriptions and
+   state replies, restore =:interactions= in the result.
+4. For live events, compare the decoded =:event= with the original event
+   before applying it. Check the subscription, channel, epoch, cursor,
+   topic and operation ID.
+
+The stored value expires after the last read or on subscription close.
+To abandon a transfer, include =:release-p t= in the next read.
+
 * Transcript
 
 On a fresh subscription or reset, read =:state=, =:history= and =:streams=
@@ -734,6 +763,28 @@ in this direction. The upper limit is inclusive. Read =:through-record-sequence=
 in the final reply for the last sequence the server verified.
 Request up to 128 records per page. Check =:more-p= even on short pages.
 If =:volatile-loss-p= is true, some earlier volatile records are unavailable.
+
+** Read a saved message or thought in parts
+
+Negotiate =:transcript-sources= in =:hello= and send =:sources-p t= in
+=:history=. If the record data contains =:source-reference=, read the text
+with =:source-read=. Send the same =:channel-id=, the =:source-id= from
+the reference and the record cursor as =:record-cursor=.
+
+- To read forward, start with =:after 0=. Use =:next= as the next =:after=.
+- To read backward, omit both offsets on the first request. Use =:previous=
+  as the next =:before=.
+
+Stop if the offset for the next request is =nil=. You can request fewer
+characters with a positive =:limit=. Each reply contains =:text= from
+=:start= up to but excluding =:end=. Both offsets count characters.
+For example, after a reply with =:start 0 :end 4096=, continue forward
+with =:after 4096=.
+
+Check the source ID, cursor, revision and length against the reference
+before joining adjacent parts. If you receive =:stale-source=, request
+the record again through =:history=. If the revision changed, discard the
+partial text and start over.
 
 * Interactions and rendering
 
