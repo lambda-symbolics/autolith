@@ -5,13 +5,6 @@
 (defparameter *fact-manager-page-size* 16
   "The initial number of rows in a fact manager window.")
 
-(-> fact-manager--spans (list) list)
-(defun fact-manager--spans (spans)
-  "Encode semantic SPANS without changing their text or styles."
-  (mapcar (lambda (span)
-            (append (list :style (terminal-span-style span) :text (terminal-span-text span))
-                    (when (termdown:widget-p span) (list :action (termdown:widget-action span))))) spans))
-
 (-> fact-manager--arguments (string list list) list)
 (defun fact-manager--arguments (title content actions)
   "Return the descriptor arguments for TITLE, CONTENT and the action specs in ACTIONS."
@@ -165,7 +158,7 @@
                "Compute evidence only for the selected captured fact."
                (unless (eq item preview-item)
                  (setf preview-item item
-                       preview (when item (fact-manager--spans (application-fact-manager-detail application item)))))
+                       preview (when item (application-spans-encode (application-fact-manager-detail application item)))))
                (when item (list :id (fact-manager-item-key item) :spans preview))))
       (when identifier
         (multiple-value-bind (fact status) (application-fact--resolve (application-configuration application) identifier)
@@ -175,7 +168,7 @@
               (setf focus ':detail))
             (progn
               (setf query identifier
-                    notice (fact-manager--spans
+                    notice (application-spans-encode
                             (list (terminal-span ':notice
                                                  (if (eq status ':ambiguous) "Ambiguous ID. Use / to enter more characters."
                                                      "No fact matches this ID.")))))
@@ -223,7 +216,7 @@
                          (refilter key)))
                       (:refresh
                        (reload-items (and item (fact-manager-item-key item)))
-                       (setf notice (fact-manager--spans (list (terminal-span ':success "Facts reloaded.")))))
+                       (setf notice (application-spans-encode (list (terminal-span ':success "Facts reloaded.")))))
                       ((:new :edit)
                        (when (eq action ':new) (setf item nil))
                        (setf draft (fact-manager--initial-draft item) mode ':edit))
@@ -237,15 +230,15 @@
                          (setf scope (fact-scope fact))
                          (reload-items key)
                          (setf draft nil mode ':browse
-                               notice (fact-manager--spans (list (terminal-span ':success "Fact saved."))))))
+                               notice (application-spans-encode (list (terminal-span ':success "Fact saved."))))))
                       (:forget
                        (setf mode ':forget))
                       (:confirm
                        (let ((report (application-fact-manager-forget application item)))
                          (reload-items)
-                         (setf notice (fact-manager--spans report) mode ':browse))))
+                         (setf notice (application-spans-encode report) mode ':browse))))
                   (autolith-error (condition)
                     (when (eq mode ':forget) (setf mode ':browse))
-                    (setf notice (fact-manager--spans (list (terminal-span ':failure (princ-to-string condition))))))))))
+                    (setf notice (application-spans-encode (list (terminal-span ':failure (princ-to-string condition))))))))))
         (when interaction (application-interaction-close interaction)))))
   nil)

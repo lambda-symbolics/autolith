@@ -144,7 +144,7 @@ of each progress event for this operation."
   (let* ((output  (script-channel-subscription-output subscription))
          (offsets (script-channel-subscription-streamed-records subscription))
          (data    (getf record :data))
-         (text    (getf data :text))
+         (text    (application-client-data-text data))
          (active  (world-client--script-stream-p record)))
     (case (getf record :kind)
       (:tool-call

@@ -1132,13 +1132,19 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
 (-> application--picker-choice (string list) list)
 (defun application--picker-choice (id item)
   "Return the public choice for ITEM, identified by ID."
-  (append (list :id id :label (getf item :name) :description (or (getf item :description) ""))
-          (loop for key in '(:tally :detail :argument :group)
-                for value = (getf item key)
-                when (stringp value)
-                  append (list key value))
-          (when-let ((spans (getf item :description-spans)))
-            (list :description-spans (application-transcript--notice spans)))))
+  (let ((spans       (getf item :description-spans))
+        (description (or (getf item :description) "")))
+    (append (list :id id :label (getf item :name))
+            (when (or (null spans)
+                      (and (plusp (length description))
+                           (not (string= description (terminal--spans-text spans)))))
+              (list :description description))
+            (loop for key in '(:tally :detail :argument :group)
+                  for value = (getf item key)
+                  when (stringp value)
+                    append (list key value))
+            (when spans
+              (list :description-spans (application-spans-encode spans))))))
 
 (-> application--picker-check-size
     (&key (:id string) (:title string) (:content list) (:actions list) (:schemas list)) (integer 0))
@@ -1204,7 +1210,9 @@ confirmation, refusal or removal. Removal is an intermediate action."
                                    :items choices :search-p t
                                    :search-key (lambda (choice)
                                                  (terminal-ui--picker-default-search-text
-                                                  (list* :name (getf choice :label) choice))))))
+                                                  (list* :name        (getf choice :label)
+                                                         :description (application-client-choice-description choice)
+                                                         choice))))))
                      (clinedi:selection-session-handle-event session (list ':insert query))
                      (values (selector-items (clinedi:selection-session-selector session))
                              (clinedi:selection-session-query session)))))
@@ -1266,8 +1274,8 @@ confirmation, refusal or removal. Removal is an intermediate action."
                      (push '(:id :previous :label "Previous page") actions)
                      (push '(:action :previous :schema (:type :null)) schemas))
                    (let ((content (list :choices       items
-                                        :hint          (if (consp hint) (terminal--spans-text hint) hint)
-                                        :hint-spans    (when (consp hint) (application-transcript--notice hint))
+                                        :hint          (when (stringp hint) hint)
+                                        :hint-spans    (when (consp hint) (application-spans-encode hint))
                                         :visible-count visible-count
                                         :search-p      search-p
                                         :query         query

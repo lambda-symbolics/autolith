@@ -67,14 +67,6 @@
   "Return the choice following CURRENT, with wraparound."
   (or (second (member current choices)) (first choices)))
 
-(-> fact-manager--decode-spans (list) list)
-(defun fact-manager--decode-spans (spans)
-  "Restore the styles and exact text of semantic SPANS."
-  (mapcar (lambda (span)
-            (if (getf span :action)
-                (termdown:make-widget (getf span :style) (getf span :text) (getf span :action))
-                (terminal-span (getf span :style) (getf span :text)))) spans))
-
 (-> fact-manager--update (fact-manager list &key (:initial-p boolean)) null)
 (defun fact-manager--update (manager descriptor &key initial-p)
   "Apply DESCRIPTOR to MANAGER without replacing local navigation or editor state."
@@ -86,7 +78,7 @@
     (unless (eql (getf descriptor :revision) (getf (fact-manager-descriptor manager) :revision))
       (setf (fact-manager-window-rejected-size manager) nil))
     (setf (fact-manager-descriptor manager) descriptor
-          (fact-manager-message manager) (fact-manager--decode-spans (getf content :message)))
+          (fact-manager-message manager) (application-spans-decode (getf content :message)))
     (case mode
       (:browse
        (setf (fact-manager-items manager) (getf content :choices)
@@ -101,7 +93,7 @@
                     (not (member (fact-manager-pending-action manager) '(:refresh :save))))
          (setf (fact-manager-scroll manager) 0))
        (setf (fact-manager-detail-item manager) (getf detail :id)
-             (fact-manager-detail manager) (fact-manager--decode-spans (getf detail :spans)))
+             (fact-manager-detail manager) (application-spans-decode (getf detail :spans)))
        (when (or initial-p (and (member previous-mode '(:edit :confirm-discard))
                                 (eq (fact-manager-pending-action manager) ':save)))
          (setf (fact-manager-focus manager) (if initial-p (getf content :focus ':list) ':list))))

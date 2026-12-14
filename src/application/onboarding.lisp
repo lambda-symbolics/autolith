@@ -90,7 +90,6 @@
     (list :title         (getf page :title)
           :content       (list :page-id (getf page :id) :page-version (getf page :version)
                                :index index :count count :introduction introduction :stage stage
-                               :body (format nil "~{~A~}" (mapcar (lambda (span) (getf span :text)) body))
                                :spans body :hint (application-onboarding--hint exercise stage)
                                :result result :exercise input)
           :actions       actions

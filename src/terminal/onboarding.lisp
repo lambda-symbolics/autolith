@@ -82,17 +82,6 @@
                    (string= name "footer-minimal"))
             return spans)))
 
-(-> onboarding-client--decode-spans (list) list)
-(defun onboarding-client--decode-spans (spans)
-  "Restore terminal styles and hyperlink actions from wire SPANS."
-  (mapcar (lambda (span)
-            (let ((style (getf span :style))
-                  (text  (getf span :text))
-                  (url   (getf span :url)))
-              (if url
-                  (termdown:make-widget style text (list ':open-url url))
-                  (terminal-span style text)))) spans))
-
 (-> onboarding-client--center-logo (list integer) list)
 (defun onboarding-client--center-logo (spans width)
   "Center the Lambda Symbolics logo as one block within WIDTH cells."
@@ -135,7 +124,7 @@
                                       result))
                       append (append row (list (terminal-span ':plain (string #\Newline))))))
         (append (onboarding-client--center-logo
-                 (or (onboarding-client--decode-spans (getf content :spans))
+                 (or (application-spans-decode (getf content :spans))
                      (list (terminal-span ':plain (or (getf content :body) "")))) width)
                 (when result
                   (list (terminal-span (if (onboarding-client-demo-running-p client) ':notice ':success)

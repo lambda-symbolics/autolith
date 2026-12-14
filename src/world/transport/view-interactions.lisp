@@ -30,11 +30,11 @@
                         for spans = (getf choice :description-spans)
                         collect (let ((item (copy-list choice)))
                                   (setf (getf item :name) (getf choice :label)
-                                        (getf item :value) (getf choice :id))
+                                        (getf item :value) (getf choice :id)
+                                        (getf item :description) (application-client-choice-description choice))
                                   (when spans
                                     (setf (getf item :description-spans)
-                                          (terminal-channel-records--notice-spans
-                                           (getf spans :text) (getf spans :details))))
+                                          (application-spans-decode spans)))
                                   item)))
          (session (terminal-ui--picker-session
                    items :initial-value (getf content :default-id)
@@ -202,7 +202,7 @@
                                 :waiting-p (channel-view-interaction-waiting-p entry))))
   (let* ((content (getf (channel-view-interaction-descriptor entry) :content))
          (body    (getf content :body-spans))
-         (spans   (or (and body (terminal-channel-records--notice-spans (getf body :text) (getf body :details)))
+         (spans   (or (application-spans-decode body)
                       (list (terminal-span ':plain (sanitize-text (or (getf content :body) ""))))))
          (notice  (channel-view-interaction-notice entry))
          (ui      (channel-view-interaction-ui entry)))
@@ -236,7 +236,7 @@
      :match-count   (and (getf content :query) (not (channel-view-interaction-revising-p entry)) (getf content :count))
      :hint          (or (channel-view-interaction-notice entry)
                         (when-let ((spans (getf content :hint-spans)))
-                          (terminal-channel-records--notice-spans (getf spans :text) (getf spans :details)))
+                          (application-spans-decode spans))
                         (getf content :hint)
                         (and (getf content :search-p
                                    (channel-view-interaction--action-schema descriptor ':search))
@@ -319,7 +319,7 @@
            (when-let ((notice (getf (getf (channel-view-interaction-descriptor entry) :content) :description-spans)))
              (terminal-ui-append-finalized
               ui (format nil "debugger-condition/~A" (getf (channel-view-interaction-descriptor entry) :id))
-              (terminal-channel-records--notice-spans (getf notice :text) (getf notice :details)))))
+              (application-spans-decode notice))))
          (when (and entry (channel-view-interaction-composer-p entry))
            (channel-view-interaction--show-composer ui entry))
          (when picker

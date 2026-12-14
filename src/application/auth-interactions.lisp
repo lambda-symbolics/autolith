@@ -83,7 +83,7 @@ or NIL and the reason if no answer was accepted."
           (application-interaction-open
            application :kind ':form :protected-p t
            :title           (format nil "~A authentication" label)
-           :content         (list :body-spans (application-transcript--notice
+           :content         (list :body-spans (application-spans-encode
                                                (api-key--prompt-spans label :note note)))
            :actions         '((:id :submit :label "Save key") (:id :cancel :label "Cancel"))
            :answer-schema   '((:action :submit :schema (:type :string))

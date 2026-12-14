@@ -28,8 +28,8 @@ Return the chosen value, or NIL if no choice is made."
                      (application-interaction-open
                       application :owner ':channel :kind ':approval :title title
                       :content       (list :kind kind :entry entry :choices choices
-                                           :hint       (if (consp hint) (terminal--spans-text hint) hint)
-                                           :hint-spans (when (consp hint) (application-transcript--notice hint)))
+                                           :hint       (when (stringp hint) hint)
+                                           :hint-spans (when (consp hint) (application-spans-encode hint)))
                       :actions       '((:id :choose :label "Choose") (:id :cancel :label "Dismiss"))
                       :answer-schema (list (list :action ':choose :schema (list :type ':string :enum ids))
                                            '(:action :cancel :schema (:type :null))))))

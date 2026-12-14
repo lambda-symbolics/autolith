@@ -34,7 +34,7 @@
 (-> client-recovery-tests--record-texts (list) list)
 (defun client-recovery-tests--record-texts (records)
   "Extract the visible text of each transcript record in order."
-  (mapcar (lambda (record) (getf (getf record :data) :text)) records))
+  (mapcar (lambda (record) (application-client-data-text (getf record :data))) records))
 
 (-> client-recovery-tests--append-results (conversation) null)
 (defun client-recovery-tests--append-results (conversation)

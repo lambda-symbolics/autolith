@@ -123,9 +123,13 @@
     (setf picker (copy-tree picker))
     (let ((content (getf picker :content)))
       (setf (getf (first (getf content :choices)) :description-spans)
-            (application-transcript--notice (list (terminal-span ':emphasis "Styled")))
-            (getf content :hint) "Select"
-            (getf content :hint-spans) (application-transcript--notice (list (terminal-span ':emphasis "Select")))
+            (application-spans-encode
+             (list (terminal-span ':emphasis "Styled")
+                   (termdown:make-widget ':code-copy "Copy" '(:copy "choice"))))
+            (getf content :hint-spans)
+            (application-spans-encode
+             (list (terminal-span ':emphasis "Select")
+                   (termdown:make-widget ':code-copy "Copy" '(:copy "hint"))))
             (getf picker :content) content
             picker (world-frame-decode (world-frame-encode picker))))
     (line-editor-set-text editor "draft" :cursor 2)
@@ -142,8 +146,12 @@
         (test-assert (and (equal "2" (getf choice :tally)) (equal "--left" (getf choice :argument))
                           (equal "Local" (getf choice :group))
                           (eq ':emphasis (terminal-span-style (first (getf choice :description-spans))))
-                          (eq ':emphasis (terminal-span-style (first (terminal-ui-selector-hint ui)))))
-                     "Rebuild the public metadata and style runs after a wire round trip."))
+                          (equal '(:copy "choice")
+                                 (termdown:widget-action (second (getf choice :description-spans))))
+                          (eq ':emphasis (terminal-span-style (first (terminal-ui-selector-hint ui))))
+                          (equal '(:copy "hint")
+                                 (termdown:widget-action (second (terminal-ui-selector-hint ui)))))
+                     "Rebuild the public metadata, styles and actions after a wire round trip."))
       (channel-view-interactions-apply view ':interaction-updated approval)
       (channel-view-interactions-apply view ':interaction-settled '(:id "approval" :revision 1 :status :answered)))
     (test-assert (and (null answers) (terminal-ui-selector ui)
@@ -354,7 +362,7 @@
                                 correct-p (equal value "fake-secret"))
                           (error "Synthetic refusal: ~A" value))))
          (form      (list :id "auth" :revision 1 :kind ':form :title "Authenticate" :protected-p t
-                          :content       (list :body-spans (application-transcript--notice
+                          :content       (list :body-spans (application-spans-encode
                                                             (api-key--prompt-spans "Synthetic provider" :note "Use a test value.")))
                           :actions       '((:id :submit :label "Submit") (:id :cancel :label "Cancel"))
                           :answer-schema '((:action :submit :schema (:type :string))
@@ -449,7 +457,7 @@
                  (append (list :id "tour" :revision revision :kind ':onboarding)
                          (application-onboarding--page
                           (list :id "lesson" :version 1 :title "Tour" :exercise exercise
-                                :body '((:style :brand :text "Autolith" :url "https://autolith.rocks")))
+                                :body '((:style :brand :text "Autolith" :action (:open-url "https://autolith.rocks"))))
                           :index 3 :count 6 :introduction "" :stage stage :result nil)))))
 
              (receive (topic descriptor)

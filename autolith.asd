@@ -362,6 +362,7 @@
                                           (:file "application/recovery")
                                           (:file "application/context-presentation")
                                           (:file "application/retention")
+                                          (:file "application/spans")
                                           (:file "application/interactions")
                                           (:file "application/commands")
                                           (:file "application/auth-interactions")

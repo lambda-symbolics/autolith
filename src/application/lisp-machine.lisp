@@ -297,8 +297,7 @@ journaling or provider conversation projection."
 (defun application-lisp--debugger-choice (id label &key group spans action argument-schema)
   "Return a portable debugger row with opaque ID and styled SPANS."
   (append (list :id id :label label :group group
-                :description       (terminal--spans-text spans)
-                :description-spans (application-transcript--notice spans))
+                :description-spans (application-spans-encode spans))
           (when action (list :action action))
           (when argument-schema (list :argument-schema argument-schema))))
 
@@ -385,7 +384,7 @@ Return the selected restart or recovery and any Lisp argument source, or two NIL
     (return-from application-lisp--select-restart (values nil nil)))
   (let* ((live-items      (application-lisp--restart-items restarts))
          (default-id      (getf (nth (application-lisp--preferred-restart-index restarts) live-items) :id))
-         (condition-entry (application-transcript--notice (application-lisp--debugger-condition-entry condition)))
+         (condition-entry (application-spans-encode (application-lisp--debugger-condition-entry condition)))
          (recovery-ids    (loop repeat (length *application-debugger-recovery-names*) collect (make-identifier)))
          (diagnose-id     (make-identifier))
          (cancel-id       (make-identifier))

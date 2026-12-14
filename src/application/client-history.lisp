@@ -3,14 +3,16 @@
 ;;;; -- Client Transcript History --
 
 (defparameter *client-history-wire-keywords*
-  '(:active-p :actions :append :arguments :array :assistant :author :backtrace :call-id
-    :combined :compaction :condition :cursor :data :delimiter-warning-p :details :durable :end :error :evaluation
-    :format :head :history :id :info :input :insert :job-id :kind :label :lisp :live-job-count :live-agent-count
-    :markdown :mentions :message :more-p :name :next-cursor :none :notice :null :object :offset :ok
-    :omitted-bytes :op :order :output :output-streams :participant-id :plain :records :remove-ids
-    :replace :resource-edit :restarts :retain-from :retry :role :severity :start :status :stderr :stdout :stream
-    :streams :tail :text :thought :through-record-sequence :time :tool-call :tool-result
-    :truncated-p :user :values :volatile :volatile-loss-p :warning)
+  (append
+   '(:active-p :action :actions :append :arguments :array :assistant :author :backtrace :call-id
+     :combined :compaction :condition :copy :cursor :data :delimiter-warning-p :details :durable :end :error :evaluation
+     :format :head :history :id :info :input :insert :job-id :kind :label :lisp :live-job-count :live-agent-count
+     :markdown :mentions :message :more-p :name :next-cursor :none :notice :null :object :offset :ok
+     :omitted-bytes :op :open-url :order :output :output-streams :participant-id :plain :records :remove-ids
+     :replace :resource-edit :restarts :retain-from :retry :role :severity :spans :start :status :stderr :stdout :stream
+     :streams :style :tail :text :thought :through-record-sequence :time :tool-call :tool-result
+     :truncated-p :user :values :volatile :volatile-loss-p :warning)
+   *terminal-style-names*)
   "The keywords emitted by the transcript service, including nested values.")
 
 (defparameter *application-client-history-frame-limit* (* 1024 1024)
@@ -82,29 +84,10 @@
             (when (< end (length text)) (list :truncated-p t))
             fields)))
 
-(-> application-transcript--notice (list &key (:fact-ids list)) list)
-(defun application-transcript--notice (spans &key fact-ids)
-  "Return visible text, semantic styles, public code copies and fact identifiers from SPANS."
-  (let* ((text   (terminal--spans-text spans))
-         (limit  (length text))
-         (end    0)
-         (styles nil)
-         (copies nil))
-    (dolist (span spans)
-      (let ((size (length (terminal--spans-text (list span)))))
-        (incf end size)
-        (when (or fact-ids (plusp size))
-          (push (list end (string-downcase (terminal-span-style span))) styles))
-        (when (and (plusp size) (termdown:widget-p span)
-                   (eq (terminal-span-style span) ':code-copy)
-                   (typep (termdown:widget-action span) '(cons (eql :copy) (cons string null))))
-          (push (list end (second (termdown:widget-action span))) copies))
-        (when (or fact-ids (>= end limit))
-          (return))))
-    (list :format ':plain :text text :start 0 :end limit
-          :details (append (list (list "styles" (nreverse styles)))
-                           (when copies (list (list "code-copies" (nreverse copies))))
-                           (when fact-ids (list (list "fact-ids" (copy-list fact-ids))))))))
+(-> application-transcript--notice (list) list)
+(defun application-transcript--notice (spans)
+  "Return native semantic SPANS for a transcript notice."
+  (list :format ':spans :spans (application-spans-encode spans)))
 
 (-> application-transcript--record (string &key (:order list) (:kind keyword)
                                            (:time (option integer)) (:data list)
@@ -479,7 +462,11 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
             (:tool-call
              (setf (getf data :arguments) ':null))
             ((:tool-result :notice :output)
-             (remf data :details)))
+             (remf data :details)
+             (when (eq (getf data :format) ':spans)
+               (setf (getf data :text) (application-spans-text (getf data :spans))
+                     (getf data :format) ':plain)
+               (remf data :spans))))
           (setf (getf data :truncated-p) t
                 (getf copy :data) data)
           (let ((size (application-client-history--record-charge copy)))

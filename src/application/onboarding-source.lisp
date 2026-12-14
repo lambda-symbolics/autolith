@@ -154,7 +154,8 @@ newlines; decode links within strong text without treating code as markup."
                         (append (list :style style
                                       :text  (org-templater:render :template text :config variables))
                                 (when url
-                                  (list :url (org-templater:render :template url :config variables))))))
+                                  (list :action (list ':open-url
+                                                      (org-templater:render :template url :config variables)))))))
                     (onboarding-source--inline body)))))
 
 (-> onboarding-source-pages (string hash-table) list)

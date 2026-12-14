@@ -133,7 +133,7 @@ Callers hold the lock of UI while they read or update this state."
 (-> terminal-channel-records--text (list) string)
 (defun terminal-channel-records--text (record)
   "Return the source text of RECORD."
-  (getf (getf record :data) :text ""))
+  (or (application-client-data-text (getf record :data)) ""))
 
 (-> terminal-channel-records--shell-fallback-details (string) list)
 (defun terminal-channel-records--shell-fallback-details (text)
@@ -205,7 +205,7 @@ Callers hold the lock of UI while they read or update this state."
       ((equal name "stdout")
        (application-lisp--output-spans text))
       ((equal name "handoff")
-       (terminal-channel-records--notice-spans (getf data :text) (getf data :details)))
+       (application-spans-decode (getf data :spans)))
       ((or (equal name "value") lisp-p)
        (application-lisp--result-entry
         (application-lisp-evaluation-create :status ':ok :output "" :values (list text)
@@ -250,46 +250,6 @@ Callers hold the lock of UI while they read or update this state."
                                   (otherwise
                                    ':plain)) source)))))))
 
-(-> terminal-channel-records--notice-spans (string list) list)
-(defun terminal-channel-records--notice-spans (text details)
-  "Style TEXT by character offset and rebuild public copy widgets and fact lookups."
-  (let ((ranges (second (assoc "styles" details :test #'equal)))
-        (ids    (second (assoc "fact-ids" details :test #'equal)))
-        (entry  (assoc "code-copies" details :test #'equal))
-        (copies nil)
-        (start  0)
-        (spans  nil))
-    (when (and (typep entry '(cons string (cons list null))) (proper-list-p (second entry)))
-      (dolist (copy (second entry))
-        (when (and (typep copy '(cons (integer 1) (cons string null)))
-                   (<= (first copy) (length text)))
-          (unless copies
-            (setf copies (make-hash-table :test #'eql)))
-          (setf (gethash (first copy) copies) (second copy)))))
-    (dolist (range ranges)
-      (destructuring-bind (end name) range
-        (let ((style (and (stringp name) (find name *terminal-style-names* :test #'string-equal))))
-          (unless (and style (integerp end) (<= start end (length text)))
-            (return-from terminal-channel-records--notice-spans nil))
-          (let ((label  (sanitize-text (subseq text start end)))
-                (source (and copies (eq style ':code-copy) (< start end) (gethash end copies))))
-            (push (if source
-                      (termdown:make-widget ':code-copy label (list ':copy source))
-                      (terminal-span style label)) spans))
-          (setf start end))))
-    (when spans
-      (let ((links (when (and ids (proper-list-p ids)
-                              (every (lambda (id)
-                                       (and (stringp id) (string= id (sanitize-text id :single-line-p t))))
-                                     ids))
-                     (application--lookup-spans (terminal-span-style (first spans)) ids))))
-        (nconc (nreverse spans)
-               (cond
-                 ((and links (string= (terminal--spans-text links) text :start2 start))
-                  links)
-                 ((< start (length text))
-                  (list (terminal-span ':plain (sanitize-text (subseq text start)))))))))))
-
 (-> terminal-channel-records--notice (list) (option list))
 (defun terminal-channel-records--notice (record)
   "Return a conversation record for a notice with a native presentation."
@@ -325,9 +285,8 @@ Callers hold the lock of UI while they read or update this state."
                 :summary text :transcript-shell shell fields)))
       ((equal name "continuation")
        (list* :side-status :spans (application--continuation-entry (sanitize-text text)) fields))
-      ((and text (getf data :details))
-       (when-let ((spans (terminal-channel-records--notice-spans text (getf data :details))))
-         (list* :side-status :spans spans fields))))))
+      ((eq (getf data :format) ':spans)
+       (list* :side-status :spans (application-spans-decode (getf data :spans)) fields)))))
 
 (-> terminal-channel-records--source-characters (terminal-channel-block &key (:cache list)) (integer 0))
 (defun terminal-channel-records--source-characters (block &key (cache (terminal-channel-block-layout block)))

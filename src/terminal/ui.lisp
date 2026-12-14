@@ -817,7 +817,8 @@ the visible rows."
            (let ((detail (getf entry :detail)))
              (if (stringp detail) detail "")))
          (lambda (entry)
-           (or (getf entry :description-spans)
+           ;; Selector descriptions are display-only cells.
+           (or (termdown:presentation-spans (getf entry :description-spans))
                (getf entry :description)
                "")))
    :gap-width      *terminal-ui-choice-column-gap*
