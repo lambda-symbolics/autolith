@@ -446,6 +446,7 @@ Commit parser offsets after successful replacement."
   "Translate one block for the shared transcript presenter."
   (let* ((application (terminal-channel-records-presenter renderer))
          (record      (terminal-channel-block-record block))
+         (data        (getf record :data))
          (id          (getf record :id))
          (source      (case (getf record :kind)
                         ((:tool-call :tool-result)
@@ -453,6 +454,14 @@ Commit parser offsets after successful replacement."
                         (:notice
                          (terminal-channel-records--notice record)))))
     (cond
+      ((and (eq (getf record :kind) ':notice) (eq (getf data :format) ':spans)
+            (getf data :call-id))
+       (let ((entry (application-spans-decode (getf data :spans))))
+         (list id entry
+               (list :kind                       ':annotation
+                     :call-key                   (application--tool-outcome-key application ':call (getf data :call-id))
+                     :annotations entry :permission-denial-p (getf data :permission-denial-p)
+                     :retained-source-characters (terminal-channel-records--source-characters block)))))
       (source
        (when-let ((presentation (application--record-presentation application source :identifier id)))
          (setf (getf (third presentation) :retained-source-characters)

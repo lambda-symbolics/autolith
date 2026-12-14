@@ -2179,35 +2179,31 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
                              "do not run the command"))))))
 
 (-> application--present-permission-decision
-    (application list &key (:command string) (:directory pathname) (:denied-p boolean)) boolean)
-(defun application--present-permission-decision (application entry &key command directory denied-p)
-  "Attach permission ENTRY to its exact tool call, or identify the operation inline."
+    (application list &key (:denied-p boolean)) boolean)
+(defun application--present-permission-decision (application entry &key denied-p)
+  "Present permission ENTRY and attach it to the exact invoking tool call."
   (let* ((context      *tool-authorization-context*)
          (conversation (and context (tool-context-conversation context)))
-         (call-key     (when (and conversation
-                                  (non-empty-string-p (tool-context-call-id context)))
-                         (list ':call (conversation-identifier conversation)
-                               (tool-context-call-id context))))
-         (ui           (application-ui application))
-         (metadata     (when (and call-key ui (terminal-ui-fullscreen-p ui))
+         (identifier   (when context (tool-context-call-id context)))
+         (call-key     (when (and conversation (non-empty-string-p identifier))
+                         (list ':call (conversation-identifier conversation) identifier)))
+         (metadata     (when call-key
                          (list :kind ':annotation :call-key call-key :annotations entry
-                               :permission-denial-p denied-p)))
-         (fallback     (append entry
-                               (list (terminal-span
-                                      ':annotation
-                                      (format nil " · ~A in ~A"
-                                              (sanitize-text command :single-line-p t)
-                                              (sanitize-text (namestring directory) :single-line-p t)))))))
-    (if metadata
-        (application-present application fallback :metadata metadata)
-        (application-present application fallback))))
+                               :permission-denial-p denied-p))))
+    (when call-key
+      (application-transcript-local
+       application :kind ':notice
+       :data             (append (application-transcript--notice entry)
+                                 (list :call-id             (application-transcript--call-id
+                                                             (application-client-history--scope conversation) identifier)
+                                       :permission-denial-p denied-p))))
+    (application-present application entry :metadata metadata :transcript-p (null call-key))))
 
 (-> application--apply-classified-command-permission
-    (application string pathname &key (:decision keyword) (:reason string))
+    (application &key (:decision keyword) (:reason string))
     keyword)
-(defun application--apply-classified-command-permission
-    (application command directory &key decision reason)
-  "Apply DECISION for the exact operation, revalidating any sandbox grant."
+(defun application--apply-classified-command-permission (application &key decision reason)
+  "Apply DECISION, revalidating any sandbox grant."
   (when (and (eq decision ':sandboxed) (not (application--command-sandbox-available-p)))
     (setf decision ':deny
           reason "the workspace sandbox became unavailable"))
@@ -2223,7 +2219,7 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
                      "full access")
                     (:deny
                      (format nil "deny: ~A" (sanitize-text reason :single-line-p t)))))))
-   :command command :directory directory :denied-p (eq decision ':deny))
+   :denied-p (eq decision ':deny))
   decision)
 
 (defparameter *application-permission-instructions-maximum-records* 512
@@ -2372,8 +2368,7 @@ user messages."
   (multiple-value-bind (decision reason)
       (application--model-command-permission application command directory)
     (application--apply-classified-command-permission
-     application command directory :decision decision
-                                   :reason   reason)))
+     application :decision decision :reason reason)))
 
 (-> application--apply-command-authorization-choice
     (application string pathname
@@ -2391,8 +2386,7 @@ user messages."
               application request directory :sandbox-available-p nil)
              (application--model-command-permission application command directory))
        (application--apply-classified-command-permission
-        application (or request command) directory :decision decision
-                                                   :reason   reason)))
+        application :decision decision :reason reason)))
     (:full
      (application-set-channel-permission-mode application ':full-access)
      ':full-access)
@@ -2471,8 +2465,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
                         application request directory :sandbox-available-p nil)
                        (application--model-command-permission application key directory))
                  (application--apply-classified-command-permission
-                  application (or request key) directory :decision decision
-                                                         :reason   reason))))
+                  application :decision decision :reason reason))))
       (case (application-permission-mode application)
         (:full-access
          ':full-access)
