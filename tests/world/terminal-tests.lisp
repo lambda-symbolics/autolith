@@ -572,55 +572,22 @@
                           (:role :assistant :text "tail" :start 4 :end 8))))))
     (test-assert (string= (format nil "live~%tail~%") (get-output-stream-string output))
                  "The output contains only the live assistant text."))
-  (let* ((terminal (make-instance 'recording-terminal :columns 80 :rows 24))
-         (ui       (terminal-ui-create :terminal terminal))
-         (renderer (terminal-channel-records-create ui)))
-    (with-terminal-ui-locked (ui)
-      (terminal-channel-records-reset
-       renderer nil '((:id (:stream 1) :order (0 1) :kind :message :data
-                       (:format :plain :role :assistant :text "waiting" :start 0 :end 7 :active-p t))))
-      (test-assert (string= "" (recording-terminal-output terminal))
-                   "Attaching does not print the snapshot seed.")
-      (terminal-channel-records-apply
-       renderer '(:op :replace :remove-ids ((:stream 1))
-                  :streams ((:id (:stream 1) :records ((:message 1))))
-                  :records ((:id (:message 1) :order (1 0) :kind :message :data
-                             (:format :plain :role :assistant :text "waiting finished" :start 0 :end 16)))))
-      (test-assert (search "waiting finished" (recording-terminal-output terminal))
-                   "The canonical record prints in full when none of the seed was printed.")
-      (recording-terminal-reset terminal)
-      (terminal-channel-records-apply
-       renderer '(:op :insert :records ((:id (:stream 2) :order (1 1) :kind :message :data
-                                         (:format :plain :role :assistant :text "pr" :start 0 :end 2 :active-p t)))))
-      (terminal-channel-records-apply
-       renderer '(:op :append :id (:stream 2) :offset 2 :text "efix" :retain-from 2))
-      (test-assert (string= "prefix" (recording-terminal-output terminal))
-                   "The seed and append print before settlement even if retained text is clipped.")
-      (terminal-channel-records-apply
-       renderer '(:op :replace :remove-ids ((:stream 2))
-                  :streams ((:id (:stream 2) :records ((:message 2) (:message 3))))
-                  :records ((:id (:message 2) :order (2 0) :kind :message :data
-                             (:format :plain :role :assistant :text "pre" :start 0 :end 3))
-                            (:id (:message 3) :order (3 0) :kind :message :data
-                             (:format :plain :role :assistant :text "fix suffix" :start 0 :end 10)))))
-      (test-assert (string= "prefix suffix" (recording-terminal-output terminal))
-                   "Settlement skips the printed prefix across both records and prints the new suffix.")
-      (recording-terminal-reset terminal)
-      (terminal-channel-records-reset
-       renderer nil '((:id (:stream 3) :order (3 1) :kind :message :data
-                       (:format :plain :role :assistant :text "before " :start 0 :end 7 :active-p t))))
-      (terminal-channel-records-apply
-       renderer '(:op :append :id (:stream 3) :offset 7 :text "live " :retain-from 4))
-      (test-assert (string= "live " (recording-terminal-output terminal))
-                   "An append prints without reprinting the snapshot seed.")
-      (recording-terminal-reset terminal)
-      (terminal-channel-records-apply
-       renderer '(:op :replace :remove-ids ((:stream 3))
-                  :streams ((:id (:stream 3) :records ((:message 4))))
-                  :records ((:id (:message 4) :order (4 0) :kind :message :data
-                             (:format :plain :role :assistant :text "before live after" :start 0 :end 17)))))
-      (test-assert (string= "before after" (recording-terminal-output terminal))
-                   "Settlement prints the unprinted text on either side of the live append.")))
+  (let* ((text         (format nil "First α界 é~2%Second line~%"))
+         (spans        (list (terminal-span ':strong text)
+                             (termdown:make-widget ':code-copy "Copy" '(:copy "private payload"))
+                             (terminal-span ':notice (format nil "~C[31m~C" #\Escape #\Null))))
+         (record       (application-transcript--record
+                        "script" :order '(0 1) :generation "probe" :kind ':notice
+                        :data (application-transcript--notice spans)))
+         (event        (world-frame-decode
+                        (world-frame-encode
+                         (list :event :topic ':transcript :data (list :op ':insert :records (list record))))))
+         (output       (make-string-output-stream))
+         (subscription (make-instance 'script-channel-subscription :identifier "script" :output output)))
+    (channel-subscription-present-event subscription event)
+    (test-assert (equalp (utf8-string-to-octets (format nil "~A~%" (terminal--spans-text spans)))
+                        (utf8-string-to-octets (get-output-stream-string output)))
+                 "Script output includes the visible Unicode text and blank lines of framed notices."))
   nil)
 
 (-> test-channel-view-chunked-upload () null)

@@ -795,7 +795,6 @@
 
 (define-test-suite terminal-channel-record
   test-terminal-channel-record-stream
-  test-terminal-channel-record-script
   test-terminal-channel-record-history
   test-terminal-channel-record-incremental-markdown
   test-terminal-channel-record-settlement

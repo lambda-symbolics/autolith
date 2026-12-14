@@ -64,46 +64,6 @@
                  "The updated thought and reply match a fresh render."))
   nil)
 
-(-> test-terminal-channel-record-script () null)
-(defun test-terminal-channel-record-script ()
-  "Test that a script emits live text once across finalization under a durable ID."
-  (let* ((terminal (make-instance 'recording-terminal :columns 80 :rows 24))
-         (ui       (terminal-ui-create :terminal terminal :fullscreen-p nil))
-         (renderer (terminal-channel-records-create ui))
-         (seed     (channel-record-test--record 2 "seed" :active-p t))
-         (final    (channel-record-test--record 3 "seedtail"))
-         (notice   (channel-record-test--record 4 "independent")))
-    (terminal-channel-records-reset renderer (list (channel-record-test--record 1 "history")) (list seed))
-    (test-assert (string= "" (recording-terminal-output terminal)) "a script seeds without printing")
-    (terminal-channel-records-apply renderer '(:op :append :id (:record 2) :offset 4 :text "tail" :retain-from 0))
-    (test-assert (string= "tail" (recording-terminal-output terminal)) "a script prints only the fresh delta")
-    (terminal-channel-records-apply renderer (list :op ':replace :remove-ids '((:record 2))
-                                                  :records (list final notice)
-                                                  :streams '((:id (:record 2) :records ((:record 3))))))
-    (let ((text (recording-terminal-output terminal)))
-      (test-assert (and (search "independent" text) (not (search "seedtail" text)))
-                   "mapped finished text is skipped and unrelated records print"))
-    (test-assert (eq ':resync (terminal-channel-records-apply
-                               renderer '(:op :append :id (:record 2) :offset 8 :text "late" :retain-from 0)))
-                 "a finished stream no longer accepts deltas"))
-  (let* ((text         (format nil "First α界 é~2%Second line~%"))
-         (spans        (list (terminal-span ':strong text)
-                             (termdown:make-widget ':code-copy "Copy" '(:copy "private payload"))
-                             (terminal-span ':notice (format nil "~C[31m~C" #\Escape #\Null))))
-         (record       (application-transcript--record
-                        "script" :order '(0 1) :generation "probe" :kind ':notice
-                        :data (application-transcript--notice spans)))
-         (event        (world-frame-decode
-                        (world-frame-encode
-                         (list :event :topic ':transcript :data (list :op ':insert :records (list record))))))
-         (output       (make-string-output-stream))
-         (subscription (make-instance 'script-channel-subscription :identifier "script" :output output)))
-    (channel-subscription-present-event subscription event)
-    (test-assert (equalp (utf8-string-to-octets (format nil "~A~%" (terminal--spans-text spans)))
-                        (utf8-string-to-octets (get-output-stream-string output)))
-                 "Script output includes the visible Unicode text and blank lines of framed notices."))
-  nil)
-
 (-> channel-record-test--completion (terminal-channel-records fullscreen-terminal-ui list) null)
 (defun channel-record-test--completion (renderer ui call)
   "Test that a job result replaces its handoff, even across a history page boundary."

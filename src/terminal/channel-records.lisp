@@ -7,8 +7,7 @@
   (preview-layout nil :type list)
   (buffer nil :type (option string))
   (head 0 :type (integer 0))
-  (sanitized-buffer nil :type (option string))
-  (script-start nil :type (option (integer 0))))
+  (sanitized-buffer nil :type (option string)))
 
 (-> terminal-channel-records--text-buffer (string &key (:end (integer 0))) string)
 (defun terminal-channel-records--text-buffer (source &key (end (length source)))
@@ -108,7 +107,7 @@ Collapse LF after a previous raw CR."
                                              &aux (presenter (make-instance 'transcript-presenter
                                                                             :ui            ui
                                                                             :tool-registry registry)))))
-  "The transcript rendering state for one channel on UI.
+  "The transcript rendering state for one channel on a fullscreen UI.
 
 Callers hold the lock of UI while they read or update this state."
   (presenter nil :type transcript-presenter :read-only t)
@@ -118,7 +117,7 @@ Callers hold the lock of UI while they read or update this state."
   (preview nil :type (option terminal-channel-block))
   (older-evicted-p nil :type boolean))
 
-(-> terminal-channel-records-ui (terminal-channel-records) terminal-ui)
+(-> terminal-channel-records-ui (terminal-channel-records) fullscreen-terminal-ui)
 (defun terminal-channel-records-ui (renderer)
   "Return the terminal UI of RENDERER."
   (application-ui (terminal-channel-records-presenter renderer)))
@@ -433,38 +432,6 @@ Commit parser offsets after successful replacement."
     (setf (terminal-channel-records-older-evicted-p renderer) t)
     (terminal-ui-fullscreen--forget-evicted ui identifiers)))
 
-(-> terminal-channel-records--script-write (terminal-ui string string &key (:regions list)) null)
-(defun terminal-channel-records--script-write (ui text display &key regions)
-  "Write newly visible script output through the terminal output path."
-  (unless (zerop (length text))
-    (terminal-ui--append-output ui text display :regions regions))
-  nil)
-
-(-> terminal-channel-records--script-record
-    (terminal-channel-records terminal-channel-block &key (:printed (option cons))) null)
-(defun terminal-channel-records--script-record (renderer block &key printed)
-  "Print BLOCK. Omit the range of source characters in PRINTED, if supplied."
-  (let* ((ui     (terminal-channel-records-ui renderer))
-         (record (terminal-channel-block-record block))
-         (data   (getf record :data))
-         (source (terminal-channel-records--text record)))
-    (cond
-      ((getf data :active-p)
-       (let ((text (sanitize-text source)))
-         (terminal-channel-records--script-write ui text text)
-         (when (plusp (length source))
-           (setf (terminal-channel-block-script-start block) (getf data :start)))))
-      (printed
-       (let ((text (sanitize-text (concatenate 'string (subseq source 0 (first printed))
-                                                       (subseq source (rest printed))))))
-         (terminal-channel-records--script-write ui text text)))
-      (t
-       (when-let ((presentation (terminal-channel-records--presentation renderer block)))
-         (multiple-value-bind (text display regions)
-             (terminal-ui--finalized-content ui (second presentation))
-           (terminal-channel-records--script-write ui text display :regions regions))))))
-  nil)
-
 (-> terminal-channel-records--track (terminal-channel-records list) terminal-channel-block)
 (defun terminal-channel-records--track (renderer record)
   "Make an owned block for RECORD and retain active stream buffers."
@@ -493,9 +460,9 @@ Commit parser offsets after successful replacement."
        ui (list (terminal-channel-records--presentation renderer block)) :collect-output-p nil)))
   nil)
 
-(-> terminal-channel-records--insert (terminal-channel-records list &key (:quiet-p boolean)) null)
-(defun terminal-channel-records--insert (renderer records &key quiet-p)
-  "Insert ordered, previously unseen RECORDS and print script output unless QUIET-P."
+(-> terminal-channel-records--insert (terminal-channel-records list) null)
+(defun terminal-channel-records--insert (renderer records)
+  "Insert ordered, previously unseen RECORDS into the fullscreen viewport."
   (let ((ui       (terminal-channel-records-ui renderer))
         (resident (terminal-channel-records-resident renderer)))
     (dolist (record records)
@@ -503,10 +470,9 @@ Commit parser offsets after successful replacement."
         (unless (or (gethash id resident) (gethash id (terminal-channel-records-streams renderer)))
           (let ((block (terminal-channel-records--track renderer record)))
             (cond
-              ((and (typep ui 'fullscreen-terminal-ui) (eq (getf record :kind) ':thought)
-                    (getf (getf record :data) :active-p))
+              ((and (eq (getf record :kind) ':thought) (getf (getf record :data) :active-p))
                (setf (terminal-channel-records-preview renderer) block))
-              ((typep ui 'fullscreen-terminal-ui)
+              (t
                (when (eq (application-transcript--stream-kind record) ':message)
                  (terminal-channel-records--flush-preview renderer))
                (when-let ((presentation (terminal-channel-records--presentation renderer block)))
@@ -517,9 +483,7 @@ Commit parser offsets after successful replacement."
                        (push record (terminal-channel-records-unmatched renderer))
                        (progn
                          (setf (gethash id resident) block)
-                         (terminal-ui-fullscreen--apply-presentations ui (list presentation) :collect-output-p nil))))))
-              ((not quiet-p)
-               (terminal-channel-records--script-record renderer block))))))))
+                         (terminal-ui-fullscreen--apply-presentations ui (list presentation) :collect-output-p nil))))))))))))
   nil)
 
 (-> terminal-channel-records--append (terminal-channel-records list) (member :applied :resync))
@@ -537,18 +501,12 @@ Commit parser offsets after successful replacement."
              (eql offset (getf data :end)) (<= start retain (+ offset (length text))))
         (let ((ui (terminal-channel-records-ui renderer)))
           (terminal-channel-records--append-source block delta)
-          (cond
-            ((not (typep ui 'fullscreen-terminal-ui))
-             (let ((safe (sanitize-text text)))
-               (terminal-channel-records--script-write ui safe safe)
-               (when (and (plusp (length text)) (null (terminal-channel-block-script-start block)))
-                 (setf (terminal-channel-block-script-start block) offset))))
-            ((gethash id (terminal-channel-records-resident renderer))
-             (let ((entry (gethash id (fullscreen-terminal-ui-presentation-records ui))))
-               (when entry
-                 (if (getf entry :content-layout)
-                     (terminal-channel-records--stream-update renderer block entry)
-                     (terminal-ui-fullscreen--publish-replacement ui entry id))))))
+          (when (gethash id (terminal-channel-records-resident renderer))
+            (let ((entry (gethash id (fullscreen-terminal-ui-presentation-records ui))))
+              (when entry
+                (if (getf entry :content-layout)
+                    (terminal-channel-records--stream-update renderer block entry)
+                    (terminal-ui-fullscreen--publish-replacement ui entry id)))))
           ':applied)
         ':resync)))
 
@@ -567,31 +525,6 @@ Commit parser offsets after successful replacement."
           (terminal-ui-stream-tail ui) nil
           (terminal-ui-fullscreen-welcome-p ui) nil))
   nil)
-
-(-> terminal-channel-records--script-overlaps (hash-table list) hash-table)
-(defun terminal-channel-records--script-overlaps (streams event)
-  "Return the printed range within each replacement record that has an overlap."
-  (let ((ranges  (make-hash-table :test #'equal))
-        (records (getf event :records)))
-    (dolist (link (getf event :streams))
-      (let* ((block (gethash (getf link :id) streams))
-             (start (and block (terminal-channel-block-script-start block))))
-        (when start
-          (loop with end = (getf (getf (terminal-channel-block-record block) :data) :end)
-                with offset = 0
-                for id in (getf link :records)
-                for record = (find id records :test #'equal :key (lambda (item) (getf item :id)))
-                for data = (getf record :data)
-                for text = (getf data :text)
-                when (stringp text)
-                  ;; Compute the offset of each canonical record within the stream.
-                  do (let* ((origin (+ offset (getf data :start 0)))
-                            (from   (max 0 (- start origin)))
-                            (to     (min (length text) (- end origin))))
-                       (when (< from to)
-                         (setf (gethash id ranges) (cons from to)))
-                       (incf offset (getf data :end (length text))))))))
-    ranges))
 
 (-> terminal-channel-records--chunk-record (terminal-channel-records list) list)
 (defun terminal-channel-records--chunk-record (renderer identifiers)
@@ -817,32 +750,20 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
 
 (-> terminal-channel-records--replace (terminal-channel-records list) null)
 (defun terminal-channel-records--replace (renderer event)
-  "Apply the removals and replacement records in EVENT.
-
-For script output, omit characters that were already printed from a stream."
+  "Apply the removals and replacement records in EVENT."
   (let* ((ui        (terminal-channel-records-ui renderer))
          (streams   (terminal-channel-records-streams renderer))
          (records   (getf event :records))
          (removed   (remove-duplicates (append (getf event :remove-ids) (mapcar (lambda (record) (getf record :id)) records))
                                        :test #'equal))
-         (candidate (when (typep ui 'fullscreen-terminal-ui)
-                      (terminal-channel-records--settlement-candidate renderer event removed)))
-         (printed   (unless (typep ui 'fullscreen-terminal-ui)
-                      (terminal-channel-records--script-overlaps streams event))))
+         (candidate (terminal-channel-records--settlement-candidate renderer event removed)))
     (dolist (id removed)
       (when (and (terminal-channel-records-preview renderer)
                  (eq (gethash id streams) (terminal-channel-records-preview renderer)))
-        (setf (terminal-channel-records-preview renderer) nil)
-        (when (typep ui 'fullscreen-terminal-ui)
-          (setf (terminal-ui-preview-rows ui) nil)))
+        (setf (terminal-channel-records-preview renderer) nil
+              (terminal-ui-preview-rows ui) nil))
       (remhash id streams))
-    (cond
-      ((not (typep ui 'fullscreen-terminal-ui))
-       (dolist (record records)
-         (terminal-channel-records--script-record
-          renderer (terminal-channel-records--track renderer record) :printed (gethash (getf record :id) printed))))
-      (t
-       (terminal-channel-records--settle renderer records removed :candidate candidate))))
+    (terminal-channel-records--settle renderer records removed :candidate candidate))
   nil)
 
 (-> terminal-channel-records--preview-rows (terminal-channel-records terminal-channel-block) list)
@@ -864,32 +785,27 @@ For script output, omit characters that were already printed from a stream."
 (defun terminal-channel-records--publish (renderer)
   "Paint the updated transcript of an active fullscreen view."
   (let ((ui (terminal-channel-records-ui renderer)))
-    (when (typep ui 'fullscreen-terminal-ui)
-      (if-let ((block (terminal-channel-records-preview renderer)))
-        (setf (terminal-ui-preview-function ui)
-              (lambda () (terminal-channel-records--preview-rows renderer block)))
-        (setf (terminal-ui-preview-rows ui) nil))
-      (when (terminal-ui-started-p ui)
-        (terminal-ui--paint-live ui))))
+    (if-let ((block (terminal-channel-records-preview renderer)))
+      (setf (terminal-ui-preview-function ui)
+            (lambda () (terminal-channel-records--preview-rows renderer block)))
+      (setf (terminal-ui-preview-rows ui) nil))
+    (when (terminal-ui-started-p ui)
+      (terminal-ui--paint-live ui)))
   nil)
 
 (-> terminal-channel-records-reset (terminal-channel-records list list) null)
 (defun terminal-channel-records-reset (renderer records streams)
-  "Clear the rendering state of RENDERER and track the active STREAMS.
-
-Seed the fullscreen viewport with RECORDS and STREAMS. Write nothing to script
-output."
+  "Clear the rendering state of RENDERER and seed the fullscreen viewport with RECORDS and STREAMS."
   (let ((ui (terminal-channel-records-ui renderer)))
     (clrhash (terminal-channel-records-resident renderer))
     (clrhash (terminal-channel-records-streams renderer))
     (setf (terminal-channel-records-older-evicted-p renderer) nil
           (terminal-channel-records-preview renderer) nil
-          (terminal-channel-records-unmatched renderer) nil)
-    (when (typep ui 'fullscreen-terminal-ui)
-      (setf (terminal-ui-preview-rows ui) nil)
-      (terminal-channel-records--reset-viewport renderer))
+          (terminal-channel-records-unmatched renderer) nil
+          (terminal-ui-preview-rows ui) nil)
+    (terminal-channel-records--reset-viewport renderer)
     (terminal-channel-records--insert
-     renderer (stable-sort (append streams records nil) #'terminal-channel-records--earlier-p) :quiet-p t)
+     renderer (stable-sort (append streams records nil) #'terminal-channel-records--earlier-p))
     (terminal-channel-records--publish renderer))
   nil)
 
@@ -953,8 +869,6 @@ unknown or the event cannot continue a tracked stream."
 With INITIAL-P, preserve follow mode and newer rows. Accept one oversized record if the viewport is empty."
   (block nil
     (let ((ui (terminal-channel-records-ui renderer)))
-      (unless (typep ui 'fullscreen-terminal-ui)
-        (return nil))
       (with-terminal-ui-locked (ui)
         (when (terminal-ui-live-output-suspended-p ui)
           (return nil))
