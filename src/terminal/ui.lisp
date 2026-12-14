@@ -2364,17 +2364,25 @@ and the modeline last, so the response being received stays in view."
   "Return a decorator for complete prose mentions.
 
 RESOLVE returns a style and, optionally, a participant ID."
-  (lambda (items)
-    (let ((text   (apply #'concatenate 'string (mapcar #'termdown:item-text items)))
-          (offset 0))
-      (loop for item in items
-            for start = offset
-            for end = (incf offset (length (termdown:item-text item)))
-            append (if (and (not (termdown:widget-p item))
-                            (member (termdown:item-role item)
-                                    '(:plain :strong :emphasis :syntax-heading :heading-emphasis)))
-                       (terminal-ui--mention-item item text start :end end :resolve resolve)
-                       (list item))))))
+  (flet ((candidate-p (item)
+           "Return true if ITEM contains an @ in a prose role eligible for decoration."
+           (and (not (termdown:widget-p item))
+                (member (termdown:item-role item)
+                        '(:plain :strong :emphasis :syntax-heading :heading-emphasis))
+                (not (null (find #\@ (termdown:item-text item)))))))
+    (lambda (items)
+      (if (some #'candidate-p items)
+          (let ((text   (with-output-to-string (stream)
+                          (dolist (item items)
+                            (write-string (termdown:item-text item) stream))))
+                (offset 0))
+            (loop for item in items
+                  for start = offset
+                  for end = (incf offset (length (termdown:item-text item)))
+                  append (if (candidate-p item)
+                             (terminal-ui--mention-item item text start :end end :resolve resolve)
+                             (list item))))
+          items))))
 
 (-> terminal-ui--mention-item (cons string integer &key (:end integer) (:resolve function)) list)
 (defun terminal-ui--mention-item (item text start &key end resolve)
