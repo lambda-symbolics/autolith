@@ -7,11 +7,6 @@
 (defparameter *world-agent-name* "autolith"
   "The display name for an application without a named resident.")
 
-(-> application-hosted-p (application) boolean)
-(defun application-hosted-p (application)
-  "Return true when a world server hosts APPLICATION beside other channels."
-  (not (null (application-world-server application))))
-
 (-> application-world-sync (application) null)
 (defun application-world-sync (application)
   "Register APPLICATION's durable conversation and refresh its participant projection."

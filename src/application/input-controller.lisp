@@ -806,17 +806,16 @@ Return :IDLE and NIL if there is no observed turn, including during job completi
 
 (-> application-input-controller--publish-turn-state (application-input-controller) null)
 (defun application-input-controller--publish-turn-state (controller)
-  "Publish the hosted turn state, or invalidate only world status during shutdown."
+  "Publish the turn state, or invalidate only world status during shutdown."
   (let ((application (application-input-controller-application controller)))
-    (when (application-hosted-p application)
-      (handler-case
-          (if (application-input-controller-stopping-p controller)
-              (client-hub-note-change (application-client-hub application))
-              (application-clients-publish-state application))
-        (error (cause)
-          (warn 'world-session-warning
-                :pathname (configuration-world-path (application-configuration application))
-                :cause    cause)))))
+    (handler-case
+        (if (application-input-controller-stopping-p controller)
+            (client-hub-note-change (application-client-hub application))
+            (application-clients-publish-state application))
+      (error (cause)
+        (warn 'world-session-warning
+              :pathname (configuration-world-path (application-configuration application))
+              :cause    cause))))
   nil)
 
 (-> application-input-controller-turn-state (application-input-controller) list)

@@ -1165,7 +1165,6 @@
 (defun test-generation-manifest ()
   "Test generation publication, loading, selection, and compatibility checks."
   (generation-tests--test-checkpoint-open-identity)
-  (generation-tests--test-checkpoint-restart-finish-boundary)
   (generation-tests--check-platform-save-scope)
   (with-platform-capability (':forked-image-saver "checkpoint backend behaviour")
     (generation-tests--test-checkpoint-runtime-resume)
@@ -1397,29 +1396,4 @@
                     (conversation-pathname empty)))
               "crash reporting does not materialize an empty conversation")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  nil)
-
-(-> generation-tests--test-checkpoint-restart-finish-boundary () null)
-(defun generation-tests--test-checkpoint-restart-finish-boundary ()
-  "Test that a scheduled restart saves only at the completed-turn boundary."
-  (let ((application (make-instance 'application))
-        (calls       nil)
-        (backend     :checkpoint-backend)
-        (generation  :pending-generation))
-    (setf (application-checkpoint-restart-request application)
-          (cons backend generation))
-    (test-call-with-function-replacements
-     (list
-      (list 'checkpoint-restart-save
-            (lambda (actual-backend actual-generation)
-              (push (list actual-backend actual-generation) calls))))
-     (lambda ()
-       (application--finish-checkpoint-restart application)))
-    (test-assert (null (application-checkpoint-restart-request application))
-                 "the pending restart request is consumed at the boundary")
-    (test-assert (equal calls (list (list backend generation)))
-                 "the completed boundary saves the exact scheduled generation")
-    (application--finish-checkpoint-restart application)
-    (test-assert (equal calls (list (list backend generation)))
-                 "a completed boundary cannot save the same request twice"))
   nil)

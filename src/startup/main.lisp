@@ -369,21 +369,18 @@ exit reason of the controller."
                                input-controller)
                             while work
                             do (handler-case
-                                     (progn
-                                       (unwind-protect
-                                            (let ((*application-turn-cancellation-deliverable-p* t))
-                                              (application-world-note-child-turn application (first work))
-                                              (application-input-controller--deliver-turn-cancellation
-                                               input-controller)
-                                              (application-input-controller--run-work
-                                               input-controller work)
-                                              (application-input-controller--deliver-turn-cancellation
-                                               input-controller))
-                                          (unwind-protect
-                                               (application-input-controller--finish-work input-controller)
-                                            (application-world-note-child-turn application (first work))))
-                                       (application--finish-checkpoint-restart
-                                        application))
+                                     (unwind-protect
+                                          (let ((*application-turn-cancellation-deliverable-p* t))
+                                            (application-world-note-child-turn application (first work))
+                                            (application-input-controller--deliver-turn-cancellation
+                                             input-controller)
+                                            (application-input-controller--run-work
+                                             input-controller work)
+                                            (application-input-controller--deliver-turn-cancellation
+                                             input-controller))
+                                        (unwind-protect
+                                             (application-input-controller--finish-work input-controller)
+                                          (application-world-note-child-turn application (first work))))
                                  (application-turn-cancelled ()
                                    (conversation--repair-incomplete-tool-calls
                                     (application-conversation application))

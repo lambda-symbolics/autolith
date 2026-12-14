@@ -998,11 +998,11 @@
                     (not (search "provider-endpoint" listing))))
              "the listing shows visible settings with values and sources")
             (setf (conversation-title conversation) "Status test")
-            (application-refresh-context-meter application)
             (let ((id (conversation-identifier-display (conversation-identifier conversation))))
               (flet ((label ()
-                       "Return the channel label on the current modeline."
-                       (terminal-span-text (first (last (terminal-ui-idle-status-details ui))))))
+                       "Return the channel label of the modeline state that clients receive."
+                       (terminal-span-text
+                        (first (last (terminal-status-details (application-status-state application)))))))
                 (test-assert (equal (label) id) "A channel without a resident shows its ID.")
                 (conversation-append-user-message conversation "Start a channel.")
                 (application--builtin-rename-command application "feature-devel")
@@ -1010,7 +1010,6 @@
                 (application--builtin-settings-command application "modeline-title-p" t)
                 (test-assert (equal (label) "Status test") "The title appears after the setting changes.")
                 (setf (conversation-title conversation) nil)
-                (application-refresh-context-meter application)
                 (test-assert (equal (label) "@feature-devel") "An untitled channel shows the agent name.")
                 (setf (conversation-title conversation) "Updated title")
                 (application--builtin-settings-command application "modeline-title-p" nil)
