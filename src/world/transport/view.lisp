@@ -697,38 +697,34 @@ The caller must hold the presentation lock of UI."
                 (channel-view--paint view))))))))
   nil)
 
-(-> channel-view--complete-items (channel-view list) (values list list))
-(defun channel-view--complete-items (view fields)
-  "Return validated semantic entries and the page metadata for FIELDS."
-  (let* ((fields (copy-list fields))
-         (page   (progn
-                   (remf fields :automatic-p)
-                   (apply #'channel-subscription-call view ':complete fields))))
+(-> channel-view--complete-items (channel-view list) (values list boolean))
+(defun channel-view--complete-items (view request)
+  "Return the valid completion entries for REQUEST and whether more entries exist."
+  (let ((page (channel-subscription-call view ':complete :kind  (getf request :kind)
+                                                         :query (getf request :query)
+                                                         :limit (getf request :limit))))
     (values (loop for entry in (getf page :items)
                   for item = (list :name (getf entry :name) :argument (getf entry :argument)
                                    :description (or (getf entry :description) "") :primary (getf entry :primary))
                   when (terminal-completion-p item)
                     collect item)
-            page)))
+            (not (null (getf page :more-p))))))
 
-(-> channel-view--complete-token
-    (channel-view string (integer 0) &key (:requests list)) (values list list list))
+(-> channel-view--complete-token (channel-view string (integer 0) &key (:requests list)) (values list list))
 (defun channel-view--complete-token (view text cursor &key requests)
-  "Return token entries, continuation requests and kinds with changed prefixes."
+  "Return the entries for the token before CURSOR in TEXT and the requests that return more entries.
+
+REQUESTS replaces the initial requests for mentions and paths."
   (multiple-value-bind (start end token) (terminal-path-token text cursor)
     (unless (and token (> cursor start))
-      (return-from channel-view--complete-token (values nil nil nil)))
+      (return-from channel-view--complete-token (values nil nil)))
     (let ((items nil)
-          (next  nil)
-          (reset nil))
+          (next  nil))
       (dolist (request (or requests
                            (loop for kind in (if (find #\/ token) '(:path) '(:mention :path))
-                                 collect (list :kind kind :input (subseq text (1+ start) cursor)
-                                               :offset 0 :limit 64))))
-        (multiple-value-bind (entries page) (channel-view--complete-items view request)
+                                 collect (list :kind kind :query (subseq text (1+ start) cursor) :limit 64))))
+        (multiple-value-bind (entries more-p) (channel-view--complete-items view request)
           (let ((kind (getf request :kind)))
-            (when (and (plusp (getf request :offset)) (zerop (getf page :offset 0)))
-              (push kind reset))
             (setf items
                   (nconc items
                          (loop for item in entries
@@ -739,14 +735,11 @@ The caller must hold the presentation lock of UI."
                                                           (concatenate 'string "@" (getf item :name)))
                                                     entry)
                                                   item)))))
-            (when-let ((offset (getf page :next-offset)))
-              (unless (and (integerp offset) (> offset (getf page :offset 0)))
-                (error 'application-client-invalid-argument :message "Invalid completion continuation."))
-              (push (list :kind kind :input (getf request :input) :offset offset
-                          :limit (min (* 2 (getf request :limit)) (- #xffffffff offset))
-                          :revision (getf page :revision) :automatic-p (null entries))
+            (when more-p
+              (push (list :kind kind :query (getf request :query) :limit (* 2 (getf request :limit))
+                          :automatic-p (null entries))
                     next)))))
-      (values items (nreverse next) reset))))
+      (values items (nreverse next)))))
 
 (-> channel-view--completion-display-data (list) list)
 (defun channel-view--completion-display-data (items)
@@ -815,7 +808,7 @@ The caller must hold the presentation lock of UI."
 
 (-> channel-view--complete-more (channel-view) null)
 (defun channel-view--complete-more (view)
-  "Fetch one requested window or advance an empty sparse page outside the UI lock."
+  "Fetch the requested larger windows outside the UI lock. Also enlarge a window that returned no entries."
   (let* ((ui       (channel-view-ui view))
          (terminal (terminal-ui-terminal ui)))
     (multiple-value-bind (snapshot generation pending)
@@ -832,7 +825,7 @@ The caller must hold the presentation lock of UI."
               (values snapshot (channel-view-history-generation view) requests))))
       (when snapshot
         (handler-case
-            (multiple-value-bind (items requests reset)
+            (multiple-value-bind (items requests)
                 (channel-view--complete-token view (first snapshot) (second snapshot) :requests pending)
               (with-terminal-ui-locked (ui)
                 (when (and (eq snapshot (pane-terminal-completion-snapshot terminal))
@@ -840,16 +833,16 @@ The caller must hold the presentation lock of UI."
                            (channel-view--completion-current-p ui snapshot)
                            (not (channel-view-exit view))
                            (not (channel-view-interactions-open-p (channel-view-interactions view))))
-                  (let ((combined  (append (remove-if (lambda (entry) (member (getf entry :kind) reset))
-                                                      (third snapshot))
-                                           items))
-                        (unchanged (remove-if
-                                    (lambda (request)
-                                      (find (getf request :kind) pending
-                                            :key (lambda (item) (getf item :kind))))
-                                    (fourth snapshot))))
+                  (let* ((repeated (mapcar (lambda (request) (getf request :kind)) pending))
+                         (combined (loop for kind in '(:mention :path)
+                                         for entries = (if (member kind repeated) items (third snapshot))
+                                         append (remove-if-not (lambda (entry) (eq kind (getf entry :kind)))
+                                                               entries))))
                     (setf (pane-terminal-completion-snapshot terminal)
-                          (list (first snapshot) (second snapshot) combined (append unchanged requests)))
+                          (list (first snapshot) (second snapshot) combined
+                                (append (remove-if (lambda (request) (member (getf request :kind) repeated))
+                                                   (fourth snapshot))
+                                        requests)))
                     (terminal-ui--set-completion-items ui combined)
                     (terminal-ui--paint-live ui)))))
           (autolith-error ()

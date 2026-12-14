@@ -6,7 +6,7 @@
     (:models () () nil (:lane :query :input-required-p nil))
     (:set-setting (:name :value) (:revision) t)
     (:operations () () nil (:lane :query :input-required-p nil))
-    (:complete (:input) (:cursor :kind :offset :limit :revision) nil (:lane :query :input-required-p nil))
+    (:complete (:kind :query) (:limit) nil (:lane :query :input-required-p nil))
     (:invoke () (:operation :arguments :input :subscription-id) t)
     (:jobs () (:cursor :limit) nil (:lane :query :input-required-p nil))
     (:job (:job-id) () nil (:lane :query :input-required-p nil))
@@ -98,7 +98,7 @@
         for type = (case name
                      ((:operation :job-id :uri :name :operation-id :subscription-id :resource-id)
                       'non-empty-string)
-                     ((:input :content)
+                     ((:input :content :query)
                       'string)
                      (:revision
                       '(option string))
@@ -109,7 +109,7 @@
                      ((:arguments :before)
                       '(satisfies proper-list-p))
                      (:kind
-                      '(option keyword))
+                      'keyword)
                      (:more-p
                       'boolean)
                      (:output
@@ -149,7 +149,7 @@
           (:operations
            (application-client-operations application))
           (:complete
-           (apply #'application-client-complete application :request-id request-id arguments))
+           (apply #'application-client-complete application arguments))
           (:invoke
            (apply #'application-client-invoke application :admit-function admit-function arguments))
           (:jobs

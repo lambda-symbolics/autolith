@@ -276,15 +276,10 @@ If the current numeric value exceeds the framing limits, the row contains
 =:value nil=, =:adjustable-p nil= and a =:reason=. To change that value,
 use the configuration directly.
 
-To complete paths and mentions, send =:complete= with =:input= and the
-character offset in =:cursor=. Choose =:path= or =:mention= for =:kind=. The
-default =:limit= is 64. Read candidates from =:items=. A page can contain
-fewer candidates than requested.
-
-Start at =:offset 0=. Until =:next-offset= is =nil=, use it as the next
-=:offset= for the same query. Also send the =:revision= from the last reply.
-If the returned offset is zero, replace the earlier results with the new
-page.
+To complete paths and mentions, send =:complete= with =:kind= and =:query=.
+Choose =:path= or =:mention= for =:kind=. The default =:limit= is 64. Read
+the candidates from =:items=. If =:more-p= is true, send the same request
+with a larger =:limit= to read more candidates.
 
 Use =:operations= to read the operation catalogue in one reply:
 

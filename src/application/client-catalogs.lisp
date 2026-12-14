@@ -141,86 +141,24 @@
             (remove-if-not (lambda (entry) (member (getf entry :primary) names :test #'equal))
                            (application-operation--command-option-completion-entries)))))
 
-(-> application-client--completion-prefix (list (integer 0)) string)
-(defun application-client--completion-prefix (rows end)
-  "Return a digest of the ordered names in ROWS before END."
-  (let ((digest (ironclad:make-digest ':sha256)))
-    (loop for row in rows
-          repeat end
-          do (let ((name (getf row :name)))
-               (ironclad:update-digest digest (utf8-string-to-octets (format nil "~D:" (length name))))
-               (ironclad:update-digest digest (utf8-string-to-octets name))))
-    (ironclad:byte-array-to-hex-string (ironclad:produce-digest digest))))
+(-> application-client-complete (application &key (:kind keyword) (:query string) (:limit (option integer))) list)
+(defun application-client-complete (application &key kind query limit)
+  "Return the first LIMIT completions of QUERY under :ITEMS. :MORE-P is true if more completions exist.
 
-(-> application-client--completion-items (list (integer 0)) list)
-(defun application-client--completion-items (rows count)
-  "Return COUNT portable entries from ROWS."
-  (loop for row in rows repeat count
-        collect (list :name        (getf row :name)
-                      :argument    (getf row :argument)
-                      :description (getf row :description)
-                      :primary     (getf row :primary))))
-
-(-> application-client-complete
-    (application &key (:input string) (:cursor (option integer)) (:kind (option keyword))
-                      (:offset (option integer)) (:limit (option integer)) (:revision (option string))
-                      (:request-id (option (integer 1 #xffffffffffffffff)))) list)
-(defun application-client-complete
-    (application &key input cursor kind offset limit revision request-id)
-  "Return a completion page without clipping names or descriptions.
-
-OFFSET counts raw ranked paths for path queries and matching rows otherwise.
-REVISION identifies the preceding path or mention prefix. A changed prefix
-starts a replacement page at offset zero. LIMIT defaults to 64."
-  (let ((end    (or cursor (length input)))
-        (offset (or offset 0))
-        (limit  (or limit 64)))
-    (unless (<= 0 end (length input))
-      (error 'application-client-invalid-argument :message "The completion cursor is outside the input."))
-    (unless (and (<= 0 offset) (<= 1 limit) (<= (+ offset limit) #xffffffff))
-      (error 'application-client-invalid-argument :message "Invalid completion window."))
-    (let ((query (subseq input 0 end)))
-      (multiple-value-bind (rows more-p)
-          (case kind
-            (:path
-             (multiple-value-bind (paths more-p)
-                 (application-path--search-window application query :limit (+ offset limit))
-               (values (mapcar (lambda (path) (list :name path)) paths) more-p)))
-            (:mention
-             (funcall (application-world-mention-function (application-configuration application))
-                      (string-left-trim "@" query))))
-        (when (and revision (not (equal revision (application-client--completion-prefix rows offset))))
-          (setf offset 0))
-        (let ((eligible nil)
-              (consumed offset))
-          (loop for row in (nthcdr offset rows)
-                for index from offset
-                do (setf consumed (1+ index))
-                when (or (not (eq kind ':path))
-                         (application-path--query-match-p (getf row :name) query))
-                  collect (cons row consumed) into matches
-                  and count t into matched
-                when (>= matched limit)
-                  do (return (setf eligible matches))
-                finally (setf eligible matches))
-          (when (and more-p (= consumed offset))
-            (error 'application-client-unavailable :reason "The path search did not advance."))
-          (let* ((count (length eligible))
-                 (page  (mapcar #'first eligible)))
-            (loop
-              for through = (if (= count (length eligible))
-                                consumed
-                                (if (plusp count) (rest (nth (1- count) eligible)) offset))
-              for next = (when (or more-p (nthcdr through rows) (< count (length eligible))) through)
-              for reply = (list :items (application-client--completion-items page count)
-                                :offset offset :revision (application-client--completion-prefix rows through)
-                                :next-offset next)
-              do (handler-case
-                     (progn
-                       (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result reply))
-                       (return reply))
-                   (world-frame-error ()
-                     (when (<= count 1)
-                       (error 'application-client-invalid-argument
-                              :message "A completion entry exceeds the frame limits."))
-                     (setf count (max 1 (floor count 2))))))))))))
+KIND is :PATH for workspace paths or :MENTION for world mentions. LIMIT defaults to 64."
+  (let ((limit (or limit 64)))
+    (multiple-value-bind (rows more-p)
+        (case kind
+          (:path
+           (multiple-value-bind (paths more-p) (application-path-search-files application query :limit limit)
+             (values (mapcar (lambda (path) (list :name path)) paths) more-p)))
+          (:mention
+           (let ((rows (funcall (application-world-mention-function (application-configuration application))
+                                (string-left-trim "@" query))))
+             (values (take limit rows) (not (null (nthcdr limit rows)))))))
+      (list :items  (loop for row in rows
+                          collect (list :name        (getf row :name)
+                                        :argument    (getf row :argument)
+                                        :description (getf row :description)
+                                        :primary     (getf row :primary)))
+            :more-p more-p))))
