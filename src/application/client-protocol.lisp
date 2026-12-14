@@ -42,7 +42,7 @@
 
 (-> application-client--json-data (t &key (:owned-p boolean)) t)
 (defun application-client--json-data (value &key owned-p)
-  "Return bounded native JSON values. If OWNED-P is true, normalize collections in place."
+  "Return native JSON values within physical traversal bounds. Normalize owned collections in place."
   (application-client--json-scalar
    (portable-value-map
     value
@@ -53,8 +53,8 @@
         ((or (eq item t) (json-false-p item))
          item)
         ((stringp item)
-         (when (> (length item) 262144)
-           (error 'application-client-invalid-argument :message "The JSON string exceeds its character limit."))
+         (when (> (length item) (world-frame--octet-limit))
+           (world-frame--fail ':size))
          (if owned-p item (copy-seq item)))
         ((hash-table-p item)
          (let* ((reuse-p (and owned-p (eq (hash-table-test item) 'equal)))
@@ -78,10 +78,11 @@
         (t
          (error 'application-client-invalid-argument :message "The value has no JSON representation."))))
     :containers-p t :proper-lists-p t
-    :list (lambda (items)
-            (declare (ignore items))
-            (error 'application-client-invalid-argument :message "JSON collections must be hashes or vectors."))
-    :maximum-depth 32 :maximum-nodes 16384 :list-node-policy ':container)))
+    :list             (lambda (items)
+                        (declare (ignore items))
+                        (error 'application-client-invalid-argument :message "JSON collections must be hashes or vectors."))
+    :maximum-depth *world-frame-depth-limit* :maximum-nodes *world-frame-value-limit*
+    :list-node-policy ':container)))
 
 (-> application-client--command-value (t) t)
 (defun application-client--command-value (value)

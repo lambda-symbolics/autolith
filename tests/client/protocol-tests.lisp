@@ -121,6 +121,64 @@
               (dolist (encode '(world-frame-encode world-frame-size))
                 (test-assert (test-caught-error 'world-frame-error (lambda () (funcall encode packet)))
                              "Emission charges the same collection tags, pairs, keys and members."))))))))
+  (client-protocol-tests--json-arguments)
+  nil)
+
+(-> client-protocol-tests--json-arguments () null)
+(defun client-protocol-tests--json-arguments ()
+  "Test that complete JSON arguments round-trip or fail with explicit conditions."
+  (flet ((round-trip (arguments)
+           (let* ((value  (application-transcript--arguments arguments))
+                  (packet (list :reply :result value)))
+             (getf (rest (world-frame-decode (world-frame-encode packet))) :result))))
+    (let* ((nested (loop with value = 0
+                         repeat 40 do (setf value (vector value))
+                         finally (return value)))
+           (source (json-object "command" (make-string 600000 :initial-element #\λ)
+                                (make-string 262145 :initial-element #\k) t
+                                "members" (make-array 20000 :initial-element 0)
+                                "nested" nested)))
+      (dolist (arguments (list source (json-encode source)))
+        (test-assert (equalp source (round-trip arguments))
+                     "Fitting strings, keys, arrays and nesting survive conversion and physical framing.")))
+    (dolist (case (list (list ':bytes (json-object "x" (make-string 80 :initial-element #\x)))
+                       (list ':bytes (json-object "x" (make-string 40 :initial-element #\λ)))
+                       (list ':depth (vector (vector (vector (vector (vector 0))))))
+                       (list ':nodes (make-array 80 :initial-element 0))))
+      (destructuring-bind (budget source) case
+        (let ((*world-frame-octet-limit* (if (eq budget ':bytes) 64 *world-frame-octet-limit*))
+              (*world-frame-depth-limit* (if (eq budget ':depth) 4 *world-frame-depth-limit*))
+              (*world-frame-value-limit* (if (eq budget ':nodes) 64 *world-frame-value-limit*)))
+          (dolist (arguments (list source (json-encode source)))
+            (test-assert (test-caught-error 'world-frame-error (lambda () (round-trip arguments)))
+                         "Arguments beyond physical bounds fail instead of becoming null.")))))
+    (let ((cycle (make-array 1)))
+      (setf (aref cycle 0) cycle)
+      (test-assert (test-caught-error 'world-frame-error (lambda () (round-trip cycle)))
+                   "Cyclic arguments fail without unbounded traversal."))
+    (test-assert
+     (test-caught-error 'application-client-invalid-argument
+                        (lambda () (round-trip (json-object "x" (ash 1 256)))))
+     "Unrepresentable argument values fail explicitly.")
+    (let* ((page    (application-client-history--collect
+                     (lambda (emit)
+                       (loop for arguments in '("{" "{\"command\":\"ok\"}")
+                             for sequence from 1
+                             do (funcall emit
+                                         (application-transcript--durable
+                                          "scope"
+                                          (list :provider-item :seq sequence
+                                                :wire-json     (json-encode
+                                                                (json-object "type" "function_call"
+                                                                             "call_id" (format nil "call-~D" sequence)
+                                                                             "name" "shell.run" "arguments" arguments)))))))
+                     :limit 2 :forward-p t :channel "room"))
+           (records (getf page :records)))
+      (test-assert (and (= 2 (length records))
+                        (eq ':null (getf (getf (first records) :data) :arguments))
+                        (equal "ok" (json-get (getf (getf (second records) :data) :arguments) "command")))
+                   "Malformed provider syntax does not prevent reading the adjacent valid tool call."))
+    (test-assert (eq ':null (round-trip "null")) "Valid JSON null retains the native scalar marker."))
   nil)
 
 (-> client-protocol-tests--write (stream string) null)

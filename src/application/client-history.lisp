@@ -77,17 +77,21 @@
 
 (-> application-transcript--arguments (t) t)
 (defun application-transcript--arguments (arguments)
-  "Project provider JSON arguments without exposing provider objects."
+  "Project provider JSON arguments. Return :NULL for malformed provider JSON syntax."
   (handler-case
-      (application-client--json-data (cond
-                                       ((or (null arguments) (equal arguments ""))
-                                        (json-object))
-                                       ((stringp arguments)
-                                        (json-decode arguments))
-                                       (t
-                                        arguments))
-                                     :owned-p (stringp arguments))
-    (error () ':null)))
+      (application-client--json-data
+       (cond
+         ((or (null arguments) (equal arguments ""))
+          (json-object))
+         ((stringp arguments)
+          (json-decode arguments :limits (make-json-limits :maximum-depth *world-frame-depth-limit*
+                                                         :maximum-nodes   *world-frame-value-limit*)))
+         (t
+          arguments))
+       :owned-p (stringp arguments))
+    ((or argo:json-limit-exceeded portable-value-error) ()
+      (world-frame--fail ':structure))
+    (argo:json-syntax-error () ':null)))
 
 (-> application-transcript--provider (string list) (values (option keyword) list))
 (defun application-transcript--provider (scope properties)
