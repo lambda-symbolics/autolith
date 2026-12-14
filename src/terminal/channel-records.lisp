@@ -296,6 +296,29 @@ Callers hold the lock of UI while they read or update this state."
      (length (or (terminal-channel-block-sanitized-buffer block) ""))
      (length (getf (getf cache :state) :pending ""))))
 
+(-> terminal-channel-records--message-header (transcript-presenter list) list)
+(defun terminal-channel-records--message-header (application record)
+  "Return the effective message header for RECORD."
+  (let ((data (getf record :data)))
+    (application--message-header application :role (getf data :role) :author (getf data :author)
+                                            :timestamp (getf record :time))))
+
+(-> terminal-channel-records--header-key (list) list)
+(defun terminal-channel-records--header-key (header)
+  "Snapshot header roles, text and actions independently of mutable metadata."
+  (mapcar (lambda (item)
+            (list (terminal-span-style item) (copy-seq (termdown:item-text item))
+                  (when (termdown:widget-p item) (copy-tree (termdown:widget-action item)))))
+          header))
+
+(-> terminal-channel-records--stream-context (terminal-ui) list)
+(defun terminal-channel-records--stream-context (ui)
+  "Snapshot the serializers and effective controls used for resident streamed rows."
+  (list #'terminal--render-spans #'terminal-ui--stream-output #'sanitize-text #'ansi-link-urls
+        (terminal-styled-p (terminal-ui-terminal ui))
+        (copy-seq *terminal-style-reset*)
+        (mapcar #'terminal-style-sequence *terminal-style-names*)))
+
 (-> terminal-channel-records--stream-render
     (terminal-channel-records terminal-channel-block integer &key (:prefix string) (:cache list))
     (values string string list (option (integer 0)) list))
@@ -306,6 +329,9 @@ Callers hold the lock of UI while they read or update this state."
          (ui                                      (terminal-channel-records-ui renderer))
          (record                                  (terminal-channel-block-record block))
          (data                                    (getf record :data))
+         (header                                  (terminal-channel-records--message-header application record))
+         (header-key                              (terminal-channel-records--header-key header))
+         (context                                 (terminal-channel-records--stream-context ui))
          (publication                             (list :source        (terminal-channel-records--display-source block)
                                                         :stream-p      t
                                                         :finished-p    nil
@@ -313,14 +339,12 @@ Callers hold the lock of UI while they read or update this state."
                                                         :mentions      (terminal-channel-records--mention-bindings
                                                                         (getf data :mentions)))))
     (multiple-value-bind (rows tail state reuse-p)
-        (terminal-ui--markdown-advance publication width :state         (when (equal prefix (getf cache :prefix))
-                                                                         (getf cache :state))
+        (terminal-ui--markdown-advance publication width :state         (when (and (equal prefix (getf cache :prefix))
+                                                                                 (equal header-key (getf cache :header))
+                                                                                 (equal context (getf cache :context)))
+                                                                          (getf cache :state))
                                                         :base-directory (terminal-ui--completion-root ui))
       (let* ((start        (when reuse-p (getf cache :text-end)))
-             (header       (unless reuse-p
-                             (application--message-header application :role      (getf data :role)
-                                                                      :author    (getf data :author)
-                                                                      :timestamp (getf record :time))))
              (head-text    (if reuse-p "" (concatenate 'string prefix (terminal--spans-text header))))
              (head-display (if reuse-p "" (concatenate 'string prefix
                                                        (terminal--render-spans (terminal-ui-terminal ui) header))))
@@ -335,7 +359,9 @@ Callers hold the lock of UI while they read or update this state."
                       (append head-regions (termdown:shift-regions regions (length head-text))
                               (termdown:shift-regions tail-regions offset))
                       start
-                      (list :state state :prefix prefix :text-end (+ (or start 0) offset))))))))))
+                      (list :state state :prefix prefix :text-end (+ (or start 0) offset)
+                            :raw-end (getf data :end) :role (getf data :role)
+                            :header header-key :context context)))))))))
 
 (-> terminal-channel-records--stream-content
     (terminal-channel-records terminal-channel-block integer &key (:prefix string)) (values string string list))
@@ -363,6 +389,18 @@ Commit parser offsets after successful replacement."
         (setf (terminal-channel-block-layout block) cache)
         t))))
 
+(-> terminal-channel-records--presentation-metadata (terminal-channel-records terminal-channel-block) list)
+(defun terminal-channel-records--presentation-metadata (renderer block)
+  "Construct source-backed presentation callbacks without an eager initial layout."
+  (let ((application (terminal-channel-records-presenter renderer))
+        (record      (terminal-channel-block-record block)))
+    (if (and (eq (getf record :kind) ':message) (getf (getf record :data) :active-p))
+        (list :content-layout (lambda (width prefix)
+                                (terminal-channel-records--stream-content renderer block width :prefix prefix))
+              :source-characters (lambda () (terminal-channel-records--source-characters block)) :group ':stream)
+        (list :entry-layout      (lambda (width) (terminal-channel-records--entry application block width))
+              :source-characters (lambda () (terminal-channel-records--source-characters block))))))
+
 (-> terminal-channel-records--presentation (terminal-channel-records terminal-channel-block) list)
 (defun terminal-channel-records--presentation (renderer block)
   "Translate one block for the shared transcript presenter."
@@ -377,16 +415,12 @@ Commit parser offsets after successful replacement."
     (cond
       (source
        (application--record-presentation application source :identifier id))
-      ((and (eq (getf record :kind) ':message) (getf (getf record :data) :active-p))
-       (list id (list (terminal-span ':plain ""))
-              (list :content-layout (lambda (width prefix)
-                                      (terminal-channel-records--stream-content renderer block width :prefix prefix))
-                   :source-characters (lambda () (terminal-channel-records--source-characters block)) :group ':stream)))
       (t
-       (let ((layout (lambda (width) (terminal-channel-records--entry application block width))))
-         (list id (funcall layout (application--transcript-columns application))
-                (list :entry-layout      layout
-                      :source-characters (lambda () (terminal-channel-records--source-characters block)))))))))
+       (let* ((metadata (terminal-channel-records--presentation-metadata renderer block))
+              (layout   (getf metadata :entry-layout)))
+         (list id (if layout (funcall layout (application--transcript-columns application))
+                      (list (terminal-span ':plain "")))
+               metadata))))))
 
 (-> terminal-channel-records--forget (terminal-channel-records list) null)
 (defun terminal-channel-records--forget (renderer identifiers)
@@ -570,9 +604,112 @@ Commit parser offsets after successful replacement."
             (setf earliest record)))))
     earliest))
 
+(-> terminal-channel-records--settlement-candidate (terminal-channel-records list list) list)
+(defun terminal-channel-records--settlement-candidate (renderer event removed)
+  "Capture a complete one-to-one newest message before settlement forgets its identities."
+  (let* ((ui       (terminal-channel-records-ui renderer))
+         (viewport (fullscreen-terminal-ui-viewport ui))
+         (records  (getf event :records))
+         (links    (getf event :streams))
+         (link     (first links))
+         (id       (getf link :id))
+         (record   (first records))
+         (next-id  (getf record :id))
+         (block    (gethash id (terminal-channel-records-streams renderer)))
+         (old      (when block (terminal-channel-block-record block)))
+         (data     (getf record :data))
+         (old-data (getf old :data))
+         (cache    (when block (terminal-channel-block-layout block)))
+         (state    (getf cache :state))
+         (entry    (gethash id (fullscreen-terminal-ui-presentation-records ui)))
+         (width    (clinedi:transcript-viewport-width viewport)))
+    (unless (and (= 1 (length records) (length links))
+                 (equal (getf link :records) (list next-id))
+                 (member id removed :test #'equal)
+                 (every (lambda (key) (member key (list id next-id) :test #'equal)) removed)
+                 block (eq block (gethash id (terminal-channel-records-resident renderer)))
+                 (or (equal id next-id)
+                     (and (not (gethash next-id (terminal-channel-records-resident renderer)))
+                          (not (gethash next-id (terminal-channel-records-streams renderer)))
+                          (not (gethash next-id (fullscreen-terminal-ui-presentation-records ui)))))
+                 (eq (getf old :kind) ':message) (eq (getf record :kind) ':message)
+                 (getf old-data :active-p) (not (getf data :active-p))
+                 (eq (getf data :format) (getf old-data :format))
+                 (member (getf data :format) '(:plain :markdown))
+                 (eq (getf old-data :role) (getf cache :role))
+                 (eq (getf data :role) (getf cache :role))
+                 (eql 0 (getf old-data :start)) (eql 0 (getf data :start))
+                 (eql (getf cache :raw-end) (getf old-data :end))
+                 (eql (getf old-data :end) (length (terminal-channel-records--text old)))
+                 (eql (getf data :end) (length (terminal-channel-records--text record)))
+                 (string= (terminal-channel-records--text old) (terminal-channel-records--text record))
+                 (eq (getf entry :group) ':stream)
+                 (equal (getf entry :identifiers) (list id))
+                 (equal (getf entry :tag) (list id))
+                 (equal (clinedi:transcript-viewport-last-tag viewport) (list id))
+                 (typep (getf cache :text-end) '(integer 0))
+                 (equal (getf entry :prefix "") (getf cache :prefix))
+                 (terminal-ui--markdown-compatible-p
+                  state width :mentions       (terminal-channel-records--mention-bindings (getf data :mentions))
+                              :base-directory (terminal-ui--completion-root ui))
+                 (equal (getf cache :context) (terminal-channel-records--stream-context ui))
+                 (or (not (terminal-styled-p (terminal-ui-terminal ui))) (null (terminal-style-sequence ':plain))))
+      (return-from terminal-channel-records--settlement-candidate nil))
+    (let* ((*application-transcript-layout-columns* width)
+           (source                                  (terminal-channel-records--display-source block)))
+      ;; SOURCE can alias a growing buffer. Its live length is not a publication receipt.
+      (when (and (eql (getf state :source-length) (length (getf state :source)))
+                 (eql (getf state :source-length) (length source))
+                 (string= source (getf state :source))
+                 (equal (getf cache :header)
+                        (terminal-channel-records--header-key
+                         (terminal-channel-records--message-header (terminal-channel-records-presenter renderer) record))))
+        (list :block block :record record :tag (getf entry :tag) :source source :cache cache)))))
+
+(-> terminal-channel-records--adopt-settled-prefix (terminal-channel-records list) boolean)
+(defun terminal-channel-records--adopt-settled-prefix (renderer candidate)
+  "Seal a proven message tail and install canonical callbacks without rebuilding committed rows."
+  (let* ((ui       (terminal-channel-records-ui renderer))
+         (viewport (fullscreen-terminal-ui-viewport ui))
+         (record   (getf candidate :record))
+         (id       (getf record :id))
+         (tag      (getf candidate :tag))
+         (cache    (getf candidate :cache))
+         (block    (make-terminal-channel-block :record record))
+         (next     (terminal-ui-fullscreen--entry-record
+                    ui id (terminal-channel-records--presentation-metadata renderer block))))
+    (unless (and (equal tag (clinedi:transcript-viewport-last-tag viewport))
+                 (equal (getf next :prefix) (getf cache :prefix)))
+      (return-from terminal-channel-records--adopt-settled-prefix nil))
+    (setf (terminal-channel-block-layout (getf candidate :block)) nil)
+    (multiple-value-bind (rows supported-p)
+        (handler-case (terminal-ui--markdown-seal (getf cache :state) (getf candidate :source))
+          (error () (values nil nil)))
+      (unless supported-p
+        (return-from terminal-channel-records--adopt-settled-prefix nil))
+      (multiple-value-bind (text display regions) (terminal-ui--stream-output (terminal-ui-terminal ui) rows)
+        (let ((suffix (string #\Newline)))
+          (unless (handler-case
+                      (clinedi:transcript-viewport-replace
+                       viewport tag :start (getf cache :text-end)
+                       :text (concatenate 'string text suffix) :display (concatenate 'string display suffix)
+                       :regions            regions
+                       :layout-function    (terminal-ui-fullscreen--record-layout-function ui next)
+                       :source-characters  (terminal-ui-fullscreen--record-source-characters next))
+                    (clinedi::viewport-suffix-boundary-error () nil))
+            (return-from terminal-channel-records--adopt-settled-prefix nil))))
+      ;; Replacement can evict the chunk. Never retag an unrelated surviving chunk.
+      (when (equal tag (clinedi:transcript-viewport-last-tag viewport))
+        (setf (clinedi:transcript-viewport-last-tag viewport) (getf next :tag)
+              (gethash id (terminal-channel-records-resident renderer)) block)
+        (terminal-ui-fullscreen--index-record ui next)
+        (terminal-ui--remember-finalized ui (list id) :note-output-p nil))
+      (setf (terminal-ui-compact-tail-group ui) nil)
+      t)))
+
 (-> terminal-channel-records--splice-before
-    (terminal-channel-records list &key (:gap-count (integer 0)) (:suffix-count (integer 0))) null)
-(defun terminal-channel-records--splice-before (renderer records &key (gap-count 0) (suffix-count 0))
+    (terminal-channel-records list &key (:gap-count (integer 0)) (:suffix-count (integer 0)) (:candidate list)) null)
+(defun terminal-channel-records--splice-before (renderer records &key (gap-count 0) (suffix-count 0) candidate)
   "Splice RECORDS over the retained gap before the unprocessed original suffix.
 GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
   (let* ((ui          (terminal-channel-records-ui renderer))
@@ -584,6 +721,11 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
                         (clinedi:transcript-viewport-chunk-tag viewport position))))
     (unless target
       (terminal-channel-records--insert renderer records)
+      (return-from terminal-channel-records--splice-before nil))
+    (when (and candidate (= count 1) (zerop suffix-count)
+               (equal target (getf candidate :tag))
+               (equal records (list (getf candidate :record)))
+               (terminal-channel-records--adopt-settled-prefix renderer candidate))
       (return-from terminal-channel-records--splice-before nil))
     (let* ((width                                   (clinedi:transcript-viewport-width viewport))
            (*fullscreen-transcript-character-limit* nil)
@@ -610,8 +752,8 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
       (setf (terminal-ui-compact-tail-group ui) (terminal-ui-compact-tail-group page))))
   nil)
 
-(-> terminal-channel-records--settle (terminal-channel-records list list) null)
-(defun terminal-channel-records--settle (renderer records removed)
+(-> terminal-channel-records--settle (terminal-channel-records list list &key (:candidate list)) null)
+(defun terminal-channel-records--settle (renderer records removed &key candidate)
   "Splice removed streams and place ordered canonical RECORDS around resident anchors."
   (let* ((ui           (terminal-channel-records-ui renderer))
          (viewport     (fullscreen-terminal-ui-viewport ui))
@@ -667,7 +809,7 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
               (unless (eq (getf entry :group) ':attached)
                 (setf (terminal-ui-compact-tail-group ui) (getf entry :group)))))))
     (if (plusp gap-count)
-        (terminal-channel-records--splice-before renderer pending :gap-count gap-count)
+        (terminal-channel-records--splice-before renderer pending :gap-count gap-count :candidate candidate)
         (terminal-channel-records--insert renderer pending))
     ;; Publish outcomes after their calls so paired results replace the call chunk in place.
     (terminal-channel-records--insert renderer (nreverse outcomes)))
@@ -678,13 +820,15 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
   "Apply the removals and replacement records in EVENT.
 
 For script output, omit characters that were already printed from a stream."
-  (let* ((ui      (terminal-channel-records-ui renderer))
-         (streams (terminal-channel-records-streams renderer))
-         (records (getf event :records))
-         (removed (remove-duplicates (append (getf event :remove-ids) (mapcar (lambda (record) (getf record :id)) records))
-                                     :test #'equal))
-         (printed (unless (typep ui 'fullscreen-terminal-ui)
-                    (terminal-channel-records--script-overlaps streams event))))
+  (let* ((ui        (terminal-channel-records-ui renderer))
+         (streams   (terminal-channel-records-streams renderer))
+         (records   (getf event :records))
+         (removed   (remove-duplicates (append (getf event :remove-ids) (mapcar (lambda (record) (getf record :id)) records))
+                                       :test #'equal))
+         (candidate (when (typep ui 'fullscreen-terminal-ui)
+                      (terminal-channel-records--settlement-candidate renderer event removed)))
+         (printed   (unless (typep ui 'fullscreen-terminal-ui)
+                      (terminal-channel-records--script-overlaps streams event))))
     (dolist (id removed)
       (when (and (terminal-channel-records-preview renderer)
                  (eq (gethash id streams) (terminal-channel-records-preview renderer)))
@@ -696,9 +840,9 @@ For script output, omit characters that were already printed from a stream."
       ((not (typep ui 'fullscreen-terminal-ui))
        (dolist (record records)
          (terminal-channel-records--script-record
-           renderer (terminal-channel-records--track renderer record) :printed (gethash (getf record :id) printed))))
+          renderer (terminal-channel-records--track renderer record) :printed (gethash (getf record :id) printed))))
       (t
-       (terminal-channel-records--settle renderer records removed))))
+       (terminal-channel-records--settle renderer records removed :candidate candidate))))
   nil)
 
 (-> terminal-channel-records--preview-rows (terminal-channel-records terminal-channel-block) list)

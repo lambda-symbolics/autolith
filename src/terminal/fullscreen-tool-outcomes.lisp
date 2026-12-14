@@ -172,20 +172,23 @@
           (setf (terminal-ui-stream-tail ui) tail))
         (values text display regions)))))
 
+(-> terminal-ui-fullscreen--entry-record (fullscreen-terminal-ui t list) list)
+(defun terminal-ui-fullscreen--entry-record (ui identifier metadata)
+  "Construct resident metadata for IDENTIFIER without laying out its content."
+  (list* :identifier identifier
+         :entry      nil
+         :prefix     (if (terminal-ui--separated-p (terminal-ui-compact-tail-group ui) (getf metadata :group))
+                         (string #\Newline) "")
+         :tag (list identifier) :identifiers (list identifier) metadata))
+
 (-> terminal-ui-fullscreen--append-entry
     (fullscreen-terminal-ui t (or string list) &key (:metadata list)) string)
 (defun terminal-ui-fullscreen--append-entry (ui identifier entry &key metadata)
   "Append one resident source-backed entry under stable IDENTIFIER."
   (let* ((group  (getf metadata :group))
-         (record (append
-                  (list :identifier identifier
-                        :entry      (unless (or (getf metadata :markdown) (getf metadata :content-layout)
-                                                (getf metadata :entry-layout)) entry)
-                        :prefix     (if (terminal-ui--separated-p
-                                         (terminal-ui-compact-tail-group ui) group)
-                                        (string #\Newline) "")
-                        :tag (list identifier) :identifiers (list identifier))
-                  metadata)))
+         (record (terminal-ui-fullscreen--entry-record ui identifier metadata)))
+    (unless (or (getf metadata :markdown) (getf metadata :content-layout) (getf metadata :entry-layout))
+      (setf (getf record :entry) entry))
     (multiple-value-bind (text display regions)
         (terminal-ui-fullscreen--record-content
          ui record (clinedi:transcript-viewport-width (fullscreen-terminal-ui-viewport ui)) :entry entry)
