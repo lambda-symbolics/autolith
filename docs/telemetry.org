@@ -75,7 +75,7 @@ configurations cannot override the process owner's consent or destination.
 
 * Exported metadata
 
-The exporter sends OTLP/HTTP JSON schema 1, instrumentation revision 7, with
+The exporter sends OTLP/HTTP JSON schema 1, instrumentation revision 8, with
 fresh random trace and span IDs. Exact event timestamps are retained. Each
 logical root carries its outcome and actual model/tool attempt
 counts and the primary agent's provider, requested model and returned model.
@@ -342,6 +342,7 @@ the run's unrelated tool and request-role columns nullable.
 Revision 6 makes job terminal state authoritative, claims root finalization once,
 and omits non-applicable successful-tool error categories.
 Revision 7 replaces unlisted model identifiers with =custom= in model and run spans.
+Revision 8 removes the run attributes =autolith.run.attempt= and =autolith.run.recovered=.
 
 ** Exercising an unlisted model
 
