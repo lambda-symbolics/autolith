@@ -341,9 +341,32 @@ not pause the channel or cancel queued work.
 To retrieve editable input, request =:state= with your writable subscription
 identifier. Read =:entries= in =:pending-input=. Your queued inputs appear
 before your steering inputs. Within each group, the oldest input comes
-first. Read the full text in =:preview=. Choose an entry by =:status= and
-send =:recall-input= with the =:submission-id= of that entry in =:input-id=.
-The reply contains =:text= and =:uploads=.
+first. Read the text in =:preview=.
+
+If the queue exceeds the frame limits, the reply includes a =:publication=
+identifier in =:pending-input=. You get the first three entries of each
+kind. Read your totals in =:entry-counts=. Check =:entries-more-p= for
+omitted entries. If =:preview-complete-p= is false, the preview contains
+only the first 128 characters.
+
+To read more without removing an input, send =:pending-input= with
+=:subscription-id= and =:publication= on the same writable subscription.
+
+- To list your entries in queue order, omit =:input-id=. You get up to 64
+  entries per page. Each entry contains =:submission-id=, =:status= and
+  the number of characters in =:characters=.
+- To read the exact text, pass the submission identifier in =:input-id=.
+  Read =:text= from the inclusive =:offset= to the exclusive =:end=.
+  The default page size is 4096 characters.
+
+For either request, start at =:offset 0=. Set =:limit= to request a page
+size in entries or characters. Use =:next-offset= for the next page until
+it is =nil=. If you receive =:conflict=, discard the old pages and request
+=:state= again.
+
+To edit an entry, send =:recall-input= with the submission identifier in
+=:input-id=. Include =:publication= if you received it. The reply contains
+=:text= and =:uploads=.
 
 To recall editable text from earlier submissions, send =:input-history=
 with =:channel-id= and the =:subscription-id= of a writable subscription.
