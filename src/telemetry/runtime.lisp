@@ -27,7 +27,7 @@
 (defstruct (telemetry-run (:constructor telemetry--make-run))
   "Fresh run identity and counters; never holds prompts, arguments or native handles."
   controller epoch trace-id span-id start (tools 0) (models 0) previous-digest active upload-p
-  model-identity model-role ending-p owner borrower-outcome (attempt 1) recovered error-code
+  model-identity model-role ending-p owner borrower-outcome error-code
   (tool-failures (make-hash-table :test #'equal))
   (repair-ids (make-hash-table :test #'equal)))
 
@@ -301,80 +301,9 @@ Pending runs and spans are discarded; the parent accepts fresh runs afterwards."
   (ignore-errors (format *error-output* "[telemetry ~A] ~A~%" level message))
   nil)
 
-(-> telemetry--traceparent-id (t) (option string))
-(defun telemetry--traceparent-id (value)
-  "Return the trace ID only for a strict, nonzero W3C version 00 context."
-  (when (and (stringp value) (= (length value) 55)
-             (string= value "00-" :end1 3)
-             (char= (char value 35) #\-)
-             (char= (char value 52) #\-)
-             (every (lambda (part)
-                      (every (lambda (character) (find character "0123456789abcdef")) part))
-                    (list (subseq value 3 35) (subseq value 36 52) (subseq value 53 55)))
-             (not (every (lambda (character) (char= character #\0)) (subseq value 3 35)))
-             (not (every (lambda (character) (char= character #\0)) (subseq value 36 52))))
-    (subseq value 3 35)))
-
-(-> telemetry--run-attempt (t) (integer 1 65535))
-(defun telemetry--run-attempt (value)
-  "Accept a decimal UInt16 attempt; invalid external values warn and become one."
-  (cond ((null value)
-         1)
-        ((and (stringp value) (<= 1 (length value) 5)
-              (every (lambda (character) (find character "0123456789")) value)
-              (<= 1 (parse-integer value) 65535))
-         (parse-integer value))
-        (t
-         (telemetry--log ':warning "Invalid AUTOLITH_RUN_ATTEMPT; using attempt 1.")
-         1)))
-
-(-> telemetry--consume-launch-context () list)
-(defun telemetry--consume-launch-context ()
-  "Consume launcher-only environment before any agent work can spawn children."
-  (let ((context (uiop:getenv "AUTOLITH_TRACEPARENT"))
-        (attempt (uiop:getenv "AUTOLITH_RUN_ATTEMPT")))
-    (platform-unsetenv "AUTOLITH_TRACEPARENT")
-    (platform-unsetenv "AUTOLITH_RUN_ATTEMPT")
-    (when (telemetry--do-not-track-p)
-      (return-from telemetry--consume-launch-context nil))
-    (let ((trace-id (telemetry--traceparent-id context)))
-      (when (and context (not trace-id))
-        (telemetry--log ':warning "Invalid AUTOLITH_TRACEPARENT; starting a fresh trace."))
-      (list trace-id (telemetry--run-attempt attempt)))))
-
-(defvar *telemetry-launch-context* (telemetry--consume-launch-context)
-  "Launcher context consumed once on source startup, never inherited by agent children.")
-
-(defvar *telemetry-launch-lock* (bt:make-lock "launcher telemetry claim")
-  "Serialize launcher claims independently of controller consent and lifetime.")
-
-(defvar *telemetry-launch-claimed-p* nil
-  "True after this process's top-level headless run claims its launcher context.")
-
-(-> telemetry--initialize-process-context () null)
-(defun telemetry--initialize-process-context ()
-  "Replace saved-image context with this process's launcher environment at startup."
-  (bt:with-lock-held (*telemetry-launch-lock*)
-    (setf *telemetry-launch-context* (telemetry--consume-launch-context)
-          *telemetry-launch-claimed-p* nil))
-  nil)
-
-(pushnew 'telemetry--initialize-process-context sb-ext:*init-hooks*)
-
-(-> telemetry--claim-launch-context () list)
-(defun telemetry--claim-launch-context ()
-  "Return the startup context to at most one headless owner in this process."
-  (bt:with-lock-held (*telemetry-launch-lock*)
-    (unless *telemetry-launch-claimed-p*
-      (setf *telemetry-launch-claimed-p* t)
-      *telemetry-launch-context*)))
-
-(-> telemetry--begin-run
-    ((option configuration) &key (:launcher-p boolean))
-    (values (option telemetry-run) list))
-(defun telemetry--begin-run (configuration &key launcher-p)
-  "Create a consented root and return RUN and its opaque finish token as two values.
-Only the first top-level launcher scope can adopt the process trace context."
+(-> telemetry--begin-run ((option configuration)) (values (option telemetry-run) list))
+(defun telemetry--begin-run (configuration)
+  "Create a consented root and return RUN and its opaque finish token as two values."
   (when-let ((controller *telemetry-controller*))
     (telemetry--ensure-model-catalog controller)
     (bt:with-lock-held ((telemetry-controller-lock controller))
@@ -385,14 +314,10 @@ Only the first top-level launcher scope can adopt the process trace context."
                  (or (member configuration (telemetry-controller-roots controller) :test #'eq)
                      (eq (config :telemetry-enabled-p configuration) t))
                  (< (length (telemetry-controller-runs controller)) 128))
-        (let* ((context  (and launcher-p (telemetry--claim-launch-context)))
-               (trace-id (first context))
-               (attempt  (or (second context) 1))
-               (token    (list nil))
-               (run      (telemetry--make-run :controller controller :owner token
+        (let* ((token (list nil))
+               (run   (telemetry--make-run :controller controller :owner token
                                            :epoch (telemetry-controller-epoch controller)
-                                           :trace-id (or trace-id (telemetry--id 16)) :span-id (telemetry--id 8)
-                                           :attempt attempt :recovered (> attempt 1)
+                                           :trace-id (telemetry--id 16) :span-id (telemetry--id 8)
                                            :start (telemetry--now) :active t)))
           (push run (telemetry-controller-runs controller))
           (values run token))))))

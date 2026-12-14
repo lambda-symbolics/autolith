@@ -135,8 +135,6 @@ Adding a new span to a full queue drops the oldest span.")
    run ':run
    :attributes  (append (telemetry--model-attributes (telemetry-run-model-identity run))
                         (list (cons "autolith.run.outcome" outcome)
-                              (cons "autolith.run.attempt" (telemetry-run-attempt run))
-                              (cons "autolith.run.recovered" (json-boolean (telemetry-run-recovered run)))
                               (cons "autolith.run.error_code" (telemetry-run-error-code run))
                               (cons "error.type" error-type)
                               (cons "autolith.run.tool_calls" (telemetry-run-tools run))

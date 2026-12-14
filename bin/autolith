@@ -35,16 +35,6 @@ xdg_base_directory()
 launcher_path=$(resolve_path "${BASH_SOURCE[0]}")
 source_root=$(CDPATH= cd -P "$(dirname "$launcher_path")/.." && pwd)
 
-# Keep one launcher trace across the active process and pristine recovery.
-if [[ ! ${AUTOLITH_TRACEPARENT+x} ]]; then
-  trace_id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-  parent_id=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
-  export AUTOLITH_TRACEPARENT="00-$trace_id-$parent_id-01"
-fi
-if [[ ! ${AUTOLITH_RUN_ATTEMPT+x} ]]; then
-  export AUTOLITH_RUN_ATTEMPT=1
-fi
-
 # shellcheck source=../script/launcher-cli.sh
 source "$source_root/script/launcher-cli.sh" || exit 1
 autolith_launcher_capture_asdf_environment

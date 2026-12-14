@@ -110,10 +110,6 @@
   test-telemetry-borrower-outcomes
   test-telemetry-finish-freezes-counters
   test-telemetry-run-unwind
-  test-telemetry-shell-context-isolation
-  test-telemetry-launch-context-validation
-  test-telemetry-launch-context-lifetime
-  test-telemetry-launch-context-atomic-claim
   test-telemetry-run-protocol-failure
   test-telemetry-job-cancellation-hooks
   test-telemetry-configuration-owner-hook
@@ -1333,7 +1329,6 @@
   test-image-commit-replay-probe)
 
 (define-test-suite recovery
-  test-recovery-launcher-trace-context
   test-recovery-object-store-copy
   test-recovery-xdg-directories
   test-recovery-conversation-identifiers

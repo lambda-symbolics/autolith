@@ -47,7 +47,6 @@
                                   "script/runtime-requirement.lisp"
                                   "script/windows-stat.lisp"
                                   "recovery/runtime.lisp"
-                                  "script/trace-context.lisp"
                                   "recovery/launcher.lisp"
                                   "bin/autolith"
                                   "bin/autolith-active"
@@ -71,8 +70,6 @@
                        (uiop:symbol-call '#:sbcl-generations '#:source-clean-p
                                          source :paths paths)
                        :runtime-blob                (file-identity "recovery/runtime.lisp")
-                       :trace-context-source-blob
-                       (file-identity "script/trace-context.lisp")
                        :builder-blob                (file-identity "script/build-recovery")
                        :builder-source-blob         (file-identity "script/build-recovery.lisp")
                        :runtime-requirement-blob    (file-identity "script/runtime-requirement.lisp")

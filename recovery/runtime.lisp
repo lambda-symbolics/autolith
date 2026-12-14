@@ -1,7 +1,6 @@
 (in-package #:autolith)
 
 (load (merge-pathnames "../script/roots.lisp" *load-truename*))
-(load (merge-pathnames "../script/trace-context.lisp" *load-truename*))
 
 ;;;; -- Recovery State --
 
@@ -781,7 +780,6 @@ Colocation lets older committed source use its original Git provenance code."
     null)
 (defun recovery-prepare-source-environment (context source-root)
   "Point recovered children at SOURCE-ROOT and the original dependency store."
-  (autolith-script-advance-run-attempt)
   (sb-posix:setenv "AUTOLITH_SOURCE_ROOT" (namestring source-root) 1)
   (let ((project-setup (recovery-project-setup context)))
     (if project-setup

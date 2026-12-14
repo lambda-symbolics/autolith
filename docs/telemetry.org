@@ -76,8 +76,7 @@ configurations cannot override the process owner's consent or destination.
 * Exported metadata
 
 The exporter sends OTLP/HTTP JSON schema 1, instrumentation revision 7, with
-fresh random span IDs and a launcher trace shared across recovery attempts.
-Exact event timestamps are retained. Each
+fresh random trace and span IDs. Exact event timestamps are retained. Each
 logical root carries its outcome and actual model/tool attempt
 counts and the primary agent's provider, requested model and returned model.
 Helper requests supply identity only in runs without agent requests. Different
@@ -136,39 +135,9 @@ The owner's terminal result is authoritative, including successful recovery
 from a child's failure. Borrower reports are used only if the owner has no
 terminal result: error wins over cancelled, which wins over success. Ties are
 broken by lexical order of error type and code, so completion order cannot
-change the result. Detached tasks own independent runs with fresh traces and
-attempt 1; their children and terminal root remain valid after the caller's
-turn finishes.
+change the result. Detached tasks own independent runs with fresh traces; their
+children and terminal root remain valid after the caller's turn finishes.
 
-The Bash and Lisp launchers create =AUTOLITH_TRACEPARENT= once when absent and
-default =AUTOLITH_RUN_ATTEMPT= to 1. Recovery forwards the trace context and
-increments the attempt before starting clean source or a retained generation.
-The active process consumes both variables once at startup into process-local
-state and unsets them before agent work. Ordinary shells, workers, worktrees and
-nested Autolith launches receive no recovery context. Only the launcher and
-recovery parent retain the environment needed to forward a recovered attempt.
-The first failed attempt flushes before returning its nonzero status. Each
-attempt has a fresh, parentless root with =autolith.run.attempt= (1 through
-65535) and =autolith.run.recovered= (true for attempts above 1). At the UInt16
-limit recovery warns and retains 65535; final-attempt selection then uses time.
-Only the first top-level CLI/headless scope adopts the launcher context;
-the claim is atomic and process-wide, surviving configuration replacement and
-telemetry shutdown. Interactive/TUI turns and independent scheduler runs always
-start fresh traces at attempt 1. W3C version 00 contexts require
-32 lowercase hexadecimal trace digits and 16 lowercase parent digits, both
-nonzero, plus two lowercase hexadecimal flag digits. Malformed context starts
-a fresh trace with a warning. Invalid, nonpositive or oversized decimal attempts
-warn and become 1. Diagnostics never print the supplied context value.
-
-Seismograph groups attempts only within the same UTC root start day, then uses
-the highest attempt for that logical run and joins only its children. Recovery
-starting on another UTC day counts independently. This fixed horizon is under
-24 hours, well inside daily snapshot finalization, and stays stable when raw
-events expire. Earlier failed roots contribute =failed_attempts=;
-=retried_runs= counts traces with more than one observed root. A missing first
-root after a hard crash does not prevent a later attempt from counting. Legacy
-clients omit attempts; multi-root traces containing any missing attempt are
-counted as =ambiguous_runs= and excluded from run totals.
 Successful tool spans omit =error.type=. Tool spans omit model and request-role
 attributes, and model spans omit tool attributes; non-applicable columns remain
 null in the collector.

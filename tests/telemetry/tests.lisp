@@ -502,8 +502,6 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                          ("error.type" "stringValue" "provider")))
                (append '(("autolith.event.kind" "stringValue" "run")) common identity
                        '(("autolith.run.outcome" "stringValue" "success")
-                         ("autolith.run.attempt" "intValue" "1")
-                         ("autolith.run.recovered" "boolValue" nil)
                          ("autolith.run.tool_calls" "intValue" "0")
                          ("autolith.run.model_calls" "intValue" "2"))))))
        (test-assert (= (length spans) (length expected)) "All attempts and the root are exported.")
@@ -619,7 +617,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
            (test-assert (telemetry-controller-queue controller)
                         "DO_NOT_TRACK=0 permits a run to enqueue telemetry.")
            (with-test-environment (("DO_NOT_TRACK" "1"))
-             (test-assert (null (telemetry--begin-run loaded :launcher-p t))
+             (test-assert (null (telemetry--begin-run loaded))
                           "DO_NOT_TRACK=1 prevents new roots even if the owner opted in.")
              (telemetry-note-report :run run :summary-function (lambda () (incf reads) "fixture"))
              (telemetry--upload-batch upload)
