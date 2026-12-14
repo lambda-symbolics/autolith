@@ -28,6 +28,14 @@
   (declare (ignore reasoning-summaries-p))
   (provider-family-create ':nous configuration))
 
+(-> provider--kimi-code-registration-factory
+    (configuration &key (:reasoning-summaries-p boolean))
+    model-provider)
+(defun provider--kimi-code-registration-factory (configuration &key reasoning-summaries-p)
+  "Create the built-in Kimi Code provider."
+  (declare (ignore reasoning-summaries-p))
+  (provider-family-create ':kimi-code configuration))
+
 (-> provider--opencode-registration-factory
     (configuration &key (:reasoning-summaries-p boolean))
     model-provider)
@@ -176,6 +184,24 @@ efforts until upstream publishes its entry.")
  :model-discovery                   #'nous--fetch-models
  :model-discovery-endpoint          (nous-models-endpoint)
  :model-discovery-endpoint-resolver #'nous-models-endpoint
+  :source                           ':builtin)
+
+(register-provider
+ "kimi-code"
+ :description                       "Kimi Code subscription"
+ :family                            ':kimi-code
+ :protocol                          ':messages
+ :models                            '((:name "k3.1-pro" :context-window 1048576
+                                        :reasoning-efforts ("low" "high" "max"))
+                                      (:name "k3.1-pro-highspeed" :context-window 1048576
+                                       :reasoning-efforts ("low" "high" "max"))
+                                      (:name "kimi-for-coding" :context-window 1048576
+                                       :reasoning-efforts ("low" "high" "max"))
+                                      (:name "kimi-for-coding-highspeed" :context-window 262144))
+ :factory                           #'provider--kimi-code-registration-factory
+ :model-discovery                   #'kimi-code--fetch-models
+ :model-discovery-endpoint          (kimi-code-models-endpoint)
+ :model-discovery-endpoint-resolver #'kimi-code-models-endpoint
  :source                            ':builtin)
 
 (register-provider

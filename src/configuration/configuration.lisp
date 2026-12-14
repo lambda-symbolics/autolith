@@ -407,7 +407,9 @@ exist yet, and is only put in directory form."
   :visible-p                       nil
   :function                        (lambda (configuration)
                                      (configuration--provider-endpoint-for
-                                      (config :model configuration) (config :model-provider configuration))))
+                                       (config :model configuration)
+                                       (config :model-provider configuration)
+                                       configuration)))
 
 (define-setting :reasoning-traces-p (boolean-setting)
   :label                            "Reasoning traces"
@@ -945,6 +947,14 @@ selects its own registration, rather than inheriting the previous provider."
 (defun configuration-nous-auth-path (configuration)
   "Return Autolith's private Nous OAuth credential pathname."
   (merge-pathnames "nous-auth.sexp" (config :state-root configuration)))
+
+(-> configuration-kimi-code-auth-path (configuration (member :global :mainland-cn)) pathname)
+(defun configuration-kimi-code-auth-path (configuration region)
+  "Return Autolith's private Kimi Code OAuth credential pathname for REGION."
+  (merge-pathnames (ecase region
+                     (:global "kimi-code-auth-global.sexp")
+                     (:mainland-cn "kimi-code-auth-mainland-cn.sexp"))
+                   (config :state-root configuration)))
 
 (-> configuration-api-keys-path (configuration) pathname)
 (defun configuration-api-keys-path (configuration)

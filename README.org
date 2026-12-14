@@ -100,6 +100,7 @@ autolith auth chatgpt
 autolith auth copilot
 autolith auth grok
 autolith auth nous
+autolith auth kimi-code
 autolith auth anthropic
 autolith auth opencode
 autolith auth openrouter

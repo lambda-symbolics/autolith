@@ -1982,6 +1982,24 @@ to test project permissions, billing, location, and model access.
 See Google's [[https://docs.cloud.google.com/docs/authentication/application-default-credentials][ADC guide]] and Anthropic's [[https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed][Vertex guide]] for cloud setup.
 
 #+BEGIN_SRC sh
+autolith auth kimi-code
+#+END_SRC
+
+Kimi Code uses its subscription OAuth device flow and the Anthropic Messages wire.
+Models, context windows, and supported thinking efforts are discovered from the
+authenticated account. Run =(models)= after login to refresh the catalog. The
+integration uses the Kimi Code CLI's public OAuth client identifier and identifies
+Autolith in the HTTP User-Agent.
+
+Set =KIMI_CODE_REGION= to =global= for =kimi.ai= or =mainland-cn= for =kimi.com=.
+If unset, Autolith uses the region from your last login, or =global= before the
+first login.
+
+#+BEGIN_SRC sh
+autolith --provider kimi-code --model k3.1-pro
+#+END_SRC
+
+#+BEGIN_SRC sh
 autolith auth nous
 #+END_SRC
 
