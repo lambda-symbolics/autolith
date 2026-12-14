@@ -732,7 +732,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
       (list 'application-input-controller--finish-work
             (lambda (controller)
               (let ((kind   (application-input-controller-active-work-kind controller))
-                    (status (application-input-controller-prompt-marker-status controller)))
+                    (status (application-input-controller-work-status controller)))
                 (prog1 (funcall finish-work controller)
                   (when (and after-work
                              (eq application (application-input-controller-application controller)))
@@ -1053,7 +1053,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                           application)
                                       (eq (application-input-controller-active-work-kind controller)
                                           ':message)))
-                      (status    (application-input-controller-prompt-marker-status controller)))
+                      (status    (application-input-controller-work-status controller)))
                   (funcall finish-work controller)
                   (when message-p
                     (push status statuses)

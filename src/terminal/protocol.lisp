@@ -172,11 +172,6 @@ hide its side panel while such frames show, as during the boot screen."))
     :reader        terminal-ui-job-status-records
     :type          clinedi:program-status-records
     :documentation "The job records reported to the terminal, used under UI's lock.")
-   (prompt-marker-state
-    :initform      ':closed
-    :accessor      terminal-ui-prompt-marker-state
-    :type          (member :closed :prompt :input :executing)
-    :documentation "The current semantic OSC 133 prompt-block boundary.")
    (lisp-input-p
     :initform      nil
     :accessor      terminal-ui-lisp-input-p
@@ -576,25 +571,6 @@ screen will ever show it."))
 (defmethod terminal-plain-output-p ((terminal terminal))
   "Treat an ordinary non-interactive transport as plain output."
   t)
-
-(-> terminal--prompt-marker-sequence (keyword integer) string)
-(defun terminal--prompt-marker-sequence (marker status)
-  "Return the OSC 133 sequence for MARKER and integer STATUS.
-Autolith repaints its own prompt, so prompt starts disable terminal redraw."
-  (semantic-prompt-marker-sequence marker
-                                   :status   status
-                                   :redraw-p (not (eq marker ':prompt-start))))
-
-(-> terminal-write-prompt-marker
-    (terminal keyword &optional (integer 0))
-    boolean)
-(defun terminal-write-prompt-marker (terminal marker &optional (status 0))
-  "Write and flush one OSC 133 MARKER for interactive TERMINAL, if applicable."
-  (when (terminal-interactive-p terminal)
-    (terminal--write terminal
-                     (terminal--prompt-marker-sequence marker status))
-    (terminal-flush terminal)
-    t))
 
 (-> terminal-write-window-title (terminal string) boolean)
 (defun terminal-write-window-title (terminal title)

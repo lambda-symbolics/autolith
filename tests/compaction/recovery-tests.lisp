@@ -1456,7 +1456,7 @@
                           :wakeup-result       (getf wake :result)
                           :executing           (if service (hash-table-count (mission-schedule-executing service)) 0)
                           :controller-active-p (application-input-controller-active-p controller)
-                          :prompt-status       (application-input-controller-prompt-marker-status controller)
+                          :prompt-status       (application-input-controller-work-status controller)
                           :input-count         (count "Actual terminal user work." (conversation-input-history loaded) :test #'equal))))
             (when reuse-p
               (setf (compaction-owner-results provider)

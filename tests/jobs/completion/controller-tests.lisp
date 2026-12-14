@@ -169,7 +169,7 @@
                       (application-input-controller--next-work controller)))))
          (recording-terminal-reset terminal)
          (application-input-controller--run-work controller work)
-         (test-assert (= 1 (application-input-controller-prompt-marker-status controller))
+         (test-assert (= 1 (application-input-controller-work-status controller))
                       "the refused automatic turn reports a failed prompt")
          (test-assert (search "cyber_policy" (recording-terminal-output terminal))
                       "the provider refusal is visible in the terminal")

@@ -642,15 +642,6 @@
       (test-assert (null (fullscreen-test--top active)) "a wheel-down event returns to the tail")
       (test-assert (string= "draft" (line-editor-text (terminal-ui-editor active)))
                    "wheel input preserves the draft")))
-  (let ((terminal (make-instance 'recording-terminal :columns 40 :rows 12)))
-    (with-terminal-ui (ui (fullscreen-test--ui terminal))
-      (terminal-ui-fullscreen-leave ui)
-      (setf (recording-terminal-chunks terminal) nil)
-      (terminal-ui-open-prompt-block ui)
-      (test-assert (fullscreen-terminal-ui-active-p ui) "reopening a detached prompt acquires fullscreen")
-      (test-assert (some (lambda (chunk) (search (format nil "~C[?1006h" #\Escape) chunk))
-                         (recording-terminal-chunks terminal))
-                   "prompt reopening restores mouse reporting")))
   nil)
 
 

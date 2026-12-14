@@ -770,7 +770,6 @@
                 #:disable-keyboard-enhancement
                 #:enable-bracketed-paste
                 #:disable-bracketed-paste
-                #:semantic-prompt-marker-sequence
                 #:window-title-sequence
                 #:alternate-screen-enter-sequence
                 #:alternate-screen-leave-sequence

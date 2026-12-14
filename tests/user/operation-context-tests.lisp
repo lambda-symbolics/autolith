@@ -482,19 +482,11 @@
               "idle native commands retain their source and outcome")
              (let* ((controller (lisp-machine-tests--controller application))
                     (operation  (application-operation-find application 'help)))
-              (test-call-with-function-replacements
-               (list
-                (list
-                 'application-input-controller--call-with-responsive-prompt-block
-                 (lambda (observed-controller function)
-                   (declare (ignore observed-controller))
-                   (funcall function))))
-               (lambda ()
-                 (test-assert
-                  (eq
-                    (application-input-controller--run-responsive-lisp controller "(help)")
-                    ':continue)
-                  "responsive native commands share durable capture")))
+              (test-assert
+               (eq
+                 (application-input-controller--run-responsive-lisp controller "(help)")
+                 ':continue)
+               "responsive native commands share durable capture")
               (let ((count-before
                       (length
                        (conversation-user-operation-snapshot conversation))))
@@ -606,11 +598,7 @@
                         (list (list 'application-lisp--select-restart
                                     (lambda (application condition restarts)
                                       (declare (ignore application condition restarts))
-                                      (values nil nil)))
-                              (list 'application-input-controller--call-with-responsive-prompt-block
-                                    (lambda (controller function)
-                                      (declare (ignore controller))
-                                      (funcall function))))
+                                      (values nil nil))))
                         (lambda ()
                           (test-assert
                            (eq (application-run-lisp-input application "(operation-abort)") ':aborted)

@@ -1468,11 +1468,8 @@
 (define-test-suite terminal
   test-terminal-primary-screen-controls
   test-terminal-nonblocking-lock-interrupt
-  test-terminal-prompt-markers
   test-terminal-job-status-records
-  test-terminal-job-status-transport
   test-application-job-program-status
-  test-terminal-program-status-lifecycle
   test-terminal-window-title
   test-terminal-untrusted-text
   test-terminal-finalized-scrollback
@@ -1670,7 +1667,6 @@
   test-application-debugger-diagnosis
   test-application-command-debugger
   test-application-lisp-input-routing
-  test-application-prompt-marker-lifecycle
   test-application-program-status-continuation)
 
 (define-test-suite async-lisp

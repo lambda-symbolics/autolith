@@ -254,43 +254,37 @@
                    (let* ((ui         (application-ui application))
                           (controller (lisp-machine-tests--controller application)))
                     (terminal-ui-start ui)
-                    (test-call-with-function-replacements
-                       (list (list 'application-input-controller--call-with-responsive-prompt-block
-                                   (lambda (controller function)
-                                     (declare (ignore controller))
-                                     (funcall function))))
-                       (lambda ()
-                         (flet ((run (responsive-p)
-                                  "Evaluate the native command on the selected prompt path."
-                                  (if responsive-p
-                                      (application-input-controller--run-responsive-lisp
-                                       controller "(debug-required)")
-                                      (application-run-lisp-input application "(debug-required)"))))
-                           (dolist (responsive-p '(nil t))
-                             (setf observed-value nil)
-                             (test-call-with-function-replacements
-                              (list (list 'application-lisp--select-restart
-                                          (lambda (application condition restarts)
-                                            (declare (ignore application condition))
-                                            (incf selector-calls)
-                                            (values (find 'supply-arguments restarts :key #'restart-name)
-                                                    "\"recovered\""))))
-                              (lambda ()
-                                (test-assert (eq (run responsive-p) ':continue)
-                                             "native command recovery reaches its semantic handler")))
-                             (test-assert (equal observed-value "recovered")
-                                          "the selected restart supplies the omitted argument")
-                             (setf observed-value nil)
-                             (test-call-with-function-replacements
-                              (list (list 'application-lisp--select-restart
-                                          (lambda (&rest ignored)
-                                            (declare (ignore ignored))
-                                            (values nil nil))))
-                              (lambda ()
-                                (test-assert (eq (run responsive-p) ':aborted)
-                                             "native command cancellation returns to the prompt")))
-                             (test-assert (null observed-value)
-                                          "a cancelled command does not call the handler")))))
+                    (flet ((run (responsive-p)
+                             "Evaluate the native command on the selected prompt path."
+                             (if responsive-p
+                                 (application-input-controller--run-responsive-lisp
+                                  controller "(debug-required)")
+                                 (application-run-lisp-input application "(debug-required)"))))
+                      (dolist (responsive-p '(nil t))
+                        (setf observed-value nil)
+                        (test-call-with-function-replacements
+                         (list (list 'application-lisp--select-restart
+                                     (lambda (application condition restarts)
+                                       (declare (ignore application condition))
+                                       (incf selector-calls)
+                                       (values (find 'supply-arguments restarts :key #'restart-name)
+                                               "\"recovered\""))))
+                         (lambda ()
+                           (test-assert (eq (run responsive-p) ':continue)
+                                        "native command recovery reaches its semantic handler")))
+                        (test-assert (equal observed-value "recovered")
+                                     "the selected restart supplies the omitted argument")
+                        (setf observed-value nil)
+                        (test-call-with-function-replacements
+                         (list (list 'application-lisp--select-restart
+                                     (lambda (&rest ignored)
+                                       (declare (ignore ignored))
+                                       (values nil nil))))
+                         (lambda ()
+                           (test-assert (eq (run responsive-p) ':aborted)
+                                        "native command cancellation returns to the prompt")))
+                        (test-assert (null observed-value)
+                                     "a cancelled command does not call the handler")))
                     (test-assert (= selector-calls 2) "each prompt path selects one restart"))
                (ignore-errors (terminal-ui-stop (application-ui application)))
                (ignore-errors
@@ -439,126 +433,6 @@
                                         :if-does-not-exist ':ignore))))
   nil)
 
-(-> test-application-prompt-marker-lifecycle () null)
-(defun test-application-prompt-marker-lifecycle ()
-  "Test prompt blocks around foreground, failed, cancelled, and immediate Lisp."
-  (multiple-value-bind (application root)
-      (lisp-machine-tests--application)
-    (let* ((ui         (application-ui application))
-           (terminal   (terminal-ui-terminal ui))
-           (controller (lisp-machine-tests--controller application)))
-      (labels ((marker (payload)
-                 (if (string= payload "A")
-                     (terminal--prompt-marker-sequence ':prompt-start 0)
-                     (format nil "~C]133;~A~C~C"
-                             *terminal-escape-character*
-                             payload
-                             *terminal-escape-character*
-                             #\\)))
-
-               (markers-in-order-p (output payloads)
-                 (block nil
-                   (let ((start 0))
-                     (dolist (payload payloads t)
-                       (let* ((control  (marker payload))
-                              (position (search control output :start2 start)))
-                         (unless position
-                           (return nil))
-                         (setf start (+ position (length control))))))))
-
-               (run-lisp-work (source &key cancel-p)
-                 (setf (application-input-controller-active-p controller) t
-                       (application-input-controller-active-work-interactive-p
-                        controller)
-                       t)
-                 (application-input-controller--run-work
-                  controller (list ':lisp source))
-                 (when cancel-p
-                   (setf (application-input-controller-turn-cancellation-p
-                          controller)
-                         t))
-                 (application-input-controller--finish-work controller)))
-        (unwind-protect
-             (progn
-               (terminal-ui-start ui)
-               (recording-terminal-reset terminal)
-               (terminal-ui-open-prompt-block ui)
-               (run-lisp-work "(values :ok)")
-               (run-lisp-work "(error \"marker failure\")")
-               (run-lisp-work "(values :cancelled)" :cancel-p t)
-               (let ((output (recording-terminal-output terminal)))
-                 (test-assert
-                  (and
-                   (markers-in-order-p
-                    output
-                    '("A" "B" "C" "D;0"
-                      "A" "B" "C" "D;1"
-                      "A" "B" "C" "D;1"
-                      "A" "B"))
-                   (= (test-substring-count (marker "A") output) 4)
-                   (= (test-substring-count (marker "B") output) 4)
-                   (= (test-substring-count (marker "C") output) 3)
-                   (= (test-substring-count (marker "D;0") output) 1)
-                   (= (test-substring-count (marker "D;1") output) 2))
-                  "foreground Lisp emits ordered success, failure, and cancellation blocks"))
-               (let ((execution-count
-                       (test-substring-count
-                        (marker "C") (recording-terminal-output terminal)))
-                     (completion-count
-                       (+
-                        (test-substring-count
-                         (marker "D;0") (recording-terminal-output terminal))
-                        (test-substring-count
-                         (marker "D;1") (recording-terminal-output terminal)))))
-                 (setf (application-input-controller-active-p controller) t
-                       (application-input-controller-active-work-interactive-p
-                        controller)
-                       nil)
-                 (application-input-controller--begin-prompt-work
-                  controller '(:job-completion nil))
-                 (application-input-controller--finish-work controller)
-                 (test-assert
-                  (and
-                   (= execution-count
-                      (test-substring-count
-                       (marker "C") (recording-terminal-output terminal)))
-                   (= completion-count
-                      (+
-                       (test-substring-count
-                        (marker "D;0") (recording-terminal-output terminal))
-                       (test-substring-count
-                        (marker "D;1") (recording-terminal-output terminal)))))
-                  "startup and internal work add no command marker block"))
-               (terminal-ui-start-prompt-execution ui)
-               (recording-terminal-reset terminal)
-               (test-assert
-                (eq
-                 (application-input-controller--run-responsive-lisp
-                  controller "(values :nested)")
-                 ':continue)
-                "immediate local Lisp still runs inside active prompt work")
-               (let ((output (recording-terminal-output terminal)))
-                 (test-assert
-                  (and
-                   (zerop
-                    (test-substring-count (marker "A") output))
-                   (zerop
-                    (test-substring-count (marker "B") output))
-                   (zerop
-                    (test-substring-count (marker "C") output))
-                   (zerop
-                    (test-substring-count (marker "D;0") output)))
-                  "immediate active-turn Lisp does not nest another marker block")))
-          (ignore-errors (application-input-controller-stop controller))
-          (ignore-errors (terminal-ui-stop ui))
-          (ignore-errors
-            (tool-registry-close-runtime-state
-             (application-tool-registry application)))
-          (platform-delete-directory-tree *platform* root
-                                          :validate          t
-                                          :if-does-not-exist ':ignore)))))
-  nil)
-
 (-> test-application-program-status-continuation () null)
 (defun test-application-program-status-continuation ()
   "Check terminal status for model work resumed without new prompt execution."
@@ -567,7 +441,6 @@
            (controller (lisp-machine-tests--controller application)))
       (unwind-protect
            (with-terminal-ui (active ui)
-             (terminal-ui-open-prompt-block active)
              (dolist (kind '(:job-completion :operation-request))
                (setf (application-input-controller-active-work-kind controller) kind)
                (application-input-controller--begin-prompt-work controller (list kind))
@@ -575,9 +448,8 @@
                             "a model continuation reports working")
                (application-input-controller--record-prompt-result controller ':failed)
                (application-input-controller--finish-work controller)
-               (test-assert (and (equal (terminal-ui-program-status active) '(:error nil))
-                                 (eq (terminal-ui-prompt-marker-state active) ':input))
-                            "a failed continuation reports error without an OSC 133 execution block")))
+               (test-assert (equal (terminal-ui-program-status active) '(:error nil))
+                            "a failed continuation reports error")))
         (application-input-controller-stop controller)
         (tool-registry-close-runtime-state (application-tool-registry application))
         (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))))

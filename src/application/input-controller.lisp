@@ -174,31 +174,16 @@
     :accessor      application-input-controller-active-promoted-steering-p
     :type          boolean
     :documentation "Whether the active queued message came from the steering prefix.")
-   (active-work-interactive-p
-    :initform      nil
-    :accessor      application-input-controller-active-work-interactive-p
-    :type          boolean
-    :documentation "Whether ACTIVE-WORK came from the interactive prompt queue.")
-   (prompt-marker-work-p
-    :initform      nil
-    :accessor      application-input-controller-prompt-marker-work-p
-    :type          boolean
-    :documentation "Whether current work emitted an OSC 133 execution-start marker.")
-   (prompt-marker-status
+   (work-status
     :initform      0
-    :accessor      application-input-controller-prompt-marker-status
+    :accessor      application-input-controller-work-status
     :type          (integer 0)
-    :documentation "The completion status for current marked prompt work.")
+    :documentation "The status of the current work: 0, 1 after a failure or 130 after a cancellation.")
    (completed-turn-p
     :initform      nil
     :accessor      application-input-controller-completed-turn-p
     :type          boolean
     :documentation "Whether current work completed an ordinary model turn.")
-   (prompt-marker-reopen-p
-    :initform      nil
-    :accessor      application-input-controller-prompt-marker-reopen-p
-    :type          boolean
-    :documentation "Whether current work may open the next semantic prompt block.")
    (pending-snapshot-identifier
     :initform      nil
     :accessor      application-input-controller-pending-snapshot-identifier
@@ -1635,62 +1620,13 @@ If REQUIRE-ACTIVE-P is true, require an active turn."
   "Return true when RESULT denotes a failed user interaction."
   (not (null (member result '(:aborted :failed) :test #'eq))))
 
-(-> application-input-controller--open-prompt-if-ready
-    (application-input-controller)
-    boolean)
-(defun application-input-controller--open-prompt-if-ready (controller)
-  "Open CONTROLLER's prompt block whenever it still accepts terminal input."
-  (let ((ready-p
-          (with-lock-held ((application-input-controller-lock controller))
-            (not (application-input-controller-stopping-p controller)))))
-    (and ready-p
-         (terminal-ui-open-prompt-block
-          (application-ui
-           (application-input-controller-application controller))))))
-
-(-> application-input-controller--call-with-responsive-prompt-block
-    (application-input-controller function)
-    t)
-(defun application-input-controller--call-with-responsive-prompt-block
-    (controller function)
-  "Call FUNCTION in one prompt block unless another interaction already executes."
-  (let* ((ui
-           (application-ui
-            (application-input-controller-application controller)))
-         (marker-p nil)
-         (status   0)
-         (reopen-p t)
-         (result   nil))
-    (application-input-controller--open-prompt-if-ready controller)
-    (setf marker-p (terminal-ui-start-prompt-execution ui))
-    (unwind-protect
-         (handler-case
-             (progn
-               (setf result (funcall function))
-               (when (application-input-controller--prompt-result-failure-p
-                      result)
-                (setf status (if (eq result ':aborted) 130 1)))
-               result)
-           (serious-condition (condition)
-             (setf status (if (typep condition 'application-turn-cancelled) 130 1)
-                   reopen-p (typep condition 'application-turn-cancelled))
-             (error condition)))
-      (when marker-p
-        (terminal-ui-finish-prompt-block ui status)
-        (when reopen-p
-          (application-input-controller--open-prompt-if-ready controller))))))
-
 (-> application-input-controller--run-responsive-lisp
     (application-input-controller string &key (:interactive-p boolean))
     keyword)
 (defun application-input-controller--run-responsive-lisp (controller source &key (interactive-p t))
   "Execute immediate local Lisp SOURCE with the submitting caller's interaction policy."
-  (flet ((run ()
-           (application-run-lisp-input
-            (application-input-controller-application controller) source :interactive-p interactive-p)))
-    (if interactive-p
-        (application-input-controller--call-with-responsive-prompt-block controller #'run)
-        (run))))
+  (application-run-lisp-input
+   (application-input-controller-application controller) source :interactive-p interactive-p))
 
 (-> application-input-controller--picker-command (application-input-controller string) (option keyword))
 (defun application-input-controller--picker-command (controller source)
@@ -1976,20 +1912,17 @@ Call FUNCTION and return the values."
     (application-input-controller (or string user-message-input) keyword) keyword)
 (defun application-input-controller--select-picker (controller input picker)
   "Read PICKER now and defer recording if the choices were queued."
-  (application-input-controller--call-with-responsive-prompt-block
-   controller
-   (lambda ()
-     (multiple-value-bind (result evaluation)
-         (application-input-controller--call-with-picker
-           controller (lambda () (application-input-controller--stage-picker controller input picker))
-           :submission-id (getf (user-message-input-submission input) :id))
-       (if (eq result ':deferred)
-           ':deferred
-           (application-input-controller--finish-picker
-            controller input
-            (if (eq result ':aborted)
-                (application-lisp-evaluation-create :status ':aborted)
-                evaluation)))))))
+  (multiple-value-bind (result evaluation)
+      (application-input-controller--call-with-picker
+        controller (lambda () (application-input-controller--stage-picker controller input picker))
+        :submission-id (getf (user-message-input-submission input) :id))
+    (if (eq result ':deferred)
+        ':deferred
+        (application-input-controller--finish-picker
+         controller input
+         (if (eq result ':aborted)
+             (application-lisp-evaluation-create :status ':aborted)
+             evaluation)))))
 
 (-> application-input-controller--vault-input-p
     ((or string user-message-input))
@@ -2688,8 +2621,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
               (when (eq (first work) ':message) work)
               (application-input-controller-active-promoted-steering-p controller)
               (and (eq (first work) ':message)
-                   (plusp (application-input-controller-steering-promotion-prefix-count controller)))
-              (application-input-controller-active-work-interactive-p controller) t)
+                   (plusp (application-input-controller-steering-promotion-prefix-count controller))))
         (if (eq (first work) ':message)
             (setf (application-input-controller-active-work controller) work
                   (application-input-controller-active-work-identifier controller)
@@ -2748,8 +2680,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
                       (application-input-controller-active-promoted-steering-p controller) nil
                       (application-input-controller-running-message-work controller) nil
                       (application-input-controller-active-work controller) nil
-                      (application-input-controller-active-work-identifier controller) nil
-                      (application-input-controller-active-work-interactive-p controller) nil)
+                      (application-input-controller-active-work-identifier controller) nil)
                 (error condition)))
             (application-input-controller--observe-activation-locked controller)))))
     (when work
@@ -2812,8 +2743,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
         (persist-p       nil)
         (turn-observed-p nil))
     (with-lock-held ((application-input-controller-lock controller))
-      (setf (application-input-controller-active-work-kind controller) nil
-            (application-input-controller-active-work-interactive-p controller) nil)
+      (setf (application-input-controller-active-work-kind controller) nil)
       (loop
         (when (or (application-input-controller-failure controller)
                   (application-input-controller-stopping-p controller))
@@ -2911,10 +2841,8 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
   (let ((application    (application-input-controller-application controller))
         (clear-notice-p nil)
         (pause-notice   nil)
-        (marker-work-p  nil)
         (continuation-p nil)
-        (marker-status  0)
-        (reopen-p       nil)
+        (status         0)
         (observed-p     nil))
     (with-lock-held ((application-input-controller-lock controller))
       (sb-sys:without-interrupts
@@ -2941,20 +2869,16 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
             (setf (application-input-controller-steering-promotion-prefix-count controller)
                   (+ queued-prefix-count promoted-count))))
         (when (application-input-controller-turn-cancellation-p controller)
-          (setf (application-input-controller-prompt-marker-status controller) 130))
+          (setf (application-input-controller-work-status controller) 130))
         (setf clear-notice-p
               (application-input-controller-turn-cancellation-p controller)
-              marker-work-p
-              (application-input-controller-prompt-marker-work-p controller)
               continuation-p
               (application-input-controller--continuation-work-p
                (application-input-controller-active-work-kind controller))
-              marker-status
-              (application-input-controller-prompt-marker-status controller)
-              reopen-p
-              (application-input-controller-prompt-marker-reopen-p controller))
+              status
+              (application-input-controller-work-status controller))
         (when (and (application-input-controller-completed-turn-p controller)
-                   (zerop marker-status)
+                   (zerop status)
                    (application-input-controller-project-adaptation-offer-p controller)
                    (application--project-adaptation-offer-idle-locked-p application controller))
           (deque-push-back (application-input-controller-work-items controller)
@@ -2962,7 +2886,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
           (setf (application-input-controller-project-adaptation-offer-p controller) nil))
         (setf observed-p (not (null (application-input-controller--turn-observation controller))))
         (when observed-p
-          (setf (application-input-controller-turn-exit-status controller) marker-status))
+          (setf (application-input-controller-turn-exit-status controller) status))
         (setf (application-input-controller-active-p controller) nil
               (application-input-controller-active-work-kind controller) nil
               (application-input-controller-running-message-work controller) nil
@@ -2970,11 +2894,8 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
               (application-input-controller-active-work-identifier controller) nil
               (application-input-controller-active-promoted-steering-p controller) nil
               (application-input-controller-primary-steering-opened-p controller) nil
-              (application-input-controller-active-work-interactive-p controller) nil
-              (application-input-controller-prompt-marker-work-p controller) nil
-              (application-input-controller-prompt-marker-status controller) 0
+              (application-input-controller-work-status controller) 0
               (application-input-controller-completed-turn-p controller) nil
-              (application-input-controller-prompt-marker-reopen-p controller) nil
               (application-input-controller-turn-cancellation-p controller) nil
               (application-input-controller-exact-turn-cancellation-p controller) nil
               (application-input-controller--turn-cancellation-delivery controller) nil
@@ -3009,11 +2930,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
              (application-input-controller-application controller))))
       (when (and ui continuation-p)
         (terminal-ui-report-program-status
-         ui (terminal--program-status-outcome marker-status)))
-      (when (and ui marker-work-p)
-        (terminal-ui-finish-prompt-block ui marker-status))
-      (when (and ui reopen-p)
-        (application-input-controller--open-prompt-if-ready controller))))
+         ui (terminal--program-status-outcome status)))))
   nil)
 
 (-> application-input-controller-stop (application-input-controller) null)
@@ -3037,10 +2954,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
            (application-input-controller-running-message-work controller) nil
            (application-input-controller-active-work controller) nil
            (application-input-controller-active-work-identifier controller) nil
-           (application-input-controller-active-work-interactive-p controller) nil
-           (application-input-controller-prompt-marker-work-p controller) nil
-           (application-input-controller-prompt-marker-status controller) 0
-           (application-input-controller-prompt-marker-reopen-p controller) nil
+           (application-input-controller-work-status controller) 0
            (application-input-controller-pending-snapshot-identifier controller) nil
            (application-input-controller-vault-capture-identifiers controller) nil
            (application-input-controller-steering-promotion-prefix-count controller) 0
@@ -3186,42 +3100,27 @@ user model turn, while retaining cancellation and error presentation."
       :goal-continuations-p            goal-continuations-p))
    :fatal-agent-loop-errors-p fatal-agent-loop-errors-p))
 
-(-> application-input-controller--interactive-prompt-work-p (list) boolean)
-(defun application-input-controller--interactive-prompt-work-p (work)
-  "Return true when WORK represents one foreground user interaction."
-  (not (null (member (first work) '(:lisp :message) :test #'eq))))
-
 (-> application-input-controller--begin-prompt-work
     (application-input-controller list)
     null)
 (defun application-input-controller--begin-prompt-work (controller work)
-  "Initialize prompt-marker state and begin execution for interactive WORK."
-  (setf (application-input-controller-prompt-marker-work-p controller) nil
-        (application-input-controller-prompt-marker-status controller) 0
-        (application-input-controller-completed-turn-p controller) nil
-        (application-input-controller-prompt-marker-reopen-p controller) t)
+  "Reset the status of CONTROLLER for WORK and report continuation work as working."
+  (setf (application-input-controller-work-status controller) 0
+        (application-input-controller-completed-turn-p controller) nil)
   (when (application-input-controller--continuation-work-p (first work))
     (let* ((application (application-input-controller-application controller))
            (ui          (and (slot-boundp application 'ui) (application-ui application))))
       (when ui
         (terminal-ui-report-program-status ui ':working))))
-  (when (and
-         (application-input-controller-active-work-interactive-p controller)
-         (application-input-controller--interactive-prompt-work-p work))
-    (application-input-controller--open-prompt-if-ready controller)
-    (setf (application-input-controller-prompt-marker-work-p controller)
-          (terminal-ui-start-prompt-execution
-           (application-ui
-            (application-input-controller-application controller)))))
   nil)
 
 (-> application-input-controller--record-prompt-result
     (application-input-controller t)
     null)
 (defun application-input-controller--record-prompt-result (controller result)
-  "Record RESULT's completion status for CONTROLLER's current prompt block."
+  "Record the status of RESULT for the current work of CONTROLLER."
   (when (application-input-controller--prompt-result-failure-p result)
-    (setf (application-input-controller-prompt-marker-status controller)
+    (setf (application-input-controller-work-status controller)
           (if (eq result ':aborted) 130 1)))
   nil)
 
@@ -3230,11 +3129,9 @@ user model turn, while retaining cancellation and error presentation."
     null)
 (defun application-input-controller--record-prompt-condition
     (controller condition)
-  "Record escaping CONDITION and whether cancellation may reopen the next prompt."
-  (setf (application-input-controller-prompt-marker-status controller)
-        (if (typep condition 'application-turn-cancelled) 130 1)
-        (application-input-controller-prompt-marker-reopen-p controller)
-        (typep condition 'application-turn-cancelled))
+  "Record the status of escaping CONDITION for the current work of CONTROLLER."
+  (setf (application-input-controller-work-status controller)
+        (if (typep condition 'application-turn-cancelled) 130 1))
   nil)
 
 (-> application-input-controller--native-work (list) (option application-native-work))
@@ -3348,12 +3245,12 @@ If ORDINARY-P is true, record prompt status and report queue idleness."
           (when (eq work (application-input-controller-running-message-work controller))
             (setf (application-input-controller-running-message-work controller) nil)
             (when (application-input-controller-turn-cancellation-p controller)
-              (setf (application-input-controller-prompt-marker-status controller) 130))
+              (setf (application-input-controller-work-status controller) 130))
             (when (application-input-controller-exact-turn-cancellation-p controller)
               (setf (application-input-controller-active-work controller) nil
                     (application-input-controller-active-work-identifier controller) nil
                     retire-p t)))
-          (values (case (application-input-controller-prompt-marker-status controller)
+          (values (case (application-input-controller-work-status controller)
                     (130
                      ':cancelled)
                     (1

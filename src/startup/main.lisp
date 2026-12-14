@@ -346,8 +346,6 @@ exit reason of the controller."
                       (with-terminal-ui-locked (ui)
                         (setf (terminal-ui-live-output-suspended-p ui) nil)
                         (terminal-ui--paint-live ui)))
-                    (application-input-controller--open-prompt-if-ready
-                     input-controller)
                     (application-conversation-maintenance-start application :resume-p resume-p)
                     ;; A channel served for a message, or opened while
                     ;; messages waited, reads them now.

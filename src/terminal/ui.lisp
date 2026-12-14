@@ -2660,19 +2660,6 @@ indicator with a completion marker."
           (clinedi:program-status-records-reset set))))
   nil)
 
-(-> terminal-ui-replay-job-statuses (terminal-ui) null)
-(defun terminal-ui-replay-job-statuses (ui)
-  "Restore working job records after a semantic prompt expires active records."
-  (with-terminal-ui-locked (ui)
-    (let ((terminal (terminal-ui-terminal ui)))
-      (when (terminal-interactive-p terminal)
-        (let ((controls (clinedi:program-status-records-replay
-                         (terminal-ui-job-status-records ui))))
-          (when (plusp (length controls))
-            (terminal--write terminal controls)
-            (terminal-flush terminal))))))
-  nil)
-
 (defgeneric terminal-ui-report-program-status (ui state &key kind)
   (:documentation
    "Report the root program STATE, and the KIND of a blocked one, to UI's terminal."))
@@ -2853,77 +2840,6 @@ lifecycle cleanup belong to Clinedi. HINT accepts text or styled spans."
           (if (stringp selected) selected (value selected)))))))
 
 
-;;; Semantic prompt blocks
-
-(defgeneric terminal-ui-open-prompt-block (ui)
-  (:documentation
-   "Open a semantic prompt block in UI's terminal."))
-
-(defmethod terminal-ui-open-prompt-block ((ui terminal-ui))
-  "Emit semantic prompt boundaries and restore independent active job reports."
-  (with-terminal-ui-locked (ui)
-    (let ((terminal (terminal-ui-terminal ui)))
-      (when (and (terminal-ui-started-p ui)
-                 (terminal-ui-fullscreen-p ui)
-                 (terminal-interactive-p terminal)
-                 (not (fullscreen-terminal-ui-active-p ui)))
-        ;; Re-enter after a detached foreground releases the alternate buffer.
-        (terminal-ui-fullscreen-enter ui)
-        (terminal-ui--paint-live ui))
-      (when (and (terminal-ui-started-p ui)
-                 (terminal-interactive-p terminal)
-                 (not (terminal-ui-fullscreen-p ui))
-                 (eq (terminal-ui-prompt-marker-state ui) ':closed))
-        (live-region-suspend (terminal-ui-live-region ui))
-        (terminal-write-prompt-marker terminal ':prompt-start)
-        (terminal-ui-replay-job-statuses ui)
-        (setf (terminal-ui-prompt-marker-state ui) ':prompt)
-        (terminal-ui--paint-live ui)
-        (terminal-write-prompt-marker terminal ':input-start)
-        (setf (terminal-ui-prompt-marker-state ui) ':input)
-        t))))
-
-(defgeneric terminal-ui-start-prompt-execution (ui)
-  (:documentation
-   "Mark the start of execution for UI's current prompt block."))
-
-(defmethod terminal-ui-start-prompt-execution ((ui terminal-ui))
-  "Emit one execution-start boundary for UI's current input block."
-  (with-terminal-ui-locked (ui)
-    (let ((terminal (terminal-ui-terminal ui)))
-      (when (and (terminal-ui-started-p ui)
-                 (terminal-interactive-p terminal)
-                 (or (eq (terminal-ui-prompt-marker-state ui) ':input)
-                     (and (terminal-ui-fullscreen-p ui)
-                          (eq (terminal-ui-prompt-marker-state ui) ':closed))))
-        (terminal-ui-report-program-status ui ':working)
-        (unless (terminal-ui-fullscreen-p ui)
-          (terminal-write-prompt-marker terminal ':execution-start))
-        (setf (terminal-ui-prompt-marker-state ui) ':executing)
-        t))))
-
-(defgeneric terminal-ui-finish-prompt-block (ui &optional status)
-  (:documentation
-   "Close UI's executing prompt block with STATUS."))
-
-(defmethod terminal-ui-finish-prompt-block ((ui terminal-ui) &optional (status 0))
-  "Emit one completion boundary with STATUS for UI's executing prompt block."
-  (with-terminal-ui-locked (ui)
-    (let ((terminal (terminal-ui-terminal ui)))
-      (when (and (terminal-ui-started-p ui)
-                 (terminal-interactive-p terminal)
-                 (or (eq (terminal-ui-prompt-marker-state ui) ':executing)
-                     (member (first (terminal-ui-program-status ui)) '(:working :blocked))))
-        (terminal-ui-report-program-status
-         ui (terminal--program-status-outcome status))
-        (when (and (not (terminal-ui-fullscreen-p ui))
-                   (eq (terminal-ui-prompt-marker-state ui) ':executing))
-          (terminal-write-prompt-marker terminal ':command-finished
-                                        (if (= status 130) 1 status)))
-        (setf (terminal-ui-prompt-marker-state ui) ':closed)
-        t))))
-
-
 ;;;; -- Public UI Lifecycle and Events --
 
 (-> terminal-ui--enter-theme (terminal-ui) null)
@@ -3018,14 +2934,9 @@ logical theme installed and the physical frame invalid for the next repaint."
                      (and (eq (first (terminal-ui-program-status ui)) ':blocked)
                           (not (eq (second (terminal-ui-program-status ui)) ':auth))))
              (terminal-ui-report-program-status ui ':error))
-           (when (and (not (terminal-ui-fullscreen-p ui))
-                      (eq (terminal-ui-prompt-marker-state ui) ':executing))
-             (terminal-write-prompt-marker
-              (terminal-ui-terminal ui) ':command-finished 1))
            (unless (terminal-ui-fullscreen-p ui)
              (live-region-dismiss (terminal-ui-live-region ui))))
       (setf (terminal-ui-started-p ui) nil
-            (terminal-ui-prompt-marker-state ui) ':closed
             (terminal-ui-notice ui) nil
             (terminal-ui-notice-deadline ui) nil
             (terminal-ui-live-output-suspended-p ui) nil)

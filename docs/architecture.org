@@ -494,10 +494,7 @@ group and prefix through result and job completion updates. History replay
 merges outcome fields into invocation metadata before rendering.
 
 - Reasoning previews enter scrollback only once finalized
-- Autolith provides semantic styling, candidate policy, terminal mode, and
-  emits OSC 133 prompt blocks
-- OSC 133: =A= and =B= precede input, =C= starts execution, =D;STATUS=
-  closes execution.
+- Autolith provides semantic styling, candidate policy and terminal mode
 - OSC 0: the interactive window title is =autolith - PATH=. Autolith writes
   it at UI start, after channel attachment, and after =(cwd "PATH")=.
 - OSC 7501: =protocol.lisp= encodes the root program-status report; =ui.lisp=
