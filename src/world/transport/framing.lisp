@@ -186,14 +186,23 @@
 
              (read-string-value ()
                "Read a string with quote and backslash escapes."
-               (with-output-to-string (stream)
+               (let ((start   index)
+                     (escapes 0))
                  (loop for character = (take-character)
                        until (char= character #\")
                        do (when (char= character #\\)
-                           (setf character (take-character))
-                           (unless (find character '(#\" #\\))
-                             (world-frame--fail ':syntax)))
-                          (write-char character stream))))
+                            (unless (find (take-character) '(#\" #\\))
+                              (world-frame--fail ':syntax))
+                            (incf escapes)))
+                 (let ((end (1- index)))
+                   (if (zerop escapes)
+                       (subseq source start end)
+                       (let ((value (make-string (- end start escapes))))
+                         (loop for input from start below end
+                               for output from 0
+                               do (when (char= (char source input) #\\) (incf input))
+                                  (setf (char value output) (char source input)))
+                         value)))))
 
              (charge (depth)
                "Charge one wire list or atom at DEPTH."

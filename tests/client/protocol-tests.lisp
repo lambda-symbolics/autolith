@@ -21,6 +21,11 @@
          (second  (client-protocol-tests--raw-frame "(:reply :id 7 :result nil)"))
          (input   (flexi-streams:make-in-memory-input-stream
                    (concatenate '(vector (unsigned-byte 8)) first second))))
+    (dolist (case '((t 12 2) (nil 8 2)))
+      (destructuring-bind (header-p octets values) case
+        (test-assert (equal (list octets values)
+                            (multiple-value-list (world-frame-size '(:state) :header-p header-p)))
+                     "Measurement returns exactly the byte size and value count.")))
     (test-assert (and (= (world-frame-size message) (length first))
                       (= (world-frame-size message :header-p nil) (- (length first) 4)))
                  "Measurement counts escaped UTF-8 bytes with the requested header.")
@@ -39,9 +44,36 @@
            (packet  (list :state keyword)))
       (test-assert (equal packet (world-frame-decode (world-frame-encode packet)))
                    "Keyword names longer than numeric tokens round-trip within the frame bound."))
+    (dolist (pattern '("x" "É水𐐷" "\"\\"))
+      (dolist (repetitions '(0 1 257 4096))
+        (let* ((storage (with-output-to-string (stream)
+                          (write-string "ab" stream)
+                          (dotimes (index repetitions) (write-string pattern stream))
+                          (write-string "cd" stream)))
+               (value   (make-array (* repetitions (length pattern))
+                                    :element-type           'character
+                                    :displaced-to           storage
+                                    :displaced-index-offset 2))
+               (message (list :reply :result value))
+               (literal (client-protocol-tests--raw-frame
+                         (with-standard-io-syntax (format nil "(:reply :result ~S)" value)))))
+          (test-assert (equalp literal (world-frame-encode message))
+                       "Displaced strings have the exact bytes of independently escaped literals.")
+          (test-assert (equal message (world-frame-decode literal))
+                       "Empty, Unicode and escaped strings decode at different lengths."))))
+    (dolist (bytes '(#(128) #(192 128) #(224 128 128) #(237 160 128)
+                     #(244 144 128 128) #(245 128 128 128) #(226 130) #(226 40 161)))
+      (let ((frame (client-protocol-tests--raw-frame
+                    (format nil "(:reply :result ~S)" (make-string (length bytes) :initial-element #\x)))))
+        (replace frame bytes :start1 (- (length frame) 2 (length bytes)))
+        (test-assert (eq ':encoding
+                         (handler-case (world-frame-decode frame)
+                           (world-frame-error (condition) (world-frame-error-reason condition))))
+                     "Invalid UTF-8 in quoted strings fails with an encoding condition.")))
     (dolist (bytes (append '(#(0 0) #(0 0 0 0) #(255 255 255 255) #(0 0 0 2 40) #(0 0 0 1 255))
                           (mapcar #'client-protocol-tests--raw-frame
                                   '("(\"unclosed)" "(:state . nil)" "(:state) (:state)" "(:state 1/0)"
+                                    "(:reply :result \"\\q\")" "(:reply :result \"\\\")"
                                     "(:state #\\x)" "(:state 'x)" "(:state common-lisp:t)"
                                     "(:state :)" "(::state)"
                                     "(:state :|state|)" "(:state :state.foo)" "(:state :ſtate)"))))
