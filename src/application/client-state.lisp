@@ -41,7 +41,7 @@
   "Return the objective and status of the current mission goal."
   (let ((goal (application-goal application)))
     (when (mission-goal-p goal)
-      (list :objective     (bounded-string (getf goal :objective) :limit 4096)
+      (list :objective     (getf goal :objective)
             :status        (getf goal :status)
             :kind          ':mission
             :created-at    (getf goal :created-at)
@@ -73,22 +73,20 @@
                            for id = (getf (application-input-controller--work-submission work) :id)
                            when (and id (input-work-editable-p work))
                              collect (list :submission-id id :status status
-                                           :preview (text--bounded-ellipsis (user-message-input-text (second work)) 512))))
+                                           :preview (user-message-input-text (second work)))))
          (application-input-controller--pending-input-counts-locked controller)))
 
 (-> application-client--route-pending (client-hub t list) list)
 (defun application-client--route-pending (hub route pending)
-  "Return the counts and up to 64 editable entries per lane in the writable scope of ROUTE."
+  "Return the counts and editable entries in the writable scope of ROUTE."
   (let ((scope (and route (not (world-mux-route-watches-p route)) (application-client--route-scope route)))
         (copy  (copy-list pending)))
     (setf (getf copy :entries)
           (when scope
-            (loop with remaining = (list :queued 64 :steering 64)
-                  for entry in (getf pending :entries)
-                  for lane = (getf entry :status)
+            (loop for entry in (getf pending :entries)
                   for owner = (gethash (getf entry :submission-id) (client-hub-submissions hub))
-                  when (and (plusp (getf remaining lane)) (equal scope (getf owner :scope)))
-                    collect entry and do (decf (getf remaining lane)))))
+                  when (equal scope (getf owner :scope))
+                    collect entry)))
     copy))
 
 (-> application-client-pending-input (application &key (:recall-route t)) list)
@@ -105,10 +103,10 @@
 
 (-> application-client--activity-label ((option string) &optional string) (option string))
 (defun application-client--activity-label (text &optional fallback)
-  "Return a bounded single-line activity label, or FALLBACK if absent."
+  "Return a sanitized single-line activity label, or FALLBACK if absent."
   (let ((label (when text (sanitize-text text :single-line-p t))))
     (if (non-empty-string-p label)
-        (text--bounded-ellipsis label 160)
+        label
         fallback)))
 
 (-> application-client--activity-row (list keyword) list)
@@ -141,13 +139,13 @@
 
 (-> application-client--activities (application) list)
 (defun application-client--activities (application)
-  "Return at most 32 job and 32 child channel activities with sampled ages."
+  "Return the job and child channel activities."
   (let* ((orchestrator (application-task-presentation-orchestrator application))
          (jobs         (and orchestrator (application--live-job-activities application orchestrator)))
          (children     (application-world-child-activities application)))
     (loop for rows in (list jobs children)
           for kind in '(:job :child)
-          nconc (loop for row in rows repeat 32
+          nconc (loop for row in rows
                       collect (application-client--activity-row row kind)))))
 
 (-> application-client--activities-equal-p (list list) boolean)
@@ -227,7 +225,7 @@
                           :elapsed-ms         (when activity (task--milliseconds-between (second activity) (get-internal-real-time)))
                           :worked-seconds     (third activity)
                           :keybinds           (application-client--keybinds application configuration)
-                          :terminal-theme     (bounded-string (symbol-name (config :terminal-theme configuration)) :limit 64)
+                          :terminal-theme     (symbol-name (config :terminal-theme configuration))
                           :compacting-p       (application-compacting-p application)
                           :annealing-progress (annealing-progress-running-snapshot configuration)
                           :provider           (config :model-provider configuration)

@@ -230,7 +230,7 @@ The caller must hold the presentation lock of UI."
   "Display the public message of CONDITION in VIEW."
   (terminal-ui-append-finalized
    (channel-view-ui view) (list ':view-notice (make-identifier))
-   (terminal-failure-line (bounded-string (autolith-error-message condition) :limit 500)))
+   (terminal-failure-line (autolith-error-message condition)))
   nil)
 
 (-> channel-view--transcript-action (channel-view list) null)

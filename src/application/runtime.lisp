@@ -3831,8 +3831,7 @@ remain finalized so later conversation replay cannot duplicate streamed rows."
         :inbox-p     inbox-p
         :fast-mode-p (and (not inbox-p) (configuration-model-selected-p configuration)
                           (configuration-codex-fast-mode-active-p configuration))
-        :git-branch  (when-let ((branch (application--git-branch (config :working-directory configuration))))
-                       (text--bounded-ellipsis branch 512))))
+        :git-branch  (application--git-branch (config :working-directory configuration))))
 
 (-> application-status-state (application) list)
 (defun application-status-state (application)
