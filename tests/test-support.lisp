@@ -236,6 +236,7 @@ process-global fixture parent on exit; parallel runs need separate processes."
      :config-root              (merge-pathnames "config/" root)
      :site-config-root         site-config-root
      :model                    "gpt-6.1-sol"
+     :classifier-model         ""
      :onboarding-p             nil
      :data-root                (merge-pathnames "data/" root)
      :state-root               (merge-pathnames "state/" root)

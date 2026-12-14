@@ -1444,6 +1444,7 @@
   test-rlm-root-context-size
   test-rlm-whole-resource-views
   test-agent-configured-max-output-tokens
+  test-systemone-permission-classifier
   test-rlm-permission-classifier)
 
 (define-test-suite run-job
