@@ -566,31 +566,31 @@
                            (let ((resume-state (copy-list state)))
                              (remf resume-state :interactions)
                              (list :state resume-state :interactions (getf state :interactions)))))))
-        (multiple-value-bind (history record-sequence)
-            (if resumed-p
-                (values nil (application-transcript--through application))
-                (application-client-history-snapshot
-                 application :world world
-                 :frame-function    (lambda (snapshot through)
-                                      (list :reply  :id (world-mux-route-request-id route)
-                                            :result (make-cut snapshot through)))))
-          (let ((cut (make-cut history record-sequence)))
-            (world-frame-size (list :reply :id (world-mux-route-request-id route) :result cut))
-            (unless (funcall commit-function
-                             (lambda ()
-                               (world-mux-route-commit
-                                route cut :replay                   replay
-                                          :ready-cursor             watermark
-                                          :unexpected-loss-function (lambda ()
-                                                                      (application-client-cancel-route-submissions
-                                                                       application route))
-                                          :cleanup-function         (lambda (reason)
-                                                                      (client-hub--route-cleanup application route reason)))))
-              (return-from application-client--subscribe-locked nil))
-            (client-hub--note-state-activities-locked hub state)
-            (push route (client-hub-routes hub))
-            (application-interactions-admission-changed-locked application)
-            t))))))
+        (let ((cut nil))
+          (if resumed-p
+              (progn
+                (setf cut (make-cut nil (application-transcript--through application)))
+                (world-frame-size (list :reply :id (world-mux-route-request-id route) :result cut)))
+              (application-client-history-snapshot
+               application :world world
+               :frame-function    (lambda (snapshot through)
+                                    (setf cut (make-cut snapshot through))
+                                    (list :reply :id (world-mux-route-request-id route) :result cut))))
+          (unless (funcall commit-function
+                           (lambda ()
+                             (world-mux-route-commit
+                              route cut :replay                   replay
+                                        :ready-cursor             watermark
+                                        :unexpected-loss-function (lambda ()
+                                                                    (application-client-cancel-route-submissions
+                                                                     application route))
+                                        :cleanup-function         (lambda (reason)
+                                                                    (client-hub--route-cleanup application route reason)))))
+            (return-from application-client--subscribe-locked nil))
+          (client-hub--note-state-activities-locked hub state)
+          (push route (client-hub-routes hub))
+          (application-interactions-admission-changed-locked application)
+          t)))))
 
 (-> application-client-subscribe
     (application &key (:route t) (:epoch t) (:cursor t) (:commit-function function)) boolean)
