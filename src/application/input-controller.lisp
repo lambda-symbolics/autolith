@@ -729,54 +729,58 @@ true if the lock of CONTROLLER is also held."
         :steering (deque-count (application-input-controller-steering-items controller))
         :applying (deque-count (application-input-controller-pending-apply-items controller))))
 
+(-> application-input-controller--capture-counts-locked (application-input-controller) list)
+(defun application-input-controller--capture-counts-locked (controller)
+  "Return detached pending counts and terminal previews."
+  (let ((counts      (application-client--pending-locked controller))
+        (application (application-input-controller-application controller)))
+    (when-let ((identifier (getf counts :active-submission-id)))
+      (setf (getf counts :active-submission-id) (copy-seq identifier)))
+    (setf (getf counts :entries)
+          (loop for entry in (getf counts :entries)
+                collect (list :submission-id (copy-seq (getf entry :submission-id))
+                              :status        (getf entry :status)
+                              :preview       (copy-seq (getf entry :preview)))))
+    (list :counts counts
+          :ui     (when (slot-boundp application 'ui) (application-ui application))
+          :steering-inputs
+          (mapcar (lambda (input) (copy-seq (user-message-input-text (input-steering-content input))))
+                  (deque->list (application-input-controller-steering-items controller)))
+          :queued-inputs
+          (loop for work in (deque->list (application-input-controller-work-items controller))
+                for input = (second work)
+                when (typep input '(or string user-message-input))
+                  collect (copy-seq (user-message-input-text input))))))
+
 (-> application-input-controller--publish-counts
-    (application-input-controller)
-    null)
-(defun application-input-controller--publish-counts (controller)
-  "Publish detached pending input previews and durable state in generation order."
-  (let ((generation          nil)
-        (counts              nil)
-        (counts-ready-p      nil)
-        (ui                  nil)
-        (steering-inputs     nil)
-        (queued-inputs       nil)
+    (application-input-controller &key (:generation (option (integer 1))) (:notification list)) null)
+(defun application-input-controller--publish-counts (controller &key generation notification)
+  "Publish pending previews in generation order.
+If GENERATION is supplied, publish the committed NOTIFICATION without persisting again."
+  (let ((counts-ready-p      nil)
         (pending-publication nil))
-    (with-lock-held ((application-input-controller-lock controller))
-      (setf generation
-            (application-input-controller--next-publication-generation-locked
-             controller)
-            counts
-            (application-client--pending-locked controller)
-            ui
-            (application-ui
-             (application-input-controller-application controller))
-            steering-inputs
-            (mapcar (lambda (input)
-                        (copy-seq (user-message-input-text (input-steering-content input))))
-                    (deque->list
-                     (application-input-controller-steering-items controller)))
-            queued-inputs
-            (loop for work in
-                  (deque->list
-                   (application-input-controller-work-items controller))
-                  for input = (second work)
-                  when (typep input '(or string user-message-input))
-                    collect (copy-seq (user-message-input-text input)))
-            pending-publication
-            (unless (application-input-controller-stopping-p controller)
-              (application-input-controller--capture-pending-publication-locked
-               controller generation t))))
+    (unless generation
+      (with-lock-held ((application-input-controller-lock controller))
+        (setf generation
+              (application-input-controller--next-publication-generation-locked controller)
+              notification
+              (application-input-controller--capture-counts-locked controller)
+              pending-publication
+              (unless (application-input-controller-stopping-p controller)
+                (application-input-controller--capture-pending-publication-locked controller generation t)))))
     (with-lock-held ((application-input-controller-publication-lock controller))
       (let ((durable-p (or (not pending-publication)
                            (application-input-controller--publish-pending-publication-locked
                             controller pending-publication nil))))
-        (when (> generation (application-input-controller-published-ui-generation controller))
+        (when (and (> generation (application-input-controller-published-ui-generation controller))
+                   (>= generation (application-input-controller-published-pending-generation controller)))
           (setf (application-input-controller-published-ui-generation controller) generation
                 counts-ready-p durable-p)
-          (when ui
-            (terminal-ui-set-pending-inputs ui steering-inputs queued-inputs)))))
+          (when-let ((ui (getf notification :ui)))
+            (terminal-ui-set-pending-inputs
+             ui (getf notification :steering-inputs) (getf notification :queued-inputs))))))
     (when counts-ready-p
-      (application-client-note-pending-input controller generation counts)))
+      (application-client-note-pending-input controller generation (getf notification :counts))))
   (client-hub-note-change (application-client-hub (application-input-controller-application controller)))
   nil)
 

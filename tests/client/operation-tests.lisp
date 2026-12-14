@@ -131,6 +131,136 @@
                             (format nil "The result, presentation and settlement are correct for ~A ~A." lane mode))))))))))
   nil)
 
+(-> client-operation-tests--with-queued-input (function) t)
+(defun client-operation-tests--with-queued-input (function)
+  "Call FUNCTION with an application and controller containing three owned inputs."
+  (with-test-configuration (configuration)
+    (let* ((conversation (conversation-create configuration))
+           (application  (make-instance 'application :configuration configuration :conversation conversation :ui nil))
+           (controller   (make-instance 'application-input-controller
+                                        :application application :main-thread (current-thread)))
+           (hub          (application-client-hub application))
+           (*application-client-route*
+             (make-world-mux-route :channel-id "queue-channel"
+                                   :connection (make-world-mux-connection :scope "queue-owner"))))
+      (setf (application-input-controller application) controller
+            (application-input-controller-live-vault-sync-p controller) t
+            (application-input-controller-steering-promotion-prefix-count controller) 1)
+      (dolist (identifier '("target" "competitor" "survivor"))
+        (deque-push-back
+         (application-input-controller-work-items controller)
+         (list ':message (user-message-input-create :text      identifier
+                                                   :submission (list :id identifier :client "queue-owner" :source ':prompt))))
+        (setf (gethash identifier (client-hub-submissions hub))
+              (list :scope "queue-owner" :operation-id identifier :source ':prompt :visible-p t)))
+      (application-input-controller--publish-counts controller)
+      (funcall function application controller))))
+
+(-> test-client-queue-removal-publication () null)
+(defun test-client-queue-removal-publication ()
+  "Test that recall and cancellation persist once and publish the committed generation."
+  (dolist (operation '(:recall :cancel))
+    (dolist (scenario '(nil :snapshot :vault :competing))
+      (client-operation-tests--with-queued-input
+       (lambda (application controller)
+         (let* ((configuration (application-configuration application))
+                (conversation  (application-conversation application))
+                (pathname      (configuration-pending-inputs-path configuration (conversation-pathname conversation)))
+                (writer        (symbol-function 'snapshot-write))
+                (sync          (symbol-function 'application-recovery-input-vault--sync-pending-locked))
+                (note          (symbol-function 'application-client-note-pending-input))
+                (settle        (symbol-function 'application-client--settle-submission))
+                (generation    (application-input-controller-publication-generation controller))
+                (failure-p     (not (null (member scenario '(:snapshot :vault)))))
+                (writes        0)
+                (syncs         0)
+                (notes         0)
+                (fail-p        scenario)
+                (failed-p      nil)
+                (receipt       nil))
+           (test-call-with-function-replacements
+            (list
+             (list 'snapshot-write
+                   (lambda (target form &rest arguments)
+                     (when (equal target pathname)
+                       (incf writes)
+                       (when (eq fail-p ':snapshot)
+                         (setf fail-p nil)
+                         (error 'configuration-error :message "Injected queue snapshot failure.")))
+                     (apply writer target form arguments)))
+             (list 'application-recovery-input-vault--sync-pending-locked
+                   (lambda (&rest arguments)
+                     (incf syncs)
+                     (when (eq fail-p ':vault)
+                       (setf fail-p nil)
+                       (error 'configuration-error :message "Injected queue vault failure."))
+                     (apply sync arguments)))
+             (list 'application-client--settle-submission
+                   (lambda (target identifier outcome &rest arguments)
+                     (apply settle target identifier outcome arguments)
+                     (when (and (eq scenario ':competing) (equal identifier "target"))
+                       (setf receipt
+                             (with-lock-held ((application-input-controller-publication-lock controller))
+                               (with-lock-held ((application-input-controller-lock controller))
+                                 (multiple-value-list
+                                  (application-client--commit-queue-removal
+                                   controller (application-client--queued-submission controller "competitor"))))))
+                       (funcall settle target "competitor" ':cancelled))))
+             (list 'application-client-note-pending-input
+                   (lambda (&rest arguments)
+                     (incf notes)
+                     (let* ((lock      (application-input-controller-lock controller))
+                            (available (sb-thread:grab-mutex lock :waitp nil)))
+                       (unwind-protect
+                            (test-assert available "The controller lock is released before publishing counts.")
+                         (when available
+                           (sb-thread:release-mutex lock))))
+                     (apply note arguments))))
+            (lambda ()
+              (handler-case
+                  (ecase operation
+                    (:recall
+                     (test-assert
+                      (eq ':recalled (getf (application-client-recall application '(:input-id "target") nil) :status))
+                      "The queued input is returned to the draft."))
+                    (:cancel
+                     (test-assert
+                      (eq ':cancelled (application-client--cancel-submission application controller "target"))
+                      "The queued input is cancelled.")))
+                (configuration-error ()
+                  (setf failed-p t)))
+              (when receipt
+                (test-assert (= notes 0) "The old notification is rejected after a competing commit.")
+                (application-input-controller--publish-counts
+                 controller :generation (first receipt) :notification (second receipt)))))
+           (test-assert (eq failure-p failed-p) "Only the injected persistence failure escapes.")
+           (test-assert (and (= writes (if scenario 2 1))
+                             (= syncs (if (member scenario '(:vault :competing)) 2 1))
+                             (= notes (if failure-p 0 1))
+                             (= (application-input-controller-publication-generation controller)
+                                (+ generation (if scenario 2 1))))
+                        "Each committed removal or rollback persists once.")
+           (test-assert (and (= (application-input-controller-steering-promotion-prefix-count controller)
+                               (if failure-p 1 0))
+                             (eq failure-p
+                                 (not (null (gethash "target" (client-hub-submissions
+                                                               (application-client-hub application)))))))
+                        "The promotion prefix and settlement agree with the committed removal.")
+           (multiple-value-bind (form complete-p) (snapshot-read pathname)
+             (let* ((state    (input-state-from-form form (conversation-identifier conversation)))
+                    (texts    (mapcar (lambda (work) (user-message-input-text (second work)))
+                                      (getf state :work-items)))
+                    (expected (cond
+                                (failure-p
+                                 '("target" "competitor" "survivor"))
+                                (receipt
+                                 '("survivor"))
+                                (t
+                                 '("competitor" "survivor")))))
+               (test-assert (and complete-p (equal texts expected))
+                            "The durable queue contains the committed inputs in order."))))))))
+  nil)
+
 (-> test-client-operation-admission () null)
 (defun test-client-operation-admission ()
   "Test that clients can invoke explicit commands without opening a picker."

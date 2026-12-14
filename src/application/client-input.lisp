@@ -346,40 +346,45 @@ pending Lisp execution for IDENTIFIER."
       (decf (application-input-controller-steering-promotion-prefix-count controller))))
   nil)
 
-(-> application-client--persist-queue-locked (application-input-controller) boolean)
-(defun application-client--persist-queue-locked (controller)
-  "Capture and persist the next pending-input snapshot."
+(-> application-client--persist-queue-locked
+    (application-input-controller &key (:generation (option (integer 1)))) boolean)
+(defun application-client--persist-queue-locked (controller &key generation)
+  "Capture and persist pending input at GENERATION, or allocate the next generation."
   (when-let ((publication (application-input-controller--capture-pending-publication-locked
-                           controller (application-input-controller--next-publication-generation-locked controller) t)))
+                           controller (or generation (application-input-controller--next-publication-generation-locked controller))
+                           t)))
     (application-input-controller--publish-pending-publication-locked
      controller publication t :controller-locked-p t)))
 
-(-> application-client--commit-queue-removal (application-input-controller list) null)
+(-> application-client--commit-queue-removal
+    (application-input-controller list) (values (integer 1) list))
 (defun application-client--commit-queue-removal (controller entry)
-  "Remove ENTRY from the queue. Persist the removal if the entry is not being applied.
-
-If the removal fails, restore the original queue position."
-  (let ((prefix      (application-input-controller-steering-promotion-prefix-count controller))
-        (snapshot    (application-input-controller-pending-snapshot-identifier controller))
-        (captures    (application-input-controller-vault-capture-identifiers controller))
-        (committed-p nil))
+  "Remove ENTRY and return the committed generation and detached notification.
+Persist the removal unless ENTRY is being applied. Restore the queue on failure."
+  (let ((prefix       (application-input-controller-steering-promotion-prefix-count controller))
+        (snapshot     (application-input-controller-pending-snapshot-identifier controller))
+        (captures     (application-input-controller-vault-capture-identifiers controller))
+        (generation   (application-input-controller--next-publication-generation-locked controller))
+        (notification nil)
+        (committed-p  nil))
     ;; The caller holds the publication and controller locks through removal and persistence.
     (application-client--remove-queued controller entry)
     (unwind-protect
          (progn
+           (setf notification (application-input-controller--capture-counts-locked controller))
            (unless (or (eq (getf entry :lane) ':applying)
-                       (application-client--persist-queue-locked controller))
+                       (application-client--persist-queue-locked controller :generation generation))
              (world-mux-reject ':busy "Pending input cannot be saved in this channel."))
            (setf committed-p t)
-           (sb-thread:condition-broadcast (application-input-controller-condition-variable controller)))
+           (sb-thread:condition-broadcast (application-input-controller-condition-variable controller))
+           (values generation notification))
       (unless committed-p
         (deque-insert (getf entry :queue) (getf entry :index) (getf entry :item))
         (setf (application-input-controller-steering-promotion-prefix-count controller) prefix
               (application-input-controller-pending-snapshot-identifier controller)     snapshot
               (application-input-controller-vault-capture-identifiers controller)       captures)
         ;; A vault failure can follow a successful pending snapshot write.
-        (application-client--persist-queue-locked controller))))
-  nil)
+        (application-client--persist-queue-locked controller)))))
 
 (-> application-client--owned-submission-locked
     (client-hub string &key (:id (option string)) (:operation-id (option string))) (option string))
@@ -529,11 +534,13 @@ Include RESULT if supplied and encodable, or a public result delivery error."
   "Cancel exact IDENTIFIER after ownership was checked. Return NIL after the cancellation cut."
   (when (application-input-controller-cancel-submission-picker controller identifier)
     (return-from application-client--cancel-submission ':cancelling))
-  (let ((removed-p  nil)
-        (delivery-p nil)
-        (source-p   nil)
-        (active     nil)
-        (native     nil))
+  (let ((removed-p    nil)
+        (delivery-p   nil)
+        (source-p     nil)
+        (active       nil)
+        (native       nil)
+        (generation   nil)
+        (notification nil))
     ;; Hold both locks through queue removal and cancellation of pending delivery.
     (with-lock-held ((application-input-controller-publication-lock controller))
       (with-lock-held ((application-input-controller-lock controller))
@@ -542,7 +549,8 @@ Include RESULT if supplied and encodable, or a public result delivery error."
             (setf active work)))
         (unless active
           (when-let ((entry (application-client--queued-submission controller identifier)))
-            (application-client--commit-queue-removal controller entry)
+            (multiple-value-setq (generation notification)
+              (application-client--commit-queue-removal controller entry))
             (setf removed-p t
                   native (application-input-controller--native-work (getf entry :item))))
           (setf delivery-p (application-client--request-delivery-cancellation
@@ -554,7 +562,8 @@ Include RESULT if supplied and encodable, or a public result delivery error."
         (if native
             (application-input-controller--settle-native-work controller native :outcome ':cancelled)
             (application-client--settle-submission application identifier ':cancelled)))
-      (handler-case (application-input-controller--publish-counts controller)
+      (handler-case (application-input-controller--publish-counts
+                     controller :generation generation :notification notification)
         (error ()
           nil)))
     (cond
@@ -614,12 +623,14 @@ Use the largest request ID if REQUEST-ID is absent."
       (world-mux-reject ':invalid-arguments "Recall requires an input identity."))
     (unless (application-client--owned-submission application :id identifier)
       (world-mux-reject ':not-found "No pending work matches the requested input."))
-    (let* ((entry     (with-lock-held ((application-input-controller-lock controller))
-                        (application-client--queued-submission controller identifier :recall-p t)))
-           (input     (getf entry :input))
-           (uploads   nil)
-           (reply     nil)
-           (removed-p nil))
+    (let* ((entry        (with-lock-held ((application-input-controller-lock controller))
+                           (application-client--queued-submission controller identifier :recall-p t)))
+           (input        (getf entry :input))
+           (uploads      nil)
+           (reply        nil)
+           (removed-p    nil)
+           (generation   nil)
+           (notification nil))
       (unless entry
         (when (application-client--delivery-pending-p application identifier)
           (world-mux-reject ':busy "The outbox has not delivered this input yet."))
@@ -641,10 +652,12 @@ Use the largest request ID if REQUEST-ID is absent."
                  (let ((current (application-client--queued-submission controller identifier :recall-p t)))
                    (unless (and current (eq (getf current :item) (getf entry :item)))
                      (world-mux-reject ':conflict "The input moved while it was being recalled."))
-                   (application-client--commit-queue-removal controller current)
+                   (multiple-value-setq (generation notification)
+                     (application-client--commit-queue-removal controller current))
                    (setf removed-p t))))
              (application-client--settle-submission application identifier ':cancelled)
-             (handler-case (application-input-controller--publish-counts controller)
+             (handler-case (application-input-controller--publish-counts
+                            controller :generation generation :notification notification)
                (error ()
                  nil))
              reply)
