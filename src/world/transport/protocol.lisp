@@ -91,6 +91,8 @@ optional policy plist. Policies are independent of mutation and table membership
     (:recall-input (:input-id) (:subscription-id :publication) t (:lane :control :sensitive-p t))
     (:input-history (:subscription-id) (:start :before :limit))
     (:pending-input (:publication :subscription-id) (:input-id :offset :limit) nil (:lane :query :sensitive-p t))
+    (:payload-read (:payload-id :offset :subscription-id) (:release-p) nil
+     (:lane :query :input-required-p nil :sensitive-p t :during-recovery-p t))
     (:evaluate (:source) (:subscription-id) t (:sensitive-p t))
     (:evaluated (:evaluation :succeeded-p :text) (:sections :subscription-id) nil (:lane :control :server-control-p t))
     (:start-onboarding (:subscription-id) () nil (:lane :control :server-control-p t))
@@ -99,7 +101,7 @@ optional policy plist. Policies are independent of mutation and table membership
   "Channel method declarations in the same format as *WORLD-MUX-WORLD-METHODS*.")
 
 (defparameter *world-mux-capabilities*
-  '(:evaluation :evaluation-cancel :interactions :approvals :protected-interactions)
+  '(:evaluation :evaluation-cancel :interactions :approvals :protected-interactions :payload-hydration)
   "Optional capabilities negotiated in hello.")
 
 (-> world-mux--method-row (keyword) list)

@@ -980,19 +980,23 @@ and omit the records. Forward pages omit all volatile records."
   nil)
 
 (-> application-client-history-snapshot
-    (application &key (:world (option world)) (:frame-function (option function))) (values list (integer 0)))
-(defun application-client-history-snapshot (application &key world frame-function)
+    (application &key (:world (option world)) (:frame-function (option function)) (:streams list))
+    (values list (integer 0)))
+(defun application-client-history-snapshot (application &key world frame-function (streams nil streams-p))
   "Return a whole-record snapshot within the complete envelope from FRAME-FUNCTION."
   (let* ((conversation (application-conversation application))
          (scope        (application-client-history--scope conversation))
          (tail         (conversation-transcript-tail conversation))
          (through      (application-transcript--through application))
-         (seeds        (sort (loop for (nil stream) on (application-transcript-streams application) by #'cddr
-                                  collect (application-transcript--stream-record stream :active-p t))
-                            #'application-client-history--order< :key (lambda (record) (getf record :order))))
-         (streams      (getf (application-transcript--annotate
-                              (list :records seeds) :world world :channel (conversation-identifier conversation))
-                             :records)))
+         (seeds        (unless streams-p
+                         (sort (loop for (nil stream) on (application-transcript-streams application) by #'cddr
+                                     collect (application-transcript--stream-record stream :active-p t))
+                               #'application-client-history--order< :key (lambda (record) (getf record :order)))))
+         (streams      (if streams-p
+                          streams
+                          (getf (application-transcript--annotate
+                                 (list :records seeds) :world world :channel (conversation-identifier conversation))
+                                :records))))
     (multiple-value-bind (locals loss-p) (application-transcript--page-locals application scope)
       (let* ((tail-floor (if (zerop (deque-count tail))
                             (1+ through)

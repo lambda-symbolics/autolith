@@ -97,6 +97,10 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
        (application-client-recall application fields upload-store :request-id request-id))
       (:pending-input
        (application-client-pending-page application fields :request-id request-id))
+      (:payload-read
+       (unless route (world-mux-reject ':permission-denied "Attach the exact payload subscription first."))
+       (application-client--check-fields fields '(:payload-id :offset :release-p))
+       (world-mux-payload-read route fields))
       (:input-history
        (application-client--check-fields fields '(:start :before :limit))
        (unless (and (typep (getf fields :start 0) '(unsigned-byte 64))
@@ -121,18 +125,36 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
               (state         (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
                                (with-lock-held ((client-hub-lock hub))
                                  (application-client--route-state-locked application route pending-input)))))
-         (handler-case
-             (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result state))
-           (world-frame-error (condition)
-             (unless (member (world-frame-error-reason condition) '(:size :structure))
-               (error condition))
-             (setf (getf state :pending-input)
-                   (with-lock-held ((client-hub-lock hub))
-                     (unless (and (getf pending-input :entries) (client-hub-pending-input-publication hub))
-                       (error condition))
-                     (application-client--compact-pending-locked application route)))
-             (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result state))))
-         state))
+          (let ((captured-p nil)
+                (finished-p nil))
+            (unwind-protect
+                 (progn
+                   (handler-case
+                       (handler-case
+                           (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result state))
+                         (world-frame-error (condition)
+                           (unless (member (world-frame-error-reason condition) '(:size :structure))
+                             (error condition))
+                           (setf (getf state :pending-input)
+                                 (with-lock-held ((client-hub-lock hub))
+                                   (unless (and (getf pending-input :entries) (client-hub-pending-input-publication hub))
+                                     (error condition))
+                                   (application-client--compact-pending-locked application route)))
+                           (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result state))))
+                     (world-frame-error (condition)
+                       (unless (and route (getf state :interactions)
+                                    (member ':payload-hydration
+                                            (world-mux-connection-capabilities (world-mux-route-connection route)))
+                                    (member (world-frame-error-reason condition) '(:size :structure)))
+                         (error condition))
+                       (setf (getf state :payload-reference)
+                             (world-mux-payload-capture route (list :interactions (getf state :interactions)))
+                             captured-p t
+                             (getf state :interactions) nil)
+                       (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result state))))
+                   (setf finished-p t)
+                   state)
+              (when (and captured-p (not finished-p)) (world-mux-payload-discard route))))))
       (:answer-interaction
        (application-client--check-fields fields '(:interaction-id :revision :action :value :operation-id))
        (unless (and (non-empty-string-p (getf fields :interaction-id))

@@ -560,58 +560,74 @@
            ;; Read replay under the hub lock used to capture WATERMARK.
            (replay    (when resumed-p (client-hub--replay hub route cursor)))
            (state     (application-client--route-state-locked application route pending-input)))
-      (labels ((make-cut (history record-sequence)
-                 (append (list :status          status
-                               :epoch           (client-hub-epoch hub)
-                               :cursor          (if resumed-p cursor watermark)
-                               :snapshot        (unless resumed-p (list* :state state history))
-                               :record-sequence record-sequence
-                               :judgments       (client-hub--route-judgments-locked hub route))
-                         (when resumed-p
-                           (let ((resume-state (copy-list state)))
-                             (remf resume-state :interactions)
-                             (list :state resume-state :interactions (getf state :interactions)))))))
-        (let ((cut nil))
-          (handler-case
-              (if resumed-p
-                  (progn
-                    (setf cut (make-cut nil (application-transcript--through application)))
-                    (world-frame-size (list :reply :id (world-mux-route-request-id route) :result cut)))
-                  (application-client-history-snapshot
-                   application :world world
-                   :frame-function    (lambda (snapshot through)
-                                        (setf cut (make-cut snapshot through))
-                                        (list :reply :id (world-mux-route-request-id route) :result cut))))
-            (world-frame-error (condition)
-              (unless (and cut (getf pending-input :entries) (client-hub-pending-input-publication hub)
-                           (member (world-frame-error-reason condition) '(:size :structure)))
-                (error condition))
-              ;; Retry history selection only after pressure requires compact pending state.
-              (setf (getf state :pending-input) (application-client--compact-pending-locked application route))
-              (if resumed-p
-                  (progn
-                    (setf (getf (getf cut :state) :pending-input) (getf state :pending-input))
-                    (world-frame-size (list :reply :id (world-mux-route-request-id route) :result cut)))
-                  (application-client-history-snapshot
-                   application :world world
-                   :frame-function    (lambda (snapshot through)
-                                        (setf cut (make-cut snapshot through))
-                                        (list :reply :id (world-mux-route-request-id route) :result cut))))))
-          (unless (funcall commit-function
-                           (lambda ()
-                             (world-mux-route-commit
-                              route cut :replay                   replay
-                                        :ready-cursor             watermark
-                                        :unexpected-loss-function (lambda ()
-                                                                    (application-client-cancel-route-submissions
-                                                                     application route))
-                                        :cleanup-function         (lambda (reason)
-                                                                    (client-hub--route-cleanup application route reason)))))
-            (return-from application-client--subscribe-locked nil))
-          (client-hub--note-state-activities-locked hub state)
-          (push route (client-hub-routes hub))
-          (application-interactions-admission-changed-locked application)
-          t)))))
+      (let ((cut         nil)
+            (reference   nil)
+            (committed-p nil))
+        (labels ((make-cut (history record-sequence)
+                   "Construct the cut from the captured state and selected history."
+                   (append (list :status          status
+                                 :epoch           (client-hub-epoch hub)
+                                 :cursor          (if resumed-p cursor watermark)
+                                 :snapshot        (unless resumed-p (list* :state state history))
+                                 :record-sequence record-sequence
+                                 :judgments       (client-hub--route-judgments-locked hub route))
+                           (when resumed-p
+                             (let ((resume-state (copy-list state)))
+                               (remf resume-state :interactions)
+                               (list :state resume-state :interactions (getf state :interactions))))
+                           (when reference (list :payload-reference reference))))
+
+                 (frame (snapshot through)
+                   "Construct the complete reply envelope for the selected snapshot."
+                   (setf cut (make-cut snapshot through))
+                   (list :reply :id (world-mux-route-request-id route) :result cut))
+
+                 (select-cut ()
+                   "Select history within the complete subscription reply."
+                   (if resumed-p
+                       (progn
+                         (setf cut (make-cut nil (application-transcript--through application)))
+                         (world-frame-size (list :reply :id (world-mux-route-request-id route) :result cut)))
+                       (apply #'application-client-history-snapshot application :world world :frame-function #'frame
+                              (when reference '(:streams nil))))))
+          (unwind-protect
+               (progn
+                 (handler-case
+                     (handler-case (select-cut)
+                       (world-frame-error (condition)
+                         (unless (and cut (getf pending-input :entries) (client-hub-pending-input-publication hub)
+                                      (member (world-frame-error-reason condition) '(:size :structure)))
+                           (error condition))
+                         (setf (getf state :pending-input) (application-client--compact-pending-locked application route))
+                         (select-cut)))
+                   (world-frame-error (condition)
+                     (let ((streams      (getf (getf cut :snapshot) :streams))
+                           (interactions (getf state :interactions)))
+                       (unless (and cut (or streams interactions)
+                                    (member ':payload-hydration
+                                            (world-mux-connection-capabilities (world-mux-route-connection route)))
+                                    (member (world-frame-error-reason condition) '(:size :structure)))
+                         (error condition))
+                       (setf reference (world-mux-payload-capture route (list :streams streams :interactions interactions))
+                             (getf state :interactions) nil)
+                       (select-cut))))
+                 (unless (funcall commit-function
+                                  (lambda ()
+                                    (world-mux-route-commit
+                                     route cut :replay                   replay
+                                               :ready-cursor             watermark
+                                               :unexpected-loss-function (lambda ()
+                                                                           (application-client-cancel-route-submissions
+                                                                            application route))
+                                               :cleanup-function         (lambda (reason)
+                                                                           (client-hub--route-cleanup application route reason)))))
+                   (return-from application-client--subscribe-locked nil))
+                 (setf committed-p t)
+                 (client-hub--note-state-activities-locked hub state)
+                 (push route (client-hub-routes hub))
+                 (application-interactions-admission-changed-locked application)
+                 t)
+            (unless committed-p (world-mux-payload-discard route))))))))
 
 (-> application-client-subscribe
     (application &key (:route t) (:epoch t) (:cursor t) (:commit-function function)) boolean)
