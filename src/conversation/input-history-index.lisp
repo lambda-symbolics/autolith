@@ -72,11 +72,18 @@
   nil)
 
 (-> conversation-input-history-index--page
-    (conversation list &key (:skip integer) (:limit integer) (:start (option integer))) list)
-(defun conversation-input-history-index--page (conversation metadata &key skip limit start)
-  "Read only requested input records, including when long duplicate runs precede them."
+    (conversation list &key (:skip integer) (:limit integer)
+                            (:start (option integer)) (:before (option integer))) list)
+(defun conversation-input-history-index--page (conversation metadata &key skip limit start before)
+  "Read requested input records newest first and return chronological entries."
   (let* ((total      (getf metadata :count))
-         (end        (if start (min total (+ start limit)) (max 0 (- total skip))))
+         (end        (cond
+                       (start
+                        (min total (+ start limit)))
+                       (before
+                        (min total before))
+                       (t
+                        (max 0 (- total skip)))))
          (begin      (if start start (max 0 (- end limit))))
          (leaf       nil)
          (leaf-block nil)
@@ -117,10 +124,12 @@
     entries))
 
 (-> conversation-input-history-index-page
-    (conversation &key (:skip integer) (:limit integer) (:start (option integer)))
+    (conversation &key (:skip integer) (:limit integer)
+                       (:start (option integer)) (:before (option integer)))
     (values list integer boolean))
-(defun conversation-input-history-index-page (conversation &key skip limit start)
-  "Return complete indexed paging, or a truthful local window without archival repair."
+(defun conversation-input-history-index-page (conversation &key skip limit start before)
+  "Return indexed pages or a local recent window if the index needs repair.
+START is inclusive. BEFORE is an exclusive upper index for older entries."
   (with-recursive-lock-held ((conversation-append-lock conversation))
     (unless (conversation-persisted-p conversation)
       (return-from conversation-input-history-index-page (values nil 0 nil)))
@@ -132,13 +141,20 @@
          (when metadata
            (handler-case
                (return-from conversation-input-history-index-page
-                 (values (conversation-input-history-index--page conversation metadata :skip skip :limit limit :start start)
+                 (values (conversation-input-history-index--page
+                          conversation metadata :skip skip :limit limit :start start :before before)
                          (getf metadata :count) t))
              (error () nil)))
          (setf (conversation-input-history-repair-pending-p conversation) t)
          (let* ((recent (conversation-input-history-index--recent conversation (max limit 64)))
                 (total  (length recent))
-                (end    (if start (min total (+ start limit)) (max 0 (- total skip))))
+                (end    (cond
+                          (start
+                           (min total (+ start limit)))
+                          (before
+                           (min total before))
+                          (t
+                           (max 0 (- total skip)))))
                 (begin  (if start (min start end) (max 0 (- end limit)))))
            (values (subseq recent begin end) total nil)))))))
 

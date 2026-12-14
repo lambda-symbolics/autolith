@@ -97,11 +97,18 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
       (:recall-input
        (application-client-recall application fields upload-store :request-id request-id))
       (:input-history
-       (application-client--check-fields fields '(:start :limit))
+       (application-client--check-fields fields '(:start :before :limit))
        (unless (and (typep (getf fields :start 0) '(unsigned-byte 64))
+                    (typep (getf fields :before 0) '(unsigned-byte 64))
+                    (not (and (getf fields :start) (getf fields :before)))
                     (typep (getf fields :limit 100) '(integer 1 100)))
-         (world-mux-reject ':invalid-arguments "Input history requires a nonnegative start and a limit from 1 to 100."))
-       (apply #'application-input-history-page application fields))
+         (world-mux-reject ':invalid-arguments
+                          "Supply at most one nonnegative start or before, and a limit from 1 to 100."))
+       (handler-case
+           (apply #'application-input-history-page application :request-id request-id fields)
+         (world-frame-error (condition)
+           (world-mux-reject ':frame-limit "An input history entry exceeds the physical frame limits."
+                            (list :reason (world-frame-error-reason condition))))))
       (:start-onboarding
        (application-client--check-fields fields nil)
        (application-client-start-onboarding application route))

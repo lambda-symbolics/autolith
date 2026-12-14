@@ -42,12 +42,13 @@ nonlocal exit, but must not append to CONVERSATION."
 
 (-> conversation-input-history-page
     (conversation &key (:skip (integer 0)) (:limit (integer 0))
-                  (:start (option (integer 0))))
+                       (:start (option (integer 0))) (:before (option (integer 0))))
     (values list (integer 0) boolean))
-(defun conversation-input-history-page (conversation &key (skip 0) limit start)
-  "Return a deduplicated page, its count, and whether indices cover complete history.
-Missing or stale indexes expose a local recent window and schedule optional repair."
-  (conversation-input-history-index-page conversation :skip skip :limit limit :start start))
+(defun conversation-input-history-page (conversation &key (skip 0) limit start before)
+  "Return chronological entries, the available count, and index completeness.
+START is inclusive. BEFORE is an exclusive upper index for older entries.
+If the index needs repair, the count and indices refer to a local recent window."
+  (conversation-input-history-index-page conversation :skip skip :limit limit :start start :before before))
 
 (-> conversation-input-history (conversation) list)
 (defun conversation-input-history (conversation)

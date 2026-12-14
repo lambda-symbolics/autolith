@@ -1997,60 +1997,62 @@ commitment; later failures do not roll back the move."
                            count t))))
       entries))
 
-(-> application--input-history-fit (list (integer 1)) list)
-(defun application--input-history-fit (entries character-limit)
-  "Return ENTRIES, cutting the long ones when together they hold more than CHARACTER-LIMIT characters.
-
-Each entry then keeps an equal share at most, so the count and the order
-stay. A cut entry ends with a note of its full length, so a recalled input
-never passes for whole. This bounds what one history packet carries, whatever
-was once submitted."
-  (if (<= (reduce #'+ entries :key #'length) character-limit)
-      entries
-      (let ((share (max 1 (floor character-limit (length entries)))))
-        (mapcar (lambda (entry)
-                  (if (<= (length entry) share)
-                      entry
-                      (let* ((note (format nil "… [cut from ~D characters]" (length entry)))
-                             (cut  (concatenate 'string
-                                                (subseq entry 0 (max 0 (- share (length note))))
-                                                note)))
-                        (subseq cut 0 (min share (length cut))))))
-                entries))))
-
 (-> application-input-history-page
-    (application &key (:start (option (unsigned-byte 64))) (:limit (integer 1 100))) list)
-(defun application-input-history-page (application &key start (limit 100))
-  "Return a bounded page of editable text from APPLICATION in chronological order.
-
-If START is given, read forward from that inclusive index. Otherwise return the
-newest LIMIT entries. The offset is the index of the first returned entry. If
-START is out of range, the offset is the number of available entries. If the
-index is incomplete, the offset is local to the recent window and cannot be used
-for paging."
+    (application &key (:start (option (unsigned-byte 64))) (:before (option (unsigned-byte 64)))
+                      (:limit (integer 1 100)) (:request-id (option (unsigned-byte 64)))) list)
+(defun application-input-history-page (application &key start before (limit 100) request-id)
+  "Return a chronological page of whole inputs that fit in a physical reply frame.
+START is inclusive. BEFORE is an exclusive upper index for older entries.
+The offset is the index of the first returned entry. Incomplete indices are local
+to the recent window. Signal WORLD-FRAME-ERROR if one adjacent entry cannot fit."
+  (when (and start before)
+    (error 'application-client-invalid-argument :message "Choose either start or before for input history."))
   (multiple-value-bind (entries total complete-p)
-      (conversation-input-history-page (application-conversation application) :start start :limit limit)
-    ;; Each character adds at most four bytes to the encoded frame.
-    ;; Reserve 512 bytes for string delimiters, separators and the reply envelope.
-    (list :entries    (application--input-history-fit entries (floor (- (* 1024 1024) 512) 4))
-          :offset     (if start (min start total) (- total (length entries)))
-          :complete-p complete-p)))
+      (conversation-input-history-page
+       (application-conversation application) :start start :before before :limit limit)
+    (let* ((count (length entries))
+           (end   (if before (min before total) total)))
+      (labels ((page (size)
+                 (list :entries    (if start (subseq entries 0 size) (nthcdr (- count size) entries))
+                       :offset     (if start (min start total) (- end size))
+                       :complete-p complete-p))
+
+               (fits-p (reply)
+                 (handler-case
+                     (progn
+                       (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result reply))
+                       t)
+                   (world-frame-error (condition)
+                     (unless (member (world-frame-error-reason condition) '(:size :structure))
+                       (error condition))
+                     nil))))
+        (let ((reply (page count)))
+          (if (fits-p reply)
+              reply
+              (let* ((low  1)
+                     (high (1- count))
+                     (best (page (min 1 count))))
+                ;; Report a single oversized entry through the physical frame condition.
+                (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result best))
+                (loop while (< low high)
+                      for middle = (ceiling (+ low high) 2)
+                      for candidate = (page middle)
+                      do (if (fits-p candidate)
+                             (setf low middle
+                                   best candidate)
+                             (setf high (1- middle))))
+                best)))))))
 
 (-> application-input-history-window (terminal-ui conversation) (values list (integer 0) boolean))
 (defun application-input-history-window (ui conversation)
-  "Return the newest inputs UI's editor keeps, the offset of the first, and whether the rest pages in.
-
-The window obeys both of the editor's budgets, so it is also what a client is sent."
+  "Return the newest whole inputs within the editor budgets, their offset, and index completeness.
+Keep the newest entry in full even if it exceeds the character budget."
   (let* ((editor (terminal-ui-editor ui))
          (limit  (line-editor-history-character-limit editor)))
     (multiple-value-bind (entries total complete-p)
         (conversation-input-history-page conversation :limit (line-editor-history-limit editor))
       (let ((resident (application--input-history-resident entries limit)))
-        (values (if limit
-                    (application--input-history-fit resident limit)
-                    resident)
-                (- total (length resident))
-                complete-p)))))
+        (values resident (- total (length resident)) complete-p)))))
 
 (-> application--load-conversation-input-history (terminal-ui conversation) terminal-ui)
 (defun application--load-conversation-input-history (ui conversation)
@@ -2061,13 +2063,20 @@ The window obeys both of the editor's budgets, so it is also what a client is se
      :older-function
      (when complete-p
        (lambda (end)
-         (let ((count (min end *terminal-history-page-size*)))
-           (conversation-input-history-page conversation :start (- end count) :limit count))))
+         (when (plusp end)
+           (multiple-value-bind (page total complete-p)
+               (conversation-input-history-page
+                conversation :before end :limit (min end *terminal-history-page-size*))
+             (when (and complete-p (<= end total))
+               page)))))
      :newer-function
      (when complete-p
        (lambda (start)
-         (conversation-input-history-page
-          conversation :start start :limit *terminal-history-page-size*))))))
+         (multiple-value-bind (page total complete-p)
+             (conversation-input-history-page
+              conversation :start start :limit *terminal-history-page-size*)
+           (when (and complete-p (<= start total))
+             page)))))))
 
 (-> application-conversation-maintenance-complete (application conversation list) null)
 (defun application-conversation-maintenance-complete (application conversation result)

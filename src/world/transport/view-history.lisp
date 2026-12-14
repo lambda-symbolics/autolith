@@ -96,14 +96,17 @@
 ;;;; -- Composer Input History --
 
 (-> channel-view--input-history-page
-    (channel-view &key (:start (option (unsigned-byte 64))) (:limit (integer 1 100)))
+    (channel-view &key (:start (option (unsigned-byte 64))) (:before (option (unsigned-byte 64)))
+                       (:limit (integer 1 100)))
     (values list (option (unsigned-byte 64)) boolean))
-(defun channel-view--input-history-page (view &key start (limit *terminal-history-page-size*))
+(defun channel-view--input-history-page (view &key start before (limit *terminal-history-page-size*))
   "Return chronological entries, the offset of the page, and whether the full index is available.
 Return three NIL values if the request fails or the reply is malformed.
 Send the request without waiting for reconnection."
   (handler-case
-      (let* ((fields (list* :limit limit (when start (list :start start))))
+      (let* ((fields (append (list :limit limit)
+                             (when start (list :start start))
+                             (when before (list :before before))))
              (reply  (channel-view--physical-call view ':input-history :fields fields)))
         (if (world-mux--record-p reply '(:entries :offset :complete-p) nil)
             (let ((entries    (getf reply :entries))
@@ -137,12 +140,11 @@ Send the request without waiting for reconnection."
                :older-function (when complete-p
                                  (lambda (end)
                                    (when (plusp end)
-                                     (let* ((count (min end *terminal-history-page-size*))
-                                            (start (- end count)))
-                                       (multiple-value-bind (page offset complete-p)
-                                           (channel-view--input-history-page view :start start :limit count)
-                                         (when (and complete-p (eql offset start) (= (length page) count))
-                                           page))))))
+                                     (multiple-value-bind (page offset complete-p)
+                                         (channel-view--input-history-page
+                                          view :before end :limit (min end *terminal-history-page-size*))
+                                       (when (and complete-p offset (= (+ offset (length page)) end))
+                                         page)))))
                :newer-function (when complete-p
                                  (lambda (start)
                                    (multiple-value-bind (page offset complete-p)
