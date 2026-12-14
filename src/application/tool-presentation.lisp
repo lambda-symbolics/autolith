@@ -1429,8 +1429,11 @@ declared operation coordinates."
 (defun application--evaluation-result-rows (record)
   "Render the bounded evaluation sections, without interpreting the model text."
   (let* ((details        (getf (rest record) :details))
-         (sections       (and (proper-list-p details) (evenp (length details))
-                              (getf details :evaluation)))
+         (evaluation     (and (proper-list-p details) (evenp (length details)) (getf details :evaluation)))
+         (sections       (and (application-tool-result-display-evaluation-p evaluation)
+                              (application-tool-result-display--evaluation-text-p
+                               (getf (rest record) :tool) (getf (rest record) :output "") evaluation)
+                              evaluation))
          (condition-text (getf sections :condition))
          (output         (getf sections :output))
          (backtrace      (getf sections :backtrace))
@@ -1439,12 +1442,11 @@ declared operation coordinates."
     (when (and (non-empty-string-p backtrace) (null condition-text)
                (not (member ':values sections)))
       (let ((text (or (getf (rest record) :output) "")))
-        (when (uiop:string-suffix-p text backtrace)
-          (return-from application--evaluation-result-rows
-            (append (application--failure-result-rows
-                     (subseq text 0 (- (length text) (length backtrace)))
-                     :tool-name (getf (rest record) :tool))
-                    (application--preview-rows backtrace ':dim *application-tool-output-lines* :gutter "│ "))))))
+        (return-from application--evaluation-result-rows
+          (append (application--failure-result-rows
+                   (subseq text 0 (- (length text) (length backtrace)))
+                   :tool-name (getf (rest record) :tool))
+                  (application--preview-rows backtrace ':dim *application-tool-output-lines* :gutter "│ ")))))
     (when sections
       (append
        (when condition-text

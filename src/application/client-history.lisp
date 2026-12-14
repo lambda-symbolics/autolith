@@ -4,13 +4,13 @@
 
 (defparameter *client-history-wire-keywords*
   '(:active-p :actions :append :arguments :array :assistant :author :backtrace :call-id
-    :combined :compaction :cursor :data :delimiter-warning-p :details :durable :end :error :evaluation
+    :combined :compaction :condition :cursor :data :delimiter-warning-p :details :durable :end :error :evaluation
     :format :head :history :id :info :input :insert :job-id :kind :label :lisp :live-job-count :live-agent-count
     :markdown :mentions :message :more-p :name :next-cursor :none :notice :null :object :offset :ok
     :omitted-bytes :op :order :output :output-streams :participant-id :plain :records :remove-ids
-    :replace :resource-edit :retain-from :role :severity :start :status :stderr :stdout :stream
+    :replace :resource-edit :restarts :retain-from :retry :role :severity :start :status :stderr :stdout :stream
     :streams :tail :text :thought :through-record-sequence :time :tool-call :tool-result
-    :truncated-p :user :volatile :volatile-loss-p :warning)
+    :truncated-p :user :values :volatile :volatile-loss-p :warning)
   "The keywords emitted by the transcript service, including nested values.")
 
 (defparameter *application-client-history-frame-limit* (* 1024 1024)
@@ -187,28 +187,114 @@
       (getf fields key default)
       default))
 
+(-> application-tool-result-display-shell-p (t &optional string) boolean)
+(defun application-tool-result-display-shell-p (sections &optional text)
+  "Recognize shell stream samples that match TEXT if it is supplied."
+  (and (proper-list-p sections) (<= 1 (length sections) 2)
+       (loop for section in sections
+             for stream in (if (rest sections) '(:stdout :stderr) '(:combined))
+             for head = (application-transcript--detail section ':head)
+             for tail = (application-transcript--detail section ':tail)
+             for omitted = (application-transcript--detail section ':omitted-bytes)
+             always (and (eq stream (application-transcript--detail section ':stream))
+                         (stringp head) (stringp tail)
+                         (<= (+ (length head) (length tail)) *application-transcript-text-limit*)
+                         (typep omitted '(unsigned-byte 64))))
+       (or (null text) (string= text (shell-output--text sections)))))
+
 (-> application-transcript--shell-streams (t &optional string) (option list))
 (defun application-transcript--shell-streams (sections &optional text)
   "Return the public stream samples. If TEXT is supplied, require an exact match."
-  (when (and (proper-list-p sections) (<= 1 (length sections) 2))
-    (let ((samples
-            (loop for section in sections
-                  for stream in (if (rest sections) '(:stdout :stderr) '(:combined))
-                  for head = (application-transcript--detail section ':head)
-                  for tail = (application-transcript--detail section ':tail)
-                  for omitted = (application-transcript--detail section ':omitted-bytes)
-                  unless (and (eq stream (application-transcript--detail section ':stream))
-                              (stringp head) (stringp tail)
-                              (<= (+ (length head) (length tail)) *application-transcript-text-limit*)
-                              (typep omitted '(unsigned-byte 64)))
-                    do (return nil)
-                  collect (list :stream stream :head head :tail tail :omitted-bytes omitted))))
-      (when (and samples (or (null text) (string= text (shell-output--text sections))))
-        (list :output-streams samples)))))
+  (when (if text
+            (application-tool-result-display-shell-p sections text)
+            (application-tool-result-display-shell-p sections))
+    (list :output-streams
+          (loop for section in sections
+                collect (list :stream (getf section :stream) :head (getf section :head)
+                              :tail (getf section :tail) :omitted-bytes (getf section :omitted-bytes))))))
 
-(-> application-transcript--result-details (list t) (option list))
-(defun application-transcript--result-details (data details)
-  "Return a plist of the permitted display fields for DATA."
+(-> application-tool-result-display--plist-p (t list) boolean)
+(defun application-tool-result-display--plist-p (fields keys)
+  "Return true if FIELDS is a proper plist of distinct keys from KEYS."
+  (and (proper-list-p fields) (evenp (length fields))
+       (loop with seen = nil
+             for key in fields by #'cddr
+             always (and (member key keys) (not (member key seen)))
+             do (push key seen))))
+
+(-> application-tool-result-display-evaluation-p (t) boolean)
+(defun application-tool-result-display-evaluation-p (sections)
+  "Recognize evaluation strings and restart pairs in public display data."
+  (and (consp sections)
+       (application-tool-result-display--plist-p sections '(:condition :output :backtrace :restarts :retry :values))
+       (loop for (key value) on sections by #'cddr
+             always (if (eq key ':restarts)
+                        (and (proper-list-p value)
+                             (every (lambda (pair) (typep pair '(cons string (cons string null)))) value))
+                        (stringp value)))
+       (cond
+         ((getf sections :condition)
+          (not (member ':values sections)))
+         ((member ':values sections)
+          (not (or (getf sections :restarts) (getf sections :retry) (getf sections :backtrace))))
+         (t
+          (and (= (length sections) 2) (non-empty-string-p (getf sections :backtrace)))))))
+
+(-> application-tool-result-display-details-p (t) boolean)
+(defun application-tool-result-display-details-p (details)
+  "Recognize the outer pair of the public result display contract."
+  (and (proper-list-p details) (= (length details) 2)
+       (not (null (member (first details) '(:evaluation :output-streams :resource-edit))))))
+
+(-> application-tool-result-display--evaluation-text-p (string string list) boolean)
+(defun application-tool-result-display--evaluation-text-p (name text sections)
+  "Return true if TEXT matches canonical evaluation text or the output of BOUNDED-STRING for NAME."
+  (labels ((text-p (expected)
+             (or (string= text expected)
+                 (string= text (bounded-string expected))
+                 ;; The overflow URI is the final token of the producer notice.
+                 ;; Rebuild that notice and compare the entire string.
+                 (let ((space (position #\Space text :from-end t)))
+                   (and space
+                        (string= text
+                                 (bounded-string
+                                  expected :overflow-uri-function
+                                  (lambda (complete)
+                                    (declare (ignore complete))
+                                    (subseq text (1+ space)))))))))
+
+           (failure-text-p (expected)
+             (or (text-p expected) (text-p (format nil "~A failed: ~A" name expected)))))
+    (cond
+      ((getf sections :condition)
+       (if (or (getf sections :restarts) (getf sections :retry))
+           (and (getf sections :retry)
+                (not (getf sections :output)) (not (getf sections :backtrace))
+                (failure-text-p (self--correctable-message sections)))
+           (failure-text-p (evaluation-failure-text sections))))
+      ((member ':values sections)
+       (text-p (evaluation-text sections)))
+      (t
+       (uiop:string-suffix-p text (getf sections :backtrace))))))
+
+(-> application-tool-result-display--evaluation (list t) (option list))
+(defun application-tool-result-display--evaluation (data fields)
+  "Select public evaluation sections that match the visible text in DATA."
+  (when (and (proper-list-p fields) (evenp (length fields)))
+    (let ((sections (loop for key in '(:condition :output :backtrace :restarts :retry :values)
+                          for value = (getf fields key ':missing)
+                          unless (eq value ':missing)
+                            append (list key value))))
+      (when (and (application-tool-result-display-evaluation-p sections)
+                 (application-tool-result-display--evaluation-text-p
+                  (getf data :name) (getf data :text) sections))
+        (list :evaluation sections)))))
+
+(-> application-tool-result-display-details (list t) (option list))
+(defun application-tool-result-display-details (data details)
+  "Project stored DETAILS to the public display contract for DATA.
+The contract contains one evaluation plist, shell stream samples or an edit warning.
+Evaluation fields contain strings and restart pairs. Execution metadata is private."
   (let ((name   (getf data :name))
         (status (getf data :status))
         (text   (getf data :text)))
@@ -220,15 +306,11 @@
               (warning (application-transcript--detail edit ':delimiter-warning-p ':missing)))
          (when (typep warning 'boolean)
            (list :resource-edit (list :delimiter-warning-p warning)))))
-      ((and (eq status ':error) (not (getf data :truncated-p))
-            (member name '("lisp.eval" "lisp.scratchpad-run" "lisp.describe" "lisp.source"
-                           "lisp.load-system" "lisp.run-tests") :test #'equal))
-       (let* ((evaluation (application-transcript--detail details ':evaluation))
-              (backtrace  (application-transcript--detail evaluation ':backtrace)))
-         (when (and (non-empty-string-p backtrace)
-                    (<= (length backtrace) *evaluation-section-character-limit*)
-                    (uiop:string-suffix-p text backtrace))
-           (list :evaluation (list :backtrace backtrace))))))))
+      ((and (stringp name) (stringp text) (member status '(:ok :error)) (not (getf data :truncated-p))
+            (or (uiop:string-prefix-p "lisp." name) (uiop:string-prefix-p "self." name)
+                (equal name "procedure.run")))
+       (application-tool-result-display--evaluation
+        data (application-transcript--detail details ':evaluation))))))
 
 (-> application-transcript--tool-result (string list) (option list))
 (defun application-transcript--tool-result (scope record)
@@ -250,7 +332,7 @@
                    :call-id (application-transcript--call-id scope id) :name name :status status)))
         (if job
             (setf (getf data :job-id) (getf job :id))
-            (when-let ((details (application-transcript--result-details data (getf fields :details))))
+            (when-let ((details (application-tool-result-display-details data (getf fields :details))))
               (setf (getf data :details) details)))
         data))))
 

@@ -230,12 +230,13 @@
         (let ((historical (copy-tree failure))
               (plain      (channel-record-test--contents ui))
               (styled     (channel-record-test--rows ui)))
-          (setf (getf (getf historical :data) :details)
-                '(("output-streams" ((("stream" "combined") ("head" "private metadata"))))))
-          (terminal-channel-records-reset renderer (list call historical) nil)
-          (test-assert (and (equal plain (channel-record-test--contents ui))
-                            (equal styled (channel-record-test--rows ui)))
-                       "Historical result metadata preserves canonical output and styling."))
+          (dolist (details '((("output-streams" "private metadata"))
+                             (:output-streams ((:stream :combined :head "private metadata" :tail "" :omitted-bytes 0)))))
+            (setf (getf (getf historical :data) :details) details)
+            (terminal-channel-records-reset renderer (list call historical) nil)
+            (test-assert (and (equal plain (channel-record-test--contents ui))
+                              (equal styled (channel-record-test--rows ui)))
+                         "Historical result metadata preserves canonical output and styling.")))
         (let* ((call    (application-transcript--record
                          "scope" :order '(5 0) :kind ':tool-call
                          :data (list :name "lisp.eval" :call-id (application-transcript--call-id "scope" "error")
@@ -253,6 +254,57 @@
                                for row = (clinedi:transcript-viewport-row-display viewport index)
                                thereis (and (search "evaluation frame" row) (search (terminal-style-sequence ':dim) row)))
                          "The projected backtrace has the dim style.")))
+        (dolist (sample
+                 (list (list "lisp.eval" ':ok '(:output "lisp.eval failed: printed output" :values "(list :ok 7)"))
+                       (list "self.eval" ':ok '(:output "" :values "NIL"))
+                       (list "procedure.run" ':ok '(:output "procedure output" :values ""))
+                       (list "lisp.eval" ':error '(:condition "bad form" :output "before failure" :backtrace "frame"))
+                       (list "self.eval" ':error '(:condition "choose a value" :restarts (("USE-VALUE" "Use a value"))
+                                                   :retry "Retry the identical call with a restart."))))
+          (destructuring-bind (name status sections) sample
+            (let* ((output (cond
+                             ((getf sections :retry)
+                              (self--correctable-message sections))
+                             ((getf sections :condition)
+                              (evaluation-failure-text sections))
+                             (t
+                              (evaluation-text sections))))
+                   (call   (application-transcript--record
+                            "scope" :order '(7 0) :kind ':tool-call
+                            :data (list :name name :call-id (application-transcript--call-id "scope" "evaluation")
+                                        :arguments (json-object "forms" (vector "(values)")))))
+                   (result (application-transcript--durable
+                            "scope" (list :tool-result :seq 8 :tool name :call-id "evaluation" :status status
+                                          :output  output
+                                          :details (list :evaluation (append sections '(:capture "private capture"))
+                                                         :shell-calls '("private nested call") :execution-status ':exited)))))
+              (setf result (getf (rest (world-frame-decode (world-frame-encode (list :reply :result result)))) :result))
+              (test-assert (equal (getf (getf result :data) :details) (list :evaluation sections))
+                           "The decoded result only contains the public evaluation sections.")
+              (terminal-channel-records-reset renderer (list call) nil)
+              (terminal-channel-records-apply renderer (list :op ':insert :records (list result)))
+              (let ((rows (channel-record-test--rows ui)))
+                (terminal-channel-records-reset renderer (list call result) nil)
+                (test-assert (equal rows (channel-record-test--rows ui))
+                             "Replayed evaluation sections match the live styled rows.")
+                (terminal-channel-records-reset renderer (list result) nil)
+                (terminal-channel-records-prepend renderer (list call))
+                (test-assert (equal rows (channel-record-test--rows ui))
+                             "Prepended evaluation calls match the live styled rows.")))))
+        (let ((result (application-transcript--durable
+                       "scope" '(:tool-result :seq 9 :tool "lisp.eval" :call-id "malformed"
+                                 :status :error :output "canonical failure"))))
+          (terminal-channel-records-reset renderer (list result) nil)
+          (let ((rows (channel-record-test--rows ui)))
+            (dolist (details '((:evaluation (:values 42))
+                               (:evaluation (:backtrace "private metadata"))
+                               (:evaluation (:condition "private" :restarts (("RETRY"))))
+                               (:evaluation (:output "private" . :broken))
+                               (:evaluation . :broken)))
+              (setf (getf (getf result :data) :details) details)
+              (terminal-channel-records-reset renderer (list result) nil)
+              (test-assert (equal rows (channel-record-test--rows ui))
+                           "Malformed historical evaluation metadata falls back to the canonical styled text."))))
         (dolist (arguments (list (json-object "items" (vector t nil (json-false))) ':null))
           (let ((record (application-transcript--record
                          "scope" :order '(4 0) :kind ':tool-call

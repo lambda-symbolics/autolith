@@ -144,16 +144,23 @@ Callers hold the lock of UI while they read or update this state."
 (-> terminal-channel-records--result-details (list) list)
 (defun terminal-channel-records--result-details (data)
   "Return the projected display plist with locally derived presentation fields."
-  (let* ((details (application-transcript--result-details data (getf data :details)))
+  (let* ((public  (getf data :details))
+         (name    (getf data :name))
+         (details (and (application-tool-result-display-details-p public)
+                       (or (equal name "resource.edit") (not (getf data :truncated-p)))
+                       public))
          (edit    (getf details :resource-edit))
          (job     (and (getf data :call-id) (getf data :job-id))))
     (cond
       (job
        (list :tool-execution :handed-off-p t :job (list :id job :state ':running)))
-      (edit
-       (list :resource-edit (list* :summary (application--first-line-summary (getf data :text)) edit)))
-      ((equal (getf data :name) "shell.run")
-       (or details
+      ((equal name "resource.edit")
+       (when (and (application-tool-result-display--plist-p edit '(:delimiter-warning-p))
+                  (= (length edit) 2) (typep (getf edit :delimiter-warning-p) 'boolean))
+         (list :resource-edit (list* :summary (application--first-line-summary (getf data :text)) edit))))
+      ((equal name "shell.run")
+       (if (application-tool-result-display-shell-p (getf details :output-streams) (getf data :text))
+           details
            (if (eq (getf data :status) ':error)
                (list :shell-invocation-diagnostic-p t)
                (terminal-channel-records--shell-fallback-details (getf data :text)))))
@@ -306,11 +313,13 @@ Callers hold the lock of UI while they read or update this state."
       ((equal name "job-completion")
        (let* ((outcome (find (getf data :status) *application-transcript-job-outcomes*
                              :key #'string-downcase :test #'equal))
+              (details (getf data :details))
               (shell   (when (equal (getf data :label) "shell.run")
                          (list :details
-                               (or (and (not (getf data :truncated-p))
-                                        (application-transcript--shell-streams
-                                         (application-transcript--detail (getf data :details) ':output-streams) text))
+                               (if (and (not (getf data :truncated-p))
+                                        (application-tool-result-display-details-p details)
+                                        (application-tool-result-display-shell-p (getf details :output-streams) text))
+                                   details
                                    (terminal-channel-records--shell-fallback-details text))))))
          (list* :job-completion :job-id (getf data :job-id) :outcome outcome
                 :summary text :transcript-shell shell fields)))

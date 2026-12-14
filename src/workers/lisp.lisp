@@ -226,6 +226,16 @@ An empty :VALUES string denotes zero values; a returned NIL is printed as NIL."
         (format stream "Output:~%~A~%" output)))
     (format stream "Values:~%~A" (getf evaluation :values))))
 
+(-> evaluation-failure-text (list) string)
+(defun evaluation-failure-text (evaluation)
+  "Render the condition, output and backtrace from EVALUATION as canonical failure text."
+  (with-output-to-string (stream)
+    (write-string (getf evaluation :condition) stream)
+    (when (non-empty-string-p (getf evaluation :output))
+      (format stream "~%~%Output:~%~A" (getf evaluation :output)))
+    (when (non-empty-string-p (getf evaluation :backtrace))
+      (format stream "~%~%Backtrace:~%~A" (getf evaluation :backtrace)))))
+
 (-> worker-response--failure-code (list) keyword)
 (defun worker-response--failure-code (properties)
   "Project worker condition metadata through fixed categories, never class names or reports."
@@ -263,17 +273,11 @@ An empty :VALUES string denotes zero values; a returned NIL is printed as NIL."
                                    (or message "Worker operation failed.")))
                (condition-text (bounded-string condition-text :limit *evaluation-section-character-limit*))
                (output         (bounded-string (or output "") :limit *evaluation-section-character-limit*))
-               (backtrace      (bounded-string (or backtrace "") :limit *evaluation-section-character-limit*)))
-          (tool-failure
-           (with-output-to-string (stream)
-             (write-string condition-text stream)
-             (when (non-empty-string-p output)
-               (format stream "~%~%Output:~%~A" output))
-             (when (non-empty-string-p backtrace)
-               (format stream "~%~%Backtrace:~%~A" backtrace)))
-           :code    (worker-response--failure-code properties)
-           :details (list :evaluation (list :condition condition-text
-                                            :output output :backtrace backtrace)))))))
+               (backtrace      (bounded-string (or backtrace "") :limit *evaluation-section-character-limit*))
+               (evaluation     (list :condition condition-text :output output :backtrace backtrace)))
+          (tool-failure (evaluation-failure-text evaluation)
+                        :code    (worker-response--failure-code properties)
+                        :details (list :evaluation evaluation))))))
 
 (-> lisp-tool-repl-name (hash-table) string)
 (defun lisp-tool-repl-name (arguments)
