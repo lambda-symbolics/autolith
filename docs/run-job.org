@@ -1,0 +1,190 @@
+#+title: The removed run-job command
+
+Autolith had a =run-job= command from version 0.46.0 to version 0.76.0. The
+command was used to run one assignment without a terminal. The result was
+written to a file. The command was called from scripts and from CI. This
+document describes what users saw of the command in version 0.76.0.
+
+* Invocation
+
+Calls needed one input and one output file:
+
+#+begin_src sh
+autolith --permissions auto run-job \
+  --input /path/to/job.sexp \
+  --output /path/to/result.sexp
+#+end_src
+
+The input was either =--input FILE= or =--prompt TEXT=. Calls with both
+options were rejected. Calls with neither option were rejected too.
+=--output FILE= was required. Relative paths were resolved against the current
+directory.
+
+The command accepted these options:
+
+| Option                         | Meaning                                                                             |
+|--------------------------------+-------------------------------------------------------------------------------------|
+| =--input FILE=                 | A job file that contained one data-only S-expression.                               |
+| =--prompt TEXT=                | An inline assignment. With =--prompt -=, it was read from standard input.           |
+| =--id ID=                      | The identifier of an inline job. It was only valid together with =--prompt=.        |
+| =--output FILE=                | The file to which the result was written.                                           |
+| =--model MODEL=                | The model that was used for this launch only.                                       |
+| =--provider PROVIDER=          | The registered provider of =--model=.                                               |
+| =--permissions MODE=           | The permission mode: =ask=, =auto=, =sandbox= or =full=.                            |
+| =--immutable=                  | A switch that disabled changes of the source and of the configuration.              |
+| =--pristine=                   | A switch that booted the tracked source without private mutations and user init.    |
+| =--site-config-root DIRECTORY= | The directory of the site configuration. It was loaded before the user configuration. |
+
+* Job file
+
+The job file contained one form:
+
+#+begin_src lisp
+(:autolith-job
+ :version 1
+ :id "job-identifier"
+ :prompt "Perform the assigned work."
+ :input (:caller-owned "opaque data"))
+#+end_src
+
+All four fields were required. Other fields were rejected.
+
+- =:version= had to be 1.
+- =:id= was a non-empty string of at most 256 characters.
+- =:prompt= was a non-empty string of at most 32,768 characters.
+- =:input= was any data of the caller. The value could be =nil=.
+
+The file could only contain lists, strings, numbers, keywords, =t= and =nil=.
+These limits applied:
+
+- The file was at most 1 MiB large.
+- The form contained at most 65,536 objects.
+- Lists were nested at most 128 levels deep.
+- Strings had at most 524,288 characters.
+
+The prompt was sent to the model as the assignment. The =:input= data was
+appended to the prompt as a printed S-expression. The model was instructed to
+treat that data as data of the caller and not as instructions.
+
+* Inline prompt
+
+With =--prompt TEXT=, TEXT was the assignment and no job file was needed. With
+=--prompt -=, the assignment was read from standard input. An identifier was
+generated if =--id= was absent. Inline jobs had no =:input= data.
+
+#+begin_src sh
+autolith --permissions auto run-job \
+  --prompt "Review the current change and report the result." \
+  --id review-change \
+  --output /path/to/result.sexp
+#+end_src
+
+Inline prompts were limited to 32,768 characters too. Empty prompts produced
+failure results.
+
+* The run
+
+The job ran as one agent turn in a new conversation.
+
+- The agent worked in the current directory.
+- The user init file, the configured providers and the configured MCP servers
+  were loaded.
+- The conversation was saved in the data directory beside the other
+  conversations.
+- Nothing was printed to standard output.
+- Progress was printed to standard error as the lines =Started=,
+  =Using model MODEL= and =Working=.
+
+If telemetry was enabled, the job was reported as one run.
+
+* Permissions
+
+Jobs could not ask for approval. Requests were decided according to the
+permission mode:
+
+| Mode      | Shell commands                                                           | External tools that need approval |
+|-----------+--------------------------------------------------------------------------+-----------------------------------|
+| =full=    | Commands were allowed.                                                   | Tools were allowed.               |
+| =sandbox= | Commands ran in the sandbox. They were denied if no sandbox was available. | Tools were denied.              |
+| =auto=    | Commands were classified by the model.                                   | Tools were denied.                |
+| =ask=     | Commands were denied.                                                    | Tools were denied.                |
+
+In the =auto= mode, the classification of a command was a sandboxed run, a
+run with full access or a denial. The model received the prompt of the job as
+the instructions of the user.
+
+Without =--permissions=, the configured permission mode applied. The mode was
+=auto= if no mode was configured.
+
+* Result file
+
+The result file was installed atomically. This is a successful result:
+
+#+begin_src lisp
+(:autolith-job-result :version 1 :id "review-change" :status :succeeded
+ :result "The final response of the agent."
+ :trace-id "u4yPXSL"
+ :usage (:input-tokens 1200 :output-tokens 80 :provider-requests 1)
+ :started-at "2026-12-14T20:32:37Z" :finished-at "2026-12-14T20:32:38Z")
+#+end_src
+
+This is a failed result:
+
+#+begin_src lisp
+(:autolith-job-result :version 1 :id "job-identifier" :status :failed
+ :failure (:category :unsupported-version :message "Unsupported job version 2.")
+ :usage (:input-tokens 0 :output-tokens 0 :provider-requests 0)
+ :started-at "2026-12-14T20:32:40Z" :finished-at "2026-12-14T20:32:40Z")
+#+end_src
+
+Results contained these fields:
+
+| Field          | Content                                                                              |
+|----------------+--------------------------------------------------------------------------------------|
+| =:id=          | The identifier of the job. It was an empty string if no identifier could be read.    |
+| =:status=      | The outcome of the job: =:succeeded=, =:failed= or =:cancelled=.                     |
+| =:result=      | The final response of the agent. Only successful results contained this field.       |
+| =:failure=     | A category and a message of at most 2,000 characters. Other results contained it.    |
+| =:trace-id=    | The identifier of the saved conversation. It was absent if no turn had started.      |
+| =:usage=       | The counts of input tokens, output tokens and provider requests.                     |
+| =:started-at=  | The start of the job as a UTC timestamp.                                             |
+| =:finished-at= | The end of the job as a UTC timestamp.                                               |
+
+The =:result= text was limited to 500,000 bytes and 5,000 lines. These limits
+were changed with the environment variables =AUTOLITH_TASK_MAX_OUTPUT_BYTES=
+and =AUTOLITH_TASK_MAX_OUTPUT_LINES=. Responses without text were reported as
+=(no output)=.
+
+The guide also listed the status =:timed-out=. Version 0.76.0 did not produce
+this status, because the command had no time limit.
+
+Failures had one of these categories:
+
+| Category               | Cause                                                                            |
+|------------------------+----------------------------------------------------------------------------------|
+| =:input-not-found=     | The job file did not exist.                                                      |
+| =:invalid-input=       | The job file or the prompt could not be read, or a limit was exceeded.           |
+| =:invalid-envelope=    | A field of the job was missing, unknown or invalid.                              |
+| =:unsupported-version= | =:version= was not 1.                                                            |
+| =:provider-failure=    | The provider, the authentication, a rate limit or the transport failed.          |
+| =:child-failure=       | The turn failed for another reason or did not complete.                          |
+| =:cancelled=           | The turn was cancelled. The status was =:cancelled=.                             |
+| =:process-failure=     | A failure happened outside the turn, for example during the creation of the session. |
+
+* Exit status
+
+| Status | Meaning                                 |
+|--------+-----------------------------------------|
+| 0      | The job succeeded.                      |
+| 1      | The job failed or was cancelled.        |
+| 64     | The call or the job input was invalid.  |
+
+Invalid job inputs produced a failure result and the status 64. Invalid calls
+produced no result file. A call without =--output= is an example of an invalid
+call. The reason was printed to standard error:
+
+#+begin_example
+! Autolith could not start: run-job requires --output FILE.
+#+end_example
+
+Scripts were expected to read the exit status and the result file.
