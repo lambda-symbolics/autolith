@@ -329,27 +329,7 @@ Clicking the rendered call's header inserts it into the composer.")
     :initform      nil
     :accessor      application-stream-finish-function
     :type          (option function)
-    :documentation "Function that settles the transcript and flushes standalone output under RENDER-LOCK.")
-   (rendered-sequence
-    :initform      0
-    :accessor      application-rendered-sequence
-    :type          integer
-    :documentation "The last durable conversation sequence printed to scrollback.")
-   (render-position
-    :initform      0
-    :accessor      application-render-position
-    :type          (integer 0)
-    :documentation "The next append-log file position to inspect for transcript output.")
-   (render-generation
-    :initform      0
-    :accessor      application-render-generation
-    :type          (integer 0)
-    :documentation "The conversation log generation matching RENDER-POSITION.")
-   (transcript-synchronized-p
-    :initform      nil
-    :accessor      application-transcript-synchronized-p
-    :type          boolean
-    :documentation "Whether bounded startup replay has reached the durable log tail.")
+    :documentation "A function that settles the transcript under RENDER-LOCK.")
    (presentation-counter
     :initform      0
     :accessor      application-presentation-counter
@@ -1229,12 +1209,8 @@ AGENT, when supplied, retains its participant state and execution resources."
 
 (-> application--initialize-connection (application) null)
 (defun application--initialize-connection (application)
-  "Initialize APPLICATION's transcript cursors, input history, and context estimate."
+  "Initialize the input history and the context estimate of APPLICATION."
   (let ((conversation (application-conversation application)))
-    (setf (application-rendered-sequence application) 0
-          (application-render-position application) 0
-          (application-render-generation application) (conversation-log-generation conversation)
-          (application-transcript-synchronized-p application) nil)
     (application--load-conversation-input-history (application-ui application) conversation)
     (application-clients--follow-conversation application)
     (application-refresh-context-meter application))
@@ -1889,11 +1865,6 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
          (previous-provider           (application-provider application))
          (previous-registry           (application-tool-registry application))
          (previous-agent              (application-agent application))
-         (previous-rendered-sequence  (application-rendered-sequence application))
-         (previous-render-position    (application-render-position application))
-         (previous-render-generation  (application-render-generation application))
-         (previous-transcript-synchronized-p
-          (application-transcript-synchronized-p application))
          (previous-goal               (copy-list (application-goal application)))
          (provider                    nil)
          (registry                    nil)
@@ -1931,11 +1902,6 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
                 (application-tool-registry application) registry
                 (application-agent application) agent)
           (application-connect-task-presentation application)
-          (setf (application-rendered-sequence application) 0
-                (application-render-position application) 0
-                (application-render-generation application)
-                (conversation-log-generation conversation)
-                (application-transcript-synchronized-p application) nil)
           (application--load-goal application)
           (context-runtime-reset)
           (when ui (application--load-conversation-input-history ui conversation))
@@ -1954,11 +1920,6 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
                 (application-provider application) previous-provider
                 (application-tool-registry application) previous-registry
                 (application-agent application) previous-agent
-                (application-rendered-sequence application) previous-rendered-sequence
-                (application-render-position application) previous-render-position
-                (application-render-generation application) previous-render-generation
-                (application-transcript-synchronized-p application)
-                previous-transcript-synchronized-p
                 (application-goal application) previous-goal)
           (handler-case (application-world-terminal-sync-conversation application)
                         (serious-condition (condition)
@@ -2072,19 +2033,6 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
       (values (append committed (loop for row in tail
                                       append (append row (list (terminal-span ':plain (string #\Newline))))))
               markdown next))))
-
-(-> application--stream-markdown-update
-    (application t &key (:source string) (:timestamp (option timestamp)) (:finished-p boolean))
-    terminal-ui)
-(defun application--stream-markdown-update
-    (application identifier &key source timestamp finished-p)
-  "Publish the current source of one streamed block with portable decorations."
-  (terminal-ui-stream-markdown
-   (application-ui application) identifier
-   :source     source
-   :header     (application--message-header application :role ':assistant :timestamp timestamp)
-   :mentions   (application--message-mentions source (application--mention-resolver application))
-   :finished-p finished-p))
 
 (-> application--timestamp-text
     ((option timestamp))
@@ -2736,75 +2684,11 @@ A channel message shows its sender and channel instead of an operation."
               (setf *application-command-presentation-pending-p* nil))
             emitted-p)))))
 
-(-> application--assistant-message-record-text (list &key (:raw-p boolean)) (option string))
-(defun application--assistant-message-record-text (record &key raw-p)
-  "Return RECORD's visible assistant text, optionally concatenating its raw content parts."
-  (when (eq (first record) ':provider-item)
-    (let ((wire-json (getf (rest record) :wire-json)))
-      (when (stringp wire-json)
-        (let* ((item (application--transcript-json wire-json))
-               (text (and (json-object-p item)
-                          (if raw-p
-                              (response-item-assistant-text item)
-                              (application--visible-assistant-text item)))))
-          (when text
-            (if raw-p
-                (format nil "~{~A~}"
-                        (loop for part across (json-get item "content")
-                              when (and (json-object-p part)
-                                        (member (json-get part "type") '("output_text" "text") :test #'equal)
-                                        (stringp (json-get part "text")))
-                                collect (json-get part "text")))
-                text)))))))
-
-(-> application--reasoning-record-text (list) (option string))
-(defun application--reasoning-record-text (record)
-  "Return the visible reasoning summary carried by durable RECORD, when present."
-  (when (eq (first record) :provider-item)
-    (let ((wire-json (getf (rest record) :wire-json)))
-      (when (stringp wire-json)
-        (let ((item (application--transcript-json wire-json)))
-          (and (json-object-p item)
-               (response-item-reasoning-summary item)))))))
-
-(defparameter *application-history-page-size* 250
-  "The maximum transcript candidates replayed automatically or per history page.")
-
-(-> application--history-page-size () (integer 1))
-(defun application--history-page-size ()
-  "Return the validated positive transcript history page size."
-  (unless (typep *application-history-page-size* '(integer 1))
-    (error 'configuration-error
-           :message "The transcript history page size must be a positive integer."))
-  *application-history-page-size*)
-
 (-> application--record-sequence (list) (option integer))
 (defun application--record-sequence (record)
   "Return RECORD's durable sequence when it is a nonnegative integer."
   (let ((sequence (getf (rest record) :seq)))
     (and (typep sequence '(integer 0)) sequence)))
-
-(-> application--response-item-visible-p
-    (application json-object)
-    boolean)
-(defun application--response-item-visible-p (application item)
-  "Return true when completed provider ITEM has a visible transcript entry."
-  (let ((type (json-get item "type")))
-    (cond
-      ((and (string= (or type "") "message")
-            (eq (item-role item) ':assistant))
-       (not (null (application--visible-assistant-text item))))
-      ((string= (or type "") "reasoning")
-       (and (application-reasoning-traces-p application)
-            (not (null (response-item-reasoning-summary item)))))
-      ((string= (or type "") "tool_search_output")
-       (not (null (application--tool-search-namespaces item))))
-      ((and (stringp type)
-            (member type '("function_call" "web_search_call")
-                    :test #'string=))
-       t)
-      (t
-       nil))))
 
 (-> application--tool-result-visible-p (transcript-presenter list) boolean)
 (defun application--tool-result-visible-p (application record)
@@ -2813,31 +2697,6 @@ A channel message shows its sender and channel instead of an operation."
       (not (null (application--tool-execution-handoff record)))
       (application--compact-tool-result-visible-p
        application (getf (rest record) :tool))))
-
-(-> application--record-visible-p (application list) boolean)
-(defun application--record-visible-p (application record)
-  "Return true when RECORD produces a visible transcript entry."
-  (case (first record)
-    (:message
-     (eq (getf (rest record) :role) ':user))
-    (:provider-item
-     (let ((wire-json (getf (rest record) :wire-json)))
-       (and (stringp wire-json)
-            (let ((item (application--transcript-json wire-json)))
-              (and (json-object-p item)
-                   (application--response-item-visible-p
-                    application item))))))
-    (:tool-result
-     (application--tool-result-visible-p application record))
-    (:assistant-yield
-     (or (typep (getf (rest record) :job-count) '(integer 1))
-         (typep (getf (rest record) :agent-count) '(integer 1))))
-    (:summary
-     (not (null (getf (rest record) :recovery))))
-    (:side-status
-     t)
-    (otherwise
-     nil)))
 
 (-> application--record-presentation-identifier (application list) list)
 (defun application--record-presentation-identifier (application record)
@@ -2999,306 +2858,6 @@ A channel message shows its sender and channel instead of an operation."
           (list (or identifier (application--record-presentation-identifier application record))
                 entry metadata))))))
 
-(-> application--present-conversation-record
-    (application list &key (:suppress-assistant-p boolean)
-                          (:suppress-reasoning-p boolean))
-    boolean)
-(defun application--present-conversation-record
-    (application record &key (suppress-assistant-p nil) (suppress-reasoning-p nil))
-  "Present one sequenced RECORD unless its streamed form is already visible."
-  (when (application-hosted-p application)
-    (return-from application--present-conversation-record nil))
-  (let ((sequence (application--record-sequence record)))
-    (when sequence
-      (let* ((ui (application-ui application))
-             (identifier
-               (application--record-presentation-identifier application record))
-             (assistant-text
-               (application--assistant-message-record-text record))
-             (reasoning-text
-               (application--reasoning-record-text record)))
-        (if (or (and suppress-assistant-p assistant-text)
-                (and suppress-reasoning-p reasoning-text))
-            (terminal-ui-mark-finalized ui identifier)
-            (let ((presentation (application--record-presentation application record)))
-              (and presentation
-                   (plusp (terminal-ui-present-records ui (list presentation))))))))))
-
-(-> application--present-conversation-records
-    (application list &key (:outcomes (option hash-table))
-                           (:source-caches (option hash-table)))
-    (integer 0))
-(defun application--present-conversation-records
-    (application records &key outcomes source-caches)
-  "Present ordered RECORDS with one terminal-region update."
-  (when (application-hosted-p application)
-    (return-from application--present-conversation-records 0))
-  (let ((*application-transcript-world-reader* (application--transcript-world-reader application)))
-    (terminal-ui-present-records
-     (application-ui application)
-     (application--associate-tool-outcomes
-      (loop for record in records
-            when (application--record-sequence record)
-              append (let ((presentation
-                             (application--record-presentation
-                              application record :outcomes outcomes
-                              :source-cache                (when source-caches (gethash record source-caches)))))
-                       (when presentation (list presentation))))))))
-
-(-> application--render-position-invalidate (application) null)
-(defun application--render-position-invalidate (application)
-  "Invalidate APPLICATION's append-log position after active-segment replacement."
-  (setf (application-render-position application) 0
-        (application-render-generation application)
-        (conversation-log-generation
-         (application-conversation application))
-        (application-transcript-synchronized-p application) nil)
-  nil)
-
-(-> application--render-position-reset-if-needed (application) null)
-(defun application--render-position-reset-if-needed (application)
-  "Reset APPLICATION's active-segment cursor after chunk rotation."
-  (let ((generation
-          (conversation-log-generation
-           (application-conversation application))))
-    (unless (= generation (application-render-generation application))
-      (application--render-position-invalidate application)))
-  nil)
-
-(-> application--finish-render-scan
-    (application integer integer)
-    boolean)
-(defun application--finish-render-scan (application position generation)
-  "Commit POSITION only when its scanned log GENERATION is still current."
-  (let ((conversation (application-conversation application)))
-    (if (= generation (conversation-log-generation conversation))
-        (progn
-          (setf (application-render-position application) position
-                (application-render-generation application) generation
-                (application-transcript-synchronized-p application) t)
-          (if (= generation (conversation-log-generation conversation))
-              t
-              (progn
-                (application--render-position-invalidate application)
-                nil)))
-        (progn
-          (application--render-position-invalidate application)
-          nil))))
-
-(defparameter *application-history-block-size* 16
-  "The maximum number of raw records to retain per read of a transcript segment.")
-
-(-> application--history-block
-    (pathname pathname &key (:low integer) (:high (option integer)) (:next (option integer)))
-    (values list integer integer))
-(defun application--history-block (identity segment &key low high next)
-  "Read a block of records from SEGMENT, newest first.
-Return the records and the highest raw sequence through HIGH.
-If HIGH is absent, also return the byte position after the complete log."
-  (let ((records  nil)
-        (position 0)
-        (upper    0)
-        (count    0))
-    ;; Release the source lock before decoding provider items or consulting tools.
-    (call-with-file-lock
-     (conversation-picker-source-lock-pathname identity)
-     (lambda ()
-       (block read-block
-         (conversation--call-with-record-mapper
-          (lambda (record)
-            (unless records
-              (setf upper (application--record-sequence record)))
-            (push record records)
-            (when (or (= (incf count) *application-history-block-size*)
-                      (= (application--record-sequence record) low))
-              (return-from read-block)))
-          (lambda (visit)
-            (unless high
-              ;; A complete file can end in whitespace. A torn file ends at the
-              ;; last complete form. Ask the store for the position in either case.
-              (let* ((cursor  (conversation--window-cursor segment))
-                     (offsets (sexp-store:log-reverse-cursor-offsets cursor)))
-                (setf position (sexp-store:log-map-reverse
-                                visit segment :cursor         cursor
-                                              :start-position (aref offsets (1- (length offsets)))))))
-            (setf upper (conversation--map-window-segment
-                         identity segment visit :low low :high high :next next)))))))
-    (values (nreverse records) upper position)))
-
-(-> application--map-history-outcomes
-    (pathname list function &key (:low integer) (:high (option integer))) integer)
-(defun application--map-history-outcomes (identity segments function &key low high)
-  "Visit raw records newest first through LOW. Return the upper bound for a second pass."
-  (call-with-file-lock
-   (conversation-picker-source-lock-pathname identity)
-   (lambda ()
-     (conversation--call-with-record-mapper
-      function
-      (lambda (visit)
-        (loop with next = nil
-              for segment in (reverse segments)
-              for start = (or (conversation-chunk-start-sequence segment) 1)
-              for upper = (conversation--map-window-segment identity segment visit :low low :high high :next next)
-              unless high do (setf high upper)
-              until (<= start low)
-              do (setf next start))
-        high)))))
-
-(-> application--history-outcomes
-    (application list list &key (:high (option integer))) hash-table)
-(defun application--history-outcomes (application segments calls &key high)
-  "Resolve the selected CALLS from their last result and any subsequent job completion."
-  (let ((identity (conversation-pathname (application-conversation application)))
-        (outcomes (make-hash-table :test #'equal))
-        (starts   (make-hash-table :test #'equal))
-        (results  (make-hash-table :test #'equal))
-        (jobs     (make-hash-table :test #'equal))
-        (job-low  nil))
-    (labels ((selected-call (record)
-               (when (eq (first record) ':tool-result)
-                 (let ((id (getf (rest record) :call-id)))
-                   (when (and (gethash id starts) (> (application--record-sequence record) (gethash id starts)))
-                     id))))
-
-             (job-id (record)
-               (getf (getf (rest (application--tool-execution-handoff record)) :job) :id))
-
-             (result (record)
-               (when-let ((id (selected-call record)))
-                 (unless (gethash id results)
-                   (setf (gethash id results) record)
-                   (when-let ((job (job-id record)))
-                     (setf (gethash job jobs) ':pending
-                           job-low (application--record-sequence record))))))
-
-             (completion (record)
-               (let ((properties (rest record)))
-                 (cond
-                   ((and (eq (first record) ':message) (application--job-completion-message-p properties))
-                    (let ((job (getf (getf properties :job-completion) :job-id)))
-                      (when (eq (gethash job jobs) ':pending)
-                        (setf (gethash job jobs) record))))
-                   ((selected-call record)
-                    ;; The most recent handoff owns the alias, even if a later result revoked it.
-                    (let* ((id    (getf properties :call-id))
-                           (job   (job-id record))
-                           (event (gethash job jobs)))
-                      (when event
-                        (when (and (consp event)
-                                   (= (application--record-sequence record)
-                                      (application--record-sequence (gethash id results))))
-                          (setf (gethash id results) event))
-                        (remhash job jobs))))))))
-      (dolist (call calls)
-        (let ((key (getf (rest call) :call-key)))
-          (setf (gethash key outcomes) (rest call)
-                (gethash (third key) starts) (first call))))
-      (when calls
-        (setf high (application--map-history-outcomes
-                    identity segments #'result :low (1+ (first (first calls))) :high high))
-        (when job-low
-          (application--map-history-outcomes identity segments #'completion :low job-low :high high))
-        (dolist (call calls)
-          (let ((key (getf (rest call) :call-key)))
-            (when-let ((record (gethash (third key) results)))
-              (let* ((*application-transcript-source-cache* (make-hash-table :test #'equal))
-                     (metadata                              (application--record-tool-outcome-basic
-                                                             application record nil :metadata-only-p t)))
-                (setf (getf metadata :kind) ':call
-                      (getf metadata :call-key) key
-                      (getf metadata :outcome-record) record
-                      (getf metadata :outcome-presentation) nil
-                      (getf metadata :outcome-source-cache) *application-transcript-source-cache*
-                      (gethash key outcomes) metadata)))))))
-    outcomes))
-
-(-> application--select-history-records
-    (application list (integer 0) &key (:after-sequence integer))
-    (values list hash-table hash-table integer integer))
-(defun application--select-history-records (application pathnames limit &key (after-sequence 0))
-  "Select the newest LIMIT visible records in chronological order.
-Return the page, outcomes, decoded sources, raw sequence and active-log byte position.
-With a zero LIMIT, return the active log cut without selecting records."
-  (let* ((identity     (conversation-pathname (application-conversation application)))
-         (fullscreen-p (terminal-ui-fullscreen-p (application-ui application)))
-         (segments     nil)
-         (sources      (make-hash-table :test #'eq))
-         (calls        nil)
-         (records      nil)
-         (count        0)
-         (latest       0)
-         (position     0))
-    (block page
-      (flet ((consider (record)
-               (let ((*application-transcript-source-cache* (make-hash-table :test #'equal)))
-                 (when (application--record-visible-p application record)
-                   (push record records)
-                   (setf (gethash record sources) *application-transcript-source-cache*)
-                   (when (and fullscreen-p (eq (first record) ':provider-item))
-                     (let ((metadata (application--record-tool-outcome-basic
-                                      application record nil :metadata-only-p t)))
-                       (when metadata
-                        (push (cons (application--record-sequence record) metadata) calls))))
-                  (when (= (incf count) limit)
-                    (return-from page))))))
-        (loop for segment in (reverse pathnames)
-              for next = (and segments (conversation-chunk-start-sequence (first segments)))
-              for low = (max (1+ after-sequence) (or (conversation-chunk-start-sequence segment) 1))
-              do (push segment segments)
-                 (loop with high = (and next (1- next))
-                       do (multiple-value-bind (batch upper end)
-                              (let ((*application-history-block-size*
-                                      (if (zerop limit) 1 *application-history-block-size*)))
-                                (application--history-block identity segment :low low :high high :next next))
-                            (unless high
-                              (setf latest   upper
-                                    position end))
-                            (when (zerop limit)
-                              (return-from page))
-                            (mapc #'consider batch)
-                            (setf high (- upper (length batch)))
-                            (when (< high low)
-                              (return)))))))
-    (values records
-            (application--history-outcomes application segments calls :high latest)
-            sources latest position)))
-
-(-> application--render-startup-history
-    (application (integer 0))
-    null)
-(defun application--render-startup-history (application after-sequence)
-  "Synchronize the local log cut and replay the newest visible page after AFTER-SEQUENCE."
-  (let* ((conversation (application-conversation application))
-         (identity     (conversation-pathname conversation))
-         (limit        (application--history-page-size)))
-    (loop
-      (let* ((generation (conversation-log-generation conversation))
-             (pathnames  (conversation-storage-pathnames identity))
-             (window     (if (zerop after-sequence) pathnames (last pathnames))))
-        (if (null window)
-            (if (conversation-persisted-p conversation)
-                (error 'conversation-invariant-error
-                       :message  "The active conversation segment is missing."
-                       :pathname identity
-                       :sequence nil)
-                (progn
-                  (setf (application-rendered-sequence application) 0)
-                  (when (application--finish-render-scan
-                         application 0 generation)
-                    (return))))
-            (multiple-value-bind (records outcomes sources latest-sequence position)
-                (application--select-history-records application window limit :after-sequence after-sequence)
-              (if (/= generation (conversation-log-generation conversation))
-                  (application--render-position-invalidate application)
-                  (progn
-                    (application--present-conversation-records
-                     application records :outcomes outcomes :source-caches sources)
-                    (setf (application-rendered-sequence application) latest-sequence)
-                    (when (application--finish-render-scan
-                           application position generation)
-                      (return))))))
-       nil))))
-
 (-> application--finish-stream (application) null)
 (defun application--finish-stream (application)
   "Release, flush and reconcile APPLICATION's stream atomically, including on turn unwind."
@@ -3307,104 +2866,6 @@ With a zero LIMIT, return the active log cut without selecting records."
       (when finish
         (funcall finish))))
   nil)
-
-(-> application--render-streamed-records
-    (application (option string) (option string))
-    null)
-(defun application--render-streamed-records (application streamed-assistant-text streamed-reasoning-text)
-  "Present unread local records. Suppress durable text that matches the text already streamed."
-  (let ((conversation (application-conversation application)))
-    (loop
-      (application--render-position-reset-if-needed application)
-      (let ((generation (application-render-generation application))
-            (records    nil))
-        (multiple-value-bind (position incomplete-tail-p record-count)
-            (conversation--map-records
-             (conversation-log-pathname conversation)
-             (lambda (record)
-               (let ((sequence (application--record-sequence record)))
-                 (when (and sequence
-                            (> sequence
-                               (application-rendered-sequence application)))
-                   (push record records))))
-             :start-position (application-render-position application))
-          (declare (ignore incomplete-tail-p record-count))
-          (if (/= generation (conversation-log-generation conversation))
-              (application--render-position-invalidate application)
-              (let* ((records (nreverse records))
-                     (assistant-texts
-                       (when streamed-assistant-text
-                         (loop for record in records
-                               for text = (application--assistant-message-record-text record)
-                               when text collect text)))
-                     (reasoning-texts
-                       (when streamed-reasoning-text
-                         (loop for record in records
-                               for text = (application--reasoning-record-text record)
-                               when text collect text)))
-                     (assistant-stream-match-p
-                       (and streamed-assistant-text
-                            assistant-texts
-                             (or (string= streamed-assistant-text
-                                          (format nil "~{~A~^~%~}" assistant-texts))
-                                 (string= streamed-assistant-text
-                                          (format nil "~{~A~}"
-                                                  (loop for record in records
-                                                        for text = (application--assistant-message-record-text record :raw-p t)
-                                                        when text collect text))))))
-                     (reasoning-stream-match-p
-                       (and streamed-reasoning-text
-                            reasoning-texts
-                            (string=
-                             streamed-reasoning-text
-                             (format nil "~{~A~^~2%~}" reasoning-texts)))))
-                (dolist (record records)
-                  (application--present-conversation-record
-                   application
-                   record
-                   :suppress-assistant-p assistant-stream-match-p
-                   :suppress-reasoning-p reasoning-stream-match-p)
-                  (setf (application-rendered-sequence application)
-                        (application--record-sequence record)))
-                (when (application--finish-render-scan
-                       application position generation)
-                  (return))))))))
-  nil)
-
-(-> application-render-records
-    (application &key (:streamed-assistant-text (option string))
-                     (:streamed-reasoning-text (option string))) null)
-(defun application-render-records (application &key streamed-assistant-text streamed-reasoning-text)
-  "Append APPLICATION's not-yet-rendered durable transcript records once.
-
-Assistant and reasoning records are suppressed only when their joined durable
-text exactly matches the corresponding streamed text. Suppressed identifiers
-remain finalized so later conversation replay cannot duplicate streamed rows."
-  (when (application-hosted-p application)
-    (return-from application-render-records nil))
-  (with-recursive-lock-held ((application-render-lock application))
-    (cond
-      ((application-stream-finish-function application)
-       nil)
-      ((and (not (application-transcript-synchronized-p application))
-            (null streamed-assistant-text)
-            (null streamed-reasoning-text))
-       (application--render-startup-history
-        application
-        (application-rendered-sequence application)))
-      ((and (application-transcript-synchronized-p application)
-            (= (application-render-generation application)
-               (conversation-log-generation
-                (application-conversation application)))
-            (>= (application-rendered-sequence application)
-                (1- (conversation-next-sequence
-                     (application-conversation application)))))
-       nil)
-      (t
-       (application--render-streamed-records
-         application streamed-assistant-text streamed-reasoning-text))))
-  nil)
-
 
 ;;;; -- Session Goal --
 
@@ -3823,158 +3284,12 @@ remain finalized so later conversation replay cannot duplicate streamed rows."
 The scope is a cons of the conversation and the start sequence.
 The sequence is NIL before the first message and :CLOSED after the turn.")
 
-(-> application--terminal-stream-observer
-    (application &key (:user-message-input (option (or string user-message-input)))
-                     (:continuation-p boolean) (:operation-request (option list)))
-    (values agent-observer function))
-(defun application--terminal-stream-observer
-    (application &key user-message-input continuation-p operation-request)
-  "Return the local terminal observer and a function that flushes the output."
-  (let ((ui                       (application-ui application))
-        (reasoning-text           (text-buffer-create))
-        (presented-reasoning-text nil)
-        (stream-text              (text-buffer-create))
-        (stream-source            (text-buffer-create))
-        (stream-presentation      nil)
-        (stream-pending           "")
-        (stream-open-p            nil)
-        (stream-started-at        nil)
-        (stream-renderer          nil))
-    (labels ((stream-finish ()
-               "Flush local output and reconcile the durable text before clearing the buffers."
-               (unwind-protect
-                    (progn
-                      (reasoning-flush)
-                      (let ((assistant (and stream-open-p (text-buffer-string stream-text)))
-                            (reasoning presented-reasoning-text))
-                        (stream-flush)
-                        (when (slot-boundp application 'conversation)
-                          (application-render-records application
-                                                      :streamed-assistant-text assistant
-                                                      :streamed-reasoning-text reasoning))))
-                 (text-buffer-clear reasoning-text)
-                 (text-buffer-clear stream-text)
-                 (text-buffer-clear stream-source)
-                 (setf presented-reasoning-text nil
-                       stream-pending ""
-                       stream-open-p nil
-                       stream-presentation nil
-                       stream-renderer nil)))
-
-             (reasoning-flush ()
-               "Finalize the visible reasoning summary."
-               (terminal-ui-set-preview-rows ui nil)
-               (when (and (application-reasoning-traces-p application)
-                          (plusp (length reasoning-text))
-                          (null presented-reasoning-text))
-                 (let ((summary (text-buffer-string reasoning-text)))
-                   (terminal-ui-append-finalized
-                    ui (list ':stream-reasoning (make-identifier))
-                    (application--reasoning-summary-entry application summary))
-                   (setf presented-reasoning-text summary))))
-
-             (stream-markdown-delta (delta)
-               "Retain and publish one fullscreen Markdown block."
-               (unless stream-open-p
-                 (reasoning-flush)
-                 (setf stream-open-p t
-                       stream-started-at (get-universal-time)
-                       stream-presentation (gensym "MARKDOWN-"))
-                 (text-buffer-clear stream-source))
-               (terminal-ui-note-status-progress ui)
-               (text-buffer-append stream-text delta)
-               (text-buffer-append stream-source delta)
-               (application--stream-markdown-update
-                application stream-presentation :source (text-buffer-string stream-source)
-                :timestamp                              stream-started-at))
-
-             (stream-text-delta (delta)
-               "Commit the completed Markdown rows in DELTA and repaint the fluid tail."
-               (when (plusp (length delta))
-                 (when (and (terminal-ui-fullscreen-p ui)
-                            (or (terminal-interactive-p (terminal-ui-terminal ui))
-                                (not (terminal-plain-output-p (terminal-ui-terminal ui)))))
-                   (return-from stream-text-delta (stream-markdown-delta delta)))
-                 (terminal-ui-note-status-progress ui)
-                 (text-buffer-append stream-text delta)
-                 (let ((rows nil))
-                   (unless stream-open-p
-                     (reasoning-flush)
-                     (setf stream-open-p t
-                           stream-started-at (get-universal-time)
-                           stream-renderer (terminal-ui--markdown-renderer
-                                            (application--transcript-columns application)
-                                            :resolve        (application--mention-resolver application)
-                                            :base-directory (terminal-ui--completion-root ui)))
-                     (push (application--transcript-entry
-                            application :style ':brand
-                            :header            (format nil "● ~A" (application-agent-name application))
-                            :timestamp         stream-started-at)
-                           rows))
-                   (multiple-value-bind (committed tail-rows retained)
-                       (termdown:markdown-render-chunk stream-renderer delta :pending stream-pending)
-                     (setf stream-pending retained)
-                     (terminal-ui-stream-update ui :rows (append rows committed) :tail tail-rows)))))
-
-             (stream-flush ()
-               "Finish the streamed block from its semantic source or native renderer."
-               (when stream-open-p
-                 (if stream-presentation
-                     (application--stream-markdown-update
-                      application stream-presentation :source (text-buffer-string stream-source)
-                      :timestamp stream-started-at :finished-p t)
-                     (terminal-ui-stream-update
-                      ui :rows (append (termdown:markdown-render-chunk stream-renderer ""
-                                                                     :pending    stream-pending
-                                                                     :finished-p t)
-                                       (list nil))
-                      :tail    nil))
-                 (text-buffer-clear stream-source)
-                 (setf stream-pending ""
-                       stream-open-p nil
-                       stream-presentation nil
-                       stream-renderer nil))))
-      (values
-       (callback-agent-observer-create
-        :text-callback #'stream-text-delta
-        :reasoning-callback
-        (lambda (delta)
-          (when (plusp (length delta))
-            (terminal-ui-note-status-progress ui))
-          (when (and (application-reasoning-traces-p application)
-                     (null presented-reasoning-text) (plusp (length delta)))
-            (text-buffer-append reasoning-text delta)
-            (terminal-ui-set-preview-rows ui (application--reasoning-preview-rows application reasoning-text))))
-        :status-callback
-        (lambda (status details)
-          (case status
-            (:user-message-persisted
-             (let* ((sequence (getf details :sequence))
-                    (record   (list :message :seq sequence :role ':user
-                                    :content           (user-message-input-text user-message-input)
-                                    :time              (getf details :time)
-                                    :automatic-p       continuation-p
-                                    :operation-request (unless continuation-p operation-request))))
-               (application--present-conversation-record application record)
-               (setf (application-rendered-sequence application) sequence)))
-            (:provider-progress
-             (terminal-ui-note-status-progress ui))
-            (:provider-request-started
-             (terminal-ui-set-preview-rows ui nil)
-             (text-buffer-clear reasoning-text)
-             (text-buffer-clear stream-text)
-             (setf presented-reasoning-text nil))
-            ((:provider-retrying :turn-completed)
-             (terminal-ui-set-preview-rows ui nil)))))
-       #'stream-finish))))
-
 (-> application-agent-observer
     (application
      &key (:steering-function (option function))
           (:steering-persisted-function (option function))
           (:user-message-persisted-function (option function))
           (:pending-operations-function (option function))
-          (:user-message-input (option (or string user-message-input)))
           (:continuation-p boolean)
           (:operation-request (option list))
           (:turn-token (option string)))
@@ -3983,221 +3298,201 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
     (application
      &key steering-function steering-persisted-function
           user-message-persisted-function pending-operations-function
-          user-message-input (continuation-p nil) operation-request turn-token)
-  "Return callbacks for client publication and optional standalone display."
-  (multiple-value-bind (terminal-observer terminal-finish)
-      (if (application-hosted-p application)
-          (values (make-instance 'agent-observer) nil)
-          (application--terminal-stream-observer
-           application :user-message-input user-message-input
-           :continuation-p continuation-p :operation-request operation-request))
-    (let ((activity-label        (application-thinking-label))
-          (related-facts-shown-p nil)
-          (request-empty-p       nil)
-          (request-output-p      nil)
-          (permission-turn       *application-permission-turn*))
-      (labels ((stream-call (callback)
-                 "Serialize publication and release stream ownership on abnormal exit."
-                 (with-recursive-lock-held ((application-render-lock application))
-                   (let ((completed-p nil))
-                     (unwind-protect
-                          (multiple-value-prog1 (funcall callback)
-                            (setf completed-p t))
-                       (unless completed-p
-                         (application--finish-stream application))))))
+          (continuation-p nil) operation-request turn-token)
+  "Return an observer that publishes the events of a turn to the clients of APPLICATION."
+  (let ((activity-label        (application-thinking-label))
+        (related-facts-shown-p nil)
+        (request-empty-p       nil)
+        (request-output-p      nil)
+        (permission-turn       *application-permission-turn*))
+    (labels ((stream-call (callback)
+               "Serialize publication and release stream ownership on abnormal exit."
+               (with-recursive-lock-held ((application-render-lock application))
+                 (let ((completed-p nil))
+                   (unwind-protect
+                        (multiple-value-prog1 (funcall callback)
+                          (setf completed-p t))
+                     (unless completed-p
+                       (application--finish-stream application))))))
 
-               (stream-begin ()
-                 "Register settlement for the active structured stream and optional local output."
-                 (unless (application-stream-finish-function application)
-                   (setf (application-stream-finish-function application) #'stream-finish)))
+             (stream-begin ()
+               "Register the settlement of the active structured stream."
+               (unless (application-stream-finish-function application)
+                 (setf (application-stream-finish-function application) #'stream-finish)))
 
-               (stream-finish ()
-                 "Settle the structured stream and flush the optional local display."
-                 (unwind-protect (application-transcript-finish application)
-                   (setf request-output-p nil)
-                   (when terminal-finish
-                     (funcall terminal-finish)))))
-        (callback-agent-observer-create
-         :text-callback
-         (lambda (delta)
-           (stream-call
-            (lambda ()
-              (stream-begin)
-              (application-transcript-delta application ':message delta)
-              (when (plusp (length delta))
-                (setf request-output-p t)
-                (unless (equal (first (application-activity application)) "receiving response")
-                  (application-set-activity application "receiving response")))
-              (agent-observer-text terminal-observer delta))))
-         :reasoning-callback
-         (lambda (delta)
-           (stream-call
-            (lambda ()
-              (stream-begin)
-              (application-transcript-delta application ':thought delta)
-              (when (and (plusp (length delta))
-                         (or (application-hosted-p application) (application-reasoning-traces-p application)))
-                (setf request-output-p t))
-              (agent-observer-reasoning terminal-observer delta))))
-         :status-callback
-         (lambda (status details)
-           (application-world-note-child-progress application status details)
-           (stream-call
-            (lambda ()
-              (when (eq status ':provider-request-completed)
-                (application-clients-note-usage
-                 application (getf details :usage) :verified-model (getf details :verified-model)))
-              (case status
-                (:user-message-persisted
-                 (setf related-facts-shown-p nil)
-                 (let ((pending-input-identifier (getf details :pending-input-identifier)))
-                   (when (and pending-input-identifier user-message-persisted-function)
-                     (funcall user-message-persisted-function pending-input-identifier)))
-                 (let ((sequence (getf details :sequence)))
-                   (unless (typep sequence '(integer 0))
-                     (error 'conversation-invariant-error
-                            :message  "The persisted user message has no valid sequence."
-                            :pathname (conversation-pathname (application-conversation application))
-                            :sequence sequence))
-                   (when permission-turn
-                     (setf (rest permission-turn) sequence))))
-                (:related-facts
-                 (unless related-facts-shown-p
+             (stream-finish ()
+               "Settle the structured stream."
+               (unwind-protect (application-transcript-finish application)
+                 (setf request-output-p nil))))
+      (callback-agent-observer-create
+       :text-callback
+       (lambda (delta)
+         (stream-call
+          (lambda ()
+            (stream-begin)
+            (application-transcript-delta application ':message delta)
+            (when (plusp (length delta))
+              (setf request-output-p t)
+              (unless (equal (first (application-activity application)) "receiving response")
+                (application-set-activity application "receiving response"))))))
+       :reasoning-callback
+       (lambda (delta)
+         (stream-call
+          (lambda ()
+            (stream-begin)
+            (application-transcript-delta application ':thought delta)
+            (when (plusp (length delta))
+              (setf request-output-p t)))))
+       :status-callback
+       (lambda (status details)
+         (application-world-note-child-progress application status details)
+         (stream-call
+          (lambda ()
+            (when (eq status ':provider-request-completed)
+              (application-clients-note-usage
+               application (getf details :usage) :verified-model (getf details :verified-model)))
+            (case status
+              (:user-message-persisted
+               (setf related-facts-shown-p nil)
+               (let ((pending-input-identifier (getf details :pending-input-identifier)))
+                 (when (and pending-input-identifier user-message-persisted-function)
+                   (funcall user-message-persisted-function pending-input-identifier)))
+               (let ((sequence (getf details :sequence)))
+                 (unless (typep sequence '(integer 0))
+                   (error 'conversation-invariant-error
+                          :message  "The persisted user message has no valid sequence."
+                          :pathname (conversation-pathname (application-conversation application))
+                          :sequence sequence))
+                 (when permission-turn
+                   (setf (rest permission-turn) sequence))))
+              (:related-facts
+               (unless related-facts-shown-p
+                 (application-present
+                  application
+                  (application--related-facts-notice
+                   (getf details :count)
+                   :stale      (getf details :stale 0)
+                   :unverified (getf details :unverified 0)
+                   :ids        (getf details :ids)))
+                 (setf related-facts-shown-p t)))
+              (:knowledge-changes
+               (application-present
+                application (application--knowledge-changes-notice (getf details :count) :ids (getf details :ids))))
+              (:annealing-completed
+               (application-present
+                application (application--annealing-completion-entry details)
+                :identifier (list ':annealing (getf details :identifier))))
+              (:plan-changes
+               (application-present
+                application
+                (list (terminal-span
+                       ':notice
+                       (format nil "@ ~D plan step~:P changed with ~:*~[~;its~:;their~] facts"
+                               (getf details :count))))))
+              (:provider-request-started
+               (application--finish-stream application)
+               (stream-begin)
+               (setf request-empty-p t
+                     request-output-p nil
+                     activity-label (application-thinking-label))
+               (application-note-prompt-cache-request-started application)
+               (application-set-activity application activity-label))
+              (:provider-retries-exhausted
+               (application--finish-stream application)
+               (application-set-activity application nil)
+               (application-present
+                application
+                (list (terminal-span
+                       ':failure
+                       (format nil "· provider retries exhausted after ~D attempts (~A)"
+                               (getf details :attempts)
+                               (or (getf details :code) "transient provider error"))))))
+              (:provider-retrying
+               (let ((partial-output-p request-output-p))
+                 (application--finish-stream application)
+                 (when partial-output-p
                    (application-present
                     application
-                    (application--related-facts-notice
-                     (getf details :count)
-                     :stale      (getf details :stale 0)
-                     :unverified (getf details :unverified 0)
-                     :ids        (getf details :ids)))
-                   (setf related-facts-shown-p t)))
-                (:knowledge-changes
-                 (application-present
-                  application (application--knowledge-changes-notice (getf details :count) :ids (getf details :ids))))
-                (:annealing-completed
-                 (application-present
-                  application (application--annealing-completion-entry details)
-                  :identifier (list ':annealing (getf details :identifier))))
-                (:plan-changes
-                 (application-present
+                    (list (terminal-span
+                           ':hint
+                           (format nil "· provider stream interrupted; retrying ~D/~D"
+                                   (getf details :attempt)
+                                   (getf details :maximum-attempts))))))
+                 (application-set-activity
                   application
-                  (list (terminal-span
-                         ':notice
-                         (format nil "@ ~D plan step~:P changed with ~:*~[~;its~:;their~] facts"
-                                 (getf details :count))))))
-                (:provider-request-started
-                 (application--finish-stream application)
-                 (stream-begin)
-                 (setf request-empty-p t
-                       request-output-p nil
-                       activity-label (application-thinking-label))
-                 (application-note-prompt-cache-request-started application)
-                 (application-set-activity application activity-label))
-                (:provider-retries-exhausted
-                 (application--finish-stream application)
-                 (application-set-activity application nil)
-                 (application-present
-                  application
-                  (list (terminal-span
-                         ':failure
-                         (format nil "· provider retries exhausted after ~D attempts (~A)"
-                                 (getf details :attempts)
-                                 (or (getf details :code) "transient provider error"))))))
-                (:provider-retrying
-                 (let ((partial-output-p request-output-p))
-                   (application--finish-stream application)
-                   (when partial-output-p
-                     (application-present
-                      application
-                      (list (terminal-span
-                             ':hint
-                             (format nil "· provider stream interrupted; retrying ~D/~D"
-                                     (getf details :attempt)
-                                     (getf details :maximum-attempts))))))
-                   (application-set-activity
-                    application
-                    (let ((delay (getf details :delay)))
-                      (if (and (integerp delay) (plusp delay))
-                          (format nil "reconnecting ~D/~D in ~Ds"
-                                  (getf details :attempt) (getf details :maximum-attempts) delay)
-                          ;; The attempt is in flight, so there is no countdown.
-                          (format nil "reconnecting ~D/~D"
-                                  (getf details :attempt) (getf details :maximum-attempts)))))))
-                (:assistant-response-persisted
+                  (let ((delay (getf details :delay)))
+                    (if (and (integerp delay) (plusp delay))
+                        (format nil "reconnecting ~D/~D in ~Ds"
+                                (getf details :attempt) (getf details :maximum-attempts) delay)
+                        ;; The attempt is in flight, so there is no countdown.
+                        (format nil "reconnecting ~D/~D"
+                                (getf details :attempt) (getf details :maximum-attempts)))))))
+              (:assistant-response-persisted
+               (setf request-empty-p nil)
+               ;; Share mentions in replies to the conventional person's turn.
+               (when (and (null operation-request) (not continuation-p))
+                 (application-world-share-reply application (getf details :text))))
+              (:provider-request-completed
+               (when (plusp (getf details :tool-call-count 0))
                  (setf request-empty-p nil)
-                 ;; Share mentions in replies to the conventional person's turn.
-                 (when (and (null operation-request) (not continuation-p))
-                   (application-world-share-reply application (getf details :text))))
-                (:provider-request-completed
-                 (when (plusp (getf details :tool-call-count 0))
-                   (setf request-empty-p nil)
-                   (incf (application-action-count application) (getf details :tool-call-count)))
-                 (application--finish-stream application)
-                 (application-refresh-context-meter application)
-                 (when (application-clients-attached-p application)
-                   (application-clients-publish-state application))
-                 (application-note-prompt-cache-request-completed application details))
-                (:tool-call-started
-                 (application-set-activity application (format nil "running ~A" (getf details :tool))))
-                (:tool-call-progress
-                 (let ((activity (getf details :activity)))
-                   ;; Tool-specific progress may include private arguments.
-                   (when (and (not (application-hosted-p application)) (non-empty-string-p activity))
-                     (application-set-activity application activity))))
-                (:tool-call-completed
-                 (application-render-records application)
-                 (let ((tool-name (or (getf details :tool) "")))
-                   (cond
-                     ((string= tool-name "skill.load")
-                      (if (and (getf details :success-p)
-                               (nth-value 2 (application--skill-load-result-details (getf details :details))))
-                          (application--present-skill-load-result application details)
-                          (application--present-transient-tool-result application details)))))
-                 (application-set-activity application activity-label))
-                (:steering-applied
-                 (setf related-facts-shown-p nil)
-                 (application-render-records application)
-                 (application-set-activity application activity-label))
-                (:compaction-started
-                 (setf (application-idle-compaction-episode application) nil)
-                 (application-set-activity application "compacting the conversation")
-                 (application-set-compacting application t))
-                (:compaction-failed
-                 (application-set-compacting application nil)
-                 (application-present-compaction-report application details))
-                (:compaction-completed
-                 (application-set-compacting application nil)
-                 (application-refresh-context-meter application)
-                 ;; The rewritten prompt cannot hit the old cache, so the expected
-                 ;; miss on the next request is not worth a notice.
-                 (setf (application-prompt-cache-baseline application) nil)
-                 (application-render-records application)
-                 (application-set-activity application activity-label))
-                (:turn-completed
-                 (application--finish-stream application)
-                 (application-set-compacting application nil)
-                 (when request-empty-p
-                   (setf request-empty-p nil)
-                   (application-job-completions-present-yield application details))
-                 (application-set-activity application nil)))
-              (agent-observer-status terminal-observer status details))))
-         :steering-callback           steering-function
-         :steering-persisted-callback steering-persisted-function
-         :pending-operations-callback pending-operations-function
-         :command-authorization-callback
-         (lambda (command directory)
-           (let ((*application-permission-turn* permission-turn))
-             (application-authorize-command application command directory)))
-         :tool-authorization-callback
-         (lambda (tool arguments)
-           (let ((*application-permission-turn* permission-turn))
-             (application-authorize-tool application tool arguments)))
-         :client-evaluation-callback
-         (lambda (sources &key restart-name restart-value-source)
-           (application-evaluate-on-client application sources
-                                           :restart-name         restart-name
-                                           :restart-value-source restart-value-source
-                                           :turn-token           turn-token)))))))
+                 (incf (application-action-count application) (getf details :tool-call-count)))
+               (application--finish-stream application)
+               (application-refresh-context-meter application)
+               (when (application-clients-attached-p application)
+                 (application-clients-publish-state application))
+               (application-note-prompt-cache-request-completed application details))
+              (:tool-call-started
+               (application-set-activity application (format nil "running ~A" (getf details :tool))))
+              (:tool-call-completed
+               (let ((tool-name (or (getf details :tool) "")))
+                 (cond
+                   ((string= tool-name "skill.load")
+                    (if (and (getf details :success-p)
+                             (nth-value 2 (application--skill-load-result-details (getf details :details))))
+                        (application--present-skill-load-result application details)
+                        (application--present-transient-tool-result application details)))))
+               (application-set-activity application activity-label))
+              (:steering-applied
+               (setf related-facts-shown-p nil)
+               (application-set-activity application activity-label))
+              (:compaction-started
+               (setf (application-idle-compaction-episode application) nil)
+               (application-set-activity application "compacting the conversation")
+               (application-set-compacting application t))
+              (:compaction-failed
+               (application-set-compacting application nil)
+               (application-present-compaction-report application details))
+              (:compaction-completed
+               (application-set-compacting application nil)
+               (application-refresh-context-meter application)
+               ;; The rewritten prompt cannot hit the old cache, so the expected
+               ;; miss on the next request is not worth a notice.
+               (setf (application-prompt-cache-baseline application) nil)
+               (application-set-activity application activity-label))
+              (:turn-completed
+               (application--finish-stream application)
+               (application-set-compacting application nil)
+               (when request-empty-p
+                 (setf request-empty-p nil)
+                 (application-job-completions-present-yield application details))
+               (application-set-activity application nil))))))
+       :steering-callback           steering-function
+       :steering-persisted-callback steering-persisted-function
+       :pending-operations-callback pending-operations-function
+       :command-authorization-callback
+       (lambda (command directory)
+         (let ((*application-permission-turn* permission-turn))
+           (application-authorize-command application command directory)))
+       :tool-authorization-callback
+       (lambda (tool arguments)
+         (let ((*application-permission-turn* permission-turn))
+           (application-authorize-tool application tool arguments)))
+       :client-evaluation-callback
+       (lambda (sources &key restart-name restart-value-source)
+         (application-evaluate-on-client application sources
+                                         :restart-name         restart-name
+                                         :restart-value-source restart-value-source
+                                         :turn-token           turn-token))))))
 
 ;;; Tool calls made on the application's behalf
 
@@ -4462,8 +3757,7 @@ With OPERATION-REQUEST, CONTENT was generated by a user operation: it runs as
 an automatic message shown by the request's notice instead of its text.
 Return NIL and the terminal provider result, or :FAILED for a local context
 refusal, as a secondary value."
-  (let ((ui              (unless (application-hosted-p application) (application-ui application)))
-        (turn-result     nil)
+  (let ((turn-result     nil)
         (permission-turn (cons (application-conversation application) nil))
         (turn-token      (when-let ((controller (application-input-controller application)))
                            (when (eq (current-thread) (application-input-controller-main-thread controller))
@@ -4482,7 +3776,6 @@ refusal, as a secondary value."
                                               :steering-persisted-function     steering-persisted-function
                                               :user-message-persisted-function user-message-persisted-function
                                               :pending-operations-function     pending-operations-function
-                                              :user-message-input              content
                                               :continuation-p                  continuation-p
                                               :operation-request               operation-request
                                               :turn-token                      turn-token))
@@ -4506,11 +3799,7 @@ refusal, as a secondary value."
       (setf (rest permission-turn) ':closed)
       (application-set-compacting application nil)
       (application--finish-stream application)
-      (application-set-activity application nil)
-      (when ui
-        (terminal-ui-set-preview-rows ui nil)
-        (terminal-ui-stream-update ui :tail nil))
-      (application-render-records application))
+      (application-set-activity application nil))
     ;; Only a finished provider turn on this controller's owning lane counts.
     (let ((controller (application-input-controller application)))
       (when (and (typep turn-result 'provider-result)

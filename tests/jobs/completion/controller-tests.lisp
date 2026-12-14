@@ -504,8 +504,7 @@
              (let* ((record (first (yield-records)))
                     (entry  (conversation-record-entry application record)))
                (test-assert
-                (and (= 1 (length (yield-records))) (= 2 (getf (rest record) :job-count))
-                     (application--record-visible-p application record))
+                (and (= 1 (length (yield-records))) (= 2 (getf (rest record) :job-count)))
                 "an empty final response persists one exact wakeup snapshot")
                (test-assert
                 (equal (first entry)
@@ -521,14 +520,6 @@
                       (conversation-input-items (application-conversation application))
                       :key #'json-encode :test #'string=)
                 "presentation metadata does not replace the raw empty provider message")
-               (test-assert
-                (search (terminal--spans-text entry)
-                        (recording-terminal-output terminal))
-                "the finalized presentation includes the snapshot")
-               (recording-terminal-reset terminal)
-               (application-render-records application)
-               (test-assert (zerop (length (recording-terminal-output terminal)))
-                            "finalization prevents duplicate presentation")
                (application-run-message application "Give an ordinary reply.")
                (test-assert (= 1 (length (yield-records)))
                             "nonempty replies do not create yield metadata")
@@ -637,7 +628,6 @@
                  (setf (getf (application-goal application) :unknown-usage) unknown-usage))
                (application--record-goal application)
                (when wait-ready-p (job-completion-controller-tests--ready parent))
-               (application-render-records application)
                (recording-terminal-reset (terminal-ui-terminal (application-ui application)))
                (funcall function application controller parent job)))
           (setf (application-input-controller-stopping-p controller) nil
@@ -648,76 +638,6 @@
         (setf (application-input-controller application) nil)
         (task-orchestrator-close runtime)
         (terminal-ui-stop (application-ui application)))))
-  nil)
-
-(-> test-job-completion-terminal-visibility () null)
-(defun test-job-completion-terminal-visibility ()
-  "Show real success, failure, cancellation and timeout outcomes once without inference."
-  (dolist (reason '(nil :failed :cancelled :timeout))
-    (job-completion-controller-tests--terminal-fixture
-     (lambda (application controller parent job)
-       (let* ((conversation  (application-conversation application))
-              (goal          (copy-tree (application-goal application)))
-              (ui            (application-ui application))
-              (terminal      (terminal-ui-terminal ui))
-              (present       (symbol-function 'application-present))
-              (presentations nil)
-              (work          (handler-case
-                                 (sb-ext:with-timeout 3 (application-input-controller--next-work controller))
-                               (sb-ext:timeout () nil))))
-         (test-assert (not (task-completion-maintenance-needed-p parent)) "one small result has no queue pressure")
-         (test-assert (eq (first work) ':job-completion-maintenance) "idle selection schedules display, not inference")
-         (test-call-with-function-replacements
-          (list (list 'application-present
-                      (lambda (owner entry &key identifier)
-                        (push (list identifier entry) presentations)
-                        (funcall present owner entry :identifier identifier))))
-          (lambda ()
-            (when work (application-input-controller--run-work controller work))))
-         (let* ((records  (remove-if-not
-                           (lambda (record) (getf (rest record) :job-completion))
-                           (conversation-records-newest conversation 20)))
-                (record   (first records))
-                (identity (and record (application--record-presentation-identifier application record))))
-           (test-assert (and (= 1 (length records)) (= 1 (length presentations))
-                             (equal identity (first (first presentations)))
-                             (gethash identity (terminal-ui-finalized-identifiers ui)))
-                        "actual terminal finalization and the sole durable outcome share identity")
-           (test-assert (and record
-                             (equal (getf (getf (rest record) :job-completion) :job-id) (session-job-identifier job))
-                             (eq (getf (getf (rest record) :job-completion) :state) (job-state job))
-                             (conversation-pending-input-identifier-p conversation
-                                                                      (getf (rest record) :pending-input-identifier)))
-                        "the genuine terminal state has a durable delivery receipt")
-           (test-assert (and (plusp (length (recording-terminal-output terminal)))
-                             (search (session-job-identifier job) (terminal--spans-text (second (first presentations)))))
-                        "the actual presentation identifies the completed child")
-           (test-assert (and (null (scripted-provider-input-snapshots (application-provider application)))
-                             (equal goal (application-goal application)))
-                        "display consumes no provider request and leaves all mission accounting unchanged")
-           (recording-terminal-reset terminal)
-           (when work (application-input-controller--run-work controller work))
-           (test-assert (and (null (application-job-completions--take-maintenance controller))
-                             (null (application-job-completions--next-time controller))
-                             (null (task-completion-deliver parent)))
-                        "acknowledgement removes repeat work and its deadline without a blocking next-work call")
-           (when record
-             (test-assert (not (application--present-conversation-record application record))
-                          "ordinary transcript rendering cannot finalize the same outcome twice"))
-           (conversation-append-user-message conversation "Review the result without resuming the mission.")
-           (test-assert (and (null (task-completion-deliver parent))
-                             (= 1 (count (getf (rest record) :pending-input-identifier)
-                                         (conversation--read-records (conversation-pathname conversation))
-                                         :key (lambda (entry) (getf (rest entry) :pending-input-identifier)) :test #'equal)))
-                        "ordinary manual input preserves the sole completion receipt")
-           (test-assert (zerop (length (recording-terminal-output terminal))) "replayed delivery and rendering produce no repeated output"))))
-     :operation (case reason
-                  (:failed
-                   (lambda () (error "Expected scratch execution failure.")))
-                  ((:cancelled :timeout)
-                   (lambda () (error 'job-aborted :identifier "terminal fixture" :reason reason :message "expected terminal outcome")))
-                  (otherwise
-                   (lambda () (tool-success "terminal fixture result"))))))
   nil)
 
 (-> test-job-completion-terminal-boundaries () null)

@@ -1347,7 +1347,6 @@
     (unwind-protect
          (progn
            (conversation-append-user-message conversation "preserve crash context")
-           (setf (application-rendered-sequence application) 42)
            (let* ((capsule
                     (application-write-crash-capsule
                      application
@@ -1362,8 +1361,6 @@
               (not (search "credential-value"
                            (uiop:read-file-string capsule)))
               "crash capsules never serialize arbitrary condition arguments")
-             (test-assert (= (getf (rest record) :rendered-sequence) 42)
-                          "crash capsules retain scrollback presentation progress")
              (test-assert
               (string= (getf (rest record) :conversation-id) "crash-capsule")
               "crash capsules correlate persisted conversations"))

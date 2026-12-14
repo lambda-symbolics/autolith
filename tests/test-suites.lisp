@@ -398,9 +398,6 @@
   test-fullscreen-outcome-retag
   test-fullscreen-outcome-publication-retry
   test-fullscreen-outcome-eviction-and-reset
-  test-fullscreen-handoff-origin
-  test-fullscreen-origin-reverse-search
-  test-fullscreen-origin-chronology
   test-tool-outcome-selection-metadata
   test-terminal-compact-success-groups
   test-terminal-compact-success-stream-and-retry
@@ -468,7 +465,6 @@
   test-job-completion-continuation-selection
   test-job-cancellation-presentation-boundaries
   test-job-cancellation-selected-delivery-presentation
-  test-job-cancellation-terminal-replay
   test-job-completion-checkpoint-resume
   test-job-completion-durable-delivery
   test-job-completion-delivery-crash-points
@@ -480,7 +476,6 @@
 (define-test-suite job-completion-controller
   test-job-completion-no-resume-reasons
   test-job-completion-reservation-release
-  test-job-completion-terminal-visibility
   test-job-completion-terminal-boundaries
   test-job-completion-terminal-admission-control
   test-job-completion-terminal-mixed-replay
@@ -1584,8 +1579,6 @@
   test-active-tool-stop-repairs-unknown-outcome
   test-failed-turn-publishes-durable-wreckage
   test-transcript-entries
-  test-transcript-schema-coalescing
-  test-transcript-schema-interruptions
   test-tool-call-inline-arguments
   test-native-tool-result-presentation
   test-native-continuity-presentation
@@ -1602,14 +1595,8 @@
   test-tool-execution-handoff-presentation
   test-fatal-boundaries-keep-backtraces
   test-controller-failure-preserves-pending-during-stop
-  test-bounded-transcript-replay
-  test-chunked-transcript-replay
-  test-hidden-reasoning-does-not-crowd-replay
   test-provider-protocol-failure-is-recoverable
   test-compaction-presentation-lifecycle
-  test-streaming-presentation
-  test-provider-retry-presentation
-  test-turn-cursor-visibility
   test-responsive-model-input
   test-responsive-command-scheduling
   test-input-controller-lifecycle
@@ -1636,19 +1623,7 @@
   test-pending-input-persistence)
 
 (define-test-suite application-tool-outcomes
-  test-application-tool-outcomes-interleaved
-  test-application-resource-edit-failure-placement
-  test-application-resource-edit-resolved-preview
-  test-application-tool-outcomes-scoped-identities
-  test-application-tool-outcomes-success-visibility
-  test-application-tool-outcomes-background-lifecycle
-  test-application-tool-outcomes-inline-compatibility
-  test-application-tool-outcomes-transient
-  test-application-tool-outcomes-spacing
-  test-application-tool-outcomes-history-bounded
-  test-application-tool-outcomes-history-segments
-  test-application-tool-outcomes-startup-history
-  test-application-tool-outcomes-history-job-alias)
+  test-application-resource-edit-resolved-preview)
 
 (define-test-suite pending-native-work
   test-pending-native-work-form-rejections
@@ -1674,7 +1649,6 @@
   test-mission-inference-reservation-recovery)
 
 (define-test-suite missions
-  test-mission-terminal-notice-tool-path
   test-mission-terminal-notice-controller
   test-mission-terminal-notice-headless-exhaustion
   test-mission-terminal-notice-evidence

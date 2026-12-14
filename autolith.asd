@@ -631,7 +631,6 @@
                                           (:file "release/server-tests":if-feature (:not :win32))
                                           (:file "application/tests")
                                           (:file "application/tool-outcomes/tests")
-                                          (:file "application/tool-outcomes/history-tests")
                                           (:file "presentation/transcript-tests")
                                           (:file "input/work-tests")
                                           (:file "pending/native-work-tests")

@@ -1868,8 +1868,8 @@
 
 (-> test-compaction-owner-finalization-errors () null)
 (defun test-compaction-owner-finalization-errors ()
-  "Keep goal, title and terminal presentation failures outside the inference refusal catch."
-  (dolist (target '(application--note-goal-turn application--maybe-name-session application-render-records))
+  "Test that goal and title failures stay outside the inference refusal catch."
+  (dolist (target '(application--note-goal-turn application--maybe-name-session))
     (compaction-owner-test--fixture
      (lambda (application provider)
        (declare (ignore provider))

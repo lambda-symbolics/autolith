@@ -325,7 +325,6 @@ if notices are disabled."
              (setf (application-prompt-cache-baseline application) baseline))
            (when (and miss (application-cache-miss-notices-p application))
              (with-recursive-lock-held ((application-render-lock application))
-               (application-render-records application)
                (application-side-status-present
                 application "prompt-cache" (application--prompt-cache-miss-notice miss)))))
       ;; Include any cache-miss notice in the journal sequence at completion.

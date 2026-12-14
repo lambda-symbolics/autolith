@@ -132,7 +132,6 @@ turn, external work on another thread, pending input, and live asynchronous jobs
       (t
        ;; Claim the inbox before retiring the previous runtime.
        (application--resume-deletion-inbox application destination)
-       (application-render-records application)
        (application--delete-channel application identifier))))
   nil)
 

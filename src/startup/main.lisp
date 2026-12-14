@@ -186,7 +186,6 @@ presents the warning in the first channel it opens only."
 (defun application-handle-expected-error (application condition)
   "Present expected CONDITION without abandoning APPLICATION's active path."
   (application-set-activity application nil)
-  (application-render-records application)
   (application-present application
                        (application--expected-error-entry condition))
   nil)
@@ -336,7 +335,6 @@ exit reason of the controller."
                                           (rest failure)))))
                       (when-let ((skips (application-replay-skips-entry application)))
                         (application-present application skips)))
-                    (application-render-records application)
                     (when initial-input
                       (terminal-ui-set-input ui initial-input))
                     (setf input-controller

@@ -196,8 +196,7 @@
                                                          :configuration configuration
                                                          :conversation  conversation
                                                          :ui            ui))
-           (observer                      (application-agent-observer application
-                                                                      :user-message-input "granite"))
+           (observer                      (application-agent-observer application))
            (callback                      (agent--provider-event-callback observer))
            (present                       (symbol-function 'application-present))
            (notices                       nil)
@@ -239,13 +238,7 @@
                            :time     (getf (rest record) :time))))
                   (agent-observer-status observer :provider-request-started nil)
                   (notify)
-                  (let* ((summary         (first (first notices)))
-                         (output          (recording-terminal-output terminal))
-                         (input-position  (search "granite" output))
-                         (notice-position (search (terminal-span-text summary) output)))
-                    (test-assert (and input-position notice-position
-                                      (< input-position notice-position))
-                                 "the fact notice is visible below the triggering input")
+                  (let ((summary (first (first notices))))
                     (test-assert (eq (terminal-span-style summary) ':dim)
                                  "the fact notice uses dim presentation"))
                   (agent-observer-status observer :provider-request-started nil)

@@ -545,46 +545,6 @@
           (test-assert (= 1 (length presented)) "model delivery cannot repeat presentation"))))))
   nil)
 
-(-> test-job-cancellation-terminal-replay () null)
-(defun test-job-cancellation-terminal-replay ()
-  "Render each warning once whether terminal output or durable replay happens first."
-  (dolist (model-first-p '(nil t))
-    (job-completion-tests--held-cancellation
-     (lambda (parent controller start)
-       (let* ((job         (funcall start))
-              (application (application-input-controller-application controller))
-              (ui          (application-ui application))
-              (ticket      (list :conversation
-                                 (conversation-identifier (agent-conversation parent))
-                                 :cancellation-scan-p t)))
-         (session-job-cancel job ':replay)
-         (setf (getf (session-job-cancellation-observation job) :at)
-               (- (get-internal-real-time) internal-time-units-per-second))
-         (unless model-first-p
-           (application-job-completions-maintain controller ticket))
-         (test-assert (= 1 (length (task-completion-deliver parent)))
-                      "warning reaches model history independently of presentation")
-         (let* ((record (first (conversation-records-newest (agent-conversation parent) 1)))
-                (entry  (conversation-record-entry application record))
-                (before (hash-table-count (terminal-ui-finalized-identifiers ui))))
-           (application--present-conversation-records application (list record))
-           (test-assert (= (hash-table-count (terminal-ui-finalized-identifiers ui))
-                           (+ before (if model-first-p 1 0)))
-                        "durable replay shares the immediate warning identity")
-           (application-job-completions-maintain controller ticket)
-           (test-assert (not (application--present-conversation-record application record))
-                        "single-record replay also deduplicates the warning")
-           (test-assert (= 1 (hash-table-count (terminal-ui-finalized-identifiers ui)))
-                        "one terminal entry across both delivery paths")
-           (test-assert (null (task-completion-service-cancellation-notices
-                               (task-completion--service parent)))
-                        "already rendered warnings clear their terminal retry flag")
-           (let ((fresh (terminal-ui-create :terminal (make-instance 'recording-terminal))))
-             (setf (application-ui application) fresh)
-             (test-assert (and entry (application--present-conversation-record application record))
-                          "a new terminal can replay the warning from durable history")))))))
-  nil)
-
 (-> test-job-completion-continuation-selection () null)
 (defun test-job-completion-continuation-selection ()
   "Select the warning prompt only when this turn actually delivers a warning."

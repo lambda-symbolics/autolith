@@ -345,9 +345,7 @@
                           :tool-registry registry
                           :ui            ui))
          (observer
-           (application-agent-observer
-            application
-            :user-message-input (user-message-input-create :text "pending")))
+           (application-agent-observer application))
          (send-status
            (callback-agent-observer-status-callback observer)))
     (unwind-protect

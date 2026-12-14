@@ -126,8 +126,7 @@ completion dispatch. Both tool executions and child tasks use this job registry.
       (conversation-append-record
        (application-conversation application)
        (list :assistant-yield :job-count jobs :agent-count agents
-             :author (application-agent-name application) :response-id (getf details :response-id)))
-      (application-render-records application)))
+             :author (application-agent-name application) :response-id (getf details :response-id)))))
   nil)
 
 (-> application-job-completions--next-time

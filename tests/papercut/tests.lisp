@@ -363,50 +363,9 @@
                      (search (papercut-call-source report) text))
                 "successful papercut reports render as prominent complete cards")
                (test-assert
-                (and (application--record-visible-p application record)
-                     (conversation-record-entry application record))
+                (conversation-record-entry application record)
                 "compact transcript filtering retains papercut result cards")))
            (terminal-ui-start ui)
-           (recording-terminal-reset terminal)
-           (let* ((report
-                    (find "Provider limit"
-                          (papercut-list configuration)
-                          :test #'string=
-                          :key  #'papercut-title))
-                  (output
-                    (format nil
-                            "papercut-id: ~A~%title: ~A"
-                            (papercut-identifier report)
-                            (papercut-title report)))
-                  (observer (application-agent-observer application))
-                  (send-status
-                    (callback-agent-observer-status-callback observer)))
-             (conversation-append-provider-item
-              conversation
-              (json-object "type" "function_call"
-                           "call_id" "papercut-call"
-                           "namespace" "papercut"
-                           "name" "report"
-                           "arguments" (json-encode
-                                        (json-object "title" (papercut-title report)
-                                                     "content" (papercut-content report)))))
-             (conversation-append-tool-result conversation "papercut-call"
-                                              :tool-name "papercut.report"
-                                              :output    output
-                                              :success-p t)
-             (funcall
-              send-status
-              ':tool-call-completed
-              (list :tool      "papercut.report"
-                    :success-p t
-                    :output    output))
-             (let* ((presented  (recording-terminal-output terminal))
-                    (first-card (search "! PAPERCUT RECORDED" presented)))
-               (test-assert
-                (and first-card
-                     (not (search "! PAPERCUT RECORDED" presented
-                                  :start2 (1+ first-card))))
-                "a completed papercut report is presented exactly once")))
            (recording-terminal-reset terminal)
            (test-assert (eq ':ok (application-lisp-evaluation-status
                                   (application-lisp-evaluate "(papercuts)" :application application)))

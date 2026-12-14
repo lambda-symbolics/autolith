@@ -1906,12 +1906,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                           :conversation  conversation
                           :tool-registry registry
                           :ui            ui))
-         (observer
-           (application-agent-observer
-            application
-            :user-message-input
-            (user-message-input-create
-             :text "Select the relevant Skill, then continue."))))
+         (observer           (application-agent-observer application)))
     (unwind-protect
          (progn
            (terminal-ui-start ui)
@@ -1999,20 +1994,10 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
               (and (= (length (conversation-input-items conversation)) 6)
                    (null (conversation-ephemeral-input-entries conversation)))
               "a successful response consumes deferred correlation and retains selection metadata")
-             (let* ((reloaded
-                      (conversation-load-by-id
-                       configuration
-                       "agent-skill-barrier"))
-                    (replay-terminal
-                      (make-instance 'recording-terminal :columns 80))
-                    (replay-ui
-                      (terminal-ui-create :terminal replay-terminal))
-                    (replay-application
-                      (make-instance 'application
-                                     :configuration configuration
-                                     :conversation  reloaded
-                                     :tool-registry registry
-                                     :ui            replay-ui)))
+             (let ((reloaded
+                     (conversation-load-by-id
+                      configuration
+                      "agent-skill-barrier")))
                (test-assert
                 (and (= (length (conversation-input-items reloaded)) 6)
                      (equal
@@ -2023,20 +2008,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                      (string=
                       (json-encode (coerce (conversation-input-items reloaded) 'vector))
                       (json-encode (coerce (conversation-input-items conversation) 'vector))))
-                "replay restores complete durable call pairs in their original order")
-               (unwind-protect
-                    (progn
-                      (terminal-ui-start replay-ui)
-                      (recording-terminal-reset replay-terminal)
-                      (application-render-records replay-application)
-                      (let ((replay-output
-                              (recording-terminal-output replay-terminal)))
-                        (test-assert
-                         (and (null (search "◆ loaded skill" replay-output))
-                              (null (search "BARRIER-SKILL-INSTRUCTIONS"
-                                            replay-output)))
-                         "conversation reload does not replay Skill presentation or instructions")))
-                 (ignore-errors (terminal-ui-stop replay-ui))))))
+                "replay restores complete durable call pairs in their original order"))))
       (ignore-errors (terminal-ui-stop ui))
       (platform-delete-directory-tree *platform* root
                                       :validate          t

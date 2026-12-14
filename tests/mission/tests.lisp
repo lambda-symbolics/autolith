@@ -44,70 +44,6 @@
   "Return one final provider response with exact, configurable usage."
   (agent-test-result (make-identifier) (list (agent-test-message text)) :usage usage))
 
-(-> test-mission-terminal-notice-tool-path () null)
-(defun test-mission-terminal-notice-tool-path ()
-  "Show stop evidence before any result and replay it under the same durable identity."
-  (dolist (status '("blocked" "failed"))
-    (with-test-configuration (configuration)
-      (let* ((application   (mission-test--application configuration))
-             (conversation  (application-conversation application))
-             (ui            (application-ui application))
-             (decision      "DECISION NEEDED: reply csv or json.")
-             (specification (mission-test--specification)))
-        (setf (getf specification :objective) "private-objective-sentinel")
-        (application-mission-start application specification)
-        (let* ((result  (tool-execute
-                         (tool-registry-find (application-tool-registry application) "mission" "stop")
-                         (mission-test--context application)
-                         (json-object "status" status "evidence" decision)))
-               (records (side-status-tests--records conversation))
-               (record  (first records)))
-          (test-assert (tool-result-success-p result) "the registered stop operation succeeds")
-          (test-assert (= 1 (length records)) "stop stores one dedicated durable notice")
-          (test-assert
-           (and (search status
-                        (recording-terminal-output (terminal-ui-terminal ui)))
-                (search decision (recording-terminal-output (terminal-ui-terminal ui))))
-           "the visible notice explains the stop before a tool result exists")
-          (when record
-            (let* ((entry    (conversation-record-entry application record))
-                   (text     (terminal--spans-text entry))
-                   (identity (list :conversation (conversation-identifier conversation)
-                                   (getf (rest record) :seq))))
-              (test-assert
-               (and (search decision text) (not (search "private-objective-sentinel" text))
-                    (not (search ":CRITERIA" text))
-                    (find (if (string= status "failed") ':failure ':notice)
-                          entry :key #'terminal-span-style))
-               "the notice contains styled status and evidence, not the goal snapshot")
-              (test-assert (gethash identity (terminal-ui-finalized-identifiers ui))
-                           "the live notice already has its durable replay identity")
-              (conversation-append-tool-result
-               conversation "notice-stop" :tool-name "mission.stop" :success-p t
-               :output (tool-result-content result) :details (tool-result-details result))
-              (application-render-records application)
-              (let ((count (hash-table-count (terminal-ui-finalized-identifiers ui))))
-                (application-render-records application)
-                (test-assert (= count (hash-table-count (terminal-ui-finalized-identifiers ui)))
-                             "another render does not finalize a second notice"))
-              (let* ((loaded (conversation-load (conversation-pathname conversation)))
-                     (replay (mission-test--application configuration)))
-                (setf (application-conversation replay) loaded)
-                (test-assert (= 1 (length (side-status-tests--records loaded)))
-                             "resume retains one notice independently of ordinary tool output")
-                (test-assert
-                 (search decision (getf (rest (conversation-replay-project-record record)) :content))
-                 "CLI replay includes the requested decision")
-                (application-render-records replay)
-                (let* ((replay-ui (application-ui replay))
-                       (count     (hash-table-count (terminal-ui-finalized-identifiers replay-ui))))
-                  (test-assert (gethash identity (terminal-ui-finalized-identifiers replay-ui))
-                               "history finalizes the same notice identity in a fresh UI")
-                  (application-render-records replay)
-                  (test-assert (= count (hash-table-count (terminal-ui-finalized-identifiers replay-ui)))
-                               "re-rendering history does not repeat finalized notices")))))))))
-  nil)
-
 (-> test-mission-terminal-notice-controller () null)
 (defun test-mission-terminal-notice-controller ()
   "Return from the production controller after mission.stop without final prose."
@@ -128,11 +64,7 @@
       (test-assert (eq ':blocked (getf (application-goal application) :status))
                    "the production dispatcher executes the registered mission.stop")
       (test-assert (= 1 (length (side-status-tests--records conversation)))
-                   "the tool-only controller turn persists one notice")
-      (test-assert
-       (search decision (recording-terminal-output
-                         (terminal-ui-terminal (application-ui application))))
-       "the controller leaves the requested decision visible without assistant prose")))
+                   "the tool-only controller turn persists one notice")))
   nil)
 
 (-> test-mission-terminal-notice-headless-exhaustion () null)
@@ -140,8 +72,7 @@
   "Persist an automatic startup stop without a UI or a stop-tool result."
   (with-test-configuration (configuration)
     (let* ((application  (mission-test--application configuration))
-           (conversation (application-conversation application))
-           (ui           (application-ui application)))
+           (conversation (application-conversation application)))
       (application-mission-start application (mission-test--specification))
       (setf (getf (application-goal application) :deadline) (1- (get-universal-time))
             (application-ui application) nil)
@@ -153,12 +84,7 @@
         (test-assert (= 1 (length records)) "automatic headless exhaustion persists a notice")
         (test-assert
          (not (find ':tool-result (conversation-records-newest loaded 100) :key #'first))
-         "automatic exhaustion does not require a stop-tool result")
-        (setf (application-ui application) ui)
-        (application-render-records application)
-        (test-assert
-         (search "exhausted" (recording-terminal-output (terminal-ui-terminal ui)))
-         "the persisted headless notice appears when history is displayed"))))
+         "automatic exhaustion does not require a stop-tool result"))))
   nil)
 
 (-> test-mission-terminal-notice-evidence () null)

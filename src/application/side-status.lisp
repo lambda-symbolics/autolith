@@ -41,8 +41,5 @@
     (application-side-status--validate-record
      conversation (list* :seq  (conversation-next-sequence conversation)
                          :time (get-universal-time) properties))
-    (let ((record (conversation-append-record
-                   conversation (list* :side-status properties))))
-      (when (application-ui application)
-        (application--present-conversation-record application record))))
+    (conversation-append-record conversation (list* :side-status properties)))
   nil)
