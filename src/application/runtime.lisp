@@ -2568,15 +2568,68 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
      (loop for row in (termdown:markdown-render-inline safe-summary body-width)
            collect (append (list (terminal-span ':dim "  │ ")) row)))))
 
+(-> application--reasoning-preview-tail (list (integer 1)) (values list boolean))
+(defun application--reasoning-preview-tail (spans lines)
+  "Return the last LINES logical lines in SPANS and whether earlier lines exist."
+  (let ((tail nil))
+    (dolist (item (reverse spans) (values tail nil))
+      (let* ((text (termdown:item-text item))
+             (end  (length text)))
+        (loop for newline = (position #\Newline text :end end :from-end t)
+              while newline
+              do (decf lines)
+                 (when (zerop lines)
+                   (when (< (1+ newline) (length text))
+                     (push (termdown:item-with-text item (subseq text (1+ newline))) tail))
+                   (return-from application--reasoning-preview-tail (values tail t)))
+                 (setf end newline))
+        (push item tail)))))
+
+(-> application--reasoning-preview-slice (list integer integer) list)
+(defun application--reasoning-preview-slice (spans start end)
+  "Return the styled character range from START to END within parsed SPANS."
+  (loop for item in spans
+        for text = (termdown:item-text item)
+        for offset = 0 then next
+        for next = (+ offset (length text))
+        for left = (max start offset)
+        for right = (min end next)
+        while (< offset end)
+        when (< left right)
+          collect (termdown:item-with-text item (subseq text (- left offset) (- right offset)))))
+
 (-> application--reasoning-preview-rows (transcript-presenter string) list)
 (defun application--reasoning-preview-rows (application summary)
   "Return a tail-biased bounded live preview of reasoning SUMMARY."
-  (let ((rows (application--reasoning-summary-rows application summary)))
-    (if (<= (length rows) *application-reasoning-preview-row-limit*)
-        rows
-        (append (list (first rows)
-                      (list (terminal-span ':dim "  │ …")))
-                (last rows (- *application-reasoning-preview-row-limit* 2))))))
+  (let* ((end        (loop for end from (length summary) downto 0
+                           while (and (plusp end) (find (char summary (1- end)) '(#\Space #\Tab #\Newline #\Return)))
+                           finally (return end)))
+         (source     (make-array end :element-type (array-element-type summary) :displaced-to summary))
+         (spans      (termdown:markdown-inline-spans source))
+         (body-limit (1- *application-reasoning-preview-row-limit*))
+         (width      (max 1 (- (application--transcript-columns application) 5))))
+    ;; Parse the complete source before selecting logical lines. Inline markers
+    ;; can span newlines, so raw source suffixes are not independent fragments.
+    (multiple-value-bind (tail omitted-p) (application--reasoning-preview-tail spans body-limit)
+      (let* ((text    (with-output-to-string (output)
+                        (dolist (item tail) (write-string (termdown:item-text item) output))))
+             (wrapped (wrap-text text width))
+             (count   (length wrapped))
+             (clipped (or omitted-p (> count body-limit)))
+             (skip    (if clipped (max 0 (- count (1- body-limit))) 0))
+             (cursor  0)
+             (rows    nil))
+        (loop for row in wrapped
+              for index from 0
+              for start = (if (zerop (length row)) cursor (search row text :start2 cursor))
+              for end = (+ start (length row))
+              do (when (>= index skip)
+                   (push (cons (terminal-span ':dim "  │ ")
+                               (application--reasoning-preview-slice tail start end)) rows))
+                 (setf cursor end))
+        (append (list (list (terminal-span ':hint "◇ reasoning summary")))
+                (when clipped (list (list (terminal-span ':dim "  │ …"))))
+                (nreverse rows))))))
 
 (-> application--reasoning-summary-entry (transcript-presenter string) list)
 (defun application--reasoning-summary-entry (application summary)
