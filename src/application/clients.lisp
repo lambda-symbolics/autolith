@@ -415,7 +415,10 @@
   "Feed raw appends from APPLICATION's current conversation to the transcript."
   (when (slot-boundp application 'conversation)
     (when-let ((conversation (application-conversation application)))
-      (setf (conversation-record-listener conversation)
+      (setf (conversation-record-preparer conversation)
+            (lambda (record)
+              (application-transcript-source-prepare-append (application-client-history--scope conversation) record))
+            (conversation-record-listener conversation)
             (lambda (record)
               (application-transcript-record application record)))))
   nil)
@@ -433,6 +436,9 @@
                                               :data    data))
         (client-evaluation--cancel-locked hub :reason ':client-left)
         (application-interactions-admission-changed-locked application))))
+  (when (slot-boundp application 'conversation)
+    (when-let ((conversation (application-conversation application)))
+      (application-transcript-source-forget-pending (application-client-history--scope conversation))))
   nil)
 
 (-> application-client-hub-reopen (application) null)
@@ -589,6 +595,7 @@
                          (setf cut (make-cut nil (application-transcript--through application)))
                          (world-frame-size (list :reply :id (world-mux-route-request-id route) :result cut)))
                        (apply #'application-client-history-snapshot application :world world :frame-function #'frame
+                              :sources-p (getf (world-mux-route-fields route) :sources-p)
                               (when reference '(:streams nil))))))
           (unwind-protect
                (progn

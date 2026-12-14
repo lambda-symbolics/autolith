@@ -217,7 +217,8 @@
            (stream     (when active-p (gethash identifier (acp-session-streams session)))))
       (when (and durable-p (<= sequence (acp-session-record-sequence session)))
         (return-from acp-session--record nil))
-      (when (and durable-p (acp-session-source-progress session))
+      (when (and (acp-session-source-progress session)
+                 (or durable-p (equal (getf record :cursor) (first (acp-session-source-progress session)))))
         (destructuring-bind (cursor revision offset) (acp-session-source-progress session)
           (unless (and (equal cursor (getf record :cursor))
                        (equal revision

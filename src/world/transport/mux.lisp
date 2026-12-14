@@ -18,9 +18,10 @@
   "Maximum pending requests on a client connection.")
 
 (defstruct world-mux-item
-  "One charged queue entry, optionally with a post-flush action."
+  "One charged queue entry with optional writer preparation and post-flush actions."
   payload
   (size 0)
+  prepare
   after)
 
 (defstruct world-mux-queue
@@ -63,6 +64,7 @@
   (outstanding-frames 0)
   (outstanding-octets 0)
   close-reason
+  output-failed-p
   ;; Published under the connection mutex before unexpected physical retirement.
   unexpected-loss-p
   cleanup-function
@@ -192,6 +194,16 @@
   (let ((frame (world-frame-encode packet)))
     (make-world-mux-item :payload frame :size (length frame) :after after)))
 
+(defgeneric world-mux-route-output-item (route packet)
+  (:documentation "Prepare a charged output item for PACKET on ROUTE."))
+
+(defmethod world-mux-route-output-item ((route world-mux-route) packet)
+  "Encode ordinary route output directly."
+  (let ((item (world-mux--output-item packet)))
+    (setf (world-mux-item-prepare item)
+          (lambda () (unless (world-mux-route-output-failed-p route) item)))
+    item))
+
 (-> world-mux--enqueue-output (world-mux-connection list &key (:control-p boolean)) boolean)
 (defun world-mux--enqueue-output (connection items &key control-p)
   "Admit a whole batch under the connection mutex, optionally using the small-frame reserve."
@@ -283,9 +295,11 @@
 
 (-> world-mux--flush-item (stream world-mux-item) null)
 (defun world-mux--flush-item (stream item)
-  "Write and flush the charged FIFO head without the connection mutex."
-  (write-sequence (world-mux-item-payload item) stream)
-  (finish-output stream)
+  "Prepare, write and flush the charged FIFO head outside the connection mutex."
+  (let ((prepared (if (world-mux-item-prepare item) (funcall (world-mux-item-prepare item)) item)))
+    (when prepared
+      (write-sequence (world-mux-item-payload prepared) stream)
+      (finish-output stream)))
   nil)
 
 (-> world-mux--write-loop (world-mux-connection) null)
@@ -332,11 +346,17 @@
   (when-let ((stream (world-mux-connection-stream connection)))
     ; mallet:suppress no-ignore-errors -- stream release follows a transport failure
     (ignore-errors (close stream :abort t)))
-  (with-lock-held ((world-mux-connection-lock connection))
-    (setf (world-mux-connection-output connection) (make-world-mux-queue)
-          (world-mux-connection-socket connection) nil
-          (world-mux-connection-stream connection) nil
-          (world-mux-connection-writer connection) nil))
+  (let ((abandoned
+          (with-lock-held ((world-mux-connection-lock connection))
+            (prog1 (loop for item = (world-mux--queue-pop (world-mux-connection-output connection))
+                         while item collect item)
+              (setf (world-mux-connection-output connection) (make-world-mux-queue)
+                    (world-mux-connection-socket connection) nil
+                    (world-mux-connection-stream connection) nil
+                    (world-mux-connection-writer connection) nil)))))
+    (dolist (item abandoned)
+      (when-let ((after (world-mux-item-after item)))
+        (funcall after))))
   nil)
 
 (-> world-mux-await-closed (world-mux-connection) null)

@@ -113,12 +113,15 @@
       (incf (world-mux-route-outstanding-frames route) frames)
       (incf (world-mux-route-outstanding-octets route) octets)
       (dolist (item items)
-        (let ((size (world-mux-item-size item)))
+        (let ((queued-item item)
+              (after       (world-mux-item-after item)))
           (setf (world-mux-item-after item)
                 (lambda ()
-                  (with-lock-held ((world-mux-connection-lock connection))
-                    (decf (world-mux-route-outstanding-frames route))
-                    (decf (world-mux-route-outstanding-octets route) size))))))
+                  (unwind-protect
+                       (when after (funcall after))
+                    (with-lock-held ((world-mux-connection-lock connection))
+                      (decf (world-mux-route-outstanding-frames route))
+                      (decf (world-mux-route-outstanding-octets route) (world-mux-item-size queued-item))))))))
       t)))
 
 (-> world-mux-route-commit (world-mux-route list &key (:replay list) (:ready-cursor (option integer))
@@ -130,32 +133,41 @@
 On unexpected physical loss, call UNEXPECTED-LOSS-FUNCTION before ordinary cleanup."
   (let* ((connection (world-mux-route-connection route))
          (cursor     (or ready-cursor (getf cut :cursor)))
-         (accepted   nil))
+         (accepted   nil)
+         (items      nil))
     (setf (world-mux-route-epoch route) (getf cut :epoch))
-    (let ((items (mapcar #'world-mux--output-item
-                         (append
-                          (list (list :reply :id (world-mux-route-request-id route) :result cut))
-                          (loop for row in replay
-                                collect (apply #'world-mux--route-event route (getf row :topic)
-                                               (loop for (key value) on row by #'cddr
-                                                     unless (eq key ':topic) append (list key value))))
-                          (list (world-mux--route-event route ':subscription-ready :cursor cursor))))))
-      (with-lock-held ((world-mux-server-lock (world-mux-connection-server connection)))
-        (with-lock-held ((world-mux-connection-lock connection))
-          (when (and (not (world-mux-route-close-reason route))
-                     (world-mux--enqueue-route route items))
-            (setf (world-mux-route-cursor route) cursor
-                    (world-mux-route-cleanup-function route)
-                    (if unexpected-loss-function
-                        (lambda (reason)
-                          (unwind-protect
-                               (when (world-mux-route-unexpected-loss-p route)
-                                 (funcall unexpected-loss-function))
-                            (when cleanup-function (funcall cleanup-function reason))))
-                        cleanup-function)
-                  (world-mux-route-ready-p route) t
-                  accepted t)))))
-    accepted))
+    (unwind-protect
+         (progn
+           (dolist (packet (append
+                            (list (list :reply :id (world-mux-route-request-id route) :result cut))
+                            (loop for row in replay
+                                  collect (apply #'world-mux--route-event route (getf row :topic)
+                                                 (loop for (key value) on row by #'cddr
+                                                       unless (eq key ':topic) append (list key value))))
+                            (list (world-mux--route-event route ':subscription-ready :cursor cursor))))
+             (push (world-mux-route-output-item route packet) items))
+           (setf items (nreverse items))
+           (with-lock-held ((world-mux-server-lock (world-mux-connection-server connection)))
+             (with-lock-held ((world-mux-connection-lock connection))
+               (sb-sys:without-interrupts
+                 (when (and (not (world-mux-route-close-reason route))
+                            (world-mux--enqueue-route route items))
+                   (setf accepted t
+                         (world-mux-route-cursor route) cursor
+                         (world-mux-route-cleanup-function route)
+                         (if unexpected-loss-function
+                             (lambda (reason)
+                               (unwind-protect
+                                    (when (world-mux-route-unexpected-loss-p route)
+                                      (funcall unexpected-loss-function))
+                                 (when cleanup-function (funcall cleanup-function reason))))
+                             cleanup-function)
+                         (world-mux-route-ready-p route) t)))))
+           accepted)
+      (unless accepted
+        (dolist (item items)
+          (when-let ((after (world-mux-item-after item)))
+            (funcall after)))))))
 
 (-> world-mux--retire-locked (world-mux-route keyword &key (:cursor (option integer)) (:data t)) null)
 (defun world-mux--retire-locked (route reason &key cursor data)
@@ -187,6 +199,26 @@ On unexpected physical loss, call UNEXPECTED-LOSS-FUNCTION before ordinary clean
   (with-lock-held ((world-mux-connection-lock (world-mux-route-connection route)))
     (world-mux--retire-locked route reason :cursor cursor :data data)))
 
+(-> world-mux-route-resize-output-item (world-mux-route world-mux-item world-mux-item) boolean)
+(defun world-mux-route-resize-output-item (route queued prepared)
+  "Charge the encoded PREPARED frame in place of the metadata in QUEUED."
+  (let* ((connection (world-mux-route-connection route))
+         (queue      (world-mux-connection-output connection))
+         (difference (- (world-mux-item-size prepared) (world-mux-item-size queued))))
+    (with-lock-held ((world-mux-connection-lock connection))
+      (cond
+        ((and (or (not (plusp difference))
+                  (<= (+ (world-mux-queue-octets queue) difference) *world-mux-octet-limit*))
+              (<= (+ (world-mux-route-outstanding-octets route) difference) (* 9 1024 1024)))
+         (incf (world-mux-queue-octets queue) difference)
+         (incf (world-mux-route-outstanding-octets route) difference)
+         (setf (world-mux-item-size queued) (world-mux-item-size prepared))
+         t)
+        (t
+         (setf (world-mux-route-output-failed-p route) t)
+         (world-mux--retire-locked route ':slow-consumer)
+         nil)))))
+
 (-> world-mux-route-publish (world-mux-route keyword &key (:cursor integer) (:data t)
                                                         (:operation-id (option string))
                                                         (:fallback-data-function (option function))) boolean)
@@ -197,14 +229,26 @@ Retire ROUTE if the event cannot be encoded or queued."
          (interaction-p (member topic '(:interaction-opened :interaction-updated)))
          (prepared-item nil)
          (payload       nil)
-         (installed-p   nil))
+         (installed-p   nil)
+         (queued-p      nil))
     (unwind-protect
          (progn
-           ;; Interaction producers hold the hub lock through preparation and queue admission.
-           (when interaction-p
-             (multiple-value-setq (prepared-item payload)
-               (world-mux-payload-event-item
-                route (world-mux--route-event route topic :cursor cursor :data data :operation-id operation-id))))
+           (if interaction-p
+               (multiple-value-setq (prepared-item payload)
+                 (world-mux-payload-event-item
+                  route (world-mux--route-event route topic :cursor cursor :data data :operation-id operation-id)))
+               (flet ((encode (value)
+                        "Prepare the route event with VALUE outside the connection mutex."
+                        (world-mux-route-output-item
+                         route (world-mux--route-event route topic :cursor cursor :data value :operation-id operation-id))))
+                 (setf prepared-item
+                       (handler-case (encode data)
+                         (world-frame-error (condition)
+                           (when (and fallback-data-function
+                                      (member (world-frame-error-reason condition) '(:size :structure)))
+                             (handler-case (encode (funcall fallback-data-function))
+                               (world-frame-error () nil)
+                               (world-mux-request-error () nil))))))))
            (with-lock-held ((world-mux-connection-lock connection))
              (cond
                ((or (world-mux-connection-draining-p connection)
@@ -214,28 +258,20 @@ Retire ROUTE if the event cannot be encoded or queued."
                     (not (member topic (world-mux-route-topics route))))
                 t)
                (t
-                (flet ((encode (value)
-                         "Encode the same event envelope with VALUE."
-                         (world-mux--output-item
-                          (world-mux--route-event route topic :cursor cursor :data value :operation-id operation-id))))
-                  (let ((item (if interaction-p
-                                  prepared-item
-                                  (handler-case (encode data)
-                                    (world-frame-error (condition)
-                                      (when (and fallback-data-function
-                                                 (member (world-frame-error-reason condition) '(:size :structure)))
-                                        (handler-case (encode (funcall fallback-data-function))
-                                          (world-frame-error () nil)
-                                          (world-mux-request-error () nil))))))))
-                    (when (and item payload)
-                      (handler-case
-                          (progn (world-mux-payload--install-locked route payload) (setf installed-p t))
-                        (world-mux-request-error () (setf item nil))))
-                    (if (and item (world-mux--enqueue-route route (list item)))
-                        (progn (setf (world-mux-route-cursor route) cursor) t)
-                        (progn (world-mux--retire-locked route (if item ':slow-consumer ':resync-required)) nil))))))))
+                (let ((item prepared-item))
+                  (when (and item payload)
+                    (handler-case
+                        (progn (world-mux-payload--install-locked route payload) (setf installed-p t))
+                      (world-mux-request-error () (setf item nil))))
+                  (if (and item (sb-sys:without-interrupts
+                                  (when (world-mux--enqueue-route route (list item))
+                                    (setf queued-p t))))
+                      (progn (setf (world-mux-route-cursor route) cursor) t)
+                      (progn (world-mux--retire-locked route (if item ':slow-consumer ':resync-required)) nil)))))))
       (when (and payload (not installed-p))
-        (world-mux-payload--release-locked payload)))))
+        (world-mux-payload--release-locked payload))
+      (when (and prepared-item (not queued-p) (world-mux-item-after prepared-item))
+        (funcall (world-mux-item-after prepared-item))))))
 
 (-> world-mux--server-route-owner (world-mux-route) null)
 (defun world-mux--server-route-owner (route)
@@ -265,7 +301,7 @@ Retire ROUTE if the event cannot be encoded or queued."
                  (or (not (get-properties fields '(:incarnation)))
                      (and channel (non-empty-string-p incarnation)))
                  (every (lambda (flag) (typep (getf fields flag) 'boolean))
-                        '(:evaluates-p :watches-p :approves-p)))
+                        '(:evaluates-p :watches-p :approves-p :sources-p)))
       (world-mux-reject ':invalid-arguments "Invalid subscription fields."))
     (let ((route (make-world-mux-route :connection connection :identifier name :channel-id channel
                                        :topics topics :fields fields :request-id identifier

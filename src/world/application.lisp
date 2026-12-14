@@ -134,13 +134,13 @@ are recorded only when a terminal shows the person's inbox."
     (dolist (notice notices)
       ;; A new subscription and a delivery notification can race for the same notice.
       (let* ((receipt (world-delivery-pending-identifier notice))
-             (record  (with-recursive-lock-held ((conversation-append-lock conversation))
-                        (unless (conversation-pending-input-identifier-p conversation receipt)
-                          (nth-value 1 (conversation-append-user-message
-                                        conversation (world-delivery-input notice)
-                                        :automatic-p              t
-                                        :pending-input-identifier receipt
-                                        :operation-request        (world-delivery-request notice)))))))
+             (record  (nth-value 1 (conversation--append-user-message-if
+                                    conversation (world-delivery-input notice)
+                                    (lambda ()
+                                      (not (conversation-pending-input-identifier-p conversation receipt)))
+                                    :automatic-p              t
+                                    :pending-input-identifier receipt
+                                    :operation-request        (world-delivery-request notice)))))
         (when (and record (slot-boundp application 'ui) (application-ui application))
           (application--present-conversation-record application record))))
     (when notices

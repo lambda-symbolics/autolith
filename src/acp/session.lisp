@@ -92,6 +92,14 @@
     (or (gethash identifier (acp-service-sessions service))
         (agentcomms:acp-invalid-params "Unknown session ~A." identifier))))
 
+(defmethod channel-subscription-fields :around ((session acp-session))
+  "Request source-bearing settlement if the server advertises support."
+  (let ((connection (channel-subscription-connection session)))
+    (if (and connection (subsetp '(:transcript-sources :transcript-source-events)
+                                 (getf (world-mux-connection-hello connection) :capabilities)))
+        (list* :sources-p t (call-next-method))
+        (call-next-method))))
+
 (defmethod channel-subscription-call :around ((session acp-session) method &rest fields)
   "Request negotiated transcript sources and translate interrupted ACP requests."
   (handler-case

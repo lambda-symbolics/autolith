@@ -225,6 +225,9 @@
            (adopted-transition :initform nil :accessor conversation-adopted-transition
             :type (option string) :documentation
             "The move whose context the latest context adoption installed, so a retried adoption happens once.")
+           (record-preparer :initform nil :accessor conversation-record-preparer :type
+            (option function) :documentation
+            "The optional projection callback for a record before append serialization.")
            (record-listener :initform nil :accessor conversation-record-listener :type
             (option function) :documentation
             "Called with each record this conversation appends, once it is durable; a channel publishes it to its clients.")
@@ -1460,21 +1463,40 @@ this append's original EOF, including when publication failed after the write."
   "Internal callback of conversation and original record after durable append.
 Run before post-publication adapters; callbacks must perform only local bookkeeping.")
 
+(defvar *conversation-append-preparation* nil
+  "The conversation, original record and optional projection for this exact append.")
+
+(-> conversation--call-with-record-preparation (conversation list function) t)
+(defun conversation--call-with-record-preparation (conversation record function)
+  "Call FUNCTION with the optional preparation bound to this exact RECORD append."
+  (if (and (eq conversation (first *conversation-append-preparation*))
+           (eq record (second *conversation-append-preparation*)))
+      (funcall function)
+      (let ((*conversation-append-preparation*
+              (list conversation record
+                    (when-let ((prepare (conversation-record-preparer conversation)))
+                      (handler-case (funcall prepare record)
+                        (error () nil))))))
+        (funcall function))))
+
 (defgeneric conversation-append-record (conversation record)
   (:documentation "Append portable RECORD to CONVERSATION and return the sequenced form."))
 
 (defmethod conversation-append-record :around ((conversation conversation) (record list))
   "Exclude picker reconstruction across invalidation, log writes and publication."
-  (with-recursive-lock-held ((conversation-append-lock conversation))
-    (call-with-file-lock
-     (conversation-picker-source-lock-pathname (conversation-pathname conversation))
-     (lambda ()
-       (if (and (eq (first record) :provider)
-                (conversation--usage-totals-p
-                 (getf (getf (rest record) :metadata) :usage-checkpoint)))
-           (conversation--call-with-usage-checkpoint
-            conversation record (lambda () (call-next-method)))
-           (call-next-method))))))
+  (conversation--call-with-record-preparation
+   conversation record
+   (lambda ()
+     (with-recursive-lock-held ((conversation-append-lock conversation))
+       (call-with-file-lock
+        (conversation-picker-source-lock-pathname (conversation-pathname conversation))
+        (lambda ()
+          (if (and (eq (first record) ':provider)
+                   (conversation--usage-totals-p
+                    (getf (getf (rest record) :metadata) :usage-checkpoint)))
+              (conversation--call-with-usage-checkpoint
+               conversation record (lambda () (call-next-method)))
+              (call-next-method))))))))
 
 (defmethod conversation-append-record ((conversation conversation) (record list))
   "Assign metadata, initialize persistence if needed, and append RECORD."
@@ -2200,67 +2222,72 @@ copied."
 
 JOB-COMPLETION and OPERATION-REQUEST are portable metadata that let the
 transcript show automatic INPUT as a short notice."
+  (conversation--append-user-message-if
+   conversation input nil
+   :pending-input-identifier pending-input-identifier :automatic-p automatic-p
+   :adoption-transition adoption-transition :job-completion job-completion :operation-request operation-request))
+
+(-> conversation--append-user-message-if
+    (conversation (or string user-message-input) (option function)
+     &key (:pending-input-identifier (option non-empty-string))
+          (:automatic-p boolean)
+          (:adoption-transition (option string))
+          (:job-completion (option list))
+          (:operation-request (option list)))
+    (values (option json-object) (option list)))
+(defun conversation--append-user-message-if
+    (conversation input admit-function
+     &key pending-input-identifier automatic-p adoption-transition job-completion operation-request)
+  "Prepare INPUT outside the append lock, then check ADMIT-FUNCTION and append atomically.
+
+A false admission result returns NIL without appending. NIL admits unconditionally."
   (when (and (stringp input)
              (not (non-empty-string-p input)))
     (error 'configuration-error
            :message "A user submission requires text or an image."))
-  (let* ((content (user-message-input-text input))
-         (attachments
-           (conversation--prepare-images
-            conversation
-            (user-message-input-image-pathnames input)))
-         (item    (user-message-item content attachments)))
-    (with-recursive-lock-held ((conversation-append-lock conversation))
-      (let* ((initial-title
-               (and (not automatic-p)
-                    (zerop (conversation-user-turn-count conversation))
-                    (null (conversation-title conversation))
-                    (conversation-title-derive
-                     (if (non-empty-string-p content)
-                         content
-                         *conversation-image-only-title*))))
-             (previous-title        (conversation-title conversation))
-             (previous-title-source (conversation-title-source conversation))
-             (record                nil)
-             (durable-p             nil))
-        (when initial-title
-          (setf (conversation-title conversation) initial-title
-                (conversation-title-source conversation) ':initial))
-        (unwind-protect
-             (progn
-               (setf record
-                     (conversation-append-record
-                      conversation
-                      (append
-                       (list :message
-                             :role :user
-                             :content content)
+  (let* ((content     (user-message-input-text input))
+         (attachments (conversation--prepare-images conversation (user-message-input-image-pathnames input)))
+         (item        (user-message-item content attachments))
+         (raw         (append
+                       (list :message :role ':user :content content)
                        (when (user-message-input-submission input)
                          (list :submission (copy-tree (user-message-input-submission input))))
-                       (when automatic-p
-                         (list :automatic-p t))
-                       (when adoption-transition
-                         (list :adoption-transition adoption-transition))
+                       (when automatic-p (list :automatic-p t))
+                       (when adoption-transition (list :adoption-transition adoption-transition))
                        (when pending-input-identifier
-                         (list :pending-input-identifier
-                               (copy-seq pending-input-identifier)))
-                       (when job-completion
-                         (list :job-completion (copy-tree job-completion)))
-                       (when operation-request
-                         (list :operation-request (copy-tree operation-request)))
-                       (when attachments
-                         (list :images
-                               (mapcar #'image-attachment-record attachments)))
-                       (unless attachments
-                         (list :wire-json (json-encode item))))))
-               (conversation--remember-image-attachments conversation attachments)
-               (setf durable-p t)
-               (values (conversation--append-record-item conversation item record)
-                       record))
-          (unless durable-p
-            (setf (conversation-title conversation) previous-title
-                  (conversation-title-source conversation) previous-title-source)
-            (conversation--delete-image-attachments attachments)))))))
+                         (list :pending-input-identifier (copy-seq pending-input-identifier)))
+                       (when job-completion (list :job-completion (copy-tree job-completion)))
+                       (when operation-request (list :operation-request (copy-tree operation-request)))
+                       (if attachments
+                           (list :images (mapcar #'image-attachment-record attachments))
+                           (list :wire-json (json-encode item))))))
+    (conversation--call-with-record-preparation
+     conversation raw
+     (lambda ()
+       (with-recursive-lock-held ((conversation-append-lock conversation))
+         (let* ((initial-title
+                  (and (not automatic-p)
+                       (zerop (conversation-user-turn-count conversation))
+                       (null (conversation-title conversation))
+                       (conversation-title-derive
+                        (if (non-empty-string-p content) content *conversation-image-only-title*))))
+                (previous-title        (conversation-title conversation))
+                (previous-title-source (conversation-title-source conversation))
+                (record                nil)
+                (durable-p             nil))
+           (when initial-title
+             (setf (conversation-title conversation) initial-title
+                   (conversation-title-source conversation) ':initial))
+           (unwind-protect
+                (when (or (null admit-function) (funcall admit-function))
+                  (setf record (conversation-append-record conversation raw))
+                  (conversation--remember-image-attachments conversation attachments)
+                  (setf durable-p t)
+                  (values (conversation--append-record-item conversation item record) record))
+             (unless durable-p
+               (setf (conversation-title conversation) previous-title
+                     (conversation-title-source conversation) previous-title-source)
+               (conversation--delete-image-attachments attachments)))))))))
 
 (-> provider-item-call-identifier (json-object) (option string))
 (defun provider-item-call-identifier (item)
@@ -2409,30 +2436,30 @@ output for one identifier, so it fails instead of poisoning replay."
      (conversation--validate-provider-item conversation item)
      (conversation--append-ephemeral-input-item conversation item))
     (:durable
-     (with-recursive-lock-held ((conversation-append-lock conversation))
-       (let ((call-id (json-get item "call_id")))
-         (labels ((record-item ()
-                    (conversation-append-record
-                     conversation
-                     (list :provider-item
-                           :wire-json (json-encode item)
-                           :tool-label tool-label))))
-           (case (conversation--call-status conversation item)
-             (:new
-              (conversation--validate-provider-item conversation item)
-              (record-item)
-              (conversation--append-input-item conversation item)
-              item)
-             (:promote
-              (record-item)
-              (conversation--promote-ephemeral-call conversation item)
-              item)
-             (:conflict
-              (error 'provider-call-conflict
-                     :message  "The provider reused a function call identifier."
-                     :call-id  call-id
-                     :pathname (conversation-pathname conversation)
-                     :sequence (conversation-next-sequence conversation))))))))))
+     (let ((record (list :provider-item :wire-json (json-encode item) :tool-label tool-label)))
+       (conversation--call-with-record-preparation
+        conversation record
+        (lambda ()
+          (with-recursive-lock-held ((conversation-append-lock conversation))
+            (let ((call-id (json-get item "call_id")))
+              (flet ((record-item ()
+                       (conversation-append-record conversation record)))
+                (case (conversation--call-status conversation item)
+                  (:new
+                   (conversation--validate-provider-item conversation item)
+                   (record-item)
+                   (conversation--append-input-item conversation item)
+                   item)
+                  (:promote
+                   (record-item)
+                   (conversation--promote-ephemeral-call conversation item)
+                   item)
+                  (:conflict
+                   (error 'provider-call-conflict
+                          :message  "The provider reused a function call identifier."
+                          :call-id  call-id
+                          :pathname (conversation-pathname conversation)
+                          :sequence (conversation-next-sequence conversation)))))))))))))
 
 (-> conversation--tool-content-output (list) vector)
 (defun conversation--tool-content-output (blocks)
