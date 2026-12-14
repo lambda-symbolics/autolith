@@ -149,6 +149,7 @@
              (if (functionp value) (funcall value) (or value 0)))))
     (+ (weight :source-characters)
        (weight :body-source-characters)
+       (weight :retained-source-characters)
        (loop for span in (append (getf record :annotations) (getf record :handoff))
              sum (length (terminal-span-text span)))
        (let ((markdown (getf record :markdown)))
@@ -215,6 +216,8 @@
 (defun terminal-ui-fullscreen--apply-outcome (record metadata)
   "Update copied RECORD with an outcome or an annotation of its exact call."
   (setf (getf record :job-key) (or (getf metadata :job-key) (getf record :job-key)))
+  (incf (getf record :retained-source-characters 0)
+        (getf metadata :retained-source-characters 0))
   (cond
     ((eq (getf metadata :kind) ':annotation)
      (setf (getf record :annotations)
@@ -293,6 +296,8 @@
                 (getf next :source-characters)
                 (+ (loop for name in names sum (length name))
                    (* 64 (length (getf next :identifiers)))))
+          (incf (getf next :retained-source-characters 0)
+                (getf metadata :retained-source-characters 0))
           (terminal-ui-fullscreen--publish-replacement ui next identifier))))))
 
 (defmethod terminal-ui--present-live :after

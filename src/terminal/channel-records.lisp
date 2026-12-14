@@ -6,6 +6,7 @@
   (layout nil :type list)
   (preview-layout nil :type list)
   (buffer nil :type (option string))
+  (metadata-characters 0 :type (integer 0))
   (head 0 :type (integer 0))
   (sanitized-buffer nil :type (option string)))
 
@@ -288,10 +289,50 @@ Callers hold the lock of UI while they read or update this state."
       ((eq (getf data :format) ':spans)
        (list* :side-status :spans (application-spans-decode (getf data :spans)) fields)))))
 
+(-> terminal-channel-records--value-characters (t) (integer 0))
+(defun terminal-channel-records--value-characters (value)
+  "Return a character charge for VALUE, with a minimum of eight per retained value.
+Walk containers iteratively and only traverse shared contents once."
+  (let ((pending    (list value))
+        (seen       (make-hash-table :test #'eq))
+        (characters 0))
+    (loop while pending
+          for item = (pop pending)
+          do (typecase item
+               (string
+                (incf characters (max 8 (length item))))
+               ((or cons hash-table vector)
+                (incf characters 8)
+                (unless (gethash item seen)
+                  (setf (gethash item seen) t)
+                  (typecase item
+                    (cons
+                     (push (rest item) pending)
+                     (push (first item) pending))
+                    (hash-table
+                     (maphash (lambda (key entry)
+                                (push key pending)
+                                (push entry pending)) item))
+                    (vector
+                     (loop for entry across item do (push entry pending))))))
+               (t
+                (incf characters 8))))
+    characters))
+
+(-> terminal-channel-records--metadata-characters (list) (integer 0))
+(defun terminal-channel-records--metadata-characters (record)
+  "Return the charge for native tool and notice data other than the text."
+  (if (member (getf record :kind) '(:tool-call :tool-result :notice))
+      (terminal-channel-records--value-characters
+       (loop for (key value) on (getf record :data) by #'cddr
+             unless (eq key ':text) append (list key value)))
+      0))
+
 (-> terminal-channel-records--source-characters (terminal-channel-block &key (:cache list)) (integer 0))
 (defun terminal-channel-records--source-characters (block &key (cache (terminal-channel-block-layout block)))
   "Return the charge for sources and parser storage separate from viewport output."
   (+ (length (terminal-channel-records--text (terminal-channel-block-record block)))
+     (terminal-channel-block-metadata-characters block)
      (length (or (terminal-channel-block-sanitized-buffer block) ""))
      (length (getf (getf cache :state) :pending ""))))
 
@@ -413,7 +454,10 @@ Commit parser offsets after successful replacement."
                          (terminal-channel-records--notice record)))))
     (cond
       (source
-       (application--record-presentation application source :identifier id))
+       (when-let ((presentation (application--record-presentation application source :identifier id)))
+         (setf (getf (third presentation) :retained-source-characters)
+               (terminal-channel-records--source-characters block))
+         presentation))
       (t
        (let* ((metadata (terminal-channel-records--presentation-metadata renderer block))
               (layout   (getf metadata :entry-layout)))
@@ -439,7 +483,9 @@ Commit parser offsets after successful replacement."
          (owned  (if active (copy-list record) record))
          (source (terminal-channel-records--text record))
          (buffer (when active (terminal-channel-records--text-buffer source)))
-         (block  (make-terminal-channel-block :record owned :buffer buffer)))
+         (block  (make-terminal-channel-block
+                  :record owned :buffer buffer
+                  :metadata-characters (terminal-channel-records--metadata-characters record))))
     (when active
       (setf (getf owned :data) (copy-list (getf record :data))
             (getf (getf owned :data) :text) (terminal-channel-records--text-view buffer)

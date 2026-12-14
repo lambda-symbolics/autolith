@@ -3,7 +3,7 @@
 ;;;; -- Fullscreen Viewport --
 
 (defparameter *fullscreen-transcript-character-limit* 4194304
-  "The maximum characters of transcript text, display and rows kept in the viewport.")
+  "The character budget for retained transcript data, display text and rows.")
 
 (defclass fullscreen-terminal-ui (terminal-ui)
   ((viewport :initform      nil
