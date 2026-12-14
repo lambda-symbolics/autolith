@@ -1053,7 +1053,8 @@ checkpoint publisher to call once after attempting to queue the reply."
                                         :offset (getf fields :offset 0) :limit (getf fields :limit 64)
                                         :status-only-p    (getf fields :status-only-p)
                                         :details-p        (getf fields :details-p)
-                                        :runtime-p        (getf fields :runtime-p)))
+                                        :runtime-p        (getf fields :runtime-p)
+                                        :request-id       (or request-id 0)))
       (:resolve
        (world-catalogue-resolve catalogue (getf fields :designator)
                                 :channel-id channel :participant-id (getf fields :participant-id)))

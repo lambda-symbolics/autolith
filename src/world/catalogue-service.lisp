@@ -6,10 +6,7 @@
   "The most records in a catalogue page.")
 
 (defparameter *world-catalogue-page-bytes* (* 64 1024)
-  "The maximum UTF-8 size of a readable catalogue page.")
-
-(defparameter *world-catalogue-detail-byte-reserve* 9216
-  "Reserve UTF-8 space for two 1024-character labels and the scalar detail fields.")
+  "The target UTF-8 size of a readable catalogue page, except for a single larger row.")
 
 (defparameter *world-catalogue-retained-snapshots* 4
   "The most completed revisions available for continuations.")
@@ -154,10 +151,10 @@
 
 (-> world-catalogue-page
     (world-catalogue &key (:revision t) (:topology-revision t) (:offset t) (:limit t)
-                     (:status-only-p t) (:details-p t) (:runtime-p t))
+                     (:status-only-p t) (:details-p t) (:runtime-p t) (:request-id (unsigned-byte 64)))
     list)
 (defun world-catalogue-page (catalogue &key revision topology-revision (offset 0)
-                                            (limit *world-catalogue-page-limit*) status-only-p details-p runtime-p)
+                                            (limit *world-catalogue-page-limit*) status-only-p details-p runtime-p (request-id 0))
   "Return a bounded catalogue page, an unchanged reply, or a stale continuation reply.
 
 Return :UNCHANGED-P at offset zero if REVISION is current. For a positive
@@ -172,7 +169,8 @@ without topology if RUNTIME-P is true."
                (or (null topology-revision) (typep topology-revision '(and fixnum (integer 1))))
                (typep status-only-p 'boolean)
                (typep details-p 'boolean)
-               (typep runtime-p 'boolean))
+               (typep runtime-p 'boolean)
+               (typep request-id '(unsigned-byte 64)))
     (error 'world-error :operation ':catalogue :message "Invalid catalogue paging arguments."))
   (let ((continuation-p (plusp offset)))
     (flet ((reply (snapshot current topology)
@@ -188,7 +186,8 @@ without topology if RUNTIME-P is true."
                                                                      :limit         (min limit *world-catalogue-page-limit*)
                                                                      :status-only-p status-p
                                                                      :details-p     details-p
-                                                                     :runtime-p     runtime-p)
+                                                                     :runtime-p     runtime-p
+                                                                     :request-id    request-id)
                    (append header (if continuation-p (list :stale-p t) (list :unchanged-p t))))))
 
            (select-page (build-p)
@@ -227,9 +226,9 @@ without topology if RUNTIME-P is true."
 (defun world-catalogue-resolve (catalogue designator &key channel-id participant-id)
   "Resolve DESIGNATOR from CHANNEL-ID, or resolve an exact PARTICIPANT-ID."
   (unless (and (if participant-id
-                   (and (null designator) (world-catalogue--designator-p participant-id))
-                   (world-catalogue--designator-p designator))
-               (or (null channel-id) (world-catalogue--designator-p channel-id)))
+                   (and (null designator) (non-empty-string-p participant-id))
+                   (non-empty-string-p designator))
+               (or (null channel-id) (non-empty-string-p channel-id)))
     (error 'world-error :operation ':resolve :message "Invalid channel designator or context."))
   (let* ((world   (world-catalogue--resolve-world catalogue))
          (channel (if participant-id
@@ -282,18 +281,14 @@ Only participant lookups may use a world without the hosted channel projections.
               (setf (world-catalogue-resolution-world catalogue) world)))
           world))))
 
-(-> world-catalogue--designator-p (t) boolean)
-(defun world-catalogue--designator-p (value)
-  "Return whether VALUE fits the maximum length of a channel designator."
-  (and (stringp value) (<= 1 (length value) 4096)))
-
 (-> world-catalogue--page-records
     (world-catalogue world-catalogue-snapshot &key (:header list) (:offset integer) (:limit integer)
-                                               (:status-only-p boolean) (:details-p boolean) (:runtime-p boolean)) list)
-(defun world-catalogue--page-records (catalogue snapshot &key header offset limit status-only-p details-p runtime-p)
-  "Collect up to LIMIT rows from OFFSET within the encoded byte budget.
-Collect status rows alone if STATUS-ONLY-P is true. Add details to channel rows
-if DETAILS-P is true. Signal an error if the first row exceeds the budget."
+                                               (:status-only-p boolean) (:details-p boolean) (:runtime-p boolean)
+                                               (:request-id (unsigned-byte 64))) list)
+(defun world-catalogue--page-records (catalogue snapshot &key header offset limit status-only-p details-p runtime-p (request-id 0))
+  "Collect up to LIMIT rows from OFFSET within the page target.
+Allow one larger row if the complete physical reply fits. Collect status rows
+alone if STATUS-ONLY-P is true. Add channel details if DETAILS-P is true."
   (let* ((topology (if status-only-p #() (world-catalogue-snapshot-topology snapshot)))
          (statuses (if runtime-p (world-catalogue-snapshot-runtime snapshot) (world-catalogue-snapshot-statuses snapshot)))
          (split    (length topology))
@@ -303,26 +298,37 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
          (index    offset))
     (unless (<= offset total)
       (error 'world-error :operation ':catalogue :message "Catalogue offset is out of range."))
-    (loop repeat limit while (< index total)
-          do (let* ((entry   (if (< index split) (aref topology index) (aref statuses (- index split))))
-                    (details (and details-p (eq (getf (rest entry) :kind) ':channel)))
-                    (minimum (+ bytes (first entry) 1)))
-               ;; Stop before reading details of a row that might not fit. The first
-               ;; row gets an exact measurement even with a small byte budget.
-               (when (and records (> (+ minimum (if details *world-catalogue-detail-byte-reserve* 0))
-                                     *world-catalogue-page-bytes*))
-                 (return))
-               (let* ((record (if details (world-catalogue--channel-details catalogue snapshot (rest entry))
-                                  (rest entry)))
-                      (size   (if details (world-catalogue--record-bytes record) (first entry))))
-                 (when (> (+ bytes size 1) *world-catalogue-page-bytes*)
-                   (unless records
-                     (error 'world-error :operation ':catalogue :message "A catalogue record exceeds the page size."))
+    (flet ((page (rows through)
+             "Build a page from reversed ROWS with the exclusive end offset THROUGH."
+             (append header (list :next-offset (and (< through total) through) :records (reverse rows)))))
+      (loop repeat limit while (< index total)
+            do (let* ((entry   (if (< index split) (aref topology index) (aref statuses (- index split))))
+                      (details (and details-p (eq (getf (rest entry) :kind) ':channel)))
+                      (minimum (+ bytes (first entry) 1)))
+                 ;; Only skip details if the base row already exceeds the remaining target.
+                 (when (and records (> minimum *world-catalogue-page-bytes*))
                    (return))
-                 (incf bytes (1+ size))
-                 (push (world-catalogue--copy-wire-value record) records)
-                 (incf index))))
-    (append header (list :next-offset (and (< index total) index) :records (nreverse records)))))
+                 (handler-case
+                     (let* ((record (if details (world-catalogue--channel-details catalogue snapshot (rest entry))
+                                        (rest entry)))
+                            (size   (if details (world-catalogue--record-bytes record) (first entry))))
+                       (when (and records (> (+ bytes size 1) *world-catalogue-page-bytes*))
+                         (return))
+                       (incf bytes (1+ size))
+                       (push (world-catalogue--copy-wire-value record) records)
+                       (incf index))
+                   (world-frame-error (condition)
+                     (unless records (error condition))
+                     (return)))))
+      (loop for result = (page records index)
+            do (handler-case
+                   (progn
+                     (world-frame-size (list :reply :id request-id :result result))
+                     (return result))
+                 (world-frame-error (condition)
+                   (unless (rest records) (error condition))
+                   (pop records)
+                   (decf index)))))))
 
 (-> world-catalogue--channel-details (world-catalogue world-catalogue-snapshot list) list)
 (defun world-catalogue--channel-details (catalogue snapshot record)
@@ -334,7 +340,7 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
          (model      (getf hosted :model))
          (metadata   (world-catalogue--picker-metadata catalogue identifier)))
     (append record
-            (list :preview          (and metadata (world-catalogue--label (conversation-picker-metadata-preview metadata)))
+            (list :preview          (and metadata (conversation-picker-metadata-preview metadata))
                   :user-turn-count  (and metadata (world-catalogue--count (conversation-picker-metadata-user-turn-count metadata)))
                   :live-p           (not (null hosted))
                   :model            model
@@ -376,7 +382,7 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
             (model      (getf status :model)))
         (when (stringp identifier)
           (setf (gethash identifier details)
-                (list :model (and (stringp model) (copy-seq (world-catalogue--label model))))))))
+                (list :model (and (stringp model) (copy-seq model)))))))
     details))
 
 (-> world-catalogue--record-bytes (list) (integer 0))
@@ -521,7 +527,7 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
             (loop for participant in participants
                   collect (list :kind ':participant :participant-id (participant-identifier participant)
                                 :participant-kind (participant-kind participant)
-                                :name             (world-catalogue--label (participant-name participant))
+                                :name             (participant-name participant)
                                 :channel-id       (participant-residence participant)))))))
 
 (-> world-catalogue--display-records
@@ -540,9 +546,9 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
                (let* ((channel    (first tree))
                       (identifier (channel-identifier channel)))
                  (push (list :kind ':channel :channel-id identifier :parent (channel-parent channel)
-                             :name          (world-catalogue--label (gethash identifier names))
+                             :name          (gethash identifier names)
                              :display-id    (conversation-identifier-display identifier)
-                             :title         (world-catalogue--label (channel-title channel))
+                             :title         (channel-title channel)
                              :path          (world-catalogue--short-path (channel-workspace channel))
                               :channel-path (gethash identifier paths)
                              :workspace (channel-workspace channel) :updated-at (channel-updated-at channel)
@@ -552,7 +558,7 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
       (dolist (group groups)
         (let ((directory (world-repository-group-directory group)))
           (push (list :kind ':workspace :key (world-catalogue--group-key (world-repository-group-key group))
-                      :name (world-catalogue--label (world-workspace-leaf directory))
+                      :name (world-workspace-leaf directory)
                       :path (world-catalogue--short-path directory))
                 records)
           (dolist (tree (world-channel-forest (world-repository-group-channels group)))
@@ -620,17 +626,11 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
   (ironclad:byte-array-to-hex-string
    (ironclad:digest-sequence ':sha256 (utf8-string-to-octets identity))))
 
-(-> world-catalogue--label ((option string)) (option string))
-(defun world-catalogue--label (text)
-  "Bound a display label without truncating stable identifiers."
-  (when text (bounded-string text :limit 1024)))
-
 (-> world-catalogue--short-path (string) string)
 (defun world-catalogue--short-path (workspace)
   "Abbreviate WORKSPACE for display, using a tilde for the home directory."
   (let* ((home    (namestring (user-homedir-pathname)))
          (trimmed (string-right-trim "/" workspace)))
-    (bounded-string (if (and (> (length home) 1) (uiop:string-prefix-p home workspace))
-                        (concatenate 'string "~/" (string-right-trim "/" (subseq workspace (length home))))
-                        trimmed)
-                    :limit 1024)))
+    (if (and (> (length home) 1) (uiop:string-prefix-p home workspace))
+        (concatenate 'string "~/" (string-right-trim "/" (subseq workspace (length home))))
+        trimmed)))

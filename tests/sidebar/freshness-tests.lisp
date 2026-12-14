@@ -315,7 +315,7 @@ Test that the sidebar recovers when shown again."
      (lambda () (world-sidebar-tests--catalogue-progress configuration)))
     (let* ((home      (world-ensure-inbox configuration))
            (workspace (channel-workspace home))
-           (title     (make-string 1024 :initial-element #\λ))
+           (title     (make-string 4096 :initial-element #\λ))
            (statuses  (loop for index below 45
                             collect (list :session-id (format nil "host-~D" index) :state ':idle
                                            :cwd workspace :conversation-title title :message-count index
@@ -349,6 +349,7 @@ Test that the sidebar recovers when shown again."
                           (= 45 (count-if (lambda (record)
                                             (and (getf record :live-p)
                                                  (equal (getf record :model) "host-model")
+                                                 (equal (getf record :title) title)
                                                  (integerp (getf record :created-at))
                                                  (>= (getf record :last-activity-at) (getf record :created-at))))
                                           seen))
@@ -460,6 +461,11 @@ Test that the sidebar recovers when shown again."
                    "Context determines the parent and a resolved participant names its own channel.")
       (test-assert (= 3 (count ':participant (getf page :records) :key (lambda (record) (getf record :kind))))
                    "The catalogue includes the person and both agents.")
+      (test-assert (handler-case
+                       (progn (world-catalogue-resolve catalogue nil :participant-id (make-string 4097 :initial-element #\a)) nil)
+                     (world-mux-request-error (condition)
+                       (eq (world-mux-request-error-code condition) ':not-found)))
+                   "The resolution of an unknown long designator returns :NOT-FOUND.")
       (test-assert (handler-case (progn (world-catalogue-resolve catalogue nil :participant-id "helper") nil)
                      (world-mux-request-error (condition)
                        (eq (world-mux-request-error-code condition) ':not-found)))
