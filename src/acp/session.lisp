@@ -55,6 +55,8 @@
                   :documentation "The last durable transcript record presented to the editor.")
    (record-sequence :initform 0 :accessor acp-session-record-sequence :type (integer 0)
                     :documentation "The latest durable sequence already covered by presentation.")
+   (source-progress :initform nil :accessor acp-session-source-progress :type list
+                    :documentation "The semantic cursor, content revision and delivered offset of an incomplete source.")
    (load-cut :initform nil :accessor acp-session-load-cut :type list
              :documentation "The captured cut whose streams have not yet been presented.")
    (loaded-p :initarg :loaded-p :initform nil :reader acp-session-loaded-p :type boolean
@@ -91,9 +93,13 @@
         (agentcomms:acp-invalid-params "Unknown session ~A." identifier))))
 
 (defmethod channel-subscription-call :around ((session acp-session) method &rest fields)
-  "Translate interruption at the ACP boundary without resending the request."
-  (declare (ignore method fields))
-  (handler-case (call-next-method)
+  "Request negotiated transcript sources and translate interrupted ACP requests."
+  (handler-case
+      (let ((connection (channel-subscription-connection session)))
+        (if (and (eq method ':history) connection
+                 (member ':transcript-sources (getf (world-mux-connection-hello connection) :capabilities)))
+            (apply #'call-next-method session method :sources-p t fields)
+            (call-next-method)))
     (world-mux-interrupted (condition)
       (acp-mux-interrupted condition))
     (channel-subscription-unavailable (condition)

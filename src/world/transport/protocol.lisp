@@ -74,7 +74,10 @@
     (:resolve () (:participant-id :designator :channel-id) nil (:lane :query))
     (:quiesce () (:channels) t)
     (:changed (:domains) (:channel-id))
-    (:history (:channel-id) (:before :after :through-record-sequence :limit) nil (:lane :query :during-recovery-p t))
+    (:history (:channel-id) (:before :after :through-record-sequence :limit :sources-p) nil
+     (:lane :query :during-recovery-p t))
+    (:source-read (:channel-id :source-id :record-cursor) (:before :after :limit) nil
+     (:lane :query :during-recovery-p t :sensitive-p t))
     (:wake-channel (:channel-id) ())
     (:person-unread () ())
     (:stop () () t (:lane :control :server-control-p t :ledger-control-p t))
@@ -101,7 +104,8 @@ optional policy plist. Policies are independent of mutation and table membership
   "Channel method declarations in the same format as *WORLD-MUX-WORLD-METHODS*.")
 
 (defparameter *world-mux-capabilities*
-  '(:evaluation :evaluation-cancel :interactions :approvals :protected-interactions :payload-hydration :payload-events)
+  '(:evaluation :evaluation-cancel :interactions :approvals :protected-interactions
+    :payload-hydration :payload-events :transcript-sources)
   "Optional capabilities negotiated in hello.")
 
 (-> world-mux--method-row (keyword) list)

@@ -12,14 +12,19 @@
   (buffer (text-buffer-create) :type string :read-only t)
   (end 0 :type (integer 0)))
 
-(-> application-client-history--scope (conversation) string)
-(defun application-client-history--scope (conversation)
-  "Identify the canonical storage root without revealing its pathname."
+(-> application-client-history--pathname-scope (pathname) string)
+(defun application-client-history--pathname-scope (pathname)
+  "Identify the canonical storage root without revealing PATHNAME."
   (ironclad:byte-array-to-hex-string
    (ironclad:digest-sequence
     ':sha256
     (utf8-string-to-octets
-     (namestring (conversation-storage-identity-pathname (conversation-pathname conversation)))))))
+     (namestring (conversation-storage-identity-pathname pathname))))))
+
+(-> application-client-history--scope (conversation) string)
+(defun application-client-history--scope (conversation)
+  "Return the storage scope of CONVERSATION."
+  (application-client-history--pathname-scope (conversation-pathname conversation)))
 
 (-> application-transcript--call-id (string string) list)
 (defun application-transcript--call-id (scope identifier)
@@ -503,19 +508,21 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
     (function &key (:limit (integer 1)) (:world (option world)) (:channel string)
                    (:forward-p boolean) (:older-cursor list) (:empty-cursor list)
                    (:request-id (option (unsigned-byte 64))) (:frame-function (option function))
-                   (:page-function (option function)) (:allow-empty-p boolean)) list)
+                   (:page-function (option function)) (:allow-empty-p boolean) (:sources-p boolean)
+                   (:conversation (option conversation))) list)
 (defun application-client-history--collect
     (visit &key limit world channel forward-p older-cursor empty-cursor request-id
-                frame-function page-function allow-empty-p)
+                frame-function page-function allow-empty-p sources-p conversation)
   "Select adjacent whole records from VISIT and validate the complete reply envelope."
   (let ((selected nil)
         (count    0)
         (charged  0)
+        (source-p nil)
         (more-p   (not (null older-cursor))))
     (block collect-page
       (funcall visit
                (lambda (record &optional retained-charge)
-                 (when (>= count limit)
+                 (when (or (>= count limit) source-p)
                    (setf more-p t)
                    (return-from collect-page nil))
                  (handler-case
@@ -525,6 +532,19 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
                                                     (list :records (list record)) :world world :channel channel)
                                                   :records))
                                retained-charge nil))
+                       (when sources-p
+                         (handler-case
+                             (let* ((page (application-client-history--page (list record) nil forward-p))
+                                    (page (if page-function (funcall page-function page) page)))
+                               (world-frame-size
+                                (if frame-function (funcall frame-function page)
+                                    (list :reply :id (or request-id #xffffffffffffffff) :result page))))
+                           (world-frame-error (condition)
+                             (unless (eq (world-frame-error-reason condition) ':size)
+                               (error condition))
+                             (let ((compact (application-transcript-source-record record :conversation conversation)))
+                               (unless (eq compact record)
+                                 (setf record compact retained-charge nil source-p t))))))
                        (let ((charge (or retained-charge (application-client-history--record-charge record))))
                          (when (and selected (> (+ charged charge 1) (world-frame--octet-limit)))
                            (setf more-p t)
@@ -585,10 +605,11 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
                                                       (:before t) (:after t)
                                                       (:through-record-sequence (option (integer 0)))
                                                       (:limit (integer 1))
-                                                      (:request-id (option (unsigned-byte 64)))) list)
+                                                      (:request-id (option (unsigned-byte 64)))
+                                                      (:sources-p boolean)) list)
 (defun application-client-history-load
     (conversation &key application (world (when application (application-transcript--mention-world application)))
-                     (before nil before-p) (after nil forward-p) through-record-sequence (limit 64) request-id)
+                     (before nil before-p) (after nil forward-p) through-record-sequence (limit 64) request-id sources-p)
   "Return chronological semantic records from authorized CONVERSATION.
 BEFORE selects earlier records. Supplying AFTER selects forward durable paging,
 including if its value is NIL. THROUGH-RECORD-SEQUENCE is inclusive. A terminal
@@ -628,7 +649,7 @@ forward page reports the highest sequence that was verified within the cut."
                     :high      (when bounds (reduce #'min bounds))))
              (application-transcript--emit-locals locals emit 0))
            :limit (min 128 limit) :world world :channel (conversation-identifier conversation)
-           :forward-p forward-p :request-id request-id
+            :forward-p forward-p :request-id request-id :sources-p sources-p :conversation conversation
            :page-function (lambda (page)
                             (when loss-p
                               (setf (getf page :volatile-loss-p) t))

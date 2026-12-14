@@ -165,6 +165,46 @@
              (otherwise
               (agentcomms:acp-update-agent-message content)))))))))
 
+(-> acp-session--source-record (acp-session list (integer 0)) null)
+(defun acp-session--source-record (session record skip)
+  "Present source windows in order after the already presented SKIP characters."
+  (let* ((data      (getf record :data))
+         (reference (getf data :source-reference))
+         (source    (getf reference :source-id))
+         (cursor    (getf record :cursor))
+         (length    (getf reference :length))
+         (revision  (getf reference :revision)))
+    (unless (and (stringp source) (stringp revision) (equal cursor (getf reference :cursor))
+                 (typep length '(integer 0)) (eql 0 (getf data :start))
+                 (eql length (getf data :end)) (not (getf data :active-p)))
+      (acp-session--recovery-gap session))
+    (loop with offset = (min length skip)
+          while (< offset length)
+          do (let* ((page (channel-subscription-call session ':source-read :source-id source
+                                                      :record-cursor cursor :after offset
+                                                      :limit                          (application-transcript-source-window-limit)))
+                    (text (getf page :text))
+                    (end  (getf page :end)))
+               (unless (and (equal source (getf page :source-id)) (equal cursor (getf page :cursor))
+                            (equal revision (getf page :revision))
+                            (eql length (getf page :length)) (eql offset (getf page :start))
+                            (stringp text) (typep end '(integer 0)) (< offset end)
+                            (<= end length) (= (length text) (- end offset)))
+                 (acp-session--recovery-gap session))
+               (let ((chunk (copy-list record))
+                     (body  (copy-list data)))
+                 (remf body :source-reference)
+                 (setf (getf body :text) text (getf body :start) offset (getf body :end) end
+                       (getf chunk :data) body)
+                 (when-let ((update (acp-record-update chunk)))
+                   (acp-session--send session update)
+                   (when (eq (getf record :kind) ':thought)
+                     (acp-session-flush session))))
+               (setf offset end
+                     (acp-session-source-progress session) (list cursor revision end))))
+    (setf (acp-session-source-progress session) nil))
+  nil)
+
 (-> acp-session--record (acp-session list &key (:skip (integer 0)) (:own-p boolean)) null)
 (defun acp-session--record (session record &key (skip 0) own-p)
   "Present RECORD once and track the durable cursor and active stream offsets."
@@ -177,6 +217,15 @@
            (stream     (when active-p (gethash identifier (acp-session-streams session)))))
       (when (and durable-p (<= sequence (acp-session-record-sequence session)))
         (return-from acp-session--record nil))
+      (when (and durable-p (acp-session-source-progress session))
+        (destructuring-bind (cursor revision offset) (acp-session-source-progress session)
+          (unless (and (equal cursor (getf record :cursor))
+                       (equal revision
+                              (or (getf (getf data :source-reference) :revision)
+                                  (when (stringp (getf data :text))
+                                    (application-transcript-source--revision (getf data :text))))))
+            (acp-session--recovery-gap session))
+          (setf skip (max skip offset))))
       (when stream
         (let ((end   (getf stream :end))
               (start (getf data :start)))
@@ -190,15 +239,18 @@
          (when (equal (acp-session-tool-call session) (acp-tool-identifier (getf data :call-id)))
            (setf (acp-session-tool-call session) nil))))
       (unless (and own-p (eq kind ':message) (eq (getf data :role) ':user))
-        (when-let ((update (acp-record-update record :skip skip)))
-          (acp-session--send session update)))
+        (if (getf data :source-reference)
+            (acp-session--source-record session record skip)
+            (when-let ((update (acp-record-update record :skip skip)))
+              (acp-session--send session update))))
       (when active-p
         (setf (gethash identifier (acp-session-streams session))
               (list :kind kind :role (getf data :role)
                     :end (max (getf stream :end 0) (getf data :end)))))
       (when durable-p
         (setf (acp-session-record-cursor session) (getf record :cursor)
-              (acp-session-record-sequence session) sequence))))
+              (acp-session-record-sequence session) sequence
+              (acp-session-source-progress session) nil))))
   nil)
 
 (-> acp-session--recovery-gap (acp-session) nil)

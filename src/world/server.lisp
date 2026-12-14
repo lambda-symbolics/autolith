@@ -1059,7 +1059,15 @@ checkpoint publisher to call once after attempting to queue the reply."
        (world-catalogue-resolve catalogue (getf fields :designator)
                                 :channel-id channel :participant-id (getf fields :participant-id)))
       (:history
+       (when (getf fields :sources-p)
+         (unless (and (eq t (getf fields :sources-p)) connection
+                      (member ':transcript-sources (world-mux-connection-capabilities connection)))
+           (world-mux-reject ':permission-denied "Negotiate transcript sources before requesting source references.")))
        (world-server--request-history server fields :request-id request-id))
+      (:source-read
+       (unless (and connection (member ':transcript-sources (world-mux-connection-capabilities connection)))
+         (world-mux-reject ':permission-denied "Negotiate transcript sources before reading source windows."))
+       (world-server--request-source server fields))
       (:changed
        (world-change-notify (world-server-configuration server) :relay-p    nil
                                                                 :domains    (getf fields :domains)
@@ -1129,8 +1137,26 @@ checkpoint publisher to call once after attempting to queue the reply."
       (apply #'application-client-history-load conversation :application application :limit limit
              :world (world-catalogue-mention-world catalogue) :request-id request-id
              (loop for (key value) on fields by #'cddr
-                   when (member key '(:before :after :through-record-sequence))
+                   when (member key '(:before :after :through-record-sequence :sources-p))
                      append (list key value))))))
+
+(-> world-server--request-source (world-server list) list)
+(defun world-server--request-source (server fields)
+  "Read a cached source window for an authorized channel without loading the durable body."
+  (let* ((channel   (getf fields :channel-id))
+         (source    (getf fields :source-id))
+         (cursor    (getf fields :record-cursor))
+         (catalogue (world-server-catalogue server)))
+    (unless (and (non-empty-string-p channel) (non-empty-string-p source) (proper-list-p cursor))
+      (world-mux-reject ':invalid-arguments "Source reads require a channel, source identifier and record cursor."))
+    (unless (equal channel (getf (world-catalogue-resolve catalogue channel) :channel-id))
+      (world-mux-reject ':not-found "Unknown channel."))
+    (apply #'application-transcript-source-read
+           (application-client-history--pathname-scope
+            (conversation-pathname-for-id (world-catalogue-configuration catalogue) channel))
+           source cursor
+           (loop for (key value) on fields by #'cddr
+                 when (member key '(:before :after :limit)) append (list key value)))))
 
 (-> world-server-tell (world-server t t) list)
 (defun world-server-tell (server channel text)

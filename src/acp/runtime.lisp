@@ -309,7 +309,8 @@ its way, answers with a typed :CONDITION outcome; a closed service refuses."
                   (call-with-secret-use
                    (lambda ()
                      (acp-service-serve (make-instance 'acp-service
-                                                       :connection     (world-mux-connect endpoint :capabilities '(:approvals))
+                                                       :connection     (world-mux-connect endpoint :capabilities
+                                                                                          '(:approvals :transcript-sources))
                                                       :permission-mode permission-mode)
                                         client-channel)))))
            (if remote-endpoint
