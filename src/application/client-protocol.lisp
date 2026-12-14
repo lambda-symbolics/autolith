@@ -6,7 +6,7 @@
     (:models () ())
     (:set-setting (:name :value) (:revision) t)
     (:operations () ())
-    (:complete (:input) (:cursor :kind :offset))
+    (:complete (:input) (:cursor :kind :offset :limit :revision))
     (:input-complete-type (:input) ())
     (:invoke () (:operation :arguments :input :subscription-id) t)
     (:jobs () (:cursor :limit))
@@ -123,8 +123,10 @@
 
 (-> application-client-dispatch
     (application keyword list &key (:channel-id (option string)) (:interactions list)
-                                   (:upload-store t) (:admit-function (option function))) t)
-(defun application-client-dispatch (application method fields &key channel-id interactions upload-store admit-function)
+                                  (:upload-store t) (:admit-function (option function))
+                                  (:request-id (option (integer 1 #xffffffffffffffff)))) t)
+(defun application-client-dispatch
+    (application method fields &key channel-id interactions upload-store admit-function request-id)
   "Return the result of an admitted semantic channel method."
   (application-client--validate-fields method fields)
   (let* ((*active-application*        application)
@@ -147,7 +149,7 @@
           (:operations
            (application-client-operations application))
           (:complete
-           (apply #'application-client-complete application arguments))
+           (apply #'application-client-complete application :request-id request-id arguments))
           (:input-complete-type
            (application-client-input-complete-type application (getf arguments :input)))
           (:invoke

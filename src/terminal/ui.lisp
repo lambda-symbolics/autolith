@@ -601,12 +601,12 @@ The width is NIL if the editor text differs from the text used for layout."
 (-> terminal-ui--shadowed-completions (list) list)
 (defun terminal-ui--shadowed-completions (matches)
   "Return MATCHES without entries whose :PRIMARY entry is itself among MATCHES."
-  (let ((names (mapcar (lambda (entry) (getf entry :name)) matches)))
+  (let ((names (make-hash-table :test 'equalp)))
+    (dolist (entry matches)
+      (setf (gethash (getf entry :name) names) t))
     (remove-if (lambda (entry)
                  (let ((primary (getf entry :primary)))
-                   (and primary
-                        (not (null (member primary names
-                                           :test #'string-equal))))))
+                   (and primary (gethash primary names))))
                matches)))
 
 (-> terminal-ui--completion-root (terminal-ui) pathname)
@@ -615,18 +615,79 @@ The width is NIL if the editor text differs from the text used for layout."
   (or (terminal-ui-completion-root ui)
       (uiop:getcwd)))
 
-(-> terminal-ui--matching-path-completions (terminal-ui string (integer 0)) list)
+(-> terminal-ui--matching-path-completions
+    (terminal-ui string (integer 0)) (values list boolean))
 (defun terminal-ui--matching-path-completions (ui text cursor)
-  "Return workspace path completions for the token at CURSOR in TEXT."
-  (multiple-value-bind (start end token)
-      (terminal-path-token text cursor)
-    (when (and token (terminal-path-token-p token))
-      (terminal-path-completion-entries
-       (terminal-ui--completion-root ui)
-       token
-       :token-start     start
-       :token-end       end
-       :search-function (terminal-ui-path-search-function ui)))))
+  "Return the current path window and whether the result is ready."
+  (multiple-value-bind (start end token) (terminal-path-token text cursor)
+    (if token
+        (let ((*terminal-path-completion-limit* (terminal-ui-completion-path-limit ui)))
+          (multiple-value-bind (entries more-p ready-p)
+              (terminal-path-completion-entries
+               (terminal-ui--completion-root ui) token
+               :token-start start :token-end end :limit *terminal-path-completion-limit*
+               :search-function (terminal-ui-path-search-function ui))
+            (setf (terminal-ui-completion-path-pending-p ui) (not ready-p))
+            (when ready-p
+              (setf (terminal-ui-completion-path-more-p ui) more-p))
+            (values entries ready-p)))
+        (values nil t))))
+
+(-> terminal-ui--set-completion-items (terminal-ui list) null)
+(defun terminal-ui--set-completion-items (ui entries)
+  "Replace completion ENTRIES and restore selection by kind and name."
+  (let* ((selector (terminal-ui-completion-selector ui))
+         (selected (clinedi:selector-selected-item selector))
+         (index    (and selected
+                        (position-if (lambda (entry)
+                                       (and (eq (getf entry :kind) (getf selected :kind))
+                                            (equal (getf entry :name) (getf selected :name))))
+                                     entries))))
+    (selector-set-items selector entries)
+    (when index
+      (selector-move selector (- index (selector-selection selector)))))
+  nil)
+
+(-> terminal-ui--refresh-path-completions (terminal-ui) null)
+(defun terminal-ui--refresh-path-completions (ui)
+  "Install a completed local path window for the current completion query."
+  (let* ((memo   (terminal-ui-completion-memo ui))
+         (editor (terminal-ui-editor ui)))
+    (when (and memo (not (terminal-ui-completion-dismissed-p ui))
+               (equal (third memo) (terminal-ui--completion-root ui))
+               (if (terminal-ui-completion-active-p ui)
+                   (equal (first memo) (terminal-ui-completion-prefix ui))
+                   (and (equal (first memo) (line-editor-text editor))
+                        (eql (second memo) (line-editor-cursor editor)))))
+      (multiple-value-bind (paths ready-p)
+          (terminal-ui--matching-path-completions ui (first memo) (second memo))
+        (when ready-p
+          (terminal-ui--set-completion-items
+           ui (append (remove-if (lambda (entry) (eq (getf entry :kind) ':path))
+                                 (selector-items (terminal-ui-completion-selector ui)))
+                      paths))
+          (when (and (null paths) (terminal-ui-completion-path-more-p ui)
+                     (terminal-ui-path-search-function ui))
+            (setf (terminal-ui-completion-path-limit ui)
+                  (* 2 (terminal-ui-completion-path-limit ui)))
+            (terminal-ui--matching-path-completions ui (first memo) (second memo)))))))
+  nil)
+
+(-> terminal-ui--expand-completions (terminal-ui) boolean)
+(defun terminal-ui--expand-completions (ui)
+  "Request a larger completion window and return whether the request was handled."
+  (cond
+    ((terminal-ui-completion-more-function ui)
+     (funcall (terminal-ui-completion-more-function ui)))
+    ((terminal-ui-completion-path-pending-p ui)
+     t)
+    ((terminal-ui-completion-path-more-p ui)
+     (setf (terminal-ui-completion-path-limit ui)
+           (* 2 (terminal-ui-completion-path-limit ui)))
+     (terminal-ui--refresh-path-completions ui)
+     t)
+    (t
+     nil)))
 
 (-> terminal-ui--matching-mention-completions (terminal-ui string (integer 0)) list)
 (defun terminal-ui--matching-mention-completions (ui text cursor)
@@ -767,6 +828,9 @@ the cursor or the completion root changed, not for every frame."
                          (terminal-ui--completion-root ui))))
     (unless (or (terminal-ui-completion-active-p ui)
                 (equal memo (terminal-ui-completion-memo ui)))
+      (setf (terminal-ui-completion-path-limit ui) *terminal-path-completion-limit*
+            (terminal-ui-completion-path-more-p ui) nil
+            (terminal-ui-completion-path-pending-p ui) nil)
       (selector-set-items selector (terminal-ui--matching-completions ui))
       (setf (terminal-ui-completion-memo ui) memo))
     (selector-items selector)))
@@ -987,8 +1051,23 @@ its parenthesis open, and are dropped once the name closes it itself."
       (return (values nil nil)))
     (terminal-ui--reconcile-completions ui)
     (let ((selector (terminal-ui-completion-selector ui)))
-        (unless (selector-items selector)
-          (return (values nil nil)))
+      (when (and (member event '(:down :complete))
+                 (or (null (selector-items selector))
+                     (and (= (selector-selection selector) (1- (length (selector-items selector))))
+                          (or (eq event ':down) (terminal-ui-completion-filled-p ui))))
+                 (terminal-ui--expand-completions ui))
+        (terminal-ui--begin-completion ui)
+        (terminal-ui--repaint-live ui)
+        (return (values :changed nil)))
+      (unless (selector-items selector)
+        (when (terminal-ui-completion-active-p ui)
+          (if (eq event ':escape)
+              (progn
+                (terminal-ui--cancel-completion ui)
+                (terminal-ui--repaint-live ui)
+                (return (values :changed nil)))
+              (terminal-ui--end-completion ui)))
+        (return (values nil nil)))
       (unless (or (terminal-ui-completion-active-p ui)
                   (member event
                           '(:up :down :complete :complete-previous

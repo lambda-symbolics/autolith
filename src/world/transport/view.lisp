@@ -33,7 +33,9 @@
    (keybinds :initform nil :accessor pane-terminal-keybinds :type list
              :documentation "The last accepted wire rows and decoded table, or NIL for local bindings.")
    (completion-snapshot :initform nil :accessor pane-terminal-completion-snapshot :type list
-                        :documentation "Draft text, cursor and matching entries received from the channel."))
+                        :documentation "Draft text, cursor, matching entries and continuation requests.")
+   (completion-more-p :initform nil :accessor pane-terminal-completion-more-p :type boolean
+                      :documentation "Whether another completion window was requested."))
   (:documentation "The pane of a client's screen that one channel's UI paints.
 
 Its frames go to the screen, which composes them beside the side panel and
@@ -115,7 +117,8 @@ modal reader so the view can act on it."
 (defmethod terminal-completion-matches ((terminal pane-terminal) ui)
   "Return authoritative matches and a display-only preview for the same token.
 The caller must hold the presentation lock of UI."
-  (destructuring-bind (&optional text cursor entries) (pane-terminal-completion-snapshot terminal)
+  (destructuring-bind (&optional text cursor entries &rest metadata) (pane-terminal-completion-snapshot terminal)
+    (declare (ignore metadata))
     (let* ((editor         (terminal-ui-editor ui))
            (current-text   (line-editor-text editor))
            (current-cursor (line-editor-cursor editor)))
@@ -622,23 +625,22 @@ The caller must hold the presentation lock of UI."
 
 (-> channel-view--operation-pages (channel-view) (values list (option string)))
 (defun channel-view--operation-pages (view)
-  "Return a complete operation list and its revision, retrying a concurrent registration."
-  (loop repeat 3
-        do (loop with revision = nil
-                 for offset = 0 then next
-                 for page = (channel-subscription-call view ':complete :input "" :kind ':operation :offset offset)
-                 for next = (getf page :next-offset)
-                 for current = (getf page :revision)
-                 unless (and (stringp current) (or (null revision) (equal current revision)))
-                   do (return)
-                 do (setf revision current)
-                 append (getf page :items) into entries
-                 unless next
-                   do (return-from channel-view--operation-pages
-                        (values (terminal-ui--validate-completions entries) revision))
-                 unless (and (integerp next) (> next offset))
-                   do (return))
-        finally (return (values nil nil))))
+  "Return one consistent operation catalogue, or defer a concurrent registration."
+  (loop with revision = nil
+        for offset = 0 then next
+        for limit = 64 then (* 2 limit)
+        for page = (channel-subscription-call view ':complete :input "" :kind ':operation
+                                             :offset offset :limit limit)
+        for next = (getf page :next-offset)
+        for current = (getf page :revision)
+        unless (and (stringp current) (or (null revision) (equal current revision)))
+          do (return (values nil nil))
+        do (setf revision current)
+        append (getf page :items) into entries
+        unless next
+          do (return (values (terminal-ui--validate-completions entries) revision))
+        unless (and (integerp next) (> next offset))
+          do (return (values nil nil))))
 
 (-> channel-view--refresh-completions (channel-view) null)
 (defun channel-view--refresh-completions (view)
@@ -654,6 +656,8 @@ The caller must hold the presentation lock of UI."
             (autolith-error ()
               (values nil nil)))
         (with-terminal-ui-locked (ui)
+          (unless revision
+            (setf (channel-view-completion-refresh-p view) t))
           (when (and revision (not (channel-view-exit view))
                      (= generation (channel-view-history-generation view))
                      (or (not (channel-view-completion-refresh-p view))
@@ -668,30 +672,56 @@ The caller must hold the presentation lock of UI."
                 (channel-view--paint view))))))))
   nil)
 
-(-> channel-view--complete-items (channel-view list) list)
+(-> channel-view--complete-items (channel-view list) (values list list))
 (defun channel-view--complete-items (view fields)
-  "Return the semantic completion entries for FIELDS."
-  (loop for entry in (getf (apply #'channel-subscription-call view ':complete fields) :items)
-        for item = (list :name (getf entry :name) :argument (getf entry :argument)
-                         :description (or (getf entry :description) "") :primary (getf entry :primary))
-        when (terminal-completion-p item)
-          collect item))
+  "Return validated semantic entries and the page metadata for FIELDS."
+  (let* ((fields (copy-list fields))
+         (page   (progn
+                   (remf fields :automatic-p)
+                   (apply #'channel-subscription-call view ':complete fields))))
+    (values (loop for entry in (getf page :items)
+                  for item = (list :name (getf entry :name) :argument (getf entry :argument)
+                                   :description (or (getf entry :description) "") :primary (getf entry :primary))
+                  when (terminal-completion-p item)
+                    collect item)
+            page)))
 
-(-> channel-view--complete-token (channel-view string (integer 0)) list)
-(defun channel-view--complete-token (view text cursor)
-  "Find channel completions that replace the token at CURSOR in TEXT."
+(-> channel-view--complete-token
+    (channel-view string (integer 0) &key (:requests list)) (values list list list))
+(defun channel-view--complete-token (view text cursor &key requests)
+  "Return token entries, continuation requests and kinds with changed prefixes."
   (multiple-value-bind (start end token) (terminal-path-token text cursor)
-    (when (and token (> cursor start))
-      (let ((prefix (subseq text (1+ start) cursor)))
-        (loop for kind in (if (find #\/ token) '(:path) '(:mention :path))
-              append (loop for item in (channel-view--complete-items view (list :kind kind :input prefix))
-                           for name = (getf item :name)
-                           collect (list* :kind kind :token-start start :token-end end :submit-p nil
-                                          (if (eq kind ':path)
-                                              (let ((entry (copy-list item)))
-                                                (setf (getf entry :name) (concatenate 'string "@" name))
-                                                entry)
-                                              item))))))))
+    (unless (and token (> cursor start))
+      (return-from channel-view--complete-token (values nil nil nil)))
+    (let ((items nil)
+          (next  nil)
+          (reset nil))
+      (dolist (request (or requests
+                           (loop for kind in (if (find #\/ token) '(:path) '(:mention :path))
+                                 collect (list :kind kind :input (subseq text (1+ start) cursor)
+                                               :offset 0 :limit 64))))
+        (multiple-value-bind (entries page) (channel-view--complete-items view request)
+          (let ((kind (getf request :kind)))
+            (when (and (plusp (getf request :offset)) (zerop (getf page :offset 0)))
+              (push kind reset))
+            (setf items
+                  (nconc items
+                         (loop for item in entries
+                               collect (list* :kind kind :token-start start :token-end end :submit-p nil
+                                              (if (eq kind ':path)
+                                                  (let ((entry (copy-list item)))
+                                                    (setf (getf entry :name)
+                                                          (concatenate 'string "@" (getf item :name)))
+                                                    entry)
+                                                  item)))))
+            (when-let ((offset (getf page :next-offset)))
+              (unless (and (integerp offset) (> offset (getf page :offset 0)))
+                (error 'application-client-invalid-argument :message "Invalid completion continuation."))
+              (push (list :kind kind :input (getf request :input) :offset offset
+                          :limit (min (* 2 (getf request :limit)) (- #xffffffff offset))
+                          :revision (getf page :revision) :automatic-p (null entries))
+                    next)))))
+      (values items (nreverse next) reset))))
 
 (-> channel-view--completion-display-data (list) list)
 (defun channel-view--completion-display-data (items)
@@ -705,39 +735,100 @@ The caller must hold the presentation lock of UI."
   "Fetch matches outside the UI lock and install them only for the same draft."
   (let* ((ui       (channel-view-ui view))
          (terminal (terminal-ui-terminal ui)))
-    (multiple-value-bind (text cursor generation)
+    (multiple-value-bind (text cursor generation dismissed-p)
         (with-terminal-ui-locked (ui)
           (let* ((editor   (terminal-ui-editor ui))
                  (text     (line-editor-text editor))
                  (cursor   (line-editor-cursor editor))
                  (snapshot (pane-terminal-completion-snapshot terminal)))
-            (unless (terminal-path-token text cursor)
+            (unless (or (terminal-ui-completion-active-p ui) (terminal-path-token text cursor))
               (setf (pane-terminal-completion-snapshot terminal) nil))
             (unless (or (channel-view-exit view) (channel-view-read-only-p view)
                         (terminal-ui-completion-active-p ui)
                         (channel-view-interactions-open-p (channel-view-interactions view))
                         (and (not refresh-p) (equal text (first snapshot)) (eql cursor (second snapshot))))
-              (values text cursor (channel-view-history-generation view)))))
+              (values text cursor (channel-view-history-generation view)
+                      (terminal-ui-completion-dismissed-p ui)))))
       (when (and text (terminal-path-token text cursor))
-        (let ((items (handler-case
-                         (channel-view--complete-token view text cursor)
-                       (autolith-error ()
-                         nil))))
+        (multiple-value-bind (items requests)
+            (handler-case (channel-view--complete-token view text cursor)
+              (autolith-error ()
+                (values nil nil)))
           (with-terminal-ui-locked (ui)
             (let ((editor (terminal-ui-editor ui)))
               (when (and (not (channel-view-exit view))
                          (= generation (channel-view-history-generation view))
                          (not (terminal-ui-completion-active-p ui))
+                         (eql dismissed-p (terminal-ui-completion-dismissed-p ui))
                          (not (channel-view-interactions-open-p (channel-view-interactions view)))
                          (equal text (line-editor-text editor)) (= cursor (line-editor-cursor editor)))
                 (multiple-value-bind (before supplied-p preview) (terminal-completion-matches terminal ui)
                   (declare (ignore supplied-p))
-                  (setf (pane-terminal-completion-snapshot terminal) (list text cursor items))
+                  (setf (pane-terminal-completion-snapshot terminal) (list text cursor items requests)
+                        (terminal-ui-completion-more-function ui)
+                        (lambda ()
+                          (when (fourth (pane-terminal-completion-snapshot terminal))
+                            (setf (pane-terminal-completion-more-p terminal) t)
+                            t)))
                   (terminal-ui--clear-completions ui)
                   (when (and paint-p (terminal-ui--completion-offered-p ui)
                              (not (equal (channel-view--completion-display-data (or before preview))
                                          (channel-view--completion-display-data items))))
                     (terminal-ui--paint-live ui))))))))))
+  nil)
+
+(-> channel-view--completion-current-p (terminal-ui list) boolean)
+(defun channel-view--completion-current-p (ui snapshot)
+  "Return whether SNAPSHOT still describes the current completion query."
+  (let ((editor (terminal-ui-editor ui)))
+    (and snapshot (not (terminal-ui-completion-dismissed-p ui))
+         (if (terminal-ui-completion-active-p ui)
+             (equal (first snapshot) (terminal-ui-completion-prefix ui))
+             (and (equal (first snapshot) (line-editor-text editor))
+                  (eql (second snapshot) (line-editor-cursor editor))))
+         t)))
+
+(-> channel-view--complete-more (channel-view) null)
+(defun channel-view--complete-more (view)
+  "Fetch one requested window or advance an empty sparse page outside the UI lock."
+  (let* ((ui       (channel-view-ui view))
+         (terminal (terminal-ui-terminal ui)))
+    (multiple-value-bind (snapshot generation pending)
+        (with-terminal-ui-locked (ui)
+          (let* ((snapshot   (pane-terminal-completion-snapshot terminal))
+                 (explicit-p (shiftf (pane-terminal-completion-more-p terminal) nil))
+                 (requests   (if explicit-p
+                                 (fourth snapshot)
+                                 (remove-if-not (lambda (request) (getf request :automatic-p))
+                                                (fourth snapshot)))))
+            (when (and requests (channel-view--completion-current-p ui snapshot)
+                       (not (channel-view-exit view))
+                       (not (channel-view-interactions-open-p (channel-view-interactions view))))
+              (values snapshot (channel-view-history-generation view) requests))))
+      (when snapshot
+        (handler-case
+            (multiple-value-bind (items requests reset)
+                (channel-view--complete-token view (first snapshot) (second snapshot) :requests pending)
+              (with-terminal-ui-locked (ui)
+                (when (and (eq snapshot (pane-terminal-completion-snapshot terminal))
+                           (= generation (channel-view-history-generation view))
+                           (channel-view--completion-current-p ui snapshot)
+                           (not (channel-view-exit view))
+                           (not (channel-view-interactions-open-p (channel-view-interactions view))))
+                  (let ((combined  (append (remove-if (lambda (entry) (member (getf entry :kind) reset))
+                                                      (third snapshot))
+                                           items))
+                        (unchanged (remove-if
+                                    (lambda (request)
+                                      (find (getf request :kind) pending
+                                            :key (lambda (item) (getf item :kind))))
+                                    (fourth snapshot))))
+                    (setf (pane-terminal-completion-snapshot terminal)
+                          (list (first snapshot) (second snapshot) combined (append unchanged requests)))
+                    (terminal-ui--set-completion-items ui combined)
+                    (terminal-ui--paint-live ui)))))
+          (autolith-error ()
+            nil)))))
   nil)
 
 (defparameter *channel-view-upload-chunk-bytes* (* 2 1024 1024)
@@ -1042,6 +1133,7 @@ During submission, leave composer input queued and never start a nested submissi
          (when (member event '(:complete :complete-previous))
            (channel-view--complete view :refresh-p t :paint-p nil))
          (terminal-ui-dispatch-event ui view event)
+         (channel-view--complete-more view)
          (channel-view--complete view))))
     t))
 
@@ -1084,6 +1176,7 @@ The server can request an answer before it admits the submitted command."
     (terminal-ui-refresh-status ui)
     (terminal-ui-fullscreen--autoscroll-tick ui)
     (unless (channel-view--read-input view)
+      (channel-view--complete-more view)
       (sleep *channel-view-poll-seconds*)))
   nil)
 

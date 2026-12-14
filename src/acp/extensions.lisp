@@ -259,7 +259,7 @@
   (if (and (hash-table-p argument) (= 1 (hash-table-count argument))
            (nth-value 1 (gethash "keyword" argument)))
       (let ((name (gethash "keyword" argument)))
-        (unless (and (stringp name) (<= 1 (length name) 128))
+        (unless (non-empty-string-p name)
           (agentcomms:acp-invalid-params "Invalid command keyword."))
         (or (find-symbol (string-upcase name) '#:keyword)
             (agentcomms:acp-invalid-params "Unknown command keyword.")))

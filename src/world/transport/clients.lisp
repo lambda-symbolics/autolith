@@ -135,8 +135,9 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
        (list :accepted-p t))
       (otherwise
        (application-client-dispatch
-        application method fields :channel-id      (when route (world-mux-route-channel-id route))
-                                  :upload-store    upload-store
-                                   :admit-function (lambda (operation decoded &key queue-p)
-                                                     (application-client-invoke-work
-                                                      application operation decoded :queue-p queue-p)))))))
+        application method fields :channel-id     (when route (world-mux-route-channel-id route))
+                                  :upload-store   upload-store
+                                  :request-id     request-id
+                                  :admit-function (lambda (operation decoded &key queue-p)
+                                                    (application-client-invoke-work
+                                                     application operation decoded :queue-p queue-p)))))))

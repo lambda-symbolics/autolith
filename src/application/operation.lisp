@@ -440,77 +440,91 @@ local-user override."
   "Return true when QUERY's characters match PATH in order, ignoring case."
   (sito:match-p query path))
 
-(-> application-path-search-files
+(-> application-path--search-window
     (application string &key (:limit (integer 1)))
-    list)
-(defun application-path-search-files
-    (application query &key (limit *terminal-path-completion-limit*))
-  "Return ranked workspace-relative paths for QUERY through fff.
-
-Keep fff's candidate ordering and accept fuzzy subsequences through sito."
+    (values list boolean))
+(defun application-path--search-window (application query &key limit)
+  "Return a ranked path window and whether more raw matches exist."
   (let* ((registry (application-tool-registry application))
          (tool     (and registry (tool-registry-find registry "search" "files"))))
     (unless (typep tool 'search-tool)
-      (return-from application-path-search-files '()))
+      (return-from application-path--search-window (values nil nil)))
     (handler-case
-        (let ((paths
-                (remove-if-not
-                 (lambda (path)
-                   (application-path--query-match-p path query))
-                 (application-path--file-result-paths
-                  (search-worker-request
-                   (search-tool-engine tool)
-                   (application-configuration application)
-                   :operation ':files
-                   :arguments (list query
-                                    :glob-p    nil
-                                    :page      0
-                                    :page-size *search-maximum-result-limit*))))))
-          (subseq paths 0 (min limit (length paths))))
+        (let ((text (search-worker-request
+                     (search-tool-engine tool)
+                     (application-configuration application)
+                     :operation ':files
+                     :arguments (list query
+                                      :glob-p    nil
+                                      :page      0
+                                      :page-size (max *search-maximum-result-limit* limit)))))
+          (values (application-path--file-result-paths text)
+                  (not (null (some (lambda (line) (uiop:string-prefix-p "next-page:" line))
+                                   (uiop:split-string text :separator '(#\Newline)))))))
       (error ()
-        '()))))
+        (values nil nil)))))
 
-(-> application-path--completion-provider (function &key (:on-ready (option function))) function)
-(defun application-path--completion-provider (search-function &key on-ready)
-  "Return cached paths immediately, coalescing searches onto one background worker.
+(-> application-path-search-files
+    (application string &key (:limit (integer 1)))
+    (values list boolean))
+(defun application-path-search-files
+    (application query &key (limit *terminal-path-completion-limit*))
+  "Return ranked workspace paths for QUERY and whether more matches may exist."
+  (multiple-value-bind (raw more-p)
+      (application-path--search-window application query :limit limit)
+    (let ((paths (remove-if-not (lambda (path) (application-path--query-match-p path query)) raw)))
+      (values (subseq paths 0 (min limit (length paths)))
+              (or more-p (> (length paths) limit))))))
 
-Only the latest requested query is searched next. Results for another query are
-never returned. Refresh an unchanged query after two seconds without blocking input."
+(-> application-path--completion-provider
+    (function &key (:on-ready (option function)) (:paged-p boolean)) function)
+(defun application-path--completion-provider (search-function &key on-ready paged-p)
+  "Return a background completion function that caches one query and window.
+
+The returned function accepts a query and optional window size. It returns paths,
+a continuation flag and a readiness flag. Results expire after two seconds."
   (let ((lock         (make-lock "path completion"))
         (requested    nil)
         (completed    nil)
         (completed-at 0)
         (paths        nil)
+        (more-p       nil)
         (running-p    nil))
     (labels ((gather ()
                (loop
-                 (let* ((query  (with-lock-held (lock) requested))
-                        (result (handler-case (funcall search-function query)
-                                  (error () nil))))
+                 (let* ((request (with-lock-held (lock) requested))
+                        (result  (handler-case
+                                     (multiple-value-list
+                                      (if paged-p
+                                          (funcall search-function (first request) (second request))
+                                          (funcall search-function (first request))))
+                                   (error () nil))))
                    (when (with-lock-held (lock)
-                           (setf completed query
+                           (setf completed request
                                  completed-at (get-internal-real-time)
-                                 paths result)
-                           (when (equal requested query)
+                                 paths (first result)
+                                 more-p (second result))
+                           (when (equal requested request)
                              (setf running-p nil)
                              t))
                      (when on-ready
                        (handler-case (funcall on-ready)
                          (error () nil)))
                      (return))))))
-      (lambda (query)
+      (lambda (query &optional (limit *terminal-path-completion-limit*))
         (with-lock-held (lock)
-          (setf requested (copy-seq query))
+          (setf requested (list (copy-seq query) limit))
           (unless (or running-p
-                      (and (equal query completed)
+                      (and (equal requested completed)
                            (< (- (get-internal-real-time) completed-at)
                               (* 2 internal-time-units-per-second))))
             (setf running-p t)
             (handler-case (make-thread #'gather :name "Autolith path completion")
               (error ()
                 (setf running-p nil))))
-          (when (equal query completed)
-            paths))))))
+          (if (equal requested completed)
+              (values paths more-p t)
+              (values nil nil nil)))))))
 
 (-> application-operation-connect-ui (application) application)
 (defun application-operation-connect-ui (application)
@@ -540,13 +554,17 @@ never returned. Refresh an unchanged query after two seconds without blocking in
                               registry current-registry
                               revision (cons nil nil)))))
                  (values entries revision))))
-      (setf (terminal-ui-path-search-function ui)
-            (application-path--completion-provider
-             (lambda (query) (application-path-search-files application query))
-             :on-ready (lambda ()
-                         (with-terminal-ui-locked (ui)
-                           (when (terminal-ui-started-p ui)
-                             (terminal-ui--repaint-live ui))))))
+      (let ((provider (application-path--completion-provider
+                       (lambda (query limit)
+                         (application-path-search-files application query :limit limit))
+                       :paged-p  t
+                       :on-ready (lambda ()
+                                   (with-terminal-ui-locked (ui)
+                                     (terminal-ui--refresh-path-completions ui)
+                                     (when (terminal-ui-started-p ui)
+                                       (terminal-ui--repaint-live ui)))))))
+        (setf (terminal-ui-path-search-function ui)
+              (lambda (query) (funcall provider query *terminal-path-completion-limit*))))
       (when (slot-boundp application 'configuration)
         (setf (terminal-ui-completion-root ui)
               (config :working-directory

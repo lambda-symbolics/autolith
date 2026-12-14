@@ -3,7 +3,7 @@
 ;;;; -- Workspace Path Completion --
 
 (defparameter *terminal-path-completion-limit* 32
-  "The most workspace path candidates returned for one token.")
+  "The initial workspace path completion window size.")
 
 (-> terminal-path--boundary-p (character) boolean)
 (defun terminal-path--boundary-p (character)
@@ -137,7 +137,7 @@ token that starts with @ is returned."
 (-> terminal-path-completion-entries
     (pathname string &key (:token-start (integer 0)) (:token-end (integer 0))
               (:limit (integer 1)) (:search-function (option function)))
-    list)
+    (values list boolean boolean))
 (defun terminal-path-completion-entries
     (root token &key (token-start 0) (token-end (length token))
           (limit *terminal-path-completion-limit*)
@@ -148,18 +148,18 @@ The @ is not part of the inserted name. SEARCH-FUNCTION, when provided, is a
 fuzzy path search of QUERY. Directories keep a trailing slash. Entries do not
 submit."
   (unless (terminal-path-token-p token)
-    (return-from terminal-path-completion-entries nil))
+    (return-from terminal-path-completion-entries (values nil nil t)))
   (when search-function
-    (return-from terminal-path-completion-entries
-      (terminal-path--search-entries
-       (or (funcall search-function (terminal-path--relative token))
-           '())
-       :token-start token-start
-       :token-end   token-end
-       :limit       limit)))
+    (let* ((result (multiple-value-list (funcall search-function (terminal-path--relative token))))
+           (paths  (first result)))
+      (return-from terminal-path-completion-entries
+        (values (terminal-path--search-entries
+                 paths :token-start token-start :token-end token-end :limit limit)
+                (or (second result) (> (length paths) limit))
+                (if (cddr result) (third result) t)))))
   (let ((root (uiop:ensure-directory-pathname root)))
     (unless (uiop:directory-exists-p root)
-      (return-from terminal-path-completion-entries nil))
+      (return-from terminal-path-completion-entries (values nil nil t)))
     ;; Directory listings come back canonical, so ROOT must be canonical too
     ;; before children are made relative to it: a Windows temporary root spelt
     ;; with an 8.3 short name never prefixes its own long-named children.
@@ -206,17 +206,18 @@ submit."
                                 :submit-p    nil
                                 :token-start token-start
                                 :token-end   token-end))))))
-      (subseq
-       (sort matches
-             (lambda (left right)
-               (let ((left-directory-p  (getf left :directory-p))
-                     (right-directory-p (getf right :directory-p)))
-                 (cond
-                   ((and left-directory-p (not right-directory-p))
-                    t)
-                   ((and right-directory-p (not left-directory-p))
-                    nil)
-                   (t
-                    (string-lessp (getf left :name) (getf right :name)))))))
-       0
-       (min limit (length matches))))))
+      (setf matches
+            (sort matches
+                  (lambda (left right)
+                    (let ((left-directory-p  (getf left :directory-p))
+                          (right-directory-p (getf right :directory-p)))
+                      (cond
+                        ((and left-directory-p (not right-directory-p))
+                         t)
+                        ((and right-directory-p (not left-directory-p))
+                         nil)
+                        (t
+                         (string-lessp (getf left :name) (getf right :name))))))))
+      (values (subseq matches 0 (min limit (length matches)))
+              (> (length matches) limit)
+              t))))

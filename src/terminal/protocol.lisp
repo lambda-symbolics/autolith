@@ -275,6 +275,26 @@ hide its side panel while such frames show, as during the boot screen."))
     :reader        terminal-ui-completion-selector
     :type          selector
     :documentation "Clinedi navigation state for matching command completions.")
+   (completion-more-function
+    :initform      nil
+    :accessor      terminal-ui-completion-more-function
+    :type          (option function)
+    :documentation "An optional callback that requests the next remote completion window.")
+   (completion-path-limit
+    :initform      32
+    :accessor      terminal-ui-completion-path-limit
+    :type          (integer 1)
+    :documentation "The current local path window size.")
+   (completion-path-more-p
+    :initform      nil
+    :accessor      terminal-ui-completion-path-more-p
+    :type          boolean
+    :documentation "Whether more local path candidates may exist.")
+   (completion-path-pending-p
+    :initform      nil
+    :accessor      terminal-ui-completion-path-pending-p
+    :type          boolean
+    :documentation "Whether the current path window is still being searched.")
    (completion-active-p
     :initform      nil
     :accessor      terminal-ui-completion-active-p

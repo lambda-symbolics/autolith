@@ -144,46 +144,104 @@
     (let* ((operations (remove-if-not #'application-client-operation-admitted-p
                                       (application-operation-list application :include-aliases-p t)))
            (entries    (mapcar #'application-operation-completion-entry operations))
-           (options    (remove-if-not
-                        (lambda (entry)
-                          (find (getf entry :primary) entries
-                                :test #'equal
-                                :key  (lambda (item) (getf item :name))))
-                        (application-operation--command-option-completion-entries)))
+           (names      (make-hash-table :test 'equal))
            (query      (string-downcase prefix)))
-      (values (loop for row in (append entries options)
-                    when (uiop:string-prefix-p query (string-downcase (getf row :name)))
-                      collect row)
-              (application-client--completion-revision application)))))
+      (dolist (entry entries)
+        (setf (gethash (getf entry :name) names) t))
+      (let ((options (remove-if-not
+                      (lambda (entry) (gethash (getf entry :primary) names))
+                      (application-operation--command-option-completion-entries))))
+        (values (loop for row in (append entries options)
+                      when (uiop:string-prefix-p query (string-downcase (getf row :name)))
+                        collect row)
+                (application-client--completion-revision application))))))
 
-(-> application-client-complete (application &key (:input string) (:cursor (option integer))
-                                                 (:kind (option keyword)) (:offset (option integer))) list)
-(defun application-client-complete (application &key input cursor kind offset)
-  "Return up to 64 candidates for INPUT through CURSOR. OFFSET counts matching operations."
+(-> application-client--completion-prefix (list (integer 0)) string)
+(defun application-client--completion-prefix (rows end)
+  "Return a digest of the ordered names in ROWS before END."
+  (let ((digest (ironclad:make-digest ':sha256)))
+    (loop for row in rows
+          repeat end
+          do (let ((name (getf row :name)))
+               (ironclad:update-digest digest (utf8-string-to-octets (format nil "~D:" (length name))))
+               (ironclad:update-digest digest (utf8-string-to-octets name))))
+    (ironclad:byte-array-to-hex-string (ironclad:produce-digest digest))))
+
+(-> application-client--completion-items (list (integer 0)) list)
+(defun application-client--completion-items (rows count)
+  "Return COUNT portable entries from ROWS."
+  (loop for row in rows repeat count
+        collect (list :name        (getf row :name)
+                      :argument    (getf row :argument)
+                      :description (getf row :description)
+                      :primary     (getf row :primary))))
+
+(-> application-client-complete
+    (application &key (:input string) (:cursor (option integer)) (:kind (option keyword))
+                      (:offset (option integer)) (:limit (option integer)) (:revision (option string))
+                      (:request-id (option (integer 1 #xffffffffffffffff)))) list)
+(defun application-client-complete
+    (application &key input cursor kind offset limit revision request-id)
+  "Return a completion page without clipping names or descriptions.
+
+OFFSET counts raw ranked paths for path queries and matching rows otherwise.
+REVISION identifies the preceding path or mention prefix. A changed prefix
+starts a replacement page at offset zero. LIMIT defaults to 64."
   (let ((end    (or cursor (length input)))
-        (offset (or offset 0)))
+        (offset (or offset 0))
+        (limit  (or limit 64)))
     (unless (<= 0 end (length input))
       (error 'application-client-invalid-argument :message "The completion cursor is outside the input."))
-    (when (or (minusp offset) (and (plusp offset) (member kind '(:path :mention))))
-      (error 'application-client-invalid-argument :message "Invalid operation completion offset."))
+    (unless (and (<= 0 offset) (<= 1 limit) (<= (+ offset limit) #xffffffff))
+      (error 'application-client-invalid-argument :message "Invalid completion window."))
     (let ((query (subseq input 0 end)))
-      (multiple-value-bind (rows revision)
+      (multiple-value-bind (rows catalogue-revision more-p)
           (case kind
             (:path
-             (values (loop for path in (application-path-search-files application query :limit 64)
-                           collect (list :name path)) nil))
+             (multiple-value-bind (paths more-p)
+                 (application-path--search-window application query :limit (+ offset limit))
+               (values (mapcar (lambda (path) (list :name path)) paths) nil more-p)))
             (:mention
              (values (funcall (application-world-mention-function (application-configuration application))
-                              (string-left-trim "@" query)) nil))
+                              (string-left-trim "@" query)) nil nil))
             (otherwise
              (application-client--operation-completions application query)))
-        (let* ((page  (nthcdr offset rows))
-               (items (loop for row in page repeat 64
-                            collect (list :name        (bounded-string (getf row :name) :limit 1024)
-                                          :argument    (getf row :argument)
-                                          :description (when-let ((description (getf row :description)))
-                                                         (bounded-string description :limit 512))
-                                          :primary     (getf row :primary)))))
-          (list* :items items
-                 (when revision
-                   (list :revision revision :next-offset (when (nthcdr 64 page) (+ offset 64))))))))))
+        (let ((prefix-p (member kind '(:path :mention))))
+          (when (and prefix-p revision
+                     (not (equal revision (application-client--completion-prefix rows offset))))
+            (setf offset 0))
+          (let ((eligible nil)
+                (consumed offset))
+            (loop for row in (nthcdr offset rows)
+                  for index from offset
+                  do (setf consumed (1+ index))
+                  when (or (not (eq kind ':path))
+                           (application-path--query-match-p (getf row :name) query))
+                    collect (cons row consumed) into matches
+                    and count t into matched
+                  when (>= matched limit)
+                    do (return (setf eligible matches))
+                  finally (setf eligible matches))
+            (when (and more-p (= consumed offset))
+              (error 'application-client-unavailable :reason "The path search did not advance."))
+            (let* ((count (length eligible))
+                   (page  (mapcar #'first eligible)))
+              (loop
+                for through = (if (= count (length eligible))
+                                  consumed
+                                  (if (plusp count) (rest (nth (1- count) eligible)) offset))
+                for next = (when (or more-p (nthcdr through rows) (< count (length eligible))) through)
+                for token = (if prefix-p
+                                (application-client--completion-prefix rows through)
+                                catalogue-revision)
+                for reply = (list :items (application-client--completion-items page count)
+                                  :offset offset :revision token :next-offset next)
+                do (handler-case
+                       (progn
+                         (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result reply))
+                         (return reply))
+                     (world-frame-error ()
+                       (when (<= count 1)
+                         (error 'application-client-invalid-argument
+                                :message "A completion entry exceeds the frame limits."))
+                       (setf count (max 1 (floor count 2)))))))))))))
