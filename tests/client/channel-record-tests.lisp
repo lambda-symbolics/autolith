@@ -297,6 +297,8 @@
           (terminal-channel-records-reset renderer (list result) nil)
           (let ((rows (channel-record-test--rows ui)))
             (dolist (details '((:evaluation (:values 42))
+                               (:evaluation (:values "private metadata"))
+                               (:evaluation (:condition "private metadata"))
                                (:evaluation (:backtrace "private metadata"))
                                (:evaluation (:condition "private" :restarts (("RETRY"))))
                                (:evaluation (:output "private" . :broken))

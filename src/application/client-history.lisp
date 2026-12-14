@@ -285,10 +285,18 @@
                           for value = (getf fields key ':missing)
                           unless (eq value ':missing)
                             append (list key value))))
-      (when (and (application-tool-result-display-evaluation-p sections)
-                 (application-tool-result-display--evaluation-text-p
-                  (getf data :name) (getf data :text) sections))
-        (list :evaluation sections)))))
+      (let ((public (cond
+                      ((and (application-tool-result-display-evaluation-p sections)
+                            (application-tool-result-display--evaluation-text-p
+                             (getf data :name) (getf data :text) sections))
+                       sections)
+                      ((non-empty-string-p (getf sections :backtrace))
+                       (let ((trace (list :backtrace (getf sections :backtrace))))
+                         (when (application-tool-result-display--evaluation-text-p
+                                (getf data :name) (getf data :text) trace)
+                           trace))))))
+        (when public
+          (list :evaluation public))))))
 
 (-> application-tool-result-display-details (list t) (option list))
 (defun application-tool-result-display-details (data details)

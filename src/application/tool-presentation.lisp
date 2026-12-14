@@ -1430,10 +1430,7 @@ declared operation coordinates."
   "Render the bounded evaluation sections, without interpreting the model text."
   (let* ((details        (getf (rest record) :details))
          (evaluation     (and (proper-list-p details) (evenp (length details)) (getf details :evaluation)))
-         (sections       (and (application-tool-result-display-evaluation-p evaluation)
-                              (application-tool-result-display--evaluation-text-p
-                               (getf (rest record) :tool) (getf (rest record) :output "") evaluation)
-                              evaluation))
+         (sections       (and (application-tool-result-display-evaluation-p evaluation) evaluation))
          (condition-text (getf sections :condition))
          (output         (getf sections :output))
          (backtrace      (getf sections :backtrace))
@@ -1444,7 +1441,9 @@ declared operation coordinates."
       (let ((text (or (getf (rest record) :output) "")))
         (return-from application--evaluation-result-rows
           (append (application--failure-result-rows
-                   (subseq text 0 (- (length text) (length backtrace)))
+                   (if (uiop:string-suffix-p text backtrace)
+                       (subseq text 0 (- (length text) (length backtrace)))
+                       text)
                    :tool-name (getf (rest record) :tool))
                   (application--preview-rows backtrace ':dim *application-tool-output-lines* :gutter "│ ")))))
     (when sections

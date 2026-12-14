@@ -165,7 +165,7 @@ Callers hold the lock of UI while they read or update this state."
                (list :shell-invocation-diagnostic-p t)
                (terminal-channel-records--shell-fallback-details (getf data :text)))))
       (t
-       details))))
+       (application-tool-result-display-details data details)))))
 
 (-> terminal-channel-records--tool (list) list)
 (defun terminal-channel-records--tool (record)
