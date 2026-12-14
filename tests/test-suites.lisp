@@ -1671,7 +1671,6 @@
   test-application-tool-outcomes-history-job-alias)
 
 (define-test-suite pending-native-work
-  test-pending-snapshot-readable-by-pre-native-readers
   test-pending-native-work-form-rejections
   test-pending-native-work-finite-and-legacy
   test-pending-native-work-lifecycle

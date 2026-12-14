@@ -274,9 +274,11 @@
        (eq (first form) ':native-lisp)
        (stringp (second form))))
 
+;; Only read the positional extension at the pending v2 and vault v1 boundary.
+;; Remove this adapter when support for those historical records is retired.
 (-> input-state--restore-native (list) (option list))
 (defun input-state--restore-native (payload)
-  "Validate additive native metadata and decode its merged historical v2 view."
+  "Decode the historical positional native extension as an inline payload."
   (block restore
     (unless (record-check payload :properties-p t :keyword-keys-p t)
       (return-from restore nil))
@@ -455,50 +457,34 @@
 
 (-> input-state->payload (list) list)
 (defun input-state->payload (state)
-  "Return STATE's portable input payload without snapshot or conversation identity."
-  ;; Keep this split until snapshots shared with pre-0.67.9 images are retired.
+  "Return the portable input payload of STATE without envelope identities."
   (let* ((active-work            (getf state :active-work))
          (active-work-identifier (getf state :active-work-identifier))
          (active-form
            (and active-work active-work-identifier
-                 (append (list :identifier active-work-identifier
-                               :work       (input-work->form active-work))
-                         (when (getf state :active-promoted-steering-p)
-                           (list :promoted-steering-p t)))))
+                (append (list :identifier active-work-identifier
+                              :work       (input-work->form active-work))
+                        (when (getf state :active-promoted-steering-p)
+                          (list :promoted-steering-p t)))))
          (work-items             (getf state :work-items))
-         (work                   (input-work-list->forms work-items))
          (prefix
            (count-if #'input-work-editable-p
                      (subseq work-items 0
-                             (or (getf state :steering-promotion-prefix-count) 0))))
-         (native-active          (and (eq (first active-work) ':native-lisp) active-form))
-         (native-items
-           (loop for entry in work for position from 0
-                 when (eq (first entry) ':native-lisp)
-                   collect (list :position position :work entry)))
-         (form
-            (list :active-work (unless native-active active-form)
-                  ;; Preserve the receipt of reserved steering queued for retry.
-                  :steering-in-flight
-                  (mapcar #'input-steering->form
-                          (append (getf state :steering-in-flight-items)
-                                  (remove-if-not (lambda (entry) (typep entry 'agent-steering-input))
-                                                 (getf state :steering-items))))
-                  :steering    (loop for input in (getf state :steering-items)
-                                     unless (typep input 'agent-steering-input)
-                                       collect (input-value->form input))
-                 :work         (remove ':native-lisp work :key #'first)
-                 :vault-capture-identifiers
-                 (mapcar #'copy-seq (getf state :vault-capture-identifiers))
-                 :steering-promotion-prefix-count
-                 (count-if (lambda (entry) (not (eq (first entry) ':native-lisp)))
-                           (subseq work 0 prefix)))))
-    (if (or native-active native-items)
-        (append form
-                (list :native-work
-                      (list :active-work native-active :items native-items
-                            :steering-promotion-prefix-count prefix)))
-        form)))
+                             (or (getf state :steering-promotion-prefix-count) 0)))))
+    (list :active-work                     active-form
+          ;; Preserve the receipt of reserved steering queued for retry.
+          :steering-in-flight
+          (mapcar #'input-steering->form
+                  (append (getf state :steering-in-flight-items)
+                          (remove-if-not (lambda (entry) (typep entry 'agent-steering-input))
+                                         (getf state :steering-items))))
+          :steering                        (loop for input in (getf state :steering-items)
+                                                 unless (typep input 'agent-steering-input)
+                                                   collect (input-value->form input))
+          :work                            (input-work-list->forms work-items)
+          :vault-capture-identifiers
+          (mapcar #'copy-seq (getf state :vault-capture-identifiers))
+          :steering-promotion-prefix-count prefix)))
 
 (-> input-state->form (list string) list)
 (defun input-state->form (state conversation-identifier)
