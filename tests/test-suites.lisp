@@ -1607,7 +1607,6 @@
   test-tool-execution-handoff-presentation
   test-fatal-boundaries-keep-backtraces
   test-controller-failure-preserves-pending-during-stop
-  test-explicit-application-reconnect
   test-bounded-transcript-replay
   test-chunked-transcript-replay
   test-hidden-reasoning-does-not-crowd-replay
@@ -1635,8 +1634,6 @@
   test-application-conversation-input-history
   test-application-runtime-replacement-transactions
   test-application-runtime-retirement-failures
-  test-application-create-unwind-safety
-  test-application-reconnect-unwind-safety
   test-application-task-presentation
   test-working-directory-command
   test-effort-switch

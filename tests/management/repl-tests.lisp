@@ -83,17 +83,12 @@
          (configuration
            (management-repl-test-configuration
             root :transport ':tcp :address "127.0.0.2" :port 4545))
-         (clone (configuration-copy configuration))
-         (reconnect
-           (application--reconnect-configuration configuration nil)))
+         (clone (configuration-copy configuration)))
     (unwind-protect
          (progn
            (test-assert
             (management-repl-test-same-settings-p configuration clone)
             "configuration clones preserve management endpoint settings")
-           (test-assert
-            (management-repl-test-same-settings-p configuration reconnect)
-            "non-environment reconnect preserves explicit management settings")
            (let ((relative
                    (configuration-create
                     :source-root                      (asdf:system-source-directory :autolith)
@@ -173,15 +168,8 @@
               (let ((restarted (application-management-repl-endpoint application)))
                 (and restarted (not (eq restarted endpoint))))
               "checkpoint quiescence restarts a fresh endpoint"))
-           (let ((successor (make-instance 'application :configuration configuration))
-                 (endpoint  (application-management-repl-endpoint application)))
-             (management-repl-transfer application successor)
-             (test-assert
-              (and (null (application-management-repl-endpoint application))
-                   (eq (application-management-repl-endpoint successor) endpoint))
-              "reconnect transfers the running endpoint to the new application")
-             (management-repl-stop successor)
-             (management-repl-stop successor))
+           (management-repl-stop application)
+           (management-repl-stop application)
            (test-assert
             (not (probe-file
                   (config :management-repl-unix-socket-path configuration)))

@@ -1128,53 +1128,6 @@ newly acquired lease."
       (application-clients-publish-state application)))
   nil)
 
-(-> application-create
-    (configuration &key (:conversation-id (option string))
-                        (:permission-mode (member :ask :auto :sandboxed :full-access))
-                        (:explicit-permission-mode (option keyword))
-                        (:ignore-saved-permission-mode-p boolean)
-                        (:pristine-p boolean)
-                        (:image-replay-failures list))
-    application)
-(defun application-create
-    (configuration &key conversation-id (permission-mode ':ask) pristine-p
-                        explicit-permission-mode ignore-saved-permission-mode-p
-                        (image-replay-failures nil image-state-loaded-p))
-  "Create a connected application, loading CONVERSATION-ID with PERMISSION-MODE.
-
-Supplying IMAGE-REPLAY-FAILURES means startup already loaded private image state
-for this configuration and pristine mode. Reuse that replay's diagnostics and
-lineage instead of loading it again.
-
-The extension registry is restored when construction fails, so a failed start
-leaves no registrations of the user init it ran."
-  (let ((mutation-replay-failures
-          (apply #'application--prepare-process configuration
-                 :pristine-p pristine-p
-                 (when image-state-loaded-p
-                   (list :image-replay-failures image-replay-failures))))
-        (extension-registry-snapshot nil)
-        (completed-p                 nil))
-    (with-extension-registry-transaction
-      (setf extension-registry-snapshot
-            (application--extension-registry-snapshot))
-      (unwind-protect
-           (progn
-             (application--load-extension-configuration configuration
-                                                        :pristine-p pristine-p)
-             (prog1 (application--build
-                     (provider-bootstrap-configuration configuration)
-                     :conversation-id                conversation-id
-                     :permission-mode                permission-mode
-                     :explicit-permission-mode       explicit-permission-mode
-                     :ignore-saved-permission-mode-p ignore-saved-permission-mode-p
-                     :pristine-p                     pristine-p
-                     :mutation-replay-failures       mutation-replay-failures)
-               (setf completed-p t)))
-        (unless completed-p
-          (application--extension-registry-restore
-           extension-registry-snapshot))))))
-
 (-> application--prepare-process
     (configuration &key (:pristine-p boolean) (:image-replay-failures list))
     list)
@@ -1291,7 +1244,6 @@ AGENT, when supplied, retains its participant state and execution resources."
     (configuration &key (:conversation-id (option string))
                         (:permission-mode (member :ask :auto :sandboxed :full-access))
                         (:explicit-permission-mode (option keyword))
-                        (:ignore-saved-permission-mode-p boolean)
                         (:pristine-p boolean)
                         (:mutation-replay-failures list)
                         (:client-pane list)
@@ -1301,8 +1253,7 @@ AGENT, when supplied, retains its participant state and execution resources."
     application)
 (defun application--build
     (configuration &key conversation-id (permission-mode ':ask) pristine-p
-                        explicit-permission-mode ignore-saved-permission-mode-p
-                        mutation-replay-failures client-pane
+                        explicit-permission-mode mutation-replay-failures client-pane
                         tool-registry-function mcp-pool (mark (constantly nil)))
   "Build one connected application on bootstrapped CONFIGURATION.
 
@@ -1357,7 +1308,7 @@ MCP servers. Release acquired resources if construction fails."
                       :worker                  worker
                       :permission-state        permission-state
                       :permission-mode         (or explicit-permission-mode
-                                                   (unless (or pristine-p ignore-saved-permission-mode-p)
+                                                   (unless pristine-p
                                                      (application--saved-permission-mode configuration conversation))
                                                    permission-mode)
                       :pristine-p              pristine-p
@@ -1386,187 +1337,6 @@ MCP servers. Release acquired resources if construction fails."
         (application--discard-connection-resources application registry worker)
         (when conversation-lease-acquired-p
           (conversation-lease-release conversation-lease))))))
-
-(-> application--reconnect-configuration (configuration boolean) configuration)
-(defun application--reconnect-configuration (previous immutable-p)
-  "Recreate PREVIOUS for reconnect while preserving explicit management settings."
-  (apply #'configuration-create
-         :working-directory           (uiop:getcwd)
-          :site-config-root           (config :site-config-root previous)
-          :model                      (config :model previous)
-          :reasoning-effort           (config :reasoning-effort previous)
-          :codex-fast-mode-p          (config :codex-fast-mode-p previous)
-         :immutable-p                 immutable-p
-         :defer-provider-validation-p t
-         (configuration-group-values previous ':management)))
-
-(-> application-reconnect
-    (application &key (:conversation-id (option string))
-                      (:immutable-p boolean)
-                      (:permission-mode (member :ask :auto :sandboxed :full-access))
-                      (:explicit-permission-mode (option keyword)))
-    application)
-(defun application-reconnect
-    (application &key conversation-id
-                   (immutable-p nil immutable-p-supplied-p)
-                   (permission-mode ':ask) explicit-permission-mode)
-  "Build and commit a replacement using PERMISSION-MODE without damaging APPLICATION."
-  (let* ((previous                               (application-configuration application))
-         (effective-immutable-p
-           (if immutable-p-supplied-p
-               immutable-p
-               (config :immutable-p previous)))
-         (retained-conversation                  (application-conversation application))
-         (retained-conversation-lease
-           (and (slot-boundp application 'conversation-lease)
-                (application-conversation-lease application)))
-         (extension-registry-snapshot            nil)
-         (registry                               nil)
-         (worker                                 nil)
-         (selected-conversation-lease            nil)
-         (selected-conversation-lease-acquired-p nil)
-         (new-application                        nil)
-         (old-registry                           (application-tool-registry application))
-         (retirement-started-p                   nil)
-         (presentation-disconnected-p            nil)
-         (quiesced-tools                         nil)
-         (failure-stage                          ':prepare)
-         (rollback-failures                      nil)
-         (completed-p                            nil))
-    (handler-case
-        (unwind-protect
-             (with-extension-registry-transaction
-                 (setf extension-registry-snapshot
-                       (application--extension-registry-snapshot))
-               (unwind-protect
-                    (let* ((retained-configuration
-                            (application--reconnect-configuration
-                             previous effective-immutable-p))
-                           (prepared-configuration
-                            (progn
-                              (configuration-ensure-directories retained-configuration)
-                              (mcp-configuration-load retained-configuration)
-                              (unless (application-pristine-p application)
-                                (user-init-load retained-configuration))
-                              (setf retained-configuration
-                                    (provider-bootstrap-configuration
-                                     retained-configuration))
-                              retained-configuration))
-                           (permission-state         (permissions-load prepared-configuration))
-                           (selected-conversation-id conversation-id)
-                           (conversation
-                            (multiple-value-bind
-                                  (owned-conversation lease acquired-p)
-                                (cond
-                                  (selected-conversation-id
-                                   (application--conversation-load-owned
-                                    application
-                                    prepared-configuration
-                                    selected-conversation-id))
-                                  ((conversation-persisted-p retained-conversation)
-                                   (application--conversation-load-owned
-                                    application
-                                    prepared-configuration
-                                    (conversation-identifier retained-conversation)))
-                                  (t
-                                   (application--conversation-create-owned
-                                    application prepared-configuration)))
-                              (setf selected-conversation-lease lease
-                                    selected-conversation-lease-acquired-p acquired-p)
-                              owned-conversation))
-                           (configuration
-                            (application--configuration-for-conversation
-                             prepared-configuration conversation)))
-                      (multiple-value-bind (provider provenance update)
-                          (application--prepare-connection-provider
-                           configuration
-                           :previous-provider
-                           (and (slot-boundp application 'provider)
-                                (application-provider application)))
-                         (setf worker (lisp-worker-pool-create configuration)
-                               registry (application--create-tool-registry
-                                         configuration :mcp-pool (application-mcp-pool application))
-                               new-application
-                               (application--make-connected-application
-                                :configuration           configuration
-                                :conversation            conversation
-                                :conversation-lease      selected-conversation-lease
-                                :provider                provider
-                                :tool-registry           registry
-                                :mcp-pool                (application-mcp-pool application)
-                                :worker                  worker
-                                :permission-state        permission-state
-                                :permission-mode         (or explicit-permission-mode
-                                                             (application--saved-permission-mode configuration conversation)
-                                                             permission-mode)
-                                :pristine-p              (application-pristine-p application)
-                                :installation-provenance provenance
-                                :update-availability     update)
-                               (application-mutation-replay-failures new-application) nil)
-                         (application--initialize-connection new-application)
-                         (application--load-goal new-application)
-                         (image-state-reconnect)
-                         (setf retirement-started-p t
-                               failure-stage ':retire)
-                         (application-disconnect-task-presentation application)
-                         (setf presentation-disconnected-p t)
-                         (multiple-value-bind (completed retirement-failure)
-                             (tool-registry-quiesce-runtime-state old-registry)
-                           (setf quiesced-tools completed)
-                           (when retirement-failure
-                             (error retirement-failure)))
-                         (setf failure-stage ':install)
-                         (application-connect-task-presentation new-application)
-                         (context-runtime-reset)
-                         (when explicit-permission-mode
-                           (application-set-channel-permission-mode new-application explicit-permission-mode))
-                         (management-repl-transfer application new-application)
-                         (telemetry--call-safely
-                          (lambda () (telemetry-attach
-                                      (application-configuration new-application))))
-                         (setf completed-p t)
-                         (remhash application *application-operation-applications*)
-                         (when (and retained-conversation-lease
-                                    (not
-                                     (eq retained-conversation-lease
-                                         selected-conversation-lease)))
-                           (conversation-lease-release retained-conversation-lease)
-                           (setf (application-conversation-lease application) nil))
-                         (when (and (slot-boundp application 'worker)
-                                    (application-worker application))
-                           ; mallet:suppress no-ignore-errors -- best-effort stop of the replaced worker
-                           (ignore-errors
-                             (lisp-worker-manager-stop
-                              (application-worker application))))
-                         new-application))
-                 (unless completed-p
-                    (when new-application
-                      (remhash new-application *application-operation-applications*))
-                   (application--extension-registry-restore
-                    extension-registry-snapshot))))
-          (unless completed-p
-            (setf rollback-failures
-                  (application--discard-connection-resources
-                   new-application registry worker))
-            (when selected-conversation-lease-acquired-p
-              (conversation-lease-release selected-conversation-lease))
-            (when retirement-started-p
-              (setf rollback-failures
-                    (nconc
-                     rollback-failures
-                     (application--restore-retired-tool-registry
-                      application
-                      old-registry
-                      quiesced-tools
-                      :reconnect-p presentation-disconnected-p))))))
-      (serious-condition (condition)
-        (if retirement-started-p
-            (application--raise-runtime-replacement-error
-             :operation       ':reconnect
-             :stage           failure-stage
-             :cause           condition
-             :rollback-causes rollback-failures)
-            (error condition))))))
 
 (-> application--quiesce-update-check (application) null)
 (defun application--quiesce-update-check (application)

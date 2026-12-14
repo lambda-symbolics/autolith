@@ -62,14 +62,6 @@
     (setf (management-repl-owner-endpoint owner) nil))
   nil)
 
-(-> management-repl-transfer (t t) null)
-(defun management-repl-transfer (old-owner new-owner)
-  "Move the running management endpoint from OLD-OWNER to NEW-OWNER."
-  (when-let ((endpoint (management-repl-owner-endpoint old-owner)))
-    (setf (management-repl-owner-endpoint new-owner) endpoint
-          (management-repl-owner-endpoint old-owner) nil))
-  nil)
-
 (-> management-repl-call-quiesced (t function) t)
 (defun management-repl-call-quiesced (owner function)
   "Call FUNCTION with OWNER's management endpoint stopped, then restart it."

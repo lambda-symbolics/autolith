@@ -1133,14 +1133,6 @@ definitions the replay skipped are kept in *IMAGE-REPLAY-SKIPS* instead."
           (setf *image-replay-skips* (nreverse *image-replay-skips*))))
       (nreverse failures))))
 
-(-> image-state-reconnect () null)
-(defun image-state-reconnect ()
-  "Preserve the checkpointed commit while beginning a new branch lineage."
-  (clrhash *exploratory-undo-actions*)
-  (setf *active-image-lineage-identifier* (make-identifier)
-        *image-state-initialized-p* t)
-  nil)
-
 (-> image-commit-prepare-checkpoint
     (configuration string &key (:checker mutation-checker))
     (option image-commit))
