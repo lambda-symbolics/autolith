@@ -441,15 +441,14 @@
 (-> test-channel-view-interaction-onboarding () null)
 (defun test-channel-view-interaction-onboarding ()
   "Test that onboarding renders wire spans and sends semantic answers."
-  (let* ((terminal               (make-instance 'recording-terminal :columns 60 :rows 12))
-         (editor                 (line-editor-create :text "Please keep my draft α界." :auto-pair-p t
-                                                     :history #("Earlier input from the transcript.")))
-         (ui                     (terminal-ui-create :terminal terminal :editor editor :fullscreen-p t))
-         (draft                  (clinedi:line-editor-snapshot editor))
-         (answers                nil)
-         (activated              nil)
-         (view                   (channel-view-interactions-create ui (lambda (&rest answer) (push answer answers))))
-         (*world-frame-keywords* (world-mux--wire-table)))
+  (let* ((terminal  (make-instance 'recording-terminal :columns 60 :rows 12))
+         (editor    (line-editor-create :text "Please keep my draft α界." :auto-pair-p t
+                                        :history #("Earlier input from the transcript.")))
+         (ui        (terminal-ui-create :terminal terminal :editor editor :fullscreen-p t))
+         (draft     (clinedi:line-editor-snapshot editor))
+         (answers   nil)
+         (activated nil)
+         (view      (channel-view-interactions-create ui (lambda (&rest answer) (push answer answers)))))
     (labels ((page (exercise revision &key (stage ':input))
                "Return an onboarding descriptor through the real wire codec."
                (world-frame-decode

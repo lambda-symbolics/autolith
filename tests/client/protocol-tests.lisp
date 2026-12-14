@@ -15,12 +15,12 @@
 (-> test-client-protocol-frames () null)
 (defun test-client-protocol-frames ()
   "Test that the decoder accepts independent frames and rejects values outside the wire grammar."
-  (let* ((*world-frame-keywords* (world-mux--wire-table))
-         (message                '(:reply :id 42 :result ("É水𐐷\"\\" -18 3/7 0.125d0 1.25s0 t nil)))
-         (first                  (world-frame-encode message))
-         (second                 (client-protocol-tests--raw-frame "(:reply :id 7 :result nil)"))
-         (input                  (flexi-streams:make-in-memory-input-stream
-                                  (concatenate '(vector (unsigned-byte 8)) first second))))
+  (let* ((message '(:reply :id 42 :result ("É水𐐷\"\\" -18 3/7 0.125d0 1.25s0 t nil
+                                           (:wire-frame-probe-5 (:state :ok)))))
+         (first   (world-frame-encode message))
+         (second  (client-protocol-tests--raw-frame "(:reply :id 7 :result nil)"))
+         (input   (flexi-streams:make-in-memory-input-stream
+                   (concatenate '(vector (unsigned-byte 8)) first second))))
     (test-assert (and (= (world-frame-size message) (length first))
                       (= (world-frame-size message :header-p nil) (- (length first) 4)))
                  "Measurement counts escaped UTF-8 bytes with the requested header.")
@@ -30,26 +30,42 @@
     (test-assert (equal '(:reply :id 7 :result nil) (world-frame-read input))
                  "The independent frame starts exactly after the first frame.")
     (test-assert (null (world-frame-read input)) "EOF between frames is clean.")
+    (test-assert (equal '(:reply :result (:wire-frame-probe-5 (:state)))
+                        (world-frame-decode
+                         (client-protocol-tests--raw-frame
+                          "(:RePlY :ReSuLt (:WiRe-FrAmE-pRoBe-5 (:StAtE)))")))
+                 "Existing keywords are decoded by case-insensitive spelling in nested payloads.")
+    (let* ((keyword (intern (make-string 200 :initial-element #\A) '#:keyword))
+           (packet  (list :state keyword)))
+      (test-assert (equal packet (world-frame-decode (world-frame-encode packet)))
+                   "Keyword names longer than numeric tokens round-trip within the frame bound."))
     (dolist (bytes (append '(#(0 0) #(0 0 0 0) #(255 255 255 255) #(0 0 0 2 40) #(0 0 0 1 255))
                           (mapcar #'client-protocol-tests--raw-frame
                                   '("(\"unclosed)" "(:state . nil)" "(:state) (:state)" "(:state 1/0)"
                                     "(:state #\\x)" "(:state 'x)" "(:state common-lisp:t)"
-                                    "(:state :wire-vocabulary-probe)"))))
+                                    "(:state :wire-vocabulary-probe)" "(:state :)" "(::state)"
+                                    "(:state :|state|)" "(:state :state.foo)" "(:state :ſtate)"))))
       (test-assert (test-caught-error 'world-frame-error
                                      (lambda ()
                                        (world-frame-decode (coerce bytes '(vector (unsigned-byte 8))))))
                    "An invalid frame is rejected."))
+    (test-assert (null (find-symbol "WIRE-VOCABULARY-PROBE" '#:keyword))
+                 "Rejected keyword names are not interned.")
+    (dolist (keyword '(:|| :|reply| :|REPLY.STATE| :|REPLY:STATE| :|REPLY :STATE| :|REPLY)(:STATE| :|ſTATE|))
+      (dolist (encode '(world-frame-encode world-frame-size))
+        (test-assert (test-caught-error 'world-frame-error
+                                       (lambda () (funcall encode (list :state keyword))))
+                     "Names that could inject tokens or change symbol identity are rejected.")))
     (sb-int:with-float-traps-masked (:overflow)
       (test-assert (test-caught-error 'world-frame-error
                                      (lambda ()
                                        (world-frame-decode (client-protocol-tests--raw-frame "(:state 1e400)"))))
                    "Overflow does not yield a wire value even if the trap is masked.")))
-  (let* ((*world-frame-keywords* (world-mux--wire-table))
-         (key                    "uninterned-structured-key-7854")
-         (object                 (json-object key (vector t nil (json-false) (json-object) #())))
-         (message                (list :reply :result object))
-         (literal                (client-protocol-tests--raw-frame
-                                   "(:reply :result (:object (\"uninterned-structured-key-7854\" (:array t :null nil (:object) (:array)))))")))
+  (let* ((key     "uninterned-structured-key-7854")
+         (object  (json-object key (vector t nil (json-false) (json-object) #())))
+         (message (list :reply :result object))
+         (literal (client-protocol-tests--raw-frame
+                   "(:reply :result (:object (\"uninterned-structured-key-7854\" (:array t :null nil (:object) (:array)))))")))
     (test-assert (= (world-frame-size message) (length literal))
                  "Structured collections use the encoded byte charge.")
     (test-assert (null (find-symbol (string-upcase key) '#:keyword)) "The arbitrary key is not a keyword.")
@@ -115,57 +131,56 @@
 (-> client-protocol-tests--peer (stream) null)
 (defun client-protocol-tests--peer (stream)
   "Serve reversed replies, ordered replay, and concurrent routes with a slow consumer."
-  (let ((*world-frame-keywords* (world-mux--wire-table)))
-    (let ((hello (world-frame-read stream)))
-      (client-protocol-tests--write
-       stream (format nil "(:reply :id ~D :result (:version 1 :server-id \"world\" :connection-id \"peer\" :operation-scope \"scope\" :operation-counter 0))"
-                      (third hello))))
-    (let* ((earlier (world-frame-read stream))
-           (later   (world-frame-read stream)))
-      (client-protocol-tests--write stream (format nil "(:reply :id ~D :result 2)" (third later)))
-      (client-protocol-tests--write stream (format nil "(:reply :id ~D :result 1)" (third earlier))))
+  (let ((hello (world-frame-read stream)))
+    (client-protocol-tests--write
+     stream (format nil "(:reply :id ~D :result (:version 1 :server-id \"world\" :connection-id \"peer\" :operation-scope \"scope\" :operation-counter 0))"
+                    (third hello))))
+  (let* ((earlier (world-frame-read stream))
+         (later   (world-frame-read stream)))
+    (client-protocol-tests--write stream (format nil "(:reply :id ~D :result 2)" (third later)))
+    (client-protocol-tests--write stream (format nil "(:reply :id ~D :result 1)" (third earlier))))
+  (let* ((subscribe (world-frame-read stream))
+         (route     (getf (nthcdr 3 subscribe) :subscription-id)))
+    (client-protocol-tests--write
+     stream (format nil "(:reply :id ~D :result (:status :resumed :epoch \"epoch\" :cursor 3 :record-sequence 5 ~
+                            :snapshot nil :judgments nil :interactions nil :state (:turn-state :idle)))"
+                    (third subscribe)))
+    (client-protocol-tests--event stream route :cursor 4 :data "replayed")
+    (client-protocol-tests--event stream route :cursor 5 :topic ':subscription-ready)
+    (let ((history (world-frame-read stream)))
+      (unless (and (eq (first history) ':history) (equal (getf (nthcdr 3 history) :channel-id) "channel"))
+        (error "Expected a nested history read."))
+      (client-protocol-tests--write stream (format nil "(:reply :id ~D :result 5)" (third history))))
+    (client-protocol-tests--event stream route :cursor 6 :data "blocked")
     (let* ((subscribe (world-frame-read stream))
-           (route     (getf (nthcdr 3 subscribe) :subscription-id)))
+           (other     (getf (nthcdr 3 subscribe) :subscription-id)))
       (client-protocol-tests--write
-       stream (format nil "(:reply :id ~D :result (:status :resumed :epoch \"epoch\" :cursor 3 :record-sequence 5 ~
-                           :snapshot nil :judgments nil :interactions nil :state (:turn-state :idle)))"
+       stream (format nil "(:reply :id ~D :result (:status :fresh :epoch \"epoch\" :cursor 0 :record-sequence 0 ~
+                              :judgments nil :snapshot (:state (:turn-state :idle))))"
                       (third subscribe)))
-      (client-protocol-tests--event stream route :cursor 4 :data "replayed")
-      (client-protocol-tests--event stream route :cursor 5 :topic ':subscription-ready)
-      (let ((history (world-frame-read stream)))
-        (unless (and (eq (first history) ':history) (equal (getf (nthcdr 3 history) :channel-id) "channel"))
-          (error "Expected a nested history read."))
-        (client-protocol-tests--write stream (format nil "(:reply :id ~D :result 5)" (third history))))
-      (client-protocol-tests--event stream route :cursor 6 :data "blocked")
-      (let* ((subscribe (world-frame-read stream))
-             (other     (getf (nthcdr 3 subscribe) :subscription-id)))
-        (client-protocol-tests--write
-         stream (format nil "(:reply :id ~D :result (:status :fresh :epoch \"epoch\" :cursor 0 :record-sequence 0 ~
-                             :judgments nil :snapshot (:state (:turn-state :idle))))"
-                        (third subscribe)))
-        (client-protocol-tests--event stream other :channel "other" :cursor 0 :topic ':subscription-ready)
-        (flet ((retire (identifier)
-                 "Acknowledge an unsubscribe for the expected route."
-                 (let ((request (world-frame-read stream)))
-                   (unless (and (eq (first request) ':unsubscribe)
-                                (equal (getf (nthcdr 3 request) :subscription-id) identifier))
-                     (error "Expected retirement of subscription ~A." identifier))
-                   (client-protocol-tests--write stream (format nil "(:reply :id ~D :result (:status :unsubscribed))"
-                                                               (third request))))))
-          (let ((status (world-frame-read stream)))
-            (unless (eq (first status) ':status) (error "Expected a status request."))
-            ;; Both routes are ready, and the first callback is still blocked.
-            (loop for cursor from 7 repeat 129 do
-              (client-protocol-tests--event stream route :cursor cursor))
-            (client-protocol-tests--event stream other :channel "other" :cursor 1 :data "other live")
-            (client-protocol-tests--write stream (format nil "(:reply :id ~D :result 3)" (third status))))
-          (retire route)
-          (retire other))))
-    (let ((subscribe (world-frame-read stream)))
-      (client-protocol-tests--write
-       stream (format nil "(:reply :id ~D :result (:status :resumed :epoch \"epoch\" :cursor 9 :record-sequence 5 ~
-                           :snapshot nil :judgments nil :interactions nil :state (:turn-state :idle)))"
-                      (third subscribe)))))
+      (client-protocol-tests--event stream other :channel "other" :cursor 0 :topic ':subscription-ready)
+      (flet ((retire (identifier)
+               "Acknowledge an unsubscribe for the expected route."
+               (let ((request (world-frame-read stream)))
+                 (unless (and (eq (first request) ':unsubscribe)
+                              (equal (getf (nthcdr 3 request) :subscription-id) identifier))
+                   (error "Expected retirement of subscription ~A." identifier))
+                 (client-protocol-tests--write stream (format nil "(:reply :id ~D :result (:status :unsubscribed))"
+                                                             (third request))))))
+        (let ((status (world-frame-read stream)))
+          (unless (eq (first status) ':status) (error "Expected a status request."))
+          ;; Both routes are ready, and the first callback is still blocked.
+          (loop for cursor from 7 repeat 129 do
+            (client-protocol-tests--event stream route :cursor cursor))
+          (client-protocol-tests--event stream other :channel "other" :cursor 1 :data "other live")
+          (client-protocol-tests--write stream (format nil "(:reply :id ~D :result 3)" (third status))))
+        (retire route)
+        (retire other))))
+  (let ((subscribe (world-frame-read stream)))
+    (client-protocol-tests--write
+     stream (format nil "(:reply :id ~D :result (:status :resumed :epoch \"epoch\" :cursor 9 :record-sequence 5 ~
+                            :snapshot nil :judgments nil :interactions nil :state (:turn-state :idle)))"
+                    (third subscribe))))
   nil)
 
 (-> test-client-protocol-mux () null)
@@ -275,11 +290,10 @@ Test that one blocked subscription does not delay delivery to another."
            (sb-bsd-sockets:socket-connect peer #(127 0 0 1) port)
            (setf socket (sb-bsd-sockets:socket-accept listener))
            (with-open-stream (stream (world-mux--socket-stream peer))
-             (let* ((*world-frame-keywords* (world-mux-connection-wire-table connection))
-                    (first                  (world-mux--output-item connection '(:reply :id 1 :result 1)))
-                    (second                 (world-mux--output-item connection '(:reply :id 2 :result 2)))
-                    (expected               (world-mux-item-payload first))
-                    (received               (make-array (length expected) :element-type '(unsigned-byte 8))))
+             (let* ((first    (world-mux--output-item '(:reply :id 1 :result 1)))
+                    (second   (world-mux--output-item '(:reply :id 2 :result 2)))
+                    (expected (world-mux-item-payload first))
+                    (received (make-array (length expected) :element-type '(unsigned-byte 8))))
                (client-protocol-tests--pause-reply
                 first
                 (lambda ()

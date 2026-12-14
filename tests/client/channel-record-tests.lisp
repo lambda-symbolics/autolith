@@ -86,19 +86,18 @@
     (test-assert (eq ':resync (terminal-channel-records-apply
                                renderer '(:op :append :id (:record 2) :offset 8 :text "late" :retain-from 0)))
                  "a finished stream no longer accepts deltas"))
-  (let* ((*world-frame-keywords* (world-mux--wire-table :shared-p t))
-         (text                   (format nil "First α界 é~2%Second line~%"))
-         (spans                  (list (terminal-span ':strong text)
-                                       (termdown:make-widget ':code-copy "Copy" '(:copy "private payload"))
-                                       (terminal-span ':notice (format nil "~C[31m~C" #\Escape #\Null))))
-         (record                 (application-transcript--record
-                                  "script" :order '(0 1) :generation "probe" :kind ':notice
-                                  :data (application-transcript--notice spans)))
-         (event                  (world-frame-decode
-                                  (world-frame-encode
-                                   (list :event :topic ':transcript :data (list :op ':insert :records (list record))))))
-         (output                 (make-string-output-stream))
-         (subscription           (make-instance 'script-channel-subscription :identifier "script" :output output)))
+  (let* ((text         (format nil "First α界 é~2%Second line~%"))
+         (spans        (list (terminal-span ':strong text)
+                             (termdown:make-widget ':code-copy "Copy" '(:copy "private payload"))
+                             (terminal-span ':notice (format nil "~C[31m~C" #\Escape #\Null))))
+         (record       (application-transcript--record
+                        "script" :order '(0 1) :generation "probe" :kind ':notice
+                        :data (application-transcript--notice spans)))
+         (event        (world-frame-decode
+                        (world-frame-encode
+                         (list :event :topic ':transcript :data (list :op ':insert :records (list record))))))
+         (output       (make-string-output-stream))
+         (subscription (make-instance 'script-channel-subscription :identifier "script" :output output)))
     (channel-subscription-present-event subscription event)
     (test-assert (equalp (utf8-string-to-octets (format nil "~A~%" (terminal--spans-text spans)))
                         (utf8-string-to-octets (get-output-stream-string output)))

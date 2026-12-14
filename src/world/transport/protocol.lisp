@@ -51,25 +51,10 @@
                      :details (world-mux-request-error-details condition))))
 
 
-;;;; -- Wire Vocabulary --
+;;;; -- Methods and Validation --
 
 (defvar *application-client-methods* nil
   "Application method rows installed by the application service.")
-
-(defvar *application-client-wire-keywords* nil
-  "Literal application payload keywords admitted by the wire codec.")
-
-(defvar *world-server-wire-keywords* nil
-  "Literal host payload keywords admitted by the wire codec.")
-
-(defvar *world-channel-wire-keywords* nil
-  "Literal channel payload keywords admitted by the wire codec.")
-
-(defvar *client-history-wire-keywords* nil
-  "Literal history payload keywords admitted by the wire codec.")
-
-(defvar *world-catalogue-wire-keywords* nil
-  "Literal catalogue payload keywords admitted by the wire codec.")
 
 (defparameter *world-mux-world-methods*
   '((:hello (:versions :capabilities) (:operation-scope :client-pid))
@@ -109,40 +94,6 @@ optional fields, and whether the method can change state.")
     (:answer-interaction (:interaction-id :revision :action) (:value :subscription-id) t))
   "Channel methods whose routing and admission are owned by the channel hub.")
 
-(defparameter *world-mux-keywords*
-  '(:id :channel-id :operation-id :subscription-id :version :server-id :connection-id
-    :endpoint :host :port
-    :operation-scope :operation-counter :methods :interaction-types :limits :frame-octets
-    :frame-values :frame-depth :queued-octets :queued-frames :pending-requests :subscriptions
-    :reply :result :error :code :message :details :diagnostic-id
-    :event :epoch :cursor :topic :data :snapshot :record-sequence :subscription-ready
-    :subscription-closed :reason :goaway :reconnect-id :checkpoint-id
-    :fresh :resumed :reset-required :ready :closed :disconnected :slow-consumer :unsubscribed
-    :checkpoint :world :world-changed :open-progress :progress :step :description
-    :state :history :inbox :streams :revision :incarnation :started-p :status :outcome
-    :pending :settled :unavailable :busy :stopped :conflict :cancelled :protocol-error
-    :invalid-arguments :not-found :permission-denied :stale-cursor :unsupported
-    :unsupported-capability :internal-error :version-mismatch
-    :object :array :null :presentation :evaluation :evaluation-cancel :interactions
-    :interaction-opened :interaction-updated :interaction-settled
-    :choice :form :confirmation :approval :page :restart :secret :value
-    :kind :title :content :actions :answer-schema :choices :default-id :entry :group
-    :label :argument-schema :action :schema :type :enum :max-length :picker
-    :choose :search :next :previous :submit :cancel :diagnose :cancel-diagnosis
-    :string :integer :boolean :command :external-tool :channel-deletion :preempted
-    :fact-manager :choice-action :form-action :initial-value :multiline-p :inspect
-    :new :refresh :all :workspace :global :personal :edit :forget :back :save :confirm :input :fields
-    :mode :browse :scopes :focus :current :supported :stale :conflicted :expired :unverified
-    :failure :emphasis :link :syntax-keyword :syntax-number :timestamp-time
-    :approvals :protected-interactions :callback-failed :resync-required
-    :server-version :scope-expired :navigate :remove :stale-incarnation
-    :required :properties :channel-exit :transition-mismatch
-    :prefill :detached
-    :started :unsupported-method
-    :pid :generation :transition-id :world-activity :shutdown :server-stopping
-    :channel-state :work-finished :submission-id :accepted :queued :steering)
-  "Envelope, negotiation and shared domain keywords in version one.")
-
 (defparameter *world-mux-capabilities*
   '(:evaluation :evaluation-cancel :interactions :approvals :protected-interactions)
   "Optional capabilities negotiated in hello.")
@@ -153,58 +104,6 @@ optional fields, and whether the method can change state.")
   (or (assoc method *world-mux-world-methods*)
       (assoc method *world-mux-channel-methods*)
       (assoc method *application-client-methods*)))
-
-(defstruct world-mux-wire-cache
-  "A shared vocabulary and the declarations used to build it."
-  (keyword-lists nil :read-only t)
-  (method-lists  nil :read-only t)
-  (table         nil :read-only t))
-
-(defparameter *world-mux-wire-cache* nil
-  "The most recent shared vocabulary snapshot.")
-
-(defvar *world-mux-wire-cache-lock* (make-lock "Autolith world wire vocabulary")
-  "The mutex for lookup and replacement of the shared vocabulary snapshot.")
-
-(-> world-mux--build-wire-table (list list) hash-table)
-(defun world-mux--build-wire-table (keyword-lists method-lists)
-  "Index the declared version-one keywords by case-insensitive wire spelling."
-  (let ((table (make-hash-table :test 'equalp)))
-    (flet ((index-keyword (keyword)
-             "Index one declared KEYWORD."
-             (setf (gethash (symbol-name keyword) table) keyword)))
-      (dolist (keywords keyword-lists)
-        (mapc #'index-keyword keywords))
-      (let ((methods (apply #'append method-lists)))
-        (dolist (row methods)
-          (index-keyword (first row)))
-        (dolist (row methods)
-          (mapc #'index-keyword (second row)))
-        (dolist (row methods)
-          (mapc #'index-keyword (third row)))))
-    table))
-
-(-> world-mux--wire-table (&key (:shared-p boolean)) hash-table)
-(defun world-mux--wire-table (&key shared-p)
-  "Return a fresh wire table, or a read-only snapshot if SHARED-P is true."
-  (let ((keyword-lists (list *world-mux-keywords* *application-client-wire-keywords*
-                             *world-server-wire-keywords* *world-channel-wire-keywords*
-                             *client-history-wire-keywords* *world-catalogue-wire-keywords*))
-        (method-lists  (list *world-mux-world-methods* *world-mux-channel-methods* *application-client-methods*)))
-    (declare (dynamic-extent keyword-lists method-lists))
-    (if shared-p
-        (with-lock-held (*world-mux-wire-cache-lock*)
-          ;; Loading a declaration replaces the whole list. Keep old tables read-only.
-          (let ((cache *world-mux-wire-cache*))
-            (unless (and cache
-                         (every #'eq keyword-lists (world-mux-wire-cache-keyword-lists cache))
-                         (every #'eq method-lists (world-mux-wire-cache-method-lists cache)))
-              (setf cache (make-world-mux-wire-cache :keyword-lists (copy-list keyword-lists)
-                                                     :method-lists  (copy-list method-lists)
-                                                     :table         (world-mux--build-wire-table keyword-lists method-lists))
-                    *world-mux-wire-cache* cache))
-            (world-mux-wire-cache-table cache)))
-        (world-mux--build-wire-table keyword-lists method-lists))))
 
 (-> world-mux--record-p (t list list) boolean)
 (defun world-mux--record-p (fields required optional)

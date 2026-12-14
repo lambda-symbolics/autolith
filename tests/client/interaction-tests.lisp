@@ -371,7 +371,8 @@ Test that a current choice returns a native value and preemption returns without
                                           (getf (getf opened :content) :choices))))
                     (test-assert (equal (getf choice :id) (getf (getf opened :content) :default-id))
                                  "Prefer the live restart that expects arguments.")
-                    (test-assert (search "Restart argument probe" (getf (getf (getf opened :content) :description-spans) :text))
+                    (test-assert (search "Restart argument probe"
+                                         (application-spans-text (getf (getf opened :content) :description-spans)))
                                  "Include the condition in the owned debugger descriptor.")
                     (test-assert (eq ':accepted (interaction-tests--answer application opened ':choose
                                                                           :value (getf choice :id)))
@@ -455,7 +456,8 @@ Test that a current choice returns a native value and preemption returns without
                    (interaction-tests--answer application complete ':back)))
                (funcall event ':interaction-settled)
                (let* ((ordinary (funcall event ':interaction-updated))
-                      (abort    (find-if (lambda (item) (search "abort-user-operation" (getf item :description)))
+                      (abort    (find-if (lambda (item)
+                                           (search "abort-user-operation" (application-client-choice-description item)))
                                          (getf (getf ordinary :content) :choices))))
                  (interaction-tests--answer application ordinary ':choose :value (getf abort :id)))
                (funcall event ':interaction-settled))))

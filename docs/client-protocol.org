@@ -18,9 +18,11 @@ Use the following subset of S-expressions:
   keyword keys.
 - Write strings in double quotes. Escape double quotes and backslashes
   with a backslash. Write newlines literally.
-- Use keywords from the vocabulary in =world-mux--wire-keywords= in
-  [[file:../src/world/transport/protocol.lisp][protocol.lisp]]. Keywords and the booleans =t= and =nil= are case
-  insensitive. The empty list is equivalent to =nil=.
+- Write a colon followed by one or more ASCII letters, digits or hyphens
+  for each keyword. Look up existing keywords without interning new names.
+  Validate methods and fields against the request schema.
+- Keywords and the booleans =t= and =nil= are case insensitive. The empty
+  list is equivalent to =nil=.
 - Use decimal integers, ratios with positive denominators and finite
   decimal floats. The magnitude of an integer, numerator or denominator
   fits in 256 bits. Float exponents range from -400 to 400. Exponent

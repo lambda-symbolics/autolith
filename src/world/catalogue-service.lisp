@@ -379,21 +379,10 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
                 (list :model (and (stringp model) (copy-seq (world-catalogue--label model))))))))
     details))
 
-(defparameter *world-catalogue-wire-keywords*
-  '(:kind :revision :topology-revision :offset :next-offset :records :unchanged-p :stale-p
-    :full :status :home :workspace :channel :participant :channel-id :channel-path :path
-    :display-id :parent :rank :depth :updated-at :key :name :title :participant-id :participant-kind
-    :agent :human :state :message-count :mention-count :terminal-attached-p :waiting-for-input-p
-    :waiting-for-jobs-p :waiting-for-agents-p :pending :preview :user-turn-count :live-p :model :created-at :last-activity-at
-    :runtime-p :cwd :conversation-title :terminal-client-pids
-    :queued-input-count :steering-input-count :job-live-count)
-  "Vocabulary for catalogue page records and resolved channel addresses.")
-
 (-> world-catalogue--record-bytes (list) (integer 0))
 (defun world-catalogue--record-bytes (record)
   "Return the UTF-8 byte length of RECORD in the native wire format."
-  (let ((*world-frame-keywords* (or *world-frame-keywords* (world-mux--wire-table))))
-    (world-frame-size record :header-p nil)))
+  (world-frame-size record :header-p nil))
 
 (-> world-catalogue--copy-wire-value (t) t)
 (defun world-catalogue--copy-wire-value (value)
@@ -410,8 +399,7 @@ if DETAILS-P is true. Signal an error if the first row exceeds the budget."
 (-> world-catalogue--sized-records (list) vector)
 (defun world-catalogue--sized-records (records)
   "Pair each owned record with its serialized size."
-  (let ((*world-frame-keywords* (or *world-frame-keywords* (world-mux--wire-table))))
-    (map 'vector (lambda (record) (cons (world-catalogue--record-bytes record) record)) records)))
+  (map 'vector (lambda (record) (cons (world-catalogue--record-bytes record) record)) records))
 
 (-> world-catalogue--snapshot (world-catalogue) world-catalogue-snapshot)
 (defun world-catalogue--snapshot (catalogue)

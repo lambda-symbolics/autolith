@@ -2,19 +2,6 @@
 
 ;;;; -- Client Transcript History --
 
-(defparameter *client-history-wire-keywords*
-  (append
-   '(:active-p :action :actions :append :arguments :array :assistant :author :backtrace :call-id
-     :combined :compaction :condition :copy :cursor :data :delimiter-warning-p :details :durable :end :error :evaluation
-     :format :head :history :id :info :input :insert :job-id :kind :label :lisp :live-job-count :live-agent-count
-     :markdown :mentions :message :more-p :name :next-cursor :none :notice :null :object :offset :ok
-     :omitted-bytes :op :open-url :order :output :output-streams :participant-id :plain :records :remove-ids
-     :replace :resource-edit :restarts :retain-from :retry :role :severity :spans :start :status :stderr :stdout :stream
-     :streams :style :tail :text :thought :through-record-sequence :time :tool-call :tool-result
-     :truncated-p :user :values :volatile :volatile-loss-p :warning)
-   *terminal-style-names*)
-  "The keywords emitted by the transcript service, including nested values.")
-
 (defparameter *application-client-history-frame-limit* (* 1024 1024)
   "The maximum encoded size of a history reply, including its envelope.")
 

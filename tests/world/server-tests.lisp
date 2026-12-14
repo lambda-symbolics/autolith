@@ -1876,7 +1876,7 @@ the version the client says it is, when it says one."
                   (list 'application-transcript-local
                         (lambda (served &rest arguments)
                           (multiple-value-prog1 (apply publish served arguments)
-                            (let ((text (getf (getf arguments :data) :text)))
+                            (let ((text (application-client-data-text (getf arguments :data))))
                               (when (and (eq (getf arguments :kind) ':notice) (stringp text)
                                          (search "synthetic fork failure" text))
                                 (cond ((eq served application)
@@ -1910,8 +1910,7 @@ the version the client says it is, when it says one."
                                                    :stage    ':fork
                                                    :pathname nil))))
             (lambda ()
-               (let* ((locator                (world-server-locator server))
-                      (*world-frame-keywords* (world-mux--wire-table)))
+               (let ((locator (world-server-locator server)))
                  (sb-ext:with-timeout 30
                    (with-open-stream (stream (world-mux--socket-stream
                                               (world-mux--connect-socket (getf locator :host) (getf locator :port))))
@@ -1948,7 +1947,7 @@ the version the client says it is, when it says one."
                    (let* ((page     (sb-ext:with-timeout 30
                                       (world-mux-call connection ':history :channel-id (world-host-channel host))))
                           (failures (loop for record in (getf page :records)
-                                          for text = (getf (getf record :data) :text)
+                                          for text = (application-client-data-text (getf record :data))
                                           when (and (eq (getf record :kind) ':notice) (stringp text)
                                                     (search "synthetic fork failure" text))
                                             collect text)))
@@ -2977,34 +2976,33 @@ the version the client says it is, when it says one."
     (world-server-tests--call-with-server
      configuration
      (lambda (server)
-       (let* ((opened                 (world-server-open server (list :directory (world-tests--workspace root "project"))))
-              (channel                (getf opened :channel-id))
-              (locator                (world-server-locator server))
-              (output                 (symbol-function 'world-mux--output-item))
-              (flush                  (symbol-function 'world-mux--flush-item))
-              (dispatch               (symbol-function 'world-mux--run-server-request))
-              (status-item            nil)
-              (writing                (sb-thread:make-semaphore))
-              (release                (sb-thread:make-semaphore))
-              (handled                (sb-thread:make-semaphore))
-              (drained                (sb-thread:make-semaphore))
-              (*world-frame-keywords* (world-mux--wire-table)))
+       (let* ((opened      (world-server-open server (list :directory (world-tests--workspace root "project"))))
+              (channel     (getf opened :channel-id))
+              (locator     (world-server-locator server))
+              (output      (symbol-function 'world-mux--output-item))
+              (flush       (symbol-function 'world-mux--flush-item))
+              (dispatch    (symbol-function 'world-mux--run-server-request))
+              (status-item nil)
+              (writing     (sb-thread:make-semaphore))
+              (release     (sb-thread:make-semaphore))
+              (handled     (sb-thread:make-semaphore))
+              (drained     (sb-thread:make-semaphore)))
          (test-assert (and channel (conversation-lease-busy-p configuration channel))
                       "The channel holds a lease before stopping.")
          (unwind-protect
               (test-call-with-function-replacements
                (list (list 'world-mux--output-item
-                           (lambda (connection packet &optional after)
+                           (lambda (packet &optional after)
                              (case (getf (rest packet) :id)
                                (2
-                                (setf status-item (funcall output connection packet after)))
+                                (setf status-item (funcall output packet after)))
                                (3
-                                (funcall output connection packet
+                                (funcall output packet
                                          (lambda ()
                                            (when after (funcall after))
                                            (sb-thread:signal-semaphore drained))))
                                (otherwise
-                                (funcall output connection packet after)))))
+                                (funcall output packet after)))))
                      (list 'world-mux--flush-item
                            (lambda (stream item)
                              (when (eq item status-item)

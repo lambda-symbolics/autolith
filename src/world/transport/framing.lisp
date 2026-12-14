@@ -54,13 +54,20 @@
         (world-frame--fail ':size))
       (world-frame--read-octets stream size))))
 
-(defvar *world-frame-keywords* nil
-  "The closed keyword table for the current transport operation.")
+(-> world-frame--keyword-name-p (string) boolean)
+(defun world-frame--keyword-name-p (name)
+  "Return true if NAME is nonempty and consists of ASCII letters, digits or hyphens."
+  (and (plusp (length name))
+       (every (lambda (character)
+                (or (char<= #\A character #\Z) (char<= #\a character #\z)
+                    (char<= #\0 character #\9) (char= character #\-)))
+              name)))
 
 (-> world-frame--keyword (string) (option keyword))
 (defun world-frame--keyword (name)
-  "Return the explicitly declared protocol keyword for NAME."
-  (gethash name *world-frame-keywords*))
+  "Find an existing keyword by safe, case-insensitive wire spelling."
+  (when (world-frame--keyword-name-p name)
+    (values (find-symbol (if (some #'lower-case-p name) (string-upcase name) name) '#:keyword))))
 
 (-> world-frame-rational-p (t) boolean)
 (defun world-frame-rational-p (value)
@@ -131,6 +138,7 @@
     ((and (plusp (length token)) (char= (char token 0) #\:))
      (or (world-frame--keyword (subseq token 1)) (world-frame--fail ':keyword)))
     (t
+     (when (> (length token) 160) (world-frame--fail ':syntax))
      (let ((slash (position #\/ token)))
        (or (if slash
                (let ((numerator   (world-frame--integer token :end slash))
@@ -243,8 +251,7 @@
                             (loop for character = (peek)
                                   while (and character (not (space-p character))
                                              (not (find character '(#\( #\) #\"))))
-                                  do (incf index)
-                                  (when (> (- index start) 160) (world-frame--fail ':syntax)))
+                                  do (incf index))
                             (world-frame--atom (subseq source start index)))))))
                  (if structured-p
                      (cond
@@ -267,10 +274,9 @@
 (-> world-frame--decode-payload ((vector (unsigned-byte 8)) &key (:start (integer 0))) list)
 (defun world-frame--decode-payload (octets &key (start 0))
   "Decode the bounded payload portion of OCTETS."
-  (let* ((*world-frame-keywords* (or *world-frame-keywords* (world-mux--wire-table :shared-p t)))
-         (source                 (handler-case (utf8-octets-to-string octets :start start)
-                                   (utf8-conversion-failed () (world-frame--fail ':encoding))))
-         (message                (world-frame--parse source)))
+  (let* ((source  (handler-case (utf8-octets-to-string octets :start start)
+                    (utf8-conversion-failed () (world-frame--fail ':encoding))))
+         (message (world-frame--parse source)))
     (unless (consp message)
       (world-frame--fail ':syntax))
     message))
@@ -298,10 +304,9 @@
   "Validate MESSAGE and return the UTF-8 payload size. Write to STREAM if supplied."
   (unless (consp message)
     (world-frame--fail ':syntax))
-  (let ((*world-frame-keywords* (or *world-frame-keywords* (world-mux--wire-table :shared-p t)))
-        (limit                  (world-frame--octet-limit))
-        (count                  0)
-        (octets                 0))
+  (let ((limit  (world-frame--octet-limit))
+        (count  0)
+        (octets 0))
     (labels ((emit-character (character)
                "Count the UTF-8 bytes of CHARACTER. Write CHARACTER to STREAM if supplied."
                (let ((code (char-code character)))

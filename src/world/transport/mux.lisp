@@ -117,7 +117,6 @@
   (last-subscription 0)
   (lock (make-lock "Autolith world connection"))
   (changed (make-condition-variable :name "Autolith world connection"))
-  (wire-table (world-mux--wire-table))
   (output (make-world-mux-queue))
   checkpoint-frame
   (work (make-world-mux-queue))
@@ -174,11 +173,10 @@
     (decf (world-mux-queue-octets queue) (world-mux-item-size item))
     item))
 
-(-> world-mux--output-item (world-mux-connection list &optional (option function)) world-mux-item)
-(defun world-mux--output-item (connection packet &optional after)
-  "Encode PACKET using the version-one vocabulary for CONNECTION."
-  (let* ((*world-frame-keywords* (world-mux-connection-wire-table connection))
-         (frame                  (world-frame-encode packet)))
+(-> world-mux--output-item (list &optional (option function)) world-mux-item)
+(defun world-mux--output-item (packet &optional after)
+  "Encode PACKET for the output queue."
+  (let ((frame (world-frame-encode packet)))
     (make-world-mux-item :payload frame :size (length frame) :after after)))
 
 (-> world-mux--enqueue-output (world-mux-connection list &key (:control-p boolean)) boolean)

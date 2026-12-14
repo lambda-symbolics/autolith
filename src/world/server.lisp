@@ -1005,20 +1005,6 @@ its agent, serves it again. Nothing is unloaded while a checkpoint runs."
 
 ;;;; -- Requests --
 
-(defparameter *world-server-wire-keywords*
-  '(:status :stopped :stopping-p :autolith-version :channel-id
-    :incarnation :started-p :closed-p :startup :pending-p :states :closing
-    :hosted :closed :attached :running :idle :step :description :open-progress
-    :resolution :catalogue :resolve :changed :person-unread :quiesce :park
-    :resume :tell :stop :checkpoint :wake-channel :after :through-record-sequence
-    :full :home :workspace :channel :participant :channel-path :topology-revision
-    :offset :next-offset :records :unchanged-p :stale-p :path :display-id :parent
-    :rank :depth :updated-at :participant-id :participant-kind :name :agent :person
-    :message-count :mention-count :terminal-attached-p :waiting-for-input-p
-    :waiting-for-jobs-p :waiting-for-agents-p :pending :starting :ready :paused :retired :leased :stale
-    :failed :unavailable :status-only-p :domains :channels)
-  "World service methods and fields used on the native wire.")
-
 (-> world-server--publish (world-server list) null)
 (defun world-server--publish (server domains)
   "Invalidate the catalogue before publishing the corresponding change."

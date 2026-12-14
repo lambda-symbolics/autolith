@@ -32,7 +32,7 @@
 (-> world-mux--send-outcome (world-mux-connection integer list &key (:after (option function)) (:ready-p boolean)) null)
 (defun world-mux--send-outcome (connection identifier outcome &key after ready-p)
   "Queue one response and mark successful hello admission under the same mutex."
-  (let ((item (world-mux--output-item connection (list* :reply :id identifier outcome) after)))
+  (let ((item (world-mux--output-item (list* :reply :id identifier outcome) after)))
     (with-lock-held ((world-mux-connection-lock connection))
       (unless (world-mux-connection-draining-p connection)
         (if (world-mux--enqueue-output connection (list item) :control-p t)
@@ -133,7 +133,7 @@ On unexpected physical loss, call UNEXPECTED-LOSS-FUNCTION before ordinary clean
          (cursor     (or ready-cursor (getf cut :cursor)))
          (accepted   nil))
     (setf (world-mux-route-epoch route) (getf cut :epoch))
-    (let ((items (mapcar (lambda (packet) (world-mux--output-item connection packet))
+    (let ((items (mapcar #'world-mux--output-item
                          (append
                           (list (list :reply :id (world-mux-route-request-id route) :result cut))
                           (loop for row in replay
@@ -168,10 +168,10 @@ On unexpected physical loss, call UNEXPECTED-LOSS-FUNCTION before ordinary clean
                           (world-mux-connection-draining-p connection))))
         (flet ((encode (payload)
                  "Build the bounded terminal frame for ROUTE."
-                 (world-mux--output-item connection
-                                         (world-mux--route-event route ':subscription-closed
-                                                                 :cursor (max (or cursor 0) (world-mux-route-cursor route))
-                                                                 :data   payload))))
+                 (world-mux--output-item
+                  (world-mux--route-event route ':subscription-closed
+                                         :cursor (max (or cursor 0) (world-mux-route-cursor route))
+                                         :data   payload))))
           (let* ((small (list :reason reason))
                  (item  (handler-case (encode (if data (append small (list :data data)) small))
                           (world-frame-error () (encode small)))))
@@ -205,10 +205,10 @@ if the retirement event cannot fit."
          t)
         (t
          (let ((item (handler-case
-                         (world-mux--output-item connection
-                                                 (world-mux--route-event route topic :cursor       cursor
-                                                                                     :data         data
-                                                                                     :operation-id operation-id))
+                          (world-mux--output-item
+                           (world-mux--route-event route topic :cursor      cursor
+                                                              :data         data
+                                                              :operation-id operation-id))
                        (world-frame-error () nil))))
            (if (and item (world-mux--enqueue-route route (list item)))
                (progn (setf (world-mux-route-cursor route) cursor) t)
@@ -419,12 +419,12 @@ if the retirement event cannot fit."
                                                      :details (list :diagnostic-id (daemon-random-token))))))))
            (when outcome
              (let* ((item (handler-case
-                              (world-mux--output-item connection (list* :reply :id identifier outcome) after)
+                              (world-mux--output-item (list* :reply :id identifier outcome) after)
                             (world-frame-error ()
                               (setf post-enqueue nil
                                     outcome      (world-mux--public-error ':internal-error
                                                                           "The world response could not be encoded."))
-                              (world-mux--output-item connection (list* :reply :id identifier outcome) after)))))
+                              (world-mux--output-item (list* :reply :id identifier outcome) after)))))
                (world-mux--settle-server connection handle outcome)
                (setf handle nil)
                (with-lock-held ((world-mux-connection-lock connection))
@@ -528,9 +528,8 @@ if the retirement event cannot fit."
 (-> world-mux--server-read (world-mux-connection) null)
 (defun world-mux--server-read (connection)
   "Run the sole server reader. Enforce increasing request IDs and queue application work for request workers."
-  (let* ((*world-frame-keywords* (world-mux-connection-wire-table connection))
-         (stream                 (world-mux-connection-stream connection))
-         (hello                  (world-frame-read stream)))
+  (let* ((stream (world-mux-connection-stream connection))
+         (hello  (world-frame-read stream)))
     (when hello
       (let ((identifier (world-mux--request-id hello))
             (accepted-p nil))
@@ -642,8 +641,7 @@ if the retirement event cannot fit."
         (setf (world-mux-connection-draining-p connection) t)
         (unless (world-mux-connection-reason connection)
           (if (and reconnect-id (world-mux-connection-physical-ready-p connection))
-              (let ((item (world-mux--output-item connection
-                                                 (list :goaway :reason ':checkpoint :reconnect-id reconnect-id))))
+              (let ((item (world-mux--output-item (list :goaway :reason ':checkpoint :reconnect-id reconnect-id))))
                 (setf (world-mux-connection-checkpoint-frame connection) (world-mux-item-payload item))
                 (world-mux--wake connection))
               (world-mux--stop-locked connection ':server-stopping)))))

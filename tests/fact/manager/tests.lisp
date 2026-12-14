@@ -37,8 +37,7 @@
                    (declare (ignore cursor operation-id))
                    (test-assert (eq candidate route) "only the originating route receives fact interaction events")
                    (when (member topic '(:interaction-opened :interaction-updated))
-                      (let ((*world-frame-keywords* (world-mux--wire-table)))
-                        (setf descriptor (world-frame-decode (world-frame-encode data)))))
+                     (setf descriptor (world-frame-decode (world-frame-encode data))))
                    t))
            (list 'application-interaction-await
                  (lambda (interaction)

@@ -38,7 +38,7 @@ The connection mutex must be held."
                  (< (hash-table-count (world-mux-connection-pending connection))
                     (+ *world-mux-request-limit* (if (eq method ':unsubscribe) *world-mux-control-limit* 0))))
       (world-mux-reject ':busy "The connection cannot admit another pending request."))
-    (let ((item (world-mux--output-item connection (list* method :id identifier fields))))
+    (let ((item (world-mux--output-item (list* method :id identifier fields))))
       (unless (world-mux--enqueue-output connection (list item) :control-p (eq method ':unsubscribe))
         (world-mux-reject ':busy "The world connection writer is full.")))
     (setf (world-mux-connection-request-counter connection) identifier
@@ -252,31 +252,30 @@ The connection mutex must be held."
 (-> world-mux--client-reader (world-mux-connection) null)
 (defun world-mux--client-reader (connection)
   "Run the sole client reader for hello, replies, replay and live events."
-  (let ((*world-frame-keywords* (world-mux-connection-wire-table connection)))
-    (handler-case
-        (loop
-          (multiple-value-bind (packet size) (world-frame-read (world-mux-connection-stream connection))
-            (unless packet (return))
-            (with-lock-held ((world-mux-connection-lock connection))
-              (when (world-mux-connection-reason connection) (return))
-              (cond
-                ((world-mux--reply-p packet)
-                 (world-mux--client-reply connection packet size))
-                ((world-mux--event-p packet)
-                 (world-mux--client-event connection packet size))
-                ((and (eq (first packet) ':goaway)
-                      (world-mux-connection-physical-ready-p connection)
-                      (world-mux--record-p (rest packet) '(:reason :reconnect-id) nil)
-                      (eq (getf (rest packet) :reason) ':checkpoint)
-                      (stringp (getf (rest packet) :reconnect-id)))
-                 (setf (world-mux-connection-reconnect-id connection) (getf (rest packet) :reconnect-id)
-                       (world-mux-connection-recovering-p connection) t)
-                 (world-mux--stop-locked connection ':checkpoint)
-                 (return))
-                (t
-                 (world-frame--fail ':syntax))))))
-      (world-frame-error () (world-mux--stop connection ':protocol-error))
-      (error () (world-mux--stop connection ':disconnected))))
+  (handler-case
+      (loop
+        (multiple-value-bind (packet size) (world-frame-read (world-mux-connection-stream connection))
+          (unless packet (return))
+          (with-lock-held ((world-mux-connection-lock connection))
+            (when (world-mux-connection-reason connection) (return))
+            (cond
+              ((world-mux--reply-p packet)
+               (world-mux--client-reply connection packet size))
+              ((world-mux--event-p packet)
+               (world-mux--client-event connection packet size))
+              ((and (eq (first packet) ':goaway)
+                    (world-mux-connection-physical-ready-p connection)
+                    (world-mux--record-p (rest packet) '(:reason :reconnect-id) nil)
+                    (eq (getf (rest packet) :reason) ':checkpoint)
+                    (stringp (getf (rest packet) :reconnect-id)))
+               (setf (world-mux-connection-reconnect-id connection) (getf (rest packet) :reconnect-id)
+                     (world-mux-connection-recovering-p connection) t)
+               (world-mux--stop-locked connection ':checkpoint)
+               (return))
+              (t
+               (world-frame--fail ':syntax))))))
+    (world-frame-error () (world-mux--stop connection ':protocol-error))
+    (error () (world-mux--stop connection ':disconnected)))
   (world-mux--stop connection ':disconnected))
 
 (-> world-mux--deliver (world-mux-route list) null)

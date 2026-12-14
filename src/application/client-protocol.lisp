@@ -17,35 +17,6 @@
     (:upload (:content) (:name :mime :resource-id :offset :more-p) t))
   "Application method declarations, including required fields, optional fields and mutation flags.")
 
-(defparameter *application-client-wire-keywords*
-  (append
-   '(:workspace :title :provider :model :effort :permission-mode :permission-modes
-     :keybinds :default :terminal-theme :compacting-p :annealing-progress :phase :completion-revision
-     :inbox-unread :fast-mode-p :git-branch :session-id :worked-seconds :compaction-limit :preview
-     :ask :auto :sandboxed :full-access :sandbox :full :turn-state :idle :cancelling
-     :running :usage :input :output :cached :context-used :context-limit :context-measured-p
-     :live-job-count :live-agent-count :goal :objective :mission :created-at :continuations :active :paused
-     :verified :blocked :exhausted :failed :complete :cancelled :plan :explanation :updated-at
-     :steps :text :pending :doing :done :pending-input :queued :steering :applying
-     :activities :interactions :child :working :job :items :name :label :documentation
-     :index :duration-ms :activity-age-ms :agent :assignment :request-count :current-tool
-     :current-tool-duration-ms :recent-tools :judgments :elapsed-ms
-     :group :options :value :source :scope :adjustable-p :reason :revision :type :state
-     :credential-stored-p :recently-verified-p :context-window :id :kind :description
-     :argument-schema :admitted-p :argument-hint :help :choices :aliases :list :any
-     :object :array :null :command :tool :lisp :empty :message :complete-p :primary :argument
-     :path :mention :parent-id :role :elapsed-seconds :artifacts :activity :conversation
-     :result :shell-logs :next-cursor :structured :total :next-offset :accepted :aborted
-     :completed :descendant-ids :encoding :mime :content :window :lines :bytes :uri
-     :total-lines :start-line :line-count :next-line :truncated-p :byte-offset :byte-count
-     :total-bytes :next-byte-offset :resource-id :size :accepts-empty-p :operation :records
-     :more-p :offset :active-submission-id :entries :submission-id :status
-     :start :stop :clear :reload :refresh :scheduled :starting :stopping :finished :turn-sequence)
-   (loop for setting in (settings-list)
-         when (setting-visible-p setting)
-           collect (setting-name setting)))
-  "Wire keywords for application records and public setting names.")
-
 ;;;; -- Portable Client Values --
 
 (define-condition application-client-unavailable (error)

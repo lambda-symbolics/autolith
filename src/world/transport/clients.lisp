@@ -2,27 +2,6 @@
 
 ;;;; -- Native Channel Service --
 
-(defparameter *world-channel-wire-keywords*
-  (append *application-interaction-wire-keywords*
-          '(:submit :text :uploads :steer-p :admitted :queued :steering :submission-id :pending-delivery
-            :cancel :target-operation-id :cancelled :cancelling :recall-input :input-id :recalled
-            :evaluate :source :evaluated :evaluation :evaluation-cancelled :forms :restart :restart-value
-            :succeeded-p :sections :output :values :accepted-p :answer-interaction :interaction-id :revision :action :value
-            :state :history :streams :transcript :work-started :work-finished :navigate :detach :prefill
-            :pending-input :applying
-            :interaction-opened :interaction-updated :interaction-settled :operation-id :outcome :idle-p
-            :submission :message :lisp :native-lisp :client-operation :client-work :done :failed :kind :topic :data :cursor
-            :prompt :queue :fresh :resumed :reset-required :record-sequence :snapshot :epoch
-            :approves-p :evaluates-p :watches-p :protected-interactions :interactions :approvals :form
-            :start-onboarding :started :unavailable :onboarding :title :content :page-id :page-version :index :count :introduction
-            :stage :input :result :failed :cancelled :body :spans :style :text :url
-            :plain :strong :brand :dim :user :lisp-prompt :code :success
-            :lambda-logo-1 :lambda-logo-2 :lambda-logo-3 :lambda-logo-4 :lambda-logo-5 :lambda-logo-6
-            :hint :exercise :kind :action :alternate :skip :actions :id :label :answer-schema
-            :schema :type :string :max-length :null :false :help :next :demo :settings :authenticate
-            :skip-authentication :skip-page :back :refuse :cancel))
-  "Wire vocabulary for channel subscriptions and submission controls.")
-
 (-> world-mux--check-channel-subscription (t list) null)
 (defun world-mux--check-channel-subscription (route fields)
   "Require negotiated dialog and evaluator capabilities for the requested grants."
