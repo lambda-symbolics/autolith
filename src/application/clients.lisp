@@ -627,7 +627,8 @@
                  (push route (client-hub-routes hub))
                  (application-interactions-admission-changed-locked application)
                  t)
-            (unless committed-p (world-mux-payload-discard route))))))))
+            (when (and reference (not committed-p))
+              (world-mux-payload-discard route :identifier (getf reference :payload-id)))))))))
 
 (-> application-client-subscribe
     (application &key (:route t) (:epoch t) (:cursor t) (:commit-function function)) boolean)

@@ -55,7 +55,7 @@
   (received-cursor 0)
   (queue (make-world-mux-queue))
   cut
-  payload
+  payloads
   ready-p
   received-ready-p
   received-closed-p

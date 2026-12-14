@@ -309,7 +309,8 @@ The connection mutex must be held."
            (setf (world-mux-route-epoch route) (getf cut :epoch)
                  (world-mux-route-cursor route) (getf cut :cursor)))))
       (:event
-       (let* ((fields (rest packet))
+       (let* ((packet (world-mux-payload-hydrate-event route packet))
+              (fields (rest packet))
               (topic  (getf fields :topic)))
          (case topic
            (:subscription-ready
@@ -644,7 +645,7 @@ on successive connections. Compare the returned scope with the old one before qu
     (unless (and (stringp host) (typep port '(integer 1 65535)))
       (world-mux-reject ':invalid-arguments "Invalid world endpoint."))
     (let ((connection (make-world-mux-connection :endpoint   (copy-list endpoint)
-                                               :capabilities (adjoin ':payload-hydration capabilities)))
+                                               :capabilities (adjoin ':payload-events (adjoin ':payload-hydration capabilities))))
           (socket     nil))
       (unwind-protect
            (with-lock-held ((world-mux-connection-lock connection))

@@ -154,7 +154,8 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
                        (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result state))))
                    (setf finished-p t)
                    state)
-              (when (and captured-p (not finished-p)) (world-mux-payload-discard route))))))
+              (when (and captured-p (not finished-p))
+                (world-mux-payload-discard route :identifier (getf (getf state :payload-reference) :payload-id)))))))
       (:answer-interaction
        (application-client--check-fields fields '(:interaction-id :revision :action :value :operation-id))
        (unless (and (non-empty-string-p (getf fields :interaction-id))
