@@ -38,7 +38,7 @@
                         :documentation "False only when the request could not have executed."))
   (:documentation "A world request interrupted without a reply."))
 
-(-> world-mux-reject (keyword string &optional t) nil)
+(-> world-mux-reject (symbol string &optional t) nil)
 (defun world-mux-reject (code message &optional details)
   "Refuse a request with a stable code and public recovery data."
   (error 'world-mux-request-error :code code :message message :details details))
@@ -113,6 +113,25 @@ optional fields, and whether the method can change state.")
        (loop for (key) on fields by #'cddr
              always (or (member key required) (member key optional)))))
 
+(-> world-mux--response-record-p (t list) boolean)
+(defun world-mux--response-record-p (fields required)
+  "Recognize extensible records with unique wire names and every REQUIRED key."
+  (and (proper-list-p fields)
+       (evenp (length fields))
+       (let ((seen (make-hash-table :test #'equal)))
+         (loop for (key) on fields by #'cddr
+               always (and (world-frame-name-p key)
+                           (not (gethash (symbol-name key) seen))
+                           (setf (gethash (symbol-name key) seen) t))))
+       (loop for key in required always (not (null (get-properties fields (list key)))))))
+
+(-> world-mux--extension-p (list) boolean)
+(defun world-mux--extension-p (packet)
+  "Recognize unsupported packets with well-formed record fields."
+  (and (world-frame-name-p (first packet))
+       (not (member (first packet) '(:reply :event :goaway)))
+       (world-mux--response-record-p (rest packet) nil)))
+
 (-> world-mux--request-id (list) (option (integer 1 #xffffffffffffffff)))
 (defun world-mux--request-id (packet)
   "Extract a uniquely attributable positive request ID even from a malformed request."
@@ -128,6 +147,9 @@ optional fields, and whether the method can change state.")
          (row    (and (keywordp method) (world-mux--method-row method)))
          (fields (nthcdr 3 packet)))
     (unless row
+      (unless (and (world-frame-name-p method)
+                   (world-mux--response-record-p fields nil))
+        (world-mux-reject ':invalid-arguments "Invalid world request fields."))
       (world-mux-reject ':unsupported "Unsupported world method."))
     (destructuring-bind (name required optional &optional mutation-p) row
       (declare (ignore name))
@@ -153,27 +175,29 @@ optional fields, and whether the method can change state.")
 
 (-> world-mux--reply-p (list) boolean)
 (defun world-mux--reply-p (packet)
-  "Recognize a reply with exactly one outcome."
+  "Recognize extensible replies with exactly one outcome."
   (let ((fields (rest packet)))
     (and (eq (first packet) ':reply)
-         (world-mux--request-id packet)
-         (or (world-mux--record-p fields '(:id :result) nil)
-             (and (world-mux--record-p fields '(:id :error) nil)
-                  (let ((failure (getf fields :error)))
-                    (and (world-mux--record-p failure '(:code :message) '(:details))
-                         (keywordp (getf failure :code))
-                         (stringp (getf failure :message)))))))))
+         (world-mux--response-record-p fields '(:id))
+         (typep (getf fields :id) '(integer 1 #xffffffffffffffff))
+         (let ((result-p (not (null (get-properties fields '(:result)))))
+               (error-p  (not (null (get-properties fields '(:error))))))
+           (and (not (eq result-p error-p))
+                (or result-p
+                    (let ((failure (getf fields :error)))
+                      (and (world-mux--response-record-p failure '(:code :message))
+                           (world-frame-name-p (getf failure :code))
+                           (stringp (getf failure :message))))))))))
 
 (-> world-mux--event-p (list) boolean)
 (defun world-mux--event-p (packet)
-  "Recognize an event routed by subscription identity."
+  "Recognize extensible events routed by subscription identity."
   (let ((fields (rest packet)))
     (and (eq (first packet) ':event)
-         (world-mux--record-p fields '(:subscription-id :epoch :cursor :topic :data)
-                              '(:channel-id :operation-id))
+         (world-mux--response-record-p fields '(:subscription-id :epoch :cursor :topic :data))
          (stringp (getf fields :subscription-id))
          (stringp (getf fields :epoch))
          (typep (getf fields :cursor) '(integer 0 #xffffffffffffffff))
-         (keywordp (getf fields :topic))
+         (world-frame-name-p (getf fields :topic))
          (or (not (get-properties fields '(:channel-id))) (stringp (getf fields :channel-id)))
          (or (not (get-properties fields '(:operation-id))) (stringp (getf fields :operation-id))))))

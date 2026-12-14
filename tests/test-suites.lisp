@@ -783,6 +783,7 @@
   test-client-subscription-closure-wakes-waiter
   test-client-protocol-frames
   test-client-protocol-mux
+  test-client-protocol-skew
   test-client-protocol-checkpoint-output
   test-independent-client-loopback)
 

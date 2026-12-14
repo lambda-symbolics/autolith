@@ -154,18 +154,17 @@ The connection mutex must be held."
   "Validate the cut for the requested route, epoch and cursor."
   (let ((channel-p       (world-mux-route-channel-id route))
         (requested-epoch (world-mux-route-requested-epoch route)))
-    (and (world-mux--record-p cut
-                              (if channel-p
-                                  '(:status :epoch :cursor :snapshot :record-sequence :judgments)
-                                  '(:status :epoch :cursor :snapshot :record-sequence))
-                              (if channel-p '(:interactions :state) '(:interactions)))
+    (and (world-mux--response-record-p
+          cut (if channel-p
+                  '(:status :epoch :cursor :snapshot :record-sequence :judgments)
+                  '(:status :epoch :cursor :snapshot :record-sequence)))
          (non-empty-string-p (getf cut :epoch))
          (typep (getf cut :cursor) '(integer 0 #xffffffffffffffff))
          (typep (getf cut :record-sequence) '(integer 0 #xffffffffffffffff))
          (or (not channel-p)
              (let ((judgments (getf cut :judgments)))
                (and (proper-list-p judgments)
-                    (every (lambda (row) (plist-schema-p row :keyword-keys-p t)) judgments))))
+                    (every (lambda (row) (world-mux--response-record-p row nil)) judgments))))
          (let ((snapshot (getf cut :snapshot)))
            (case (getf cut :status)
              (:resumed
@@ -175,10 +174,10 @@ The connection mutex must be held."
                    (listp (getf cut :interactions))
                    (or (not channel-p)
                        (let ((state (getf cut :state)))
-                         (and (consp state) (plist-schema-p state :keyword-keys-p t))))))
+                         (and (consp state) (world-mux--response-record-p state nil))))))
              ((:fresh :reset-required)
               (and (eq (getf cut :status) (if requested-epoch ':reset-required ':fresh))
-                   (consp snapshot) (plist-schema-p snapshot :keyword-keys-p t)
+                   (consp snapshot) (world-mux--response-record-p snapshot nil)
                    (not (get-properties cut '(:interactions :state)))))
              (otherwise
               nil))))))
@@ -186,8 +185,9 @@ The connection mutex must be held."
 (-> world-mux--client-reply (world-mux-connection list integer) null)
 (defun world-mux--client-reply (connection packet size)
   "Resolve one pending call and enqueue a subscription cut before later events."
-  (let* ((identifier (third packet))
-         (outcome    (nthcdr 3 packet))
+  (let* ((identifier (getf (rest packet) :id))
+         (outcome    (multiple-value-bind (key value) (get-properties (rest packet) '(:result :error))
+                       (list key value)))
          (ticket     (gethash identifier (world-mux-connection-pending connection))))
     (unless ticket (world-frame--fail ':syntax))
     (when-let ((route (world-mux-ticket-route ticket)))
@@ -230,14 +230,13 @@ The connection mutex must be held."
                      (:subscription-closed
                       (let ((data (getf fields :data)))
                         (and (world-mux-route-received-ready-p route)
-                             (world-mux--record-p data '(:reason) '(:data))
-                             (keywordp (getf data :reason))
+                             (world-mux--response-record-p data '(:reason))
+                             (world-frame-name-p (getf data :reason))
                              (>= cursor (world-mux-route-received-cursor route)))))
                      (otherwise
                        (and (or (world-mux-route-received-ready-p route)
                                 (eq (getf (world-mux-route-cut route) :status) ':resumed))
-                            (> cursor (world-mux-route-received-cursor route))
-                            (member topic (world-mux-route-topics route))))))
+                            (> cursor (world-mux-route-received-cursor route))))))
         (world-frame--fail ':syntax))
       (case topic
         (:subscription-ready
@@ -265,13 +264,16 @@ The connection mutex must be held."
                (world-mux--client-event connection packet size))
               ((and (eq (first packet) ':goaway)
                     (world-mux-connection-physical-ready-p connection)
-                    (world-mux--record-p (rest packet) '(:reason :reconnect-id) nil)
+                    (world-mux--response-record-p (rest packet) '(:reason :reconnect-id))
                     (eq (getf (rest packet) :reason) ':checkpoint)
                     (stringp (getf (rest packet) :reconnect-id)))
                (setf (world-mux-connection-reconnect-id connection) (getf (rest packet) :reconnect-id)
                      (world-mux-connection-recovering-p connection) t)
                (world-mux--stop-locked connection ':checkpoint)
                (return))
+              ((and (world-mux-connection-physical-ready-p connection)
+                    (world-mux--extension-p packet))
+               nil)
               (t
                (world-frame--fail ':syntax))))))
     (world-frame-error () (world-mux--stop connection ':protocol-error))
@@ -301,8 +303,9 @@ The connection mutex must be held."
            (:subscription-closed
             nil)
            (otherwise
-            (when-let ((callback (world-mux-route-event-function route)))
-              (funcall callback packet))))
+            (when (member topic (world-mux-route-topics route))
+              (when-let ((callback (world-mux-route-event-function route)))
+                (funcall callback packet)))))
          (with-lock-held ((world-mux-connection-lock connection))
            (setf (world-mux-route-cursor route) (getf fields :cursor))
            (case topic
@@ -447,7 +450,7 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
          (hello     (world-mux--ticket-result connection ticket))
          (server-id (or (getf old :server-id) (getf (world-mux-connection-endpoint connection) :server-id)))
          (reconnect (world-mux-connection-reconnect-id connection)))
-    (unless (and (plist-schema-p hello :keyword-keys-p t)
+    (unless (and (world-mux--response-record-p hello nil)
                  (eql (getf hello :version) 1)
                  (stringp (getf hello :server-id))
                  (stringp (getf hello :operation-scope))

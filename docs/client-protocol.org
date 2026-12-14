@@ -37,7 +37,16 @@ are an empty array, false and null.
 Reject lengths outside 1 to 8,388,608 octets before allocating the payload.
 Count each list and atom as one value. The limits are 262,144 values and a
 maximum depth of 64. The outer list has depth zero. Close the connection on
-an invalid frame, including invalid UTF-8 or an unknown keyword.
+an invalid frame, including invalid UTF-8 or an invalid keyword spelling.
+
+Treat unfamiliar keywords as opaque names within each frame. After the
+handshake, ignore unsupported packet types if the fields form a valid
+record. Accept extra fields in replies and events. Reject duplicate keys.
+For events on unrequested topics, validate the route and advance the cursor
+in delivery order without calling the frontend.
+
+For unsupported methods, return =:unsupported= with the request ID. Reject
+extra fields in requests for known methods with =:invalid-arguments=.
 
 * Handshake and requests
 

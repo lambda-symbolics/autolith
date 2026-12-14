@@ -62,7 +62,7 @@
          (resume       (getf fields :operation-scope)))
     (unless (and (listp versions) (member 1 versions :test #'eql))
       (world-mux-reject ':version-mismatch "The client must offer world protocol version 1."))
-    (unless (and (listp capabilities) (every #'keywordp capabilities)
+    (unless (and (listp capabilities) (every #'world-frame-name-p capabilities)
                  (or (not (get-properties fields '(:client-pid)))
                      (typep (getf fields :client-pid) '(integer 1)))
                  (or (not (get-properties fields '(:operation-scope)))

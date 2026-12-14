@@ -69,6 +69,15 @@
   (when (world-frame--keyword-name-p name)
     (values (find-symbol (if (some #'lower-case-p name) (string-upcase name) name) '#:keyword))))
 
+(-> world-frame-name-p (t) boolean)
+(defun world-frame-name-p (value)
+  "Return true for keywords and canonical uninterned wire names."
+  (and (symbolp value)
+       (or (keywordp value)
+           (and (null (symbol-package value))
+                (world-frame--keyword-name-p (symbol-name value))
+                (notany #'lower-case-p (symbol-name value))))))
+
 (-> world-frame-rational-p (t) boolean)
 (defun world-frame-rational-p (value)
   "Return true if VALUE is a rational with frame-sized components."
@@ -127,16 +136,21 @@
             (arithmetic-error ()
               nil)))))))
 
-(-> world-frame--atom (string) t)
-(defun world-frame--atom (token)
-  "Parse TOKEN as a boolean, a keyword, an integer, a ratio or a float."
+(-> world-frame--atom (string hash-table) t)
+(defun world-frame--atom (token names)
+  "Parse TOKEN as a scalar. Reuse unfamiliar names from the frame-local NAMES table."
   (cond
     ((string-equal token "nil")
      nil)
     ((string-equal token "t")
      t)
     ((and (plusp (length token)) (char= (char token 0) #\:))
-     (or (world-frame--keyword (subseq token 1)) (world-frame--fail ':keyword)))
+     (let ((name (subseq token 1)))
+       (unless (world-frame--keyword-name-p name) (world-frame--fail ':keyword))
+       (let ((canonical (nstring-upcase name)))
+         (or (gethash canonical names)
+             (find-symbol canonical '#:keyword)
+             (setf (gethash canonical names) (make-symbol canonical))))))
     (t
      (when (> (length token) 160) (world-frame--fail ':syntax))
      (let ((slash (position #\/ token)))
@@ -152,7 +166,8 @@
   "Parse one bounded data form from SOURCE."
   (let ((index 0)
         (count 0)
-        (size  (length source)))
+        (size  (length source))
+        (names (make-hash-table :test #'equal)))
     (labels ((peek ()
                "Return the next character, or NIL at the end of SOURCE."
                (and (< index size) (char source index)))
@@ -252,7 +267,7 @@
                                   while (and character (not (space-p character))
                                              (not (find character '(#\( #\) #\"))))
                                   do (incf index))
-                            (world-frame--atom (subseq source start index)))))))
+                            (world-frame--atom (subseq source start index) names))))))
                  (if structured-p
                      (cond
                        ((null value)
@@ -401,6 +416,11 @@
                     (loop for character across name do (emit-character (char-downcase character)))))
                  ((member t nil)
                   (emit-text (if value "t" "nil")))
+                 (symbol
+                  (unless (world-frame-name-p value) (world-frame--fail ':keyword))
+                  (emit-character #\:)
+                  (loop for character across (symbol-name value)
+                        do (emit-character (char-downcase character))))
                  (rational
                   (unless (world-frame-rational-p value)
                     (world-frame--fail ':number))
