@@ -342,6 +342,19 @@
                                                       (setf (gethash field request) "unsupported")))))
                       (test-assert (null (getf changed :stall))
                                    (format nil "changing the final ~A makes the mapping unknown" field))))
+                   (dolist (change '(:missing-instructions :reordered-input))
+                     (let ((changed
+                             (project "third temporary tail"
+                                      :change (lambda (request)
+                                                (ecase change
+                                                  (:missing-instructions
+                                                   (remhash "instructions" request))
+                                                  (:reordered-input
+                                                   (let ((input (copy-seq (json-get request "input"))))
+                                                     (rotatef (aref input 0) (aref input 1))
+                                                     (setf (gethash "input" request) input))))))))
+                       (test-assert (null (getf changed :stall))
+                                    (format nil "Changing the final request (~A) makes the durable mapping unknown." change))))
                    (let* ((message
                             (json-object "type" "message" "role" "assistant"
                                          "content" (json-array (json-object "type" "output_text" "text" "Source"

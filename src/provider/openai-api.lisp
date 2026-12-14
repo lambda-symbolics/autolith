@@ -254,20 +254,26 @@ implicit policy every possible lookup ending is at or before the selected end."
           (values (provider-request-object provider sibling tools) items))
         (values nil nil))))
 
-(-> openai-api--cache-mapped-p (json-object json-object (integer 1)) boolean)
-(defun openai-api--cache-mapped-p (durable final end)
-  "Require the durable encoding to equal FINAL through END, with the same header."
+(-> openai-api--cache-mapped-p (json-object list (integer 1)) boolean)
+(defun openai-api--cache-mapped-p (durable wire end)
+  "Compare the durable encoding with final WIRE fingerprints through END."
   (let ((stable (json-get durable "input"))
-        (input  (json-get final "input")))
+        (items  (getf wire :items))
+        (fields (getf wire :fields)))
     (and (provider-cache-wire--array-p stable)
          (= (length stable) end)
+         (<= end (length items))
          (loop for item across stable
-               for index from 0
-               always (string= (json-encode item) (json-encode (aref input index))))
+               for fingerprint in items
+               always (equal (provider-cache-prefix--entry item) fingerprint))
          ;; Mission headroom may change the output limit after the projection.
          (loop for field in '("model" "instructions" "tools" "tool_choice" "stream" "store"
                               "parallel_tool_calls" "prompt_cache_key")
-               always (string= (json-encode (json-get durable field)) (json-encode (json-get final field)))))))
+               for entry = (assoc field fields :test #'equal)
+               always (multiple-value-bind (value present-p) (gethash field durable)
+                        (if present-p
+                            (and entry (equal (provider-cache-prefix--entry value) (rest entry)))
+                            (null entry)))))))
 
 (defmethod provider-cache-stall-evidence
     ((provider openai-api-provider) (request hash-table) wire &key conversation credentials)
@@ -287,8 +293,7 @@ implicit policy every possible lookup ending is at or before the selected end."
                     (options    (cl-llm-provider-api:wire-request-options projection)))
                (multiple-value-bind (durable items)
                    (openai-api--cache-durable-request provider projection (getf *provider-context-request* :tools))
-                 (when (and (<= end (length (getf wire :items)))
-                            durable (openai-api--cache-mapped-p durable request end))
+                 (when (and durable (openai-api--cache-mapped-p durable wire end))
                    (let ((history (mapcar #'provider-cache-prefix--entry items)))
                      (list :state       ':mapped
                            :policy      policy
