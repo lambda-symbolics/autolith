@@ -79,41 +79,6 @@ in use, and competing leases."
       (application-input-controller--request-active-turn-cancellation controller :pause-queued-work-p t)))
   nil)
 
-(-> application--standalone-deletion-ready-p (application) boolean)
-(defun application--standalone-deletion-ready-p (application)
-  "Return whether replacing APPLICATION's runtime would leave no unrelated work.
-
-Permit the invoking local command on its own main thread, but refuse a provider
-turn, external work on another thread, pending input, and live asynchronous jobs."
-  (let ((controller   (application-input-controller application))
-        (orchestrator (application--task-orchestrator application)))
-    (and (or (null orchestrator)
-             (zerop (task-orchestrator-session-live-count orchestrator)))
-         (or (null controller)
-             (with-lock-held ((application-input-controller-lock controller))
-               (and (every #'deque-empty-p (application-input-controller--queues controller))
-                    (or (not (application-input-controller-active-p controller))
-                        (and (eq (current-thread) (application-input-controller-main-thread controller))
-                             (member (application-input-controller-active-work-kind controller)
-                                     '(:lisp :native-lisp :client-work))
-                             t))))))))
-
-(-> application--resume-deletion-inbox (application string) application)
-(defun application--resume-deletion-inbox (application identifier)
-  "Claim the inbox identified by IDENTIFIER and install it in APPLICATION."
-  (multiple-value-bind (conversation lease acquired-p)
-      (application--conversation-load-owned
-       application (application-configuration application) identifier)
-    (let ((completed-p nil))
-      (unwind-protect
-           (prog1
-               (application--install-owned-conversation
-                application conversation :conversation-lease lease :deletion-inbox-p t)
-             (setf completed-p t))
-        (unless completed-p
-          (when acquired-p
-            (conversation-lease-release lease)))))))
-
 (-> application--delete-current-channel (application string) null)
 (defun application--delete-current-channel (application identifier)
   "Move the invoking client outside IDENTIFIER's subtree, then remove it safely."
@@ -122,17 +87,9 @@ turn, external work on another thread, pending input, and live asynchronous jobs
          (destination (and inbox (channel-identifier inbox))))
     (unless destination
       (error 'configuration-error :message "There is no inbox to move to; nothing was deleted."))
-    (cond
-      (*application-client-route*
-       (application--handoff-channel-deletion application identifier destination))
-      ((application-clients-attached-p application)
-       (channel--busy identifier "(delete)" :state ':attached))
-      ((not (application--standalone-deletion-ready-p application))
-       (channel--busy identifier "(delete)" :state ':running))
-      (t
-       ;; Claim the inbox before retiring the previous runtime.
-       (application--resume-deletion-inbox application destination)
-       (application--delete-channel application identifier))))
+    (when (and (null *application-client-route*) (application-clients-attached-p application))
+      (channel--busy identifier "(delete)" :state ':attached))
+    (application--handoff-channel-deletion application identifier destination))
   nil)
 
 (define-application-command application--builtin-delete-command

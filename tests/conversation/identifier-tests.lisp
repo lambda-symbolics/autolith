@@ -267,7 +267,7 @@ match a new library version is never the correct repair."
        (lambda ()
          (let ((old (conversation-load identity)))
            (conversation-append-user-message old "old writer")
-           (conversation-picker-search-close old))))
+           (conversation-picker-search-find (conversation-pathname old)))))
       (test-assert
        (and (equal (conversation-picker-search-index-messages
                     (conversation-picker-search-find identity))
@@ -321,7 +321,7 @@ match a new library version is never the correct repair."
            (conversation-append-user-message conversation "archived")
            (conversation-append-summary conversation (make-continuation :intent "checkpoint"))
            (conversation-append-user-message conversation "active")
-           (conversation-picker-search-close conversation)))
+           (conversation-picker-search-find (conversation-pathname conversation))))
         (let* ((identity (conversation-pathname conversation))
                (anchor   (conversation-context-anchors-pathname identity))
                (lock     (conversation-picker-source-lock-pathname identity))

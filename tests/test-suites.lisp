@@ -901,10 +901,8 @@
 
 (define-test-suite channel-deletion
   test-delete-channel-targets
-  test-delete-channel-standalone
   test-delete-channel-hosted
-  test-delete-channel-hosted-refusals
-  test-delete-channel-standalone-refusals)
+  test-delete-channel-hosted-refusals)
 
 (define-test-suite application-command
   test-application-grouped-settings
@@ -1544,8 +1542,6 @@
   test-working-directory-switch
   test-application-busy-conversation-resume
   test-application-fresh-conversation-lease-collision
-  test-application-tool-runtime-lifecycle
-  test-application-conversation-switch-mcp-sharing
   test-application-conversation-input-history
   test-application-runtime-replacement-transactions
   test-application-runtime-retirement-failures

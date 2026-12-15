@@ -2639,13 +2639,13 @@ process without releasing the lease, exercising kernel cleanup."
              (test-assert
               (null (conversation-picker-search-read pathname))
               "searchable appends leave the sidecar stale for on-demand rebuilding")
-             (conversation-picker-search-close conversation)
+             (conversation-picker-search-find (conversation-pathname conversation))
              (let ((index (conversation-picker-search-read pathname)))
                (test-assert
                 (and index
                      (equal (conversation-picker-search-index-messages index)
                             expected))
-                "closing publishes only chronological visible messages"))
+                "the search publishes only chronological visible messages"))
              (multiple-value-bind (index scan-count)
                  (find-with-scan-count)
                (test-assert
@@ -3032,9 +3032,9 @@ process without releasing the lease, exercising kernel cleanup."
     (unwind-protect
          (progn
            (conversation-append-user-message conversation "temporary")
-           (conversation-picker-search-close conversation)
+           (conversation-picker-search-find (conversation-pathname conversation))
            (test-assert (every #'probe-file sidecars)
-                        "appending and closing publish all picker sidecars")
+                        "appending and searching publish all picker sidecars")
            (snapshot-write (merge-pathnames "image.sexp" image-root)
                            '(:image))
            (snapshot-write (merge-pathnames "task/result.sexp" task-root)

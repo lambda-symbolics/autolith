@@ -44,14 +44,6 @@ Durable catalogues and channel writer leases are shared across selections."
           (merge-pathnames (format nil "~A/" *world-image-selection*) root))
         root)))
 
-(-> application-world-terminal-sync-conversation (application) null)
-(defun application-world-terminal-sync-conversation (application)
-  "Notify the host of a change to the active conversation for APPLICATION."
-  (application-mission-schedules-notify application)
-  (when-let ((server (application-world-server application)))
-    (world-server-note-child-activities server))
-  nil)
-
 (-> application-world-terminal-paused-p (application) boolean)
 (defun application-world-terminal-paused-p (application)
   "Return true when APPLICATION is deliberately holding queued work."

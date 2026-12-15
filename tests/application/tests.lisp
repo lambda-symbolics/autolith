@@ -3834,7 +3834,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> test-application-busy-conversation-resume () null)
 (defun test-application-busy-conversation-resume ()
-  "Test resume claims ownership before crash repair can mutate a transcript."
+  "Test that a load claims the conversation before the crash repair can change the transcript."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
          (current
@@ -3875,18 +3875,19 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (test-assert
                  (handler-case
                      (progn
-                       (application-resume-conversation
+                       (application--conversation-load-owned
                         application
+                        configuration
                         (conversation-identifier target))
                        nil)
                    (conversation-in-use ()
                      t))
-                 "resume refuses a conversation owned by another process")
+                 "the load refuses a conversation owned by another process")
                 (test-assert
                  (equal
                   before
                   (application-tests--conversation-records target))
-                 "busy resume does not append interrupted-call repair")))))
+                 "the refused load does not append the repair of the interrupted call")))))
       (when application
         (application-release-conversation-lease application))
       (when (and current-lease
@@ -3933,164 +3934,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                             (conversation-pathname conversation))))
                          "fresh ownership skips a leased empty identifier")
                     (conversation-lease-release lease)))))))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  nil)
-
-(-> test-application-tool-runtime-lifecycle () null)
-(defun test-application-tool-runtime-lifecycle ()
-  "Test that conversation switching replaces the tool runtimes."
-  (let* ((configuration    (test-configuration))
-         (root             (test-configuration-root configuration))
-         (registry         (make-instance 'tool-registry))
-         (runtime-identity (list ':application-runtime))
-         (close-count      0))
-    (unwind-protect
-         (let* ((first-conversation
-                  (conversation-create configuration
-                                       :identifier "runtime-first"))
-                (second-conversation
-                  (conversation-create configuration
-                                       :identifier "runtime-second"))
-                (provider    (provider-create configuration))
-                (tool
-                  (make-instance
-                   'tool-test-runtime-tool
-                   :namespace        "test"
-                   :name             "runtime"
-                   :description      "Exercise application runtime cleanup."
-                   :parameters       (tool-object-schema (json-object) nil)
-                   :runtime-identity runtime-identity
-                   :close-function   (lambda () (incf close-count))))
-                (application nil))
-           (tool-registry-register registry tool)
-           (setf registry (task-augment-tool-registry registry))
-           (setf application
-                 (make-instance
-                  'application
-                  :configuration configuration
-                  :conversation  first-conversation
-                  :provider      provider
-                  :tool-registry registry
-                  :worker        nil
-                  :agent         (agent-create :configuration configuration
-                                               :provider      provider
-                                               :conversation  first-conversation
-                                               :tool-registry registry
-                                               :worker        nil)
-                  :ui            nil))
-           (let ((old-registry registry)
-                 (old-orchestrator
-                   (application--task-orchestrator application)))
-             (application-install-conversation application second-conversation)
-             (let ((new-registry
-                     (application-tool-registry application))
-                   (new-orchestrator
-                     (application--task-orchestrator application)))
-               (test-assert
-                (= close-count 1)
-                "switching conversations closes retired background runtimes")
-               (test-assert
-                (and
-                 (eq (application-conversation application)
-                     second-conversation)
-                 (not (eq new-registry old-registry))
-                 (eq (agent-tool-registry
-                      (application-agent application))
-                     new-registry))
-                "conversation switching installs a fresh registry and agent")
-               (test-assert
-                (and old-orchestrator
-                     new-orchestrator
-                     (not (eq old-orchestrator new-orchestrator))
-                     (eq
-                      (job-pool-lifecycle-state (task-orchestrator-execution-pool old-orchestrator))
-                      ':closed)
-                     (eq
-                      (job-pool-lifecycle-state (task-orchestrator-execution-pool new-orchestrator))
-                      ':open))
-                "conversation switching retires and replaces task runtimes")
-               (tool-registry-close-runtime-state new-registry)
-               (test-assert
-                (conversation-lease-matches-p
-                 (application-conversation-lease application)
-                 (conversation-identifier second-conversation))
-                "the active application owns its installed conversation"))))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  nil)
-
-(-> test-application-conversation-switch-mcp-sharing () null)
-(defun test-application-conversation-switch-mcp-sharing ()
-  "Test conversation switching keeps unchanged MCP connections and replaces changed ones."
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration))
-         (registrations (mcp--registry-snapshot))
-         (registries    nil))
-    (unwind-protect
-         (progn
-           (mcp--registry-restore nil)
-           (register-mcp-server
-            '(:name "switch-shared"
-              :transport (:type :stdio :command "/autolith-tests/no-such-mcp-server")
-              :startup-timeout-seconds 1)
-            :source ':user)
-           (let* ((registry     (application--create-tool-registry configuration))
-                  (manager      (mcp-tool-registry-manager registry))
-                  (runtime      (first (mcp-manager-runtimes manager)))
-                  (provider     (provider-create configuration))
-                  (conversation (conversation-create configuration :identifier "mcp-first"))
-                  (application
-                    (make-instance
-                     'application
-                     :configuration configuration
-                     :conversation  conversation
-                     :provider      provider
-                     :tool-registry registry
-                     :worker        nil
-                     :agent         (agent-create :configuration configuration
-                                                  :provider      provider
-                                                  :conversation  conversation
-                                                  :tool-registry registry
-                                                  :worker        nil)
-                     :ui            nil)))
-             (push registry registries)
-             (flet ((install (identifier)
-                      (application-install-conversation
-                       application (conversation-create configuration :identifier identifier))
-                      (push (application-tool-registry application) registries)
-                      (mcp-tool-registry-manager (application-tool-registry application))))
-               (test-assert (eq ':failed (mcp-server-runtime-state runtime))
-                            "the fixture server records its startup failure")
-               (test-assert (and (eq manager (install "mcp-second"))
-                                 (eq ':failed (mcp-server-runtime-state runtime)))
-                            "switching with unchanged MCP servers keeps their manager open")
-               (let ((current (application-tool-registry application)))
-                 (test-call-with-function-replacements
-                  (list (list 'application--load-goal
-                              (lambda (application)
-                                (declare (ignore application))
-                                (error "late conversation install failure"))))
-                  (lambda ()
-                    (test-assert (handler-case (progn (install "mcp-failed") nil)
-                                   (application-runtime-replacement-error () t))
-                                 "an injected install failure rolls the switch back")))
-                 (test-assert (and (eq current (application-tool-registry application))
-                                   (eq manager (mcp-tool-registry-manager current))
-                                   (eq ':failed (mcp-server-runtime-state runtime)))
-                              "a rolled back switch leaves the shared manager open and owned"))
-               (register-mcp-server
-                '(:name "switch-added"
-                  :transport (:type :stdio :command "/autolith-tests/no-such-mcp-server")
-                  :startup-timeout-seconds 1)
-                :source ':user)
-               (let ((replacement (install "mcp-third")))
-                 (test-assert (and replacement
-                                   (not (eq replacement manager))
-                                   (eq ':disconnected (mcp-server-runtime-state runtime)))
-                              "changed MCP servers get a new manager and close the old one")))))
-      (dolist (registry registries)
-        (handler-case (tool-registry-close-runtime-state registry)
-          (serious-condition () nil)))
-      (mcp--registry-restore registrations)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -4221,7 +4064,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> test-application-runtime-replacement-transactions () null)
 (defun test-application-runtime-replacement-transactions ()
-  "Test workspace and conversation switches prepare fresh runtimes atomically."
+  "Test that a workspace switch prepares a fresh runtime atomically."
   (let* ((configuration              (test-configuration))
          (root                       (test-configuration-root configuration))
          (workspace-one              (merge-pathnames "workspace-one/" root))
@@ -4231,7 +4074,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (old-close-count            0)
          (workspace-close-count      0)
          (workspace-resume-count     0)
-         (conversation-close-count   0)
          (old-registry
            (application-tests--replacement-registry
             "old"
@@ -4239,15 +4081,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (first-conversation
            (conversation-create configuration
                                 :identifier "runtime-transaction-first"))
-         (second-conversation
-           (conversation-create configuration
-                                :identifier "runtime-transaction-second"))
-         (third-conversation
-           (conversation-create configuration
-                                :identifier "runtime-transaction-third"))
-         (terminal                   (make-instance 'recording-terminal :columns 80))
-         (editor                     (line-editor-create :history-limit 4))
-         (ui                         (terminal-ui-create :terminal terminal :editor editor))
          (provider                   (provider-create configuration))
          (application
            (make-instance
@@ -4263,7 +4096,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           :conversation  first-conversation
                           :tool-registry old-registry
                           :worker        nil)
-            :ui            ui))
+            :ui            nil))
          (owned-registries           (list old-registry)))
     (ensure-directories-exist workspace-one)
     (ensure-directories-exist workspace-two)
@@ -4378,191 +4211,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   ':open)
                  (tool-registry-find
                   workspace-registry "transition" "workspace-new"))
-                "failed workspace preparation leaves the old application live"))
-            (let* ((conversation-registry
-                     (application-tests--replacement-registry
-                      "conversation-new"
-                      (lambda () (incf conversation-close-count))))
-                   (workspace-orchestrator
-                     (application--task-orchestrator application)))
-              (push conversation-registry owned-registries)
-              (conversation-append-user-message
-               second-conversation "second conversation history")
-              (terminal-ui-load-history ui '("workspace history"))
-              (terminal-ui-set-input ui "draft before install")
-              (test-call-with-function-replacements
-               (list
-                (list
-                 'application--create-tool-registry
-                 (lambda (configuration &key shared-mcp-manager mcp-pool)
-                   (declare (ignore configuration shared-mcp-manager mcp-pool))
-                   conversation-registry)))
-               (lambda ()
-                 (application-install-conversation
-                  application second-conversation)))
-              (let ((conversation-orchestrator
-                      (application--task-orchestrator application)))
-                (test-assert
-                 (and
-                  (= workspace-close-count 2)
-                  (eq (application-conversation application)
-                      second-conversation)
-                  (eq (application-tool-registry application)
-                      conversation-registry)
-                  (eq
-                   (agent-tool-registry
-                    (application-agent application))
-                   conversation-registry)
-                  (tool-registry-find
-                   conversation-registry
-                   "transition"
-                   "conversation-new")
-                  (null
-                   (tool-registry-find
-                    conversation-registry
-                    "transition"
-                    "workspace-new"))
-                  (conversation-lease-matches-p
-                   (application-conversation-lease application)
-                   (conversation-identifier second-conversation))
-                  (search
-                   "conversation-new"
-                   (json-encode
-                    (tool-registry-provider-schemas
-                     conversation-registry))))
-                 "conversation installation advertises only fresh tool schemas")
-                (test-assert
-                 (and
-                  (eq
-                   (job-pool-lifecycle-state
-                    (task-orchestrator-execution-pool workspace-orchestrator))
-                   ':closed)
-                  (eq
-                   (job-pool-lifecycle-state
-                    (task-orchestrator-execution-pool conversation-orchestrator))
-                   ':open)
-                  (not
-                   (eq workspace-orchestrator
-                       conversation-orchestrator)))
-                 "conversation installation replaces and restarts task runtimes")
-                (terminal-ui-load-history ui '("old one" "old two"))
-                (terminal-ui-set-input ui "draft before failed install")
-                (terminal-ui-process-event ui :left)
-                (let* ((expected-history
-                         (copy-seq (line-editor-history editor)))
-                       (failed-close-count 0)
-                       (failed-registry
-                         (application-tests--replacement-registry
-                          "conversation-failed"
-                          (lambda () (incf failed-close-count)))))
-                  (push failed-registry owned-registries)
-                  (conversation-append-user-message
-                   third-conversation "replacement history")
-                  (test-call-with-function-replacements
-                   (list
-                    (list
-                     'application--create-tool-registry
-                     (lambda (configuration &key shared-mcp-manager mcp-pool)
-                       (declare (ignore configuration shared-mcp-manager mcp-pool))
-                       failed-registry))
-                    (list
-                     'context-runtime-reset
-                     (lambda ()
-                       (terminal-ui-set-input
-                        ui "input during failed install")
-                       (terminal-ui-process-event ui :left)
-                       (error "late conversation install failure"))))
-                   (lambda ()
-                     (test-assert
-                      (handler-case
-                          (progn
-                            (application-install-conversation
-                             application third-conversation)
-                            nil)
-                        (application-runtime-replacement-error (condition)
-                          (eq
-                           (application-runtime-replacement-error-stage condition)
-                           ':install)))
-                      "late conversation failure enters installation rollback")))
-                  (test-assert
-                   (and
-                    (= failed-close-count 1)
-                    (equalp (line-editor-history editor) expected-history)
-                    (string=
-                     (line-editor-text editor)
-                     "input during failed install")
-                    (= (line-editor-cursor editor)
-                       (1- (length "input during failed install")))
-                    (not (terminal-ui--editor-history-navigating-p editor)))
-                   "conversation rollback leaves history and concurrent input untouched"))
-                (let ((active-configuration
-                        (application-configuration application))
-                      (active-provider
-                        (application-provider application))
-                      (active-registry
-                        (application-tool-registry application))
-                      (active-agent
-                        (application-agent application))
-                      (active-close-count conversation-close-count)
-                      (attempted-lease    nil)
-                      (lease-acquire-function
-                        (symbol-function 'conversation-lease-acquire)))
-                  (test-call-with-function-replacements
-                   (list
-                    (list
-                     'conversation-lease-acquire
-                     (lambda (replacement-configuration identifier)
-                       (setf attempted-lease
-                             (funcall
-                              lease-acquire-function
-                              replacement-configuration
-                              identifier))))
-                    (list
-                     'application--create-tool-registry
-                     (lambda (configuration &key shared-mcp-manager mcp-pool)
-                       (declare (ignore configuration shared-mcp-manager mcp-pool))
-                       (error
-                        'mcp-server-startup-error
-                        :message     "Required MCP server failed."
-                        :server-name "required"
-                        :required-p  t
-                        :cause       nil))))
-                   (lambda ()
-                     (test-assert
-                      (handler-case
-                          (progn
-                            (application-install-conversation
-                             application third-conversation)
-                            nil)
-                        (mcp-server-startup-error (condition)
-                          (mcp-server-startup-error-required-p condition)))
-                      "required MCP failure aborts conversation preparation")))
-                  (test-assert
-                   (and
-                    (eq (application-configuration application)
-                        active-configuration)
-                    (eq (application-conversation application)
-                        second-conversation)
-                    (eq (application-provider application)
-                        active-provider)
-                    (eq (application-tool-registry application)
-                        active-registry)
-                    (eq (application-agent application) active-agent)
-                    (conversation-lease-matches-p
-                     (application-conversation-lease application)
-                     (conversation-identifier second-conversation))
-                    attempted-lease
-                    (not (conversation-lease-held-p attempted-lease))
-                    (= conversation-close-count active-close-count)
-                    (eq
-                     (job-pool-lifecycle-state
-                      (task-orchestrator-execution-pool conversation-orchestrator))
-                     ':open)
-                    (tool-registry-find
-                     conversation-registry
-                     "transition"
-                     "conversation-new"))
-                   "failed conversation preparation leaves the old application live"))))))
+                "failed workspace preparation leaves the old application live"))))
       (ignore-errors
         (application-disconnect-task-presentation application))
       (application-release-conversation-lease application)
@@ -4579,7 +4228,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-application-runtime-retirement-failures () null)
 (defun test-application-runtime-retirement-failures ()
   "Test replacement operations roll back a non-error serious retirement failure."
-  (dolist (operation '(:mcp-reload :working-directory :conversation))
+  (dolist (operation '(:mcp-reload :working-directory))
     (let* ((configuration                 (test-configuration))
            (root                          (test-configuration-root configuration))
            (workspace                     (merge-pathnames "retirement-workspace/" root))
@@ -4603,10 +4252,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (conversation-create
               configuration :identifier
               (format nil "runtime-retirement-old-~(~A~)" operation)))
-           (new-conversation
-             (conversation-create
-              configuration :identifier
-              (format nil "runtime-retirement-new-~(~A~)" operation)))
            (provider                      (provider-create configuration))
            (old-agent
              (agent-create :configuration configuration
@@ -4664,10 +4309,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                         (application-reload-mcp application))
                        (:working-directory
                         (application-set-working-directory
-                         application workspace))
-                       (:conversation
-                        (application-install-conversation
-                         application new-conversation)))
+                         application workspace)))
                      nil)
                  (working-directory-error (condition)
                    (and
@@ -5146,25 +4788,14 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   (resumed (conversation-create resumed-configuration
                                                 :identifier "resumed-model")))
              (conversation-append-user-message resumed "use the saved choice")
-             (application-install-conversation
-              application
-              (conversation-load-by-id configuration "resumed-model"))
-             (test-assert
-              (string= (config :model
-                        (application-configuration application))
-                       "gpt-5.6-luna")
-              "resuming restores the conversation model")
-             (test-assert
-              (string= (config :reasoning-effort
-                        (application-configuration application))
-                       "xhigh")
-              "resuming restores the conversation effort")
-             (test-assert
-              (string= (config :model
-                        (provider-configuration
-                         (application-provider application)))
-                       "gpt-5.6-luna")
-              "the reconnected provider uses the conversation model"))
+             (let ((restored (application--configuration-for-conversation
+                              configuration (conversation-load-by-id configuration "resumed-model"))))
+               (test-assert
+                (string= (config :model restored) "gpt-5.6-luna")
+                "resuming restores the conversation model")
+               (test-assert
+                (string= (config :reasoning-effort restored) "xhigh")
+                "resuming restores the conversation effort")))
            (let ((preferences (preferences-load-values configuration)))
              (test-assert
               (string= (getf preferences :model) "gpt-5.6-luna")

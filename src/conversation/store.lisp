@@ -3220,19 +3220,6 @@ test one."
                  :value-token   #'conversation-picker-search-index-source-revision))
               index)))))
 
-(-> conversation-picker-search-close (conversation) null)
-(defun conversation-picker-search-close (conversation)
-  "Best-effort publish CONVERSATION's search sidecar before its release.
-
-Appends only advance the search revision and leave the sidecar stale by
-design; searches rebuild it on demand. Closing pre-warms the sidecar so
-later picker searches read it without scanning the log."
-  (when (conversation-persisted-p conversation)
-    ; mallet:suppress no-ignore-errors -- pre-warming the optional search cache must never fail the release
-    (ignore-errors
-      (conversation-picker-search-find (conversation-pathname conversation))))
-  nil)
-
 (-> conversation--record-source-pathname (pathname) pathname)
 (defun conversation--record-source-pathname (pathname)
   "Return the physical segment read when PATHNAME denotes a conversation."
