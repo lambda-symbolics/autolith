@@ -568,19 +568,6 @@ An explicit model selection for this launch overrides the recorded selection."
     (let ((active (last (nreverse active) 63)))
       (append (last (nreverse finished) (- 63 (length active))) active))))
 
-(-> application-connect-program-status (application) null)
-(defun application-connect-program-status (application)
-  "Let APPLICATION's terminal status reports carry its current conversation title."
-  (let ((ui (and (slot-boundp application 'ui)
-                 (application-ui application))))
-    (when (typep ui 'terminal-ui)
-      (setf (terminal-ui-program-status-title-function ui)
-            (lambda ()
-              (and (slot-boundp application 'conversation)
-                   (application-conversation application)
-                   (conversation-title (application-conversation application)))))))
-  nil)
-
 (-> application--live-job-activities (application task-orchestrator) list)
 (defun application--live-job-activities (application orchestrator)
   "Return live rows visible in APPLICATION's current conversation."

@@ -489,6 +489,26 @@
       (world-terminal-screen-close screen)))
   nil)
 
+(-> test-channel-view-interrupt-notice () null)
+(defun test-channel-view-interrupt-notice ()
+  "Test that a view shows the interrupt notice while the observed turn is cancelling."
+  (let* ((terminal (make-instance 'recording-terminal :rows 12 :columns 80))
+         (screen   (world-terminal-screen-create :terminal terminal))
+         (view     (channel-view-create (make-world-mux-connection :scope "test") "channel" screen))
+         (ui       (channel-view-ui view)))
+    (unwind-protect
+         (flet ((present (&rest state)
+                  (channel-subscription-present-event view (list :event :topic :state :data state))))
+           (present :turn-state :running)
+           (present :turn-state :cancelling)
+           (test-assert (equal (terminal-ui-notice ui) "· interrupting request")
+                        "A cancelling turn shows the interrupt notice.")
+           (present :turn-state :idle :turn-exit-status 130)
+           (test-assert (null (terminal-ui-notice ui))
+                        "A cancelled turn clears the notice."))
+      (world-terminal-screen-close screen)))
+  nil)
+
 (-> test-channel-view-recalled-uploads () null)
 (defun test-channel-view-recalled-uploads ()
   "Test that a refused cycle preserves both drafts and a retry queues the old uploads once."

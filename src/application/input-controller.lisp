@@ -1367,16 +1367,7 @@ resumes them. Unconsumed steering is promoted in FIFO order after the turn."
       (let ((application
               (application-input-controller-application controller)))
         (when (or (not expected-work-p) evaluation-operation-id)
-          (application-client-cancel-evaluations application :operation-id evaluation-operation-id :reason ':cancelled))
-        (when (slot-boundp application 'ui)
-          (handler-case
-              (terminal-ui-set-notice
-               (application-ui application)
-               "interrupting request"
-               :duration-seconds
-               *application-interrupted-queue-notice-seconds*)
-            (error ()
-              nil))))
+          (application-client-cancel-evaluations application :operation-id evaluation-operation-id :reason ':cancelled)))
       (application-input-controller--interrupt-main-for-turn-cancellation controller delivery)
       (application-input-controller--publish-turn-state controller))
     (not (null delivery))))
@@ -2828,11 +2819,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
         do (application-world-notify-idle (application-input-controller-application controller))
         finally (return work)))
 
-(-> application-input-controller--continuation-work-p ((option keyword)) boolean)
-(defun application-input-controller--continuation-work-p (kind)
-  "Return whether KIND can resume model work without a new terminal submission."
-  (not (null (member kind '(:job-completion :operation-request)))))
-
 (-> application-input-controller--finish-work
     (application-input-controller)
     null)
@@ -2841,7 +2827,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
   (let ((application    (application-input-controller-application controller))
         (clear-notice-p nil)
         (pause-notice   nil)
-        (continuation-p nil)
         (status         0)
         (observed-p     nil))
     (with-lock-held ((application-input-controller-lock controller))
@@ -2872,9 +2857,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
           (setf (application-input-controller-work-status controller) 130))
         (setf clear-notice-p
               (application-input-controller-turn-cancellation-p controller)
-              continuation-p
-              (application-input-controller--continuation-work-p
-               (application-input-controller-active-work-kind controller))
               status
               (application-input-controller-work-status controller))
         (when (and (application-input-controller-completed-turn-p controller)
@@ -2924,13 +2906,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
            (when-let ((ui (application-ui
                            (application-input-controller-application controller))))
              (terminal-ui-set-notice ui nil))))
-    (application-input-controller--publish-counts controller)
-    (let ((ui
-            (application-ui
-             (application-input-controller-application controller))))
-      (when (and ui continuation-p)
-        (terminal-ui-report-program-status
-         ui (terminal--program-status-outcome status)))))
+    (application-input-controller--publish-counts controller))
   nil)
 
 (-> application-input-controller-stop (application-input-controller) null)
@@ -3100,18 +3076,11 @@ user model turn, while retaining cancellation and error presentation."
       :goal-continuations-p            goal-continuations-p))
    :fatal-agent-loop-errors-p fatal-agent-loop-errors-p))
 
-(-> application-input-controller--begin-prompt-work
-    (application-input-controller list)
-    null)
-(defun application-input-controller--begin-prompt-work (controller work)
-  "Reset the status of CONTROLLER for WORK and report continuation work as working."
+(-> application-input-controller--begin-prompt-work (application-input-controller) null)
+(defun application-input-controller--begin-prompt-work (controller)
+  "Reset the work status of CONTROLLER."
   (setf (application-input-controller-work-status controller) 0
         (application-input-controller-completed-turn-p controller) nil)
-  (when (application-input-controller--continuation-work-p (first work))
-    (let* ((application (application-input-controller-application controller))
-           (ui          (and (slot-boundp application 'ui) (application-ui application))))
-      (when ui
-        (terminal-ui-report-program-status ui ':working))))
   nil)
 
 (-> application-input-controller--record-prompt-result
@@ -3301,7 +3270,7 @@ however it ended."
            (with-lock-held ((application-input-controller-lock controller))
              (unless (eq work (fourth (application-deferred-goal-continuation application)))
                (setf (application-deferred-goal-continuation application) nil)))
-           (application-input-controller--begin-prompt-work controller work)
+           (application-input-controller--begin-prompt-work controller)
            (application-clients-publish
             application
             (append (list :work-started :kind (first work))

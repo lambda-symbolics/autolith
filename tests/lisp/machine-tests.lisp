@@ -432,25 +432,3 @@
                                         :validate          t
                                         :if-does-not-exist ':ignore))))
   nil)
-
-(-> test-application-program-status-continuation () null)
-(defun test-application-program-status-continuation ()
-  "Check terminal status for model work resumed without new prompt execution."
-  (multiple-value-bind (application root) (lisp-machine-tests--application)
-    (let* ((ui         (application-ui application))
-           (controller (lisp-machine-tests--controller application)))
-      (unwind-protect
-           (with-terminal-ui (active ui)
-             (dolist (kind '(:job-completion :operation-request))
-               (setf (application-input-controller-active-work-kind controller) kind)
-               (application-input-controller--begin-prompt-work controller (list kind))
-               (test-assert (equal (terminal-ui-program-status active) '(:working nil))
-                            "a model continuation reports working")
-               (application-input-controller--record-prompt-result controller ':failed)
-               (application-input-controller--finish-work controller)
-               (test-assert (equal (terminal-ui-program-status active) '(:error nil))
-                            "a failed continuation reports error")))
-        (application-input-controller-stop controller)
-        (tool-registry-close-runtime-state (application-tool-registry application))
-        (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))))
-  nil)

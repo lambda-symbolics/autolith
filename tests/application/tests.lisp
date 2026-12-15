@@ -662,9 +662,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
      (application-input-controller-turn-cancellation-p controller)
      "the cancellation lifecycle remains active until work cleanup finishes")
     (test-assert
-     (string= (terminal-ui-notice ui) "· interrupting request")
-     "an accepted stop immediately announces request interruption")
-    (test-assert
      (application-input-controller--consume-turn-cancellation-delivery-p
       controller)
      "the first active stop records one pending cancellation delivery")
@@ -690,43 +687,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    (mapcar (lambda (item) (user-message-input-pending-input-identifier (second item)))
                            (subseq work 0 2))))
        "Cancellation promotes in-flight and pending steering in FIFO order and retains the reserved receipts.")))
-  nil)
-
-(-> test-active-turn-cancellation-side-effects () null)
-(defun test-active-turn-cancellation-side-effects ()
-  "Test cancellation delivery survives notice failure and follows menu dismissal."
-  (let* ((terminal        (make-instance 'recording-terminal :columns 80))
-         (ui              (terminal-ui-create :terminal terminal))
-         (application     (make-instance 'application :ui ui))
-         (controller
-           (make-instance
-            'application-input-controller
-            :application application
-            :main-thread (current-thread)))
-         (interrupt-count 0))
-    (setf (application-input-controller application) controller
-          (application-input-controller-active-p controller) t)
-    (test-call-with-function-replacements
-     (list
-      (list 'terminal-ui-set-notice
-            (lambda (&rest arguments)
-              (declare (ignore arguments))
-              (error "notice rendering failed")))
-      (list 'application-input-controller--interrupt-main-for-turn-cancellation
-            (lambda (observed-controller delivery)
-              (declare (ignore delivery))
-              (test-assert (eq observed-controller controller)
-                           "cancellation interrupts the requesting controller")
-              (incf interrupt-count))))
-     (lambda ()
-       (test-assert
-        (application-input-controller--request-active-turn-cancellation controller)
-        "notice failure does not reject an active cancellation request")))
-    (test-assert (= interrupt-count 1)
-                 "notice failure does not block cancellation interrupt delivery")
-    (test-assert
-     (application-input-controller--consume-turn-cancellation-delivery-p controller)
-     "notice failure preserves pending cancellation delivery"))
   nil)
 
 (-> application-tests--serve-host
@@ -5933,28 +5893,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                          "a rendered transcript shows the same notice"))))
       (test-assert (equal (conversation-input-history conversation) '("typed by the user"))
                    "input history keeps only what the user typed")))
-  nil)
-
-(-> test-application-job-program-status () null)
-(defun test-application-job-program-status ()
-  "Test that root program status uses the current conversation title."
-  (with-test-configuration (configuration)
-    (let* ((conversation (conversation-create configuration :identifier "status-owner"))
-           (terminal     (make-instance 'scripted-terminal))
-           (ui           (terminal-ui-create :terminal terminal))
-           (application  (make-instance 'application :configuration configuration
-                                        :conversation conversation :ui ui)))
-      (application-connect-program-status application)
-      (with-terminal-ui (active ui)
-        (let ((*active-application* application))
-          (dolist (title '("First title" "Changed title"))
-            (setf (conversation-title conversation) title)
-            (recording-terminal-reset terminal)
-            (terminal-ui-report-program-status active ':working)
-            (test-assert
-             (search (format nil ":title=~A" (clinedi:program-status-text title 192))
-                     (recording-terminal-output terminal))
-             "each root report reads the current conversation title"))))))
   nil)
 
 (-> test-provider-exhaustion-presentation () null)

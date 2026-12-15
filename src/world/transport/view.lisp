@@ -8,6 +8,9 @@
 (defparameter *channel-view-poll-seconds* 0.01
   "How long a view sleeps between looks at its terminal when no input waits.")
 
+(defparameter *channel-view-interrupt-notice-seconds* 8
+  "The number of seconds for which a view shows the interrupt notice.")
+
 (defparameter *channel-view-read-only-notice*
   "read-only: this terminal only watches the channel"
   "What a view that only watches tells its user when they submit input.")
@@ -459,6 +462,20 @@ The caller must hold the presentation lock of UI."
         (terminal-ui-set-theme ui (terminal-theme-name theme)))))
   nil)
 
+(-> channel-view--show-interruption (channel-view t t) null)
+(defun channel-view--show-interruption (view previous current)
+  "Show the interrupt notice on VIEW if the turn state changed from PREVIOUS to a cancelling CURRENT.
+Clear the notice if the cancelling turn ended. Hold the UI lock."
+  (let ((ui (channel-view-ui view)))
+    (cond
+      ((eq current previous)
+       nil)
+      ((eq current ':cancelling)
+       (terminal-ui-set-notice ui "interrupting request" :duration-seconds *channel-view-interrupt-notice-seconds*))
+      ((eq previous ':cancelling)
+       (terminal-ui-set-notice ui nil))))
+  nil)
+
 (-> channel-view--report-turn (channel-view list) null)
 (defun channel-view--report-turn (view old)
   "Report a turn transition to the terminal. Defer the report while a dialog owns the status."
@@ -507,6 +524,7 @@ The caller must hold the presentation lock of UI."
                   do (setf merged (list* key (getf old key) merged))
                 finally (return merged)))
     (channel-view--set-theme ui (getf state :terminal-theme))
+    (channel-view--show-interruption view (getf old :turn-state) (getf state :turn-state))
     (multiple-value-bind (key compacting-p) (get-properties state '(:compacting-p))
       (when (and key (typep compacting-p 'boolean))
         (terminal-ui-set-compacting ui compacting-p)))

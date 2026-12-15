@@ -572,14 +572,13 @@ a continuation flag and a readiness flag. Results expire after two seconds."
   application)
 
 (defmethod initialize-instance :after ((application application) &key)
-  "Connect a newly initialized APPLICATION to operation completion, transcript clicks and status."
+  "Connect a newly initialized APPLICATION to operation completion and transcript clicks."
   (with-extension-registry-transaction
     (when-let ((registry (application-operation--registry application)))
       (application-operation--validate-registry registry *application-command-index*))
     (setf (gethash application *application-operation-applications*) t))
   (application-operation-connect-ui application)
-  (application-connect-transcript-actions application)
-  (application-connect-program-status application))
+  (application-connect-transcript-actions application))
 
 
 ;;;; -- Lisp Argument Boundary --

@@ -1465,7 +1465,6 @@
 (define-test-suite terminal
   test-terminal-nonblocking-lock-interrupt
   test-terminal-job-status-records
-  test-application-job-program-status
   test-terminal-window-title
   test-terminal-finalized-scrollback
   test-terminal-resize-frame
@@ -1496,6 +1495,7 @@
   test-channel-view-semantic-panes
   test-channel-view-recalled-uploads
   test-channel-view-escape-interrupt
+  test-channel-view-interrupt-notice
   test-world-script-stream-settlement
   test-channel-view-chunked-upload)
 
@@ -1546,7 +1546,6 @@
   test-command-permission-modes
   test-end-of-input-open-instruction
   test-active-turn-interrupt-events
-  test-active-turn-cancellation-side-effects
   test-cancellation-before-work-handler
   test-active-turn-stop-keys
   test-escape-submits-steering-together
@@ -1651,8 +1650,7 @@
   test-application-lisp-evaluation
   test-application-debugger-diagnosis
   test-application-command-debugger
-  test-application-lisp-input-routing
-  test-application-program-status-continuation)
+  test-application-lisp-input-routing)
 
 (define-test-suite async-lisp
   test-terminal-async-lisp-prompt
